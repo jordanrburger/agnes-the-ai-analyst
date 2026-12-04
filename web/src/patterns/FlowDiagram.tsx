@@ -194,6 +194,7 @@ interface LaneData extends Record<string, unknown> {
   paint: CSSProperties | undefined
   labelWidth: number
   compact: boolean
+  narrow: boolean
 }
 
 type FlowLaneNode = Node<LaneData, 'lane'>
@@ -799,10 +800,11 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
 }
 
 function LaneNode({ data }: NodeProps<FlowLaneNode>) {
-  const { lane, paint, labelWidth, compact } = data
-  const pinned = useStore((state) =>
+  const { lane, paint, labelWidth, compact, narrow } = data
+  const follow = useStore((state) =>
     Math.max(0, BAND_OVERHANG - state.transform[0] / state.transform[2]),
   )
+  const pinned = narrow ? BAND_OVERHANG : follow
   return (
     <div
       className={compact ? 'flow-diagram__lane flow-diagram__chip-lane' : 'flow-diagram__lane'}
@@ -814,6 +816,8 @@ function LaneNode({ data }: NodeProps<FlowLaneNode>) {
         className="flow-diagram__lane-label"
         style={{ width: labelWidth, transform: pinned > 0 ? `translateX(${pinned}px)` : undefined }}
         data-pinned={pinned > BAND_OVERHANG ? 'true' : undefined}
+        data-narrow={narrow || undefined}
+        title={narrow ? lane?.label : undefined}
       >
         {lane?.avatar ? (
           <AgentAvatar seed={lane.avatar} size={24} />
@@ -822,16 +826,18 @@ function LaneNode({ data }: NodeProps<FlowLaneNode>) {
         ) : (
           <LegendMark glyph={lane?.glyph} />
         )}
-        <span className="flow-diagram__lane-text">
-          <span className="flow-diagram__lane-name" title={lane?.label}>
-            {lane?.label}
-          </span>
-          {lane?.subtitle ? (
-            <span className="flow-diagram__lane-subtitle" title={lane.subtitle}>
-              {lane.subtitle}
+        {narrow ? null : (
+          <span className="flow-diagram__lane-text">
+            <span className="flow-diagram__lane-name" title={lane?.label}>
+              {lane?.label}
             </span>
-          ) : null}
-        </span>
+            {lane?.subtitle ? (
+              <span className="flow-diagram__lane-subtitle" title={lane.subtitle}>
+                {lane.subtitle}
+              </span>
+            ) : null}
+          </span>
+        )}
       </div>
     </div>
   )
@@ -901,6 +907,7 @@ interface Overlay {
   reading?: ReadonlyMap<string, number>
   movable?: ReadonlyMap<string, readonly string[]>
   compact?: boolean
+  narrow?: boolean
   bandWidth?: number
 }
 
@@ -990,6 +997,7 @@ function toFlow(
           paint: paints.get(band.id),
           labelWidth: layout.labelWidth ?? 0,
           compact: props.compact === true,
+          narrow: props.narrow === true,
         } satisfies LaneData,
       }) satisfies FlowLaneNode,
   )
@@ -1457,10 +1465,12 @@ function Canvas({
         reading,
         movable,
         compact,
+        narrow,
         bandWidth: width,
       }),
     [
       compact,
+      narrow,
       width,
       layout,
       specs,

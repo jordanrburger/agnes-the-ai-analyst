@@ -581,6 +581,11 @@ a.flow-diagram__node:focus-visible {
   background: var(--ds-surface);
 }
 
+.flow-diagram__lane .flow-diagram__lane-label[data-narrow] {
+  justify-content: center;
+  padding: 0;
+}
+
 .flow-diagram__lane-text {
   display: flex;
   min-width: 0;

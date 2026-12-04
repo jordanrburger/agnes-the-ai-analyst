@@ -162,6 +162,7 @@ const CHIP_STEP = 4
 export const COMPACT_DOT = 24
 const COMPACT_GROUP_MIN = 200
 const COMPACT_LANE = { label: 160, pad: 7, gap: 14 } as const
+export const NARROW_LANE_LABEL = 48
 
 const GROUP_PADDING = '[top=46,left=16,bottom=14,right=16]'
 const COMPACT_GROUP_FIT = 136
@@ -653,7 +654,14 @@ async function layoutDrawable(
     const flow = edges.filter((edge) => !edge.reference)
     const flat = await elk.layout(buildElkGraph(nodes, flow, false, narrow, compact))
     const placed = readElkResult(flat, nodes, flow, false, narrow)
-    return laneRows({ ...placed, edges: unrouted(edges, narrow) }, nodes, edges, rows, compact)
+    return laneRows(
+      { ...placed, edges: unrouted(edges, narrow) },
+      nodes,
+      edges,
+      rows,
+      compact,
+      narrow,
+    )
   }
   const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow, compact))
   const row = readElkResult(result, nodes, edges, vertical, narrow)
@@ -705,9 +713,10 @@ export function laneRows(
   edges: readonly FlowEdgeSpec[],
   order: readonly string[],
   compact = false,
+  narrow = false,
 ): FlowLayout {
   if (order.length === 0) return row
-  const labelWidth = compact ? COMPACT_LANE.label : LANE_LABEL_WIDTH
+  const labelWidth = narrow ? NARROW_LANE_LABEL : compact ? COMPACT_LANE.label : LANE_LABEL_WIDTH
   const pad = compact ? COMPACT_LANE.pad : LANE_PAD
   const gap = compact ? COMPACT_LANE.gap : LANE_GAP
   const laneOf = new Map(nodes.map((node) => [node.id, node.lane]))
