@@ -574,6 +574,7 @@ _FAILURE_BY_CODE = {
     "step_network_unavailable": "A network a step needs was not reachable.",
     "ticks_lost": "Agnes stopped while working on it three times in a row.",
     "blocked_too_long": "It stayed blocked for too long.",
+    "activation_replaced": "Another version was activated, or the workflow was deactivated, while it was open.",
     "not_sent": "An email or an update to a connected tool did not go out after 4 tries.",
     "nested_version_moved": "The nested workflow it runs now has another active version.",
     "step_budget_reached": "It reached its budget.",

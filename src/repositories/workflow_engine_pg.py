@@ -15,7 +15,7 @@ from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_ST
 from src.workflows.engine import telemetry
 from src.workflows.errors import FEATURE_DISABLED, SWITCH_OFF_ERROR, WorkflowError, new_id
 from src.workflows.fence import Fence, assert_fence
-from src.workflows.locks import chain_gates, chain_problem, lock_root, run_chain_ids
+from src.workflows.locks import activation_replaced, chain_gates, chain_problem, lock_root, run_chain_ids
 
 TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 OPEN_RUN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
@@ -544,7 +544,9 @@ class WorkflowEnginePgRepository:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
             assert_fence(conn, fence)
-            return chain_problem(chain_gates(conn, run_chain_ids(conn, run_id)))
+            gates = chain_gates(conn, run_chain_ids(conn, run_id))
+            problem = chain_problem(gates)
+            return "replaced" if problem == "authority" and activation_replaced(gates) else problem
 
     def observe_and_finish(
         self,

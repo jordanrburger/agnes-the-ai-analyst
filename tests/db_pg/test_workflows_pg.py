@@ -243,6 +243,7 @@ def test_trash_pauses_and_a_transfer_bumps_the_epoch_in_the_same_transaction(svc
         ("cancel", E.RunCancelled),
         ("pause", E.WorkflowPaused),
         ("epoch", E.ActivationInactive),
+        ("replaced", E.ActivationReplaced),
         ("test_run", E.DryRunWrite),
     ],
 )
@@ -272,8 +273,11 @@ def test_a_dispatch_claim_refuses_when_authority_changed_before_it(svc, breaker,
             succession_allowed=False,
             expected_owner=OWNER,
         )
-    with pytest.raises(error):
+    elif breaker == "replaced":
+        _activate(saved, expect_current=activation["id"])
+    with pytest.raises(error) as refused:
         workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
+    assert refused.type is error
     assert workflow_dispatch_repo().list_attempts(invocation["id"]) == []
 
 
