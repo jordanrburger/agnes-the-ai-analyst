@@ -1010,6 +1010,11 @@ the same pass stores the row in the state `delivered` (migration `261203_wf_task
 `StepDone({})` at once: the run never waits, no `task_waiting` event is queued and the row is neither listed by
 `/api/workflow-tasks` nor answerable (`409`). The assignee still opens it with `GET /api/workflow-tasks/{id}` and
 `/workflow-tasks/<id>`, which shows the text and that no answer is needed.
+The step ends only once the Inbox item is stored: when storing it fails, the step waits (`delivery`) and the next
+pass tries again, every 5 minutes, until the row's expiry, after which the step fails. The migration's downgrade
+turns `delivered` rows into `cancelled` and marks them in `idempotency_key`, so upgrading again restores exactly
+those rows and leaves cancelled questions alone. In the editor, choosing *No answer, only a message* on a step that
+has answer fields or checks removes them in the same edit.
 Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
 deputy, token or agent path): under the root-run lock the row must be open, unexpired and the caller the
 assignee, the answer must be an object that is storable and fits the schema, and it is saved once; a

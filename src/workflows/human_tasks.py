@@ -5,7 +5,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.job_priority import PERSON_STARTED
@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 TASK_KIND = "workflow_task"
 TASK_TARGET = "workflow_task"
 MESSAGE_KIND = "workflow_message"
+MESSAGE_RETRY_SECONDS = 300
 DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
 MAX_TASK_CHARS = 10_000
 TASK_CUT_RESERVE = 200
@@ -187,8 +188,15 @@ class HumanStepExecutor:
         if state == "answered":
             return StepDone(output=dict(task["answer"]))
         if state == "delivered":
-            notify_assignee(ctx, task)
-            return StepDone(output={})
+            if notify_assignee(ctx, task):
+                return StepDone(output={})
+            if task["expires_at"] <= _now():
+                return StepFailed(error="the message could not be put in the person's Inbox")
+            return StepWaiting(
+                "delivery",
+                resume_at=_now() + timedelta(seconds=MESSAGE_RETRY_SECONDS),
+                detail={"task_id": task["id"]},
+            )
         if state == "open" and task["expires_at"] <= _now():
             if not repo.expire_one(task["id"], _now()):
                 current = repo.get(task["id"])
@@ -216,14 +224,14 @@ class HumanStepExecutor:
         workflow_human_tasks_repo().cancel_for_step(ctx.root_run_id, ctx.step_run_id)
 
 
-def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
+def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> bool:
     from src.workflows.approvals import notice_context
     from src.workflows.notify import deliver
 
     label = " (test run)" if ctx.mode == "test" else ""
     context = notice_context(getattr(ctx, "artifact_id", None), task["step_name"])
     message = task["state"] == "delivered"
-    if not deliver(
+    told = deliver(
         task["assignee_user_id"],
         {
             "kind": MESSAGE_KIND if message else TASK_KIND,
@@ -236,8 +244,10 @@ def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
             "target_type": TASK_TARGET,
             "target_id": str(task["id"]),
         },
-    ):
+    )
+    if not told:
         logger.warning("the person could not be told about workflow task %s", task["id"])
+    return told
 
 
 def install_human_executor() -> None:

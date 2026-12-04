@@ -307,6 +307,53 @@ def test_a_step_with_no_answer_delivers_the_message_and_the_run_goes_on(svc):
         human_tasks.view_task(task["id"], OWNER)
 
 
+def test_a_message_that_could_not_reach_the_inbox_is_tried_again_before_the_step_ends(svc, pg_engine):
+    told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
+    _, activation = _save(svc, told)
+    root = _root(activation)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
+    try:
+        waiting = _tick(root)
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
+    assert not waiting.done and _task(root)["state"] == "delivered"
+    assert _tick(root).state == "succeeded"
+    with pg_engine.connect() as conn:
+        told_once = conn.execute(
+            sa.text("SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message'"), {"u": OTHER}
+        ).scalar_one()
+    assert told_once == 1
+
+
+def test_rolling_the_message_state_back_and_forward_keeps_messages_and_cancelled_questions_apart(svc, pg_engine):
+    import importlib
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from src.repositories import workflow_runs_repo
+
+    revision = importlib.import_module("migrations.versions.261203_wf_task_delivered")
+    told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
+    _, sent = _save(svc, told.replace("human-demo", "message-demo"))
+    message_root = _root(sent)
+    assert _tick(message_root).state == "succeeded"
+    _, asked = _save(svc, ASK)
+    question_root = _root(asked)
+    _tick(question_root)
+    workflow_runs_repo().request_cancel(question_root)
+    assert _tick(question_root).state == "cancelled"
+    with pg_engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        revision.downgrade()
+    assert {_task(message_root)["state"], _task(question_root)["state"]} == {"cancelled"}
+    with pg_engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        revision.upgrade()
+    assert _task(message_root)["state"] == "delivered" and _task(message_root)["idempotency_key"] is None
+    assert _task(question_root)["state"] == "cancelled"
+
+
 def test_cancelling_the_run_voids_the_open_task(svc):
     from src.repositories import workflow_runs_repo
 

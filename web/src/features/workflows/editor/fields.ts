@@ -659,6 +659,25 @@ function selectControl(
   )
 }
 
+function answerControl(field: EditorField, body: Obj, ctx: ControlContext): Control {
+  const control = selectControl(
+    field.key,
+    field,
+    field.options ?? [],
+    valueAt(body, field.key),
+    ctx,
+  )
+  return {
+    ...control,
+    also: (values, from) =>
+      control.write?.(values, from) === 'none'
+        ? ['output_schema', 'checks']
+            .filter((key) => valueAt(from, key) !== undefined)
+            .map((key) => ({ key, value: null }))
+        : [],
+  }
+}
+
 function sharedHelp(
   name: string,
   help: string,
@@ -1797,6 +1816,7 @@ export function stepControls(
         ]
       if (kind === 'human' && field.key === 'fallback') return []
       if (kind === 'human' && field.key === 'output_schema' && body.answer === 'none') return []
+      if (kind === 'human' && field.key === 'answer') return [answerControl(field, body, ctx)]
       return fieldControls(field, body, ctx)
     }),
     ...yamlOnlyControls(entry.yaml_only, body, ctx.definition),
