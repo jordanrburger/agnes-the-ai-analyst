@@ -142,10 +142,13 @@ export const createMissing = (recording: Recording): Missing => {
   }
 
   let paneWatch: MutationObserver | null = null
+  let paneSize: ResizeObserver | null = null
 
   const stopWatchingForPane = () => {
     paneWatch?.disconnect()
+    paneSize?.disconnect()
     paneWatch = null
+    paneSize = null
   }
 
   const followPane = () => {
@@ -153,15 +156,21 @@ export const createMissing = (recording: Recording): Missing => {
     const app = document.getElementById('agnes-spa')
     if (!app || !listCoveredHere()) return
     let queued = false
-    paneWatch = new MutationObserver(() => {
+    const placeSoon = () => {
       if (queued) return
       queued = true
       requestAnimationFrame(() => {
         queued = false
-        if (!host.hidden) place()
+        if (host.hidden) return
+        place()
+        const pane = detailPane()
+        if (pane) paneSize?.observe(pane)
       })
-    })
+    }
+    paneSize = new ResizeObserver(placeSoon)
+    paneWatch = new MutationObserver(placeSoon)
     paneWatch.observe(app, { childList: true, subtree: true })
+    placeSoon()
   }
 
   const show = () => {
