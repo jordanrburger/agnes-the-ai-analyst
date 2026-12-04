@@ -1100,7 +1100,7 @@ _CHAT_CONNECTION_REASON = (
     "a card in a person's chat: the agent reads and shows it through the `connections_list` and "
     "`connection_offer` MCP tools, and the person's own click in the browser connects, attaches or asks an "
     "admin. From a terminal the person lists, attaches, detaches and asks with `agnes agent connection "
-    "list|attach|detach|request-access` (`?agent=`, `agent_surface_parity`); no MCP tool attaches or asks, so a "
+    "list|attach|detach|request-access` (`?agent=`); no MCP tool attaches or asks, so a "
     "model never widens an agent's connections"
 )
 _ADOPTION_REASON = (
@@ -1458,8 +1458,8 @@ _AGENT_SETTINGS_CHANGES_REASON = (
     "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
     "and `agent_settings_undo` MCP tools (`agent_settings_withdraw` takes back a card the agent proposed by mistake "
     "in the same chat, `agnes agent settings-change withdraw` from inside that chat's turn), the owner's browser decides a proposal or undoes a change on the chat card, "
-    "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change` "
-    "(`agent_surface_parity`), and a person changes an agent from the CLI with `agnes agent update` "
+    "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change`, "
+    "and a person changes an agent from the CLI with `agnes agent update` "
     "(`PUT /api/v1/agents/{agent_id}`), which also sets an agent's place and the agent-led unit it leads "
     "(`--parent-agent`, `--unit`, `--backup`, `--leads-unit` and their `--clear-` forms). No MCP tool "
     "confirms a proposal: a model never approves its own widening. The history reads (the list and one change) "

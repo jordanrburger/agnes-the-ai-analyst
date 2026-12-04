@@ -64,6 +64,7 @@ struct MoreView: View {
             .listRowBackground(Paper.surface)
           }
         }
+        DictationSettingsSection()
         Section {
           ForEach(WebDestination.all) { destination in
             webRow(title: destination.title, symbol: destination.symbol, path: destination.path, primary: false)
@@ -98,6 +99,7 @@ struct MoreView: View {
       .background(Paper.canvas)
       .serverBanner()
       .navigationTitle(PhoneText.moreTitle)
+      .toolbar { SheetDoneToolbar() }
       .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     }
     .tint(Paper.action)

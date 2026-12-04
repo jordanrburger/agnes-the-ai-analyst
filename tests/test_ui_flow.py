@@ -381,10 +381,7 @@ def test_the_hooks_hold_a_ui_session_loudly_and_fail_closed(
         hooks.handle("post-read", {**stop, "tool_input": {"file_path": str(sandbox.root / doc)}})
     assert hooks.handle("pre-edit", edit) is None
     hooks.handle("subagent-stop", {**stop, "agent_id": "r", "agent_type": hooks.REVIEWER})
-    clock = iter(range(10_000_000_000, 10_000_100_000, flow.HOLD_SPACING_SECONDS + 1))
-    with monkeypatch.context() as clocked:
-        clocked.setattr(hooks.time, "time", lambda: float(next(clock)))
-        held = [hooks.handle("stop", {**stop, "stop_hook_active": True}) for _ in range(flow.MAX_HOLDS + 1)]
+    held = [hooks.handle("stop", {**stop, "stop_hook_active": True}) for _ in range(flow.MAX_HOLDS + 1)]
     assert [h.get("decision") for h in held] == ["block"] * flow.MAX_HOLDS + [None]
     assert flow.NOT_COMPLETE in held[flow.MAX_HOLDS - 1]["reason"]
     assert flow.NOT_COMPLETE in held[flow.MAX_HOLDS]["systemMessage"]

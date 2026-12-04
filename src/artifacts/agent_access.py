@@ -740,7 +740,7 @@ def _context(artifact: dict, viewer: dict, level: str, origin: Any, head: Any = 
 
     if isinstance(origin, HttpOrigin):
         return ComputeContext.for_agent(artifact, viewer, level=level, request=origin.request, current_version=head)
-    return ComputeContext.in_process(artifact, viewer, origin=origin)
+    return ComputeContext.in_process(artifact, viewer, origin=origin, level=level)
 
 
 def _admitted(core: Any, context: Any) -> Any:
@@ -771,6 +771,53 @@ def _fresh_read(
     started = query_timing.start()
     result = core.compute_one(context, name, purpose="agent", cancel=cancel, available=available)
     return _fresh_result(artifact, query, result, query_timing.elapsed_ms(started))
+
+
+def chat_query(
+    artifact: dict, name: str, *, level: str, viewer: Any, reader: Any, origin: Any, live: Any, hold_version: int
+) -> tuple[Any, Any] | None:
+    from app.artifacts.access import at_least
+    from src.artifacts import audience, certified_input_live, manifest_cache
+    from src.artifacts.code_review import as_seen_at, hold_error, viewer_hold
+    from src.artifacts.compute import ArtifactCompute
+
+    if (artifact.get("data_mode") or "none") != "viewer" or not manifest_cache.enabled():
+        return None
+    head = artifact.get("head_version")
+    seen = as_seen_at(artifact, level)
+    try:
+        eligible = certified_input_live.direct_eligible(live, seen, live.manifest(seen))
+    except Exception as exc:
+        log.warning("artifacts: could not tell whether %s computes on read", seen.get("id"), exc_info=True)
+        raise ArtifactError("unavailable", 503, "could not tell whether this report computes on read") from exc
+    if not eligible:
+        return None
+    if not at_least(level, "read"):
+        raise ArtifactError("not_found", 404, "no such artifact")
+    if _restricted(viewer):
+        raise ArtifactError(
+            "principal_not_supported",
+            403,
+            "this action needs a person's own credential, not an agent or shared-session one",
+        )
+    if audience.readers_of(reader) != frozenset({str(viewer.get("id"))}):
+        raise ArtifactError(
+            "audience_exceeded",
+            403,
+            "this report computes its numbers for each reader, and someone else can read this conversation",
+        )
+    hold = viewer_hold(seen, hold_version, schedule=False)
+    if hold is not None:
+        raise hold_error(hold)
+    query = live.manifest(seen).get(name)
+    if query is None:
+        raise ArtifactError("no_such_query", 404, f"this artifact publishes no query named {name!r}")
+    core = ArtifactCompute(live)
+    context = _context(seen, viewer, level, origin, head)
+    available = _admitted(core, context)
+    if available is None:
+        return None
+    return query, core.compute_one(context, name, purpose="chat", available=available)
 
 
 def _attempt(meta: Any) -> dict[str, Any]:

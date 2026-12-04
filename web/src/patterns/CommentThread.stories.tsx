@@ -67,6 +67,7 @@ const reactions = (mine: string | null, up: string[], heart: string[]): CommentR
     key: 'up',
     label: 'Thumbs up',
     icon: <ThumbsUpIcon size={14} />,
+    tone: 'warn',
     count: up.length,
     names: up,
     mine: mine === 'up',
@@ -75,6 +76,7 @@ const reactions = (mine: string | null, up: string[], heart: string[]): CommentR
     key: 'down',
     label: 'Thumbs down',
     icon: <ThumbsDownIcon size={14} />,
+    tone: 'warn',
     count: 0,
     names: [],
     mine: false,
@@ -83,6 +85,7 @@ const reactions = (mine: string | null, up: string[], heart: string[]): CommentR
     key: 'heart',
     label: 'Heart',
     icon: <HeartIcon size={14} />,
+    tone: 'danger',
     count: heart.length,
     names: heart,
     mine: mine === 'heart',
@@ -130,5 +133,11 @@ export const ReactionsBarOnItsOwn: Story = {
     <CommentReactionsBar
       reactions={{ items: reactions('heart', ['Ada Owner'], ['You']), onToggle: () => {} }}
     />
+  ),
+}
+
+export const NoReactionsYet: Story = {
+  render: () => (
+    <CommentReactionsBar reactions={{ items: reactions(null, [], []), onToggle: () => {} }} />
   ),
 }

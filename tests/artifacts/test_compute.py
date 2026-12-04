@@ -11,6 +11,7 @@ from src.artifacts.errors import ArtifactError
 from src.source_access.refusals import SourceAccessRefusal
 from tests.artifacts.test_filtered_runs import _forbid_ledger, direct_switch  # noqa: F401
 from tests.artifacts.test_live_data import (  # noqa: F401
+    QUERIES,
     VIEWER,
     _artifact,
     access,
@@ -1163,3 +1164,203 @@ def test_gallery_previews_of_one_report_read_their_values_without_computing_on_r
     with pytest.raises(Exception) as missing:
         home_pins.candidate_value("no-such-artifact", "revenue", _request(), dict(VIEWER))
     assert getattr(missing.value, "status_code", None) == 404
+
+
+def _ask_about(live, pub, monkeypatch, text, cell=None, session="chat-1", readers=("u2",), version=None):
+    from app.chat import artifact_selection_rich as rich
+    from app.chat.artifact_selection import SelectionTarget
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    monkeypatch.setattr("app.artifacts.access.agent_read_level", lambda user, artifact, ref: "read")
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
+    monkeypatch.setattr(rich, "bound_version_text", lambda artifact, target: "")
+    monkeypatch.setattr("src.artifacts.audience.session_readers", lambda session_id: frozenset(readers))
+    name = (cell or {}).get("query", "revenue")
+    binding = {"query": name, "field": "n", "text": text, "format": "number", **(cell or {})}
+    pick = rich.parse_rich_selection({"kind": "pick", "text": text, "query": name, "binding": binding})
+    target = SelectionTarget(artifact=pub, ref=pub["id"], version=version or pub["head_version"])
+    grounded = rich.ground_rich(dict(VIEWER), target, pick, session_id=session)
+    return grounded, rich.render_rich(grounded, "why?")
+
+
+def test_w25_r1_a_number_picked_on_a_direct_report_is_checked_by_a_fresh_computation_without_the_ledger(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    pub = _artifact(svc, repos, mode="viewer")
+    guard = _forbid_ledger(live, monkeypatch)
+    grounded, text = _ask_about(live, pub, monkeypatch, "1")
+    assert (grounded.cell["state"], grounded.cell["verdict"], grounded.cell["value"]) == ("resolved", "verified", 1)
+    assert [(d.name, d.rows) for d in grounded.data] == [("revenue", [[1]])] and grounded.dropped == []
+    assert [call["user"] for call in runner.calls] == [VIEWER] and guard.touched == []
+    assert grounded.computed_at == grounded.data[0].refreshed_at and grounded.computed_at in text
+
+
+@pytest.mark.parametrize(("shown", "verdict"), [("2", "verified"), ("1", "mismatch")])
+def test_w25_r2_r3_an_older_kept_result_is_never_used_and_moved_data_reads_as_current_data(
+    svc, repos, live, runner, review, direct_switch, monkeypatch, shown, verdict
+):
+    from tests.artifacts.test_live_data import FakeResult
+
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    runner.default = FakeResult(rows=[[2]])
+    grounded, _text = _ask_about(live, pub, monkeypatch, shown)
+    assert (grounded.cell["verdict"], grounded.cell["value"]) == (verdict, 2)
+    assert grounded.data[0].rows == [[2]] and grounded.data[0].computed and grounded.computed_at
+
+
+def _variant_report(svc, repos, runner):
+    entry = {
+        "name": "by_day",
+        "sql": "SELECT n FROM orders WHERE day >= $since",
+        "parameters": [{"name": "since", "type": "date", "default": "2026-01-01", "min": "2020-01-01"}],
+    }
+    return _artifact(svc, repos, mode="viewer", queries=[entry]), {"query": "by_day"}, "1"
+
+
+def _two_rows_report(svc, repos, runner):
+    from tests.artifacts.test_live_data import FakeResult
+
+    runner.default = FakeResult(rows=[[5], [7]])
+    return _artifact(svc, repos, mode="viewer"), {"row": 1}, "7"
+
+
+def _later_row_report(svc, repos, runner):
+    from tests.artifacts.test_live_data import FakeResult
+
+    runner.default = FakeResult(rows=[[7]])
+    return _artifact(svc, repos, mode="viewer"), {"row": 3}, "7"
+
+
+def _keyed_report(svc, repos, runner):
+    from tests.artifacts.test_live_data import FakeResult
+
+    runner.default = FakeResult(columns=["k", "n"], rows=[["a", 5], ["b", 7], ["b", 7]])
+    return _artifact(svc, repos, mode="viewer"), {"key_field": "k", "key": "b"}, "7"
+
+
+@pytest.mark.parametrize("report", [_variant_report, _two_rows_report, _later_row_report, _keyed_report])
+def test_w25_r4_a_number_the_fresh_rows_cannot_place_uniquely_stays_unverified(
+    svc, repos, live, runner, review, direct_switch, monkeypatch, report
+):
+    pub, cell, shown = report(svc, repos, runner)
+    kept = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    if "row" in cell:
+        cell = {**cell, "result": kept["revenue"]["result_id"]}
+    grounded, _text = _ask_about(live, pub, monkeypatch, shown, cell)
+    assert (grounded.cell["state"], grounded.cell["verdict"]) == ("ambiguous", "unverified")
+    assert grounded.data and grounded.data[0].row_count >= 1
+
+
+@pytest.mark.parametrize("case", ["held", "other_reader"])
+def test_w25_r5_a_refused_reader_or_held_version_is_refused_before_anything_is_computed(
+    svc, repos, live, runner, review, direct_switch, monkeypatch, case
+):
+    pub = _artifact(svc, repos, mode="viewer")
+    readers = ("u2",)
+    if case == "held":
+        review["hold"] = HOLD
+        code = "code_review_pending"
+    else:
+        readers = ("u2", "u9")
+        code = "audience_exceeded"
+    grounded, _text = _ask_about(live, pub, monkeypatch, "1", readers=readers)
+    assert grounded.data == [] and grounded.dropped == [{"name": "revenue", "reason": code}]
+    assert (grounded.cell["state"], grounded.cell["reason"], grounded.cell["verdict"]) == (
+        "refused",
+        code,
+        "unverified",
+    )
+    assert runner.calls == [] and _charges(repos, pub) == (0, 0)
+
+
+@pytest.mark.parametrize(("case", "reason"), [("timeout", "query_failed"), ("eligibility", "unavailable")])
+def test_w25_r6_a_fresh_computation_that_fails_is_unavailable_and_never_falls_back_to_a_kept_result(
+    svc, repos, live, runner, review, direct_switch, monkeypatch, case, reason
+):
+    pub = _artifact(svc, repos, mode="viewer")
+    kept = live.refresh_viewer(pub, viewer=VIEWER)["results"]["revenue"]["result_id"]
+    if case == "timeout":
+        runner.default = TimeoutError("statement timeout")
+    else:
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("catalog unreachable")
+
+        monkeypatch.setattr("src.artifacts.certified_input_live.direct_eligible", broken)
+    grounded, _text = _ask_about(live, pub, monkeypatch, "1", {"result": kept})
+    assert grounded.data == [] and grounded.dropped == [{"name": "revenue", "reason": reason}]
+    assert (grounded.cell["state"], grounded.cell["verdict"]) == ("refused", "unverified")
+    assert "value" not in grounded.cell
+
+
+def test_w25_r4_a_number_picked_on_an_older_version_page_stays_unverified(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    pub = _artifact(svc, repos, mode="viewer")
+    svc.submit_version(
+        actor={"id": "u1"},
+        artifact_id=pub["id"],
+        content={"html": "<p>b</p>"},
+        note=None,
+        base_version=pub["head_version"],
+        title=None,
+        design_system_ref=None,
+        queries=QUERIES,
+    )
+    pub = repos["pub"].get(pub["id"])
+    grounded, _text = _ask_about(live, pub, monkeypatch, "1", version=pub["head_version"] - 1)
+    assert grounded.data[0].rows == [[1]] and grounded.data[0].computed
+    assert (grounded.cell["state"], grounded.cell["verdict"]) == ("ambiguous", "unverified")
+
+
+def test_w25_r7_asking_about_a_number_never_requests_a_security_review(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import code_review
+
+    asked: dict = {"holds": [], "reviews": 0}
+
+    def hold(artifact, number, repo=None, schedule=True):
+        asked["holds"].append(schedule)
+        return None
+
+    def requested(*args, **kwargs):
+        asked["reviews"] += 1
+
+    monkeypatch.setattr(code_review, "viewer_hold", hold)
+    monkeypatch.setattr(code_review, "request_current_review", requested)
+    pub = _artifact(svc, repos, mode="viewer")
+    grounded, _text = _ask_about(live, pub, monkeypatch, "1")
+    assert grounded.cell["verdict"] == "verified" and len(runner.calls) == 1
+    assert asked["holds"] and set(asked["holds"]) == {False} and asked["reviews"] == 0
+
+
+def test_w25_r8_the_inspection_page_of_a_direct_report_explains_instead_of_showing_kept_numbers(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from app.api import artifacts_reader
+
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    guard = _forbid_ledger(live, monkeypatch)
+    items = artifacts_reader._viewer_numbers(live, None, SimpleNamespace(artifact=pub, user=VIEWER), None, None)
+    assert [item["name"] for item in items] == ["revenue", "regions"]
+    assert {item["error"] for item in items} == {artifacts_reader.DIRECT_NUMBERS_UNAVAILABLE}
+    assert all(item["rows"] == [] for item in items) and guard.touched == []
+
+
+def test_w25_r9_with_the_switch_off_a_picked_number_is_checked_against_the_kept_result_as_before(
+    svc, repos, live, runner, review, monkeypatch
+):
+    from tests.artifacts.test_live_data import FakeResult
+
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    runs = len(runner.calls)
+    runner.default = FakeResult(rows=[[2]])
+    grounded, _text = _ask_about(live, pub, monkeypatch, "1")
+    assert (grounded.cell["verdict"], grounded.cell["value"], grounded.data[0].rows) == ("verified", 1, [[1]])
+    assert len(runner.calls) == runs and grounded.computed_at is None and not grounded.data[0].computed

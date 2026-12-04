@@ -30027,6 +30027,7 @@ export interface components {
         ActivityClaudeAccounts: {
             enterprise_org: number;
             no_account: number;
+            organizations?: number | null;
             other_account: number;
             unknown: number;
         };
@@ -30056,6 +30057,7 @@ export interface components {
             state: "unavailable" | "empty" | "ready";
             teams: components["schemas"]["LeaderboardTeam"][];
             top_count?: number | null;
+            with_organizations: boolean;
             with_seat: boolean;
         };
         ActivityMilestone: {
@@ -38150,6 +38152,7 @@ export interface components {
         DashboardOverviewResponse: {
             nav?: components["schemas"]["NavWaiting"][];
             needs_you: components["schemas"]["DashboardSignal"][];
+            rail_waiting?: components["schemas"]["RailWaiting"] | null;
             server_resources: boolean;
             setup?: components["schemas"]["SetupChain"] | null;
             tabs?: components["schemas"]["TabWaiting"][];
@@ -43932,6 +43935,7 @@ export interface components {
         };
         LeaderboardRow: {
             active_days: number;
+            claude_organizations?: number | null;
             display_name: string;
             enterprise: boolean;
             is_me: boolean;
@@ -49549,6 +49553,14 @@ export interface components {
             title?: string | null;
             unread: boolean;
         };
+        RailWaiting: {
+            attention: {
+                [key: string]: number;
+            };
+            hints: {
+                [key: string]: string;
+            };
+        };
         RateRequest: {
             vote: number;
         };
@@ -52394,6 +52406,7 @@ export interface components {
         SendSessionMessageBody: {
             input: string;
             interactive: boolean;
+            presentation?: string | null;
             response_format?: {
                 [key: string]: unknown;
             } | null;
@@ -55710,6 +55723,7 @@ export interface components {
             kind: string;
             label: string;
             mutating: boolean;
+            run_names: string[];
             source: string;
         };
         ToolApprovalsRequest: {

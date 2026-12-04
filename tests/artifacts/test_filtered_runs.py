@@ -999,6 +999,7 @@ def _freeze_direct_clocks(monkeypatch) -> None:
         for attr, value in (("datetime", _FrozenClock), ("time", frozen)):
             if hasattr(module, attr):
                 monkeypatch.setattr(module, attr, value)
+    monkeypatch.setattr("src.artifacts.reader_filters._today", lambda: _FrozenClock.now().date())
 
 
 def _direct_admissions() -> int:

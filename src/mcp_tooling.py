@@ -1921,6 +1921,7 @@ def progressive_tool(
             }
             if idempotent is not None:
                 annotations["idempotentHint"] = idempotent
+            TOOL_ANNOTATIONS[fn.__name__] = dict(annotations)
 
             return mcp.tool(description=description, annotations=annotations)(fn)
 
@@ -1930,6 +1931,7 @@ def progressive_tool(
 
 
 TOOL_CONTENT_ORIGIN: dict[str, str] = {}
+TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {}
 OPEN_WORLD_WITHOUT_ORIGIN: set[str] = set()
 
 DEFAULT_PASSTHROUGH_MAX_CHARS = 100_000

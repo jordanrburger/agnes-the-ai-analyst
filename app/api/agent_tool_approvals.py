@@ -72,6 +72,7 @@ class ToolApprovalAvailable(BaseModel):
     source: str
     mutating: bool
     kind: str
+    run_names: list[str] = []
 
 
 class ToolApprovalsResponse(BaseModel):
@@ -164,7 +165,9 @@ def _available(
     if sources is None:
         sources = _approval_sources(enabled_only=True)
     out: list[dict[str, Any]] = []
-    for tool in _reachable_passthrough_tools(agent):
+    reachable = _reachable_passthrough_tools(agent)
+    index = ta._passthrough_index() if reachable else []
+    for tool in reachable:
         source = sources.get(tool.get("source_id"))
         if source is None or not source.get("enabled", True) or slack_post_approval.is_slack_post(source, tool):
             continue
@@ -176,6 +179,9 @@ def _available(
                 "source": source_name,
                 "mutating": bool(tool.get("mutating")),
                 "kind": "passthrough",
+                "run_names": ta.agnes_run_names(
+                    tool["tool_id"], source.get("name") or "", tool.get("exposed_name") or "", index
+                ),
             }
         )
     out.sort(key=lambda item: (item["source"], item["label"]))

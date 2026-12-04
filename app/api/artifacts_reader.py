@@ -2305,6 +2305,9 @@ def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:
 
 
 NUMBERS_DATA_MODES = ("shared", "viewer")
+DIRECT_NUMBERS_UNAVAILABLE = (
+    "This report computes your numbers when you open it; saved-result inspection is unavailable."
+)
 
 
 def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: Any = None, live: Any = None) -> bool:
@@ -7123,6 +7126,8 @@ def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, 
     if result_id:
         return [_viewer_result_item(live, runs, ctx, request, result_id)]
     artifact = ctx.artifact
+    if _direct_open_offered_for(artifact, live):
+        return _held_items(live, artifact, DIRECT_NUMBERS_UNAVAILABLE)
     from src.source_access.refusals import SourceAccessRefusal
 
     try:

@@ -453,26 +453,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="answer_card",
-        purpose="rollout",
-        issue=6794,
-        introduced="2026-11-07",
-        default_on_since="2026-12-02",
-        config_keys=("features", "answer_card"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
-            "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
-            "parsed card with the message's sources, which the web chat, Teams and Slack draw as a number tile. "
-            "Off: the section is left out and no card is returned."
-        ),
-    ),
-    Switch(
         name="agent_chat_setup",
         purpose="rollout",
         issue=6753,
@@ -547,48 +527,6 @@ SWITCHES: tuple[Switch, ...] = (
             "action asks, except tools an agent's owner pre-approved), except_critical (what a person asks for in a live chat runs without a card) or "
             "everything (also scheduled, triggered and delegated runs). A level a person chose above the limit "
             "counts as the limit and comes back when the limit is raised. Read only while approval_levels is on."
-        ),
-    ),
-    Switch(
-        name="agent_surface_parity",
-        purpose="rollout",
-        issue=6978,
-        introduced="2026-11-09",
-        default_on_since="2026-12-02",
-        config_keys=("features", "agent_surface_parity"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A person manages their agents' approval level, settings changes and connection access "
-            "requests from the CLI and from their Claude connector too, not only in the web chat. Agent runs "
-            "still never allow, raise or confirm anything for themselves. Off: those routes keep accepting only "
-            "the web session or a full-surface personal token, and the new MCP tools are hidden."
-        ),
-    ),
-    Switch(
-        name="chat_artifact_sharing",
-        purpose="rollout",
-        issue=6789,
-        introduced="2026-11-07",
-        default_on_since="2026-12-02",
-        config_keys=("features", "chat_artifact_sharing"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'A person shares an artifact from the chat ("share this report with Pavel", "give the Sales group '
-            'edit access"). In their own live chat (web, Slack or Teams), sharing with people or groups, changing '
-            "their role or removing them happens at once without an approval card, and the web chat shows what "
-            "changed with an Undo. A person can be named by full name when it fits exactly one person. Sharing "
-            "with everyone or publicly, scheduled, triggered and delegated runs, and an artifact's own chat still "
-            "ask. Off: every share asks as before, people are named by email and there is no Undo."
         ),
     ),
     Switch(
@@ -3269,6 +3207,25 @@ SWITCHES: tuple[Switch, ...] = (
             "the directory an admin imported; people it does not know are 'Not in the "
             "directory'). While the `directory` switch is off, or on an instance without a "
             "Postgres app-state backend, `directory` falls back to groups. Read on every render."
+        ),
+    ),
+    Switch(
+        name="activity_leaderboard_organizations",
+        purpose="config",
+        config_keys=("instance", "activity_leaderboard_organizations"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add a Claude organizations column to the Activity center leaderboard: how many different Claude "
+            "organizations each listed person's Claude Code sessions ran under in the selected period, so a "
+            "token total is read next to the number of organizations behind it. Only sessions that reported an "
+            "organization count, and the organization ids are never shown. Off by default: it shows a fact "
+            "about each named colleague's Claude organizations to everyone who sees the leaderboard. Needs "
+            "`activity_leaderboard` on. Postgres only. Read on every render."
         ),
     ),
     Switch(

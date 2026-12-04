@@ -89,6 +89,7 @@ export const NavSchema = z.object({
       docs: z.array(z.object({ label: z.string(), href: z.string() })),
       attention: z.record(z.string(), z.number()),
       hints: z.record(z.string(), z.string()),
+      attention_pending: z.boolean().optional(),
     })
     .nullable(),
 })

@@ -9,8 +9,11 @@ requires: agent_conversations
 The {{ brand }} app for iPhone is a small, native way to talk to your agents
 when you are away from your computer. It does a few things well:
 
+- opens on **Home**: what needs you, the numbers you watch and today's meetings
+  and issues, each with a short brief on request;
 - lists what needs you - questions from agents, approvals and other work
   waiting on you - and opens each item where you handle it;
+- starts a new conversation with {{ brand }} from the round {{ brand }} button;
 - notifies you when an agent answers or needs your approval or answer;
 - shows the agents you can talk to, with a dot on those that have something
   new for you;
@@ -27,10 +30,14 @@ when you are away from your computer. It does a few things well:
   admin of this server allows it;
 - lists the apps you can open and opens them in Safari.
 
-On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
-**Agents** and **Artifacts** show their list beside what you chose. An artifact
-opens beside the **Needs you** list; an approval or a question waiting in a chat
-opens its conversation in **Agents**. Opening or closing the iPhone Duo keeps what you were
+The tab bar has three tabs: **Home**, **Team** (your agents and their
+conversations) and **Artifacts**. **Apps** and **More** open from the
+**Apps and more** menu on **Home**.
+
+On the open iPhone Duo, and on a large iPhone held sideways, **Home**, **Needs
+you**, **Team** and **Artifacts** show their list beside what you chose. An artifact
+opens beside the **Home** or **Needs you** list; an approval or a question waiting in a chat
+opens its conversation in **Team**. Opening or closing the iPhone Duo keeps what you were
 doing: the conversation, the message you were typing, an answer being written
 and the artifact you were reading. A message you typed but did not send also
 waits for you when you go to another conversation and back, until you close the
@@ -55,7 +62,7 @@ iPhone, install Apple's TestFlight app if you do not have it, and install
 2. Press **Sign in**. A browser sheet opens on this server. Sign in there if
    you are asked to, and approve the request **Authorize the {{ brand }} iPhone
    app**. Only approve it if you just pressed **Sign in** in the app.
-3. The sheet closes and the app opens on **Needs you**.
+3. The sheet closes and the app opens on **Home**.
 
 Approving creates a personal access token named *Agnes iPhone*, valid for 90
 days, and keeps it in the iPhone's keychain, on this device only. When it
@@ -66,10 +73,10 @@ sign-in screen and asks you to sign in again.
 
 The app can stay signed in to more than one {{ brand }} server at once, for
 example your company's server and a test server. Open the account menu
-(your profile icon) on the Needs you, agents, artifacts or apps list: under
+(your profile icon) on the Home, Needs you, Team, Artifacts or Apps list: under
 **Servers** it lists every server you are signed in to, with the number of new
 items waiting on you there, for example *agnes.example.com (3)*. Choose one to switch to it;
-the app then shows that server only, from its **Needs you** tab. **Add
+the app then shows that server only, from its **Home**. **Add
 server** asks for the address of another server and signs you in the same
 way as the first time; signing in again to a server you already use
 replaces that sign-in.
@@ -77,8 +84,8 @@ replaces that sign-in.
 Notifications arrive from every server you are signed in to. Each one shows
 under its title the address of the server it came from, after what it is about;
 with a single server the address is left out. Tapping one switches to its server and opens what it is about. The number on the app
-icon adds up the new items of all your servers; the number on the **Needs
-you** tab counts only the server on screen. The icon stays current while
+icon adds up the new items of all your servers; the number on the **Home**
+tab counts only the server on screen. The icon stays current while
 the app is closed: each notification brings its server's latest number, and
 the icon adds it to the others. A notification that never reaches the phone
 cannot update it, so the app also refreshes every server's number each time
@@ -120,14 +127,14 @@ asks iOS for permission. Allow them to be told when an agent answers or needs
 your approval or answer, even when the app is closed. If you refuse, the app
 works the same, you just do not get notifications; you can change your mind
 later: choose **Turn on notifications** in the account menu (your profile
-icon) or in the **More** tab (it opens the iPhone's Settings when iOS has
+icon) or in **More** (it opens the iPhone's Settings when iOS has
 already been told no).
 
-Tapping a notification about a chat opens the **Agents** tab on that conversation
+Tapping a notification about a chat opens the **Team** tab on that conversation
 or topic, at the card it is about; you answer there, never from the lock screen. A
 notification about something else, such as an artifact or a workflow, opens it the
 way it opens from **Needs you**; when it is no longer available or was already
-handled, the app shows **Needs you** and says so. Opening an update this way marks
+handled, the app shows the full **Needs you** list on **Home** and says so. Opening an update this way marks
 it as read.
 
 Press and hold a notification about something that needs you for two choices:
@@ -140,11 +147,31 @@ Press and hold a notification about something that needs you for two choices:
   out. This is best effort: a phone that is offline can still show it, and iOS can
   show it a little late.
 
-Before the app opens something that needs you from a notification, it checks that
-it is you with Face ID, Touch ID or the phone's passcode; right after you unlocked
-the phone with Face ID or Touch ID it does not ask again. If the check is
-cancelled, nothing opens and you can choose **Try again**. A phone without a
-passcode opens it directly, and other notifications open without the check.
+An approval that the server marks as safe to answer from the notification also
+has **Approve** and **Deny** when you press and hold it, beside **Review**. The
+phone has to be unlocked first. The answer goes to the server the notification
+came from, and once the server took it a quiet **Sent to** notice names the
+agent. That means the agent received your answer, not that the action is already
+done. If the answer
+cannot be sent (no connection, your sign-in ended, or the server did not answer
+within about 20 seconds) the phone shows **Open {{ brand }} to check** instead and
+does not try again. **Already answered — open to check** means someone answered
+first, on the web or another device, and your answer was not used. **No longer
+waiting** means the request ended before your answer arrived. An approval that
+can send, share or delete something, or that the server could not classify,
+keeps **Review** and **Remind me in 5 min**, like any other notification about
+something that needs you.
+
+Opening a notification does not ask for Face ID. Approving in the app takes one
+tap only for {{ brand }}'s own actions that only read, and for the few reversible
+personal actions that can also be approved from the notification (remembering a
+personal note, following or unfollowing, snoozing a finding, marking a
+notification read). Everything else - anything that sends, shares, deletes or
+spends, a shell command, a change to files, a tool from another service, or a
+request the server could not classify - asks for Face ID, Touch ID or the
+phone's passcode first; nothing is sent if the
+check is cancelled. On a phone
+without a passcode such a request can only be approved on the web.
 
 Under **Notifications** in the account menu choose, for each server, **Everything**
 or **Only what needs me**. The choice appears once the server supports it and
@@ -165,20 +192,68 @@ can stay until you next open the app, which then clears the ones that are no
 longer waiting. A notification that is removed this way while the phone is
 locked takes only that notification with it; the others stay.
 
+## Home
+
+**Home** is the first tab, one page you scroll. Pull it down to refresh it.
+Each part loads on its own, and a part this server does not offer is left out.
+
+- **Needs you** shows up to three items waiting on you, each with its title,
+  first line and age. Tap one to open it where you handle it. **Show all**
+  opens the full **Needs you** list; its **Home** button brings you back.
+- **Monitored indicators** shows up to four of the numbers you follow, with their
+  value, the change since the previous value, their period, the metric, app,
+  artifact query or usage number they come from and how old they are. A number that is out of date or has no value
+  right now says so. A change against a previous value of zero shows the
+  difference, not a percentage. New findings about these numbers show one line
+  each; a finding counts as delivered to you only once its line was on screen
+  while the app was open with nothing over it, and again when it changes. When indicator monitoring is off or follows nothing, the numbers you
+  pinned to Home on the web show instead.
+- **Today** lists today's meetings from your calendar and the issues assigned
+  to you, when you connected them on the web. Tap one for a short brief of
+  what changed since last time, with the sources it rests on and when it was
+  prepared; briefs are prepared only when you ask, a few per minute. When a
+  connection is missing or expired, a line says so with **Connect on the web**.
+
+The app keeps the last Home it loaded on the phone, for this server and
+account only, so without a connection it shows those values with
+**Last loaded** and their age, for each part and for meetings and issues
+separately. Signing out, signing in again as someone else
+or a sign-in the server no longer accepts removes them.
+
+The **Apps and more** menu on **Home** opens **Apps** and **More**.
+
+## Asking {{ brand }}
+
+The round **Ask {{ brand }}** button on **Home**, **Team** and
+**Artifacts** opens a short message box. Write your question and press
+**Send**: the app starts a new topic with {{ brand }}, your default agent,
+sends the message there and opens it in **Team**. Nothing is created until you
+press **Send**. In an artifact, **Ask {{ brand }}** in the artifact's toolbar does the same, and the
+message carries the artifact's link so {{ brand }} knows what you are reading;
+remove the link before sending if you do not want it. An artifact saved on the
+phone carries its link even without a connection. If the connection drops while
+the topic is being started, the app does not try again on its own: it asks you
+to check **Team**, where the topic shows if it was created, before sending
+again, and your text stays in the box. A message you type or dictate after
+**Send** stays in the conversation's message box and is not sent with it. When topics are turned
+off on this server, the box says that a new conversation cannot be started
+from there.
+
 ## Needs you
 
-The **Needs you** tab is the first one. It lists the work still waiting on
+The full **Needs you** list opens from **Show all** on **Home**. It lists the work still waiting on
 you, the same as the **Needs you** section of your Inbox on the web, newest
 first; pull it down to refresh it, and scroll down to load older items. The
-number on the tab and on the app icon counts only the items that arrived or
-came back since you last opened the tab, like the bell on the web, so it
-clears when you open **Needs you** while the items stay listed. A dot marks the
+number on the **Home** tab and on the app icon counts only the items that arrived or
+came back since you last opened the full list, like the bell on the web, so it
+clears when you open the full **Needs you** list while the items stay listed; the
+three items on **Home** do not clear it. A dot marks the
 new items until you go to another tab or server, from the second time you open
 **Needs you** on this phone.
 
 When another server you are signed in to has new items, a row at the top says so,
 for example **3 new on agnes.example.com**. Tap it to switch to that server; only
-opening **Needs you** there clears its part of the number on the icon.
+opening its full **Needs you** list there clears its part of the number on the icon.
 
 - An item that only points to an artifact to read opens the artifact in the app.
 - An approval or a question waiting in a chat opens that agent's conversation
@@ -190,12 +265,12 @@ opening **Needs you** there clears its part of the number on the icon.
   controls to answer it are.
 
 Opening or reading an item does not clear it: it leaves the list once the work
-is handled, by you or by someone else. When nothing waits on you the tab says
+is handled, by you or by someone else. When nothing waits on you the list says
 **Nothing needs you right now**.
 
 ## Talking to an agent
 
-Choose an agent in the list to open your main conversation with it. Pull the
+The **Team** tab lists your agents. Choose one to open your main conversation with it. Pull the
 list down to refresh it.
 
 - **Topics.** If topics are on for this server, the agent's name in the header
@@ -213,7 +288,8 @@ list down to refresh it.
 - **Stopping.** While the agent is answering, the send button becomes a stop
   button.
 - **Approvals and questions.** When the agent asks for your OK or asks a
-  question, a card appears in the conversation. Your answer is sent once; the
+  question, a card appears in the conversation. An approval card shows the
+  agent, the tool, what will happen and why. Your answer is sent once; the
   card shows that it is on its way until the agent confirms it.
 - **Older messages.** Scroll to the top to load earlier messages.
 - **Latest.** While an answer is being written the conversation follows it.
@@ -224,6 +300,39 @@ list down to refresh it.
   data…*, or *Thinking…*.
 
 Opening a conversation marks what you have read, the same way as on the web.
+
+Answers to messages you send from the iPhone are written for a phone screen:
+the number or verdict first in one or two sentences, at most one chart, a
+table cut to its top three rows, at most three suggested next steps, and the
+source and age of the data. A long answer goes into an artifact with a short
+summary and the link. Only the answers to your iPhone messages are shorter:
+when you carry on in the same conversation on the web, the answers there look
+as they always do.
+
+### Dictating a message
+
+Tap the microphone next to the message box and speak; the same microphone is in the **Ask** box. The text appears in the
+box as you talk, after anything you already typed, and you can edit it before
+you send. Only one dictation runs at a time: starting one stops the other. Nothing is sent until you press the send button, and dictation never
+answers an approval or a question card.
+
+- **Stopping.** Tap the microphone again. Dictation also stops after a few
+  seconds of silence, after two minutes, when you leave the conversation or
+  the app, when a call or another app takes the microphone, and when you switch
+  accounts.
+- **Language.** Dictation understands Czech or English. It starts in Czech if
+  your iPhone's first language is Czech, otherwise in English; change it in
+  **More** under **Dictation language**.
+- **On the iPhone or on Apple's servers.** The app recognises speech on the
+  iPhone whenever the iPhone can. On iOS 26 or later the first dictation in a
+  language may download Apple's speech model; the microphone shows the
+  progress. When the iPhone cannot recognise the chosen language itself, the
+  app asks once for that language whether to send your voice to Apple's speech
+  recognition servers or keep typing; change that answer in **More**. The app
+  does not keep the audio.
+- **Permissions.** The first time, iOS asks to let the app use the microphone
+  and speech recognition. If you said no, the app shows a short note with a
+  link to Settings.
 
 ### What an answer can show
 
@@ -519,7 +628,7 @@ without a box to write in.
 
 ## Opening apps
 
-The **Apps** tab lists the apps you can open, with the same **All**, **Mine**
+**Apps**, in the **Apps and more** menu on **Home**, lists the apps you can open, with the same **All**, **Mine**
 and **Shared with me** choice and a **Search apps** box. Choosing an app opens
 it in Safari. The first time, Safari may ask you to sign in to this server:
 the app's sign-in is not shared with Safari, so you sign in there once, the
@@ -529,17 +638,18 @@ state and cannot be opened until its owner deploys it again. A linked app
 whose address does not start with `https` is also shown greyed out: the
 iPhone app opens only `https` addresses, so open that app from your computer.
 
-The **Artifacts** and **Apps** tabs appear only when artifacts or apps are on
+The **Artifacts** tab and **Apps** appear only when artifacts or apps are on
 for this server.
 
 ## More
 
-The **More** tab shows the account you are signed in with and this
+**More**, in the **Apps and more** menu on **Home**, shows the account you are signed in with and this
 server's address. **Open {{ brand }} in Safari** opens the server's home
 page; the rows under **On the web** open Settings, your Inbox, your Library,
 Knowledge, Workflows, Channels, the Documentation and What's new in Safari
 with one tap. Safari may ask you to sign in to this server once, because the
-app's sign-in is not shared with Safari. **Sign out** is at the bottom.
+app's sign-in is not shared with Safari. **Dictation language** chooses
+Czech or English for dictating messages. **Sign out** is at the bottom.
 
 ## When the connection drops
 
@@ -561,8 +671,8 @@ retrying on its own; tap **Retry** when you want to try again.
 
 ## Signing out
 
-Choose **Sign out** in the **More** tab, or open the account menu (your
-profile icon) on the Needs you, agents, artifacts or apps list and choose
+Choose **Sign out** in **More**, or open the account menu (your
+profile icon) on the Home, Needs you, Team, Artifacts or Apps list and choose
 **Sign out** (**Sign out of** the server, when you use several). It signs
 you out of the server on screen only. The app
 asks the server to revoke its token and removes it from the iPhone either way,

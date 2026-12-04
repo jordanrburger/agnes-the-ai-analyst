@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from app import switches
 from app.chat.answer_card import attach_card
 
 ANSWER = (
@@ -10,19 +9,7 @@ ANSWER = (
 )
 
 
-def _switch_on(monkeypatch):
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "answer_card" or real(name))
-
-
-def test_the_sources_carry_the_parsed_card_only_while_the_switch_is_on(monkeypatch):
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name != "answer_card" and real(name))
-    off: dict = {"declared": True, "claims": []}
-    attach_card(off, ANSWER)
-    assert "card" not in off
-    monkeypatch.setattr(switches, "switch_value", real)
-    _switch_on(monkeypatch)
+def test_the_sources_carry_the_parsed_card():
     on: dict = {"declared": True, "claims": []}
     attach_card(on, ANSWER)
     attach_card(plain := {"declared": False, "claims": []}, "Maya Stone owns it.")

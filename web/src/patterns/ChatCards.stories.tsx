@@ -114,7 +114,7 @@ export const Connection: Story = {
   args: { label: 'Connection', children: null },
   render: () => (
     <ChatCard label="Connection">
-      <ChatCardHead title="Connect Salesforce" />
+      <ChatCardHead title="Connect Salesforce" onDismiss={noop} />
       <PairStage
         left={<PairNode mark={<AgentAvatar seed="invoices" size={28} />} title="Invoice lookup" />}
         link={<Link2Icon />}
@@ -128,6 +128,38 @@ export const Connection: Story = {
         }
       />
     </ChatCard>
+  ),
+}
+
+export const Dismissed: Story = {
+  args: { label: 'Dismissed', children: null },
+  render: () => (
+    <ChatFold
+      summary={
+        <>
+          <LogoOrMonogram name="Salesforce" seed="sf" size={18} />
+          <span>Salesforce: Not connected</span>
+        </>
+      }
+    >
+      <ChatCard label="Connection">
+        <ChatCardHead title="Connect Salesforce" />
+        <PairStage
+          left={
+            <PairNode mark={<AgentAvatar seed="invoices" size={28} />} title="Invoice lookup" />
+          }
+          link={<Link2Icon />}
+          right={
+            <PairNode
+              end
+              mark={<LogoOrMonogram name="Salesforce" seed="sf" size={28} />}
+              title="Salesforce"
+              sub="Not connected"
+            />
+          }
+        />
+      </ChatCard>
+    </ChatFold>
   ),
 }
 

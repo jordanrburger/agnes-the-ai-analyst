@@ -54,7 +54,7 @@ import type {
 } from './model'
 import { artifactsFromHistory } from './artifactStrip'
 import { emptyTranscript } from './model'
-import { isFailedResult } from './toolText'
+import { isFailedResult, sentToCard } from './toolText'
 import { mergeSteering } from './steering'
 import type { TurnRecord } from './turnStatus'
 
@@ -148,11 +148,13 @@ const toolState = (
   isError: boolean | null | undefined,
   result: JsonValue | undefined,
 ): ToolState =>
-  state === 'output-error' || (result !== undefined && isFailedResult(isError, result))
-    ? 'output-error'
-    : state === 'output-available'
-      ? 'output-available'
-      : 'input-available'
+  state !== 'input-available' && sentToCard(result)
+    ? 'output-available'
+    : state === 'output-error' || (result !== undefined && isFailedResult(isError, result))
+      ? 'output-error'
+      : state === 'output-available'
+        ? 'output-available'
+        : 'input-available'
 
 const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
   'allow',

@@ -69,7 +69,7 @@ FIT_FIELDS = ("Checked:", "Conflict:")
 STATE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 STATE_LINE = re.compile(r"^\s*(?:-\s+)?([^:\s]+):\s+(.+?)\s*$")
 STEP_FLAGS = ("--click", "--press", "--fill")
-LOOK_VALUE_FLAGS = ("--click", "--press", "--fill", "--wait", "--as", "--widths", "--themes", "--browser")
+LOOK_VALUE_FLAGS = ("--click", "--press", "--fill", "--wait", "--frame", "--as", "--widths", "--themes", "--browser")
 INTERACTIVE = re.compile(
     r"\bon(?:Click|Press|Select|OpenChange|Submit|KeyDown)\b"
     r"|<(?:Popover|Dialog|Modal|Menu|DropdownMenu|Sheet|Drawer|Tooltip|Tabs|Collapsible|Disclosure|Select|Combobox)\b"
@@ -93,7 +93,6 @@ NOT_COMPLETE = "UI flow not complete:"
 MAX_HOLDS = 3
 MAX_REVIEW_ROUNDS = 3
 ROUNDS = "review-rounds"
-HOLD_SPACING_SECONDS = 120
 LISTED_PATHS = 8
 
 

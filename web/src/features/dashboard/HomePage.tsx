@@ -25,7 +25,7 @@ import { authorizeHref } from '../my-connections/ConnectionCard'
 import type { ConnectionSource } from '../my-connections/api'
 import { toolHref } from '../my-connections/toolCard'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
-import { DayPanelProvider } from './DayPanel'
+import { DayPanelProvider } from './DayPanelProvider'
 import { AskPrompts } from '../../patterns/AskBar'
 import { artifactStarters } from './artifactStarters'
 import { Triage, TriageWeek, WhatsNext, WorkspaceSection } from './UpNext'
@@ -50,7 +50,8 @@ import {
 import { InboxMark } from '../notifications/InboxMark'
 import { ALL_ARTIFACTS_HREF } from '../artifacts-filters/rememberedPlace'
 import { CustomizeLink, TodaySources } from './HomeCustomize'
-import { AddTileDialog, Tiles } from './Tiles'
+import { AddTileDialog } from './AddTileDialog'
+import { Tiles } from './Tiles'
 import { lastHomeShape, useRememberHome } from './lastShape'
 import {
   isDefaultLayout,
@@ -173,11 +174,12 @@ export function tasksGroup(summary: HomeSummary): DayGroup {
   )
 }
 
-export function useNoData(client: Client, home: ReturnType<typeof useHomeSummary>): boolean {
+function useNoData(client: Client, home: ReturnType<typeof useHomeSummary>, isAdmin: boolean) {
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const tables = useQuery({
     queryKey: ['home-dashboard', 'tables'],
     queryFn: client.tables,
+    enabled: !isAdmin,
     staleTime: 5 * 60_000,
   })
   return seesNoData({
@@ -611,7 +613,7 @@ export function HomeBlocks({
   const { summary } = home
   const { features } = client
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
-  const noData = useNoData(client, home)
+  const noData = useNoData(client, home, isAdmin)
   const meetingGroup = dayGroups(summary, layout)[0]
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
@@ -865,7 +867,7 @@ export function HomeColumn({
   const now = useNow()
   const { summary } = home
   const { features } = client
-  const noData = useNoData(client, home)
+  const noData = useNoData(client, home, isAdmin)
   const pinned = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const chats = useQuery({
     queryKey: RAIL_SESSIONS_KEY,

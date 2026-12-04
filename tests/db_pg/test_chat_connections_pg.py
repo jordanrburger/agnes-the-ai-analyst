@@ -298,7 +298,6 @@ def test_the_owner_attaches_a_connection_from_a_terminal_but_no_connector_or_age
     from src.repositories import agents_repo
     from tests.helpers.auth import mint_mcp_oauth_token
 
-    world.flags["agent_surface_parity"] = True
     made = world.client.post(
         "/auth/tokens", headers=_auth(world.owner), json={"name": "cli", "expires_in_days": 5, "surface": "stack"}
     )
@@ -315,16 +314,3 @@ def test_the_owner_attaches_a_connection_from_a_terminal_but_no_connector_or_age
     assert world.client.put(target, headers=terminal, params=agent).status_code == 200
     assert SIGNED_IN in {row["item_id"] for row in agents_repo().get_scope(world.agent_id)}
     assert world.client.delete(target, headers=terminal, params=agent).status_code == 204
-
-
-def test_without_the_parity_switch_a_terminal_cannot_attach_by_agent(world):
-    world.flags["agent_surface_parity"] = False
-    made = world.client.post(
-        "/auth/tokens", headers=_auth(world.owner), json={"name": "cli", "expires_in_days": 5, "surface": "stack"}
-    )
-    put = world.client.put(
-        f"/api/v1/chat-connections/{SIGNED_IN}/agent",
-        headers=_auth(made.json()["token"]),
-        params={"agent": world.agent_id},
-    )
-    assert put.status_code == 403

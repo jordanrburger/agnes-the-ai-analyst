@@ -12,7 +12,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
     from app import switches
 
     real = switches.switch_value
-    flags = {"approval_levels": True, "agent_surface_parity": True, "approval_level_limit": "everything"}
+    flags = {"approval_levels": True, "approval_level_limit": "everything"}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     client = seeded_app_both["client"]
     session = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
@@ -80,14 +80,6 @@ def test_no_stack_token_connector_or_agent_run_raises_the_level(world):
     for headers in (pat("stack"), _connector(), _sandbox()):
         assert client.put(LEVEL, headers=headers, json={"level": "everything"}).status_code == 403
     assert client.get(LEVEL, headers=_sandbox()).status_code == 403
-
-
-def test_without_the_parity_switch_only_the_web_session_sets_the_level(world):
-    client, flags, pat = world
-    flags["agent_surface_parity"] = False
-
-    assert client.put(LEVEL, headers=pat("all"), json={"level": "everything"}).status_code == 403
-    assert client.get(LEVEL, headers=_connector()).status_code == 403
 
 
 def test_a_service_account_s_full_surface_token_cannot_raise_a_level(world, seeded_app_both):

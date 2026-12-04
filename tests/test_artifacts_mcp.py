@@ -209,7 +209,6 @@ class TestArtifactShareTool:
         with (
             patch("app.api.mcp_http._current_token") as tv,
             patch("httpx.AsyncClient") as MC,
-            patch("app.chat.share_request.enabled", return_value=True),
         ):
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
@@ -309,7 +308,6 @@ class TestArtifactShareTool:
         with (
             patch("app.api.mcp_http._current_token") as tv,
             patch("httpx.AsyncClient") as MC,
-            patch("app.chat.share_request.enabled", return_value=True),
         ):
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
@@ -342,7 +340,6 @@ class TestArtifactShareTool:
         with (
             patch("app.api.mcp_http._current_token") as tv,
             patch("httpx.AsyncClient") as MC,
-            patch("app.chat.share_request.enabled", return_value=True),
         ):
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
@@ -479,7 +476,6 @@ class TestArtifactShareTool:
         with (
             patch("app.api.mcp_http._current_token") as tv,
             patch("httpx.AsyncClient") as MC,
-            patch("app.chat.share_request.enabled", return_value=True),
         ):
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value

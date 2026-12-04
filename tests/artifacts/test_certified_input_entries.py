@@ -1594,6 +1594,31 @@ def _open_served(live, head, served_version) -> dict:
     return compute.ArtifactCompute(live).compute_one(context, "big", purpose="open").answer
 
 
+def _ask_in_chat(live, head, served_version, monkeypatch) -> dict:
+    from types import SimpleNamespace
+
+    from src.artifacts import agent_access
+    from src.artifacts.compute import SessionOrigin
+
+    monkeypatch.setattr(
+        "src.source_access.session_origin._get_session",
+        lambda session_id: SimpleNamespace(origin="session", surface=SimpleNamespace(value="web"), agent_id=None),
+    )
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
+    computed = agent_access.chat_query(
+        head,
+        "big",
+        level="read",
+        viewer=VIEWER,
+        reader=VIEWER,
+        origin=SessionOrigin("chat-1"),
+        live=live,
+        hold_version=served_version,
+    )
+    assert computed is not None
+    return computed[1].answer
+
+
 def test_an_approved_version_behind_a_pending_head_delivers_its_certified_input_rows(
     live, pub, svc, repos, upstream, runner, review, direct_switch, monkeypatch
 ):
@@ -1602,6 +1627,8 @@ def test_an_approved_version_behind_a_pending_head_delivers_its_certified_input_
     assert agent["error"] is None and agent["rows"]
     line = _open_served(live, head, pub["head_version"])
     assert "error" not in line and line["rows"]
+    chat = _ask_in_chat(live, head, pub["head_version"], monkeypatch)
+    assert "error" not in chat and chat["rows"] == line["rows"]
 
 
 def test_a_served_version_that_moves_while_a_certified_input_query_runs_is_refused(
@@ -1620,3 +1647,6 @@ def test_a_served_version_that_moves_while_a_certified_input_query_runs_is_refus
     readers["see"] = pub["head_version"]
     line = _open_served(live, head, pub["head_version"])
     assert line["error"]["code"] == "report_changed" and "rows" not in line
+    readers["see"] = pub["head_version"]
+    chat = _ask_in_chat(live, head, pub["head_version"], monkeypatch)
+    assert chat["error"]["code"] == "report_changed" and "rows" not in chat
