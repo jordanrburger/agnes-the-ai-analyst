@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import functools
 import hashlib
 import json
 import re
@@ -55,7 +54,6 @@ _PEM = next(regex.pattern for regex in SECRET_PATTERNS if regex.pattern.startswi
 # Tails main's mask leaves of a key it cut: key characters, a JWT's payload and
 # signature after a header taken by a glued key, a private key header's rest.
 # They follow only the marker main's mask wrote in this call, never one typed in the text.
-@functools.lru_cache(maxsize=8)
 def _sent_mask(marker: str) -> re.Pattern[str]:
     return re.compile(
         _SECRET.pattern
@@ -73,6 +71,11 @@ def _sent_mask(marker: str) -> re.Pattern[str]:
         + re.escape(marker)
         + _PEM.removeprefix("-----BEGIN")
     )
+
+
+# Single private-use code points: a constant-size marker, one is picked that the text does not hold.
+_MARKERS = tuple(chr(code) for code in range(0xE000, 0xE008))
+_SENT_MASKS = {marker: _sent_mask(marker) for marker in _MARKERS}
 
 
 _INJECTED = re.compile(
@@ -100,10 +103,13 @@ class SessionEvent:
 
 def _masked(text: str) -> tuple[str, str]:
     """Return the text main's mask hashes and the text sent to the provider."""
-    # NUL runs in the text stay shorter than the marker's, so it occurs only where main's mask wrote it.
-    marker = "\x01" + "\x00" * (max(map(len, re.findall("\x00+", text)), default=0) + 1) + "\x01"
+    marker = next((marker for marker in _MARKERS if marker not in text), None)
+    if marker is None:
+        # The text holds every marker: no marker is safe, so the glued-tail rules are skipped for it.
+        cut = _HASH_MASK.sub(SECRET_PLACEHOLDER, text)
+        return cut, _SECRET.sub(SECRET_PLACEHOLDER, cut)
     cut = _HASH_MASK.sub(marker, text)
-    sent = _sent_mask(marker).sub(SECRET_PLACEHOLDER, cut)
+    sent = _SENT_MASKS[marker].sub(SECRET_PLACEHOLDER, cut)
     return cut.replace(marker, SECRET_PLACEHOLDER), sent.replace(marker, SECRET_PLACEHOLDER)
 
 

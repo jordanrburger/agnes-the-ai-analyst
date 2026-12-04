@@ -434,3 +434,31 @@ def test_a_glued_key_still_loses_its_tail():
 def test_a_key_right_after_a_typed_marker_is_masked():
     event = ev._event("k", "user", f"<secret>{SK}", None)
     assert (event.text, event.has_secret) == ("<secret><secret>", True)
+
+
+def test_a_long_nul_run_with_many_keys_is_masked_fast_in_small_memory():
+    import time
+    import tracemalloc
+
+    text = "\x00" * 5_000_000 + f" {GHP}_tail" * 200
+    tracemalloc.start()
+    start = time.perf_counter()
+    sent = ev.mask_secrets(text)
+    elapsed = time.perf_counter() - start
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert sent == "\x00" * 5_000_000 + " <secret>" * 200
+    assert elapsed < 1.0
+    assert peak < 10 * len(text)
+
+
+def test_a_text_holding_the_first_marker_masks_with_the_next():
+    text = f"{ev._MARKERS[0]} {GHP}_tail <secret>false"
+    assert ev.mask_secrets(text) == f"{ev._MARKERS[0]} <secret> <secret>false"
+    assert ev._event("k", "user", text, None).sha256 == _main_sha("k", "user", text)
+
+
+def test_a_text_holding_every_marker_skips_only_the_tail_rules():
+    text = "".join(ev._MARKERS) + f" {GHP}_tail {SK} <secret>false"
+    assert ev.mask_secrets(text) == "".join(ev._MARKERS) + " <secret>_tail <secret> <secret>false"
+    assert ev._event("k", "user", text, None).sha256 == _main_sha("k", "user", text)
