@@ -1329,9 +1329,12 @@ const restartedItems = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   )
 
 const backFromRestart = (state: TranscriptState): TranscriptState => {
-  const settled = state.heldRestartNotice ? { ...state, heldRestartNotice: undefined } : state
+  const settled =
+    state.heldRestartNotice || state.restartInterruptedTurn
+      ? { ...state, heldRestartNotice: undefined, restartInterruptedTurn: false }
+      : state
   return settled.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
-    ? { ...settled, items: restartedItems(settled.items), restartInterruptedTurn: false }
+    ? { ...settled, items: restartedItems(settled.items) }
     : settled
 }
 

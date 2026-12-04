@@ -1253,6 +1253,14 @@ describe('transcript reducer', () => {
       { type: 'serverBack' },
     ])
     expect(notices(answering)).toHaveLength(0)
+    const idleAgain = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      { type: 'serverBack' },
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+    ])
+    expect(notices(idleAgain)).toHaveLength(0)
   })
 
   it('explains a message sent while an idle restart is still under way', () => {
