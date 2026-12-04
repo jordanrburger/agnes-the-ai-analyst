@@ -41,7 +41,7 @@ EXTRA_VARIANTS = (
         }
     },
     {"server": {"url": "https://example.com", "hostname": "example.com", "public_url": ""}},
-    {"instance": {"name": "Example", "subtitle": ""}},
+    {"instance": {"name": "Example", "subtitle": "", "brand": "Example"}},
     {"has_cli": False, "data_overview": {"shipped": True}},
     {"has_cli": False, "data_overview": {"shipped": False}},
 )
