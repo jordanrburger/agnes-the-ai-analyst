@@ -2015,6 +2015,7 @@ function SelectedCardView({
       <div
         ref={ref}
         className="flow-diagram__card nodrag nopan nowheel"
+        data-grows={onRoom ? true : undefined}
         role="dialog"
         aria-label={card.label}
         tabIndex={-1}

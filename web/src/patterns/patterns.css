@@ -13095,6 +13095,10 @@ body:has(#voice-mode-button) {
   --voice-mode-room: 4.5rem;
 }
 
+.site-footer {
+  margin-bottom: var(--floating-bar-room, 0px);
+}
+
 .page-header__actions[data-pane-actions] {
   margin-bottom: 12px;
 }

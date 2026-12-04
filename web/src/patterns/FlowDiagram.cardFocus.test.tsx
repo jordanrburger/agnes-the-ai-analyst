@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -96,5 +98,30 @@ describe('a field in the selected step card', () => {
     expect(screen.getByRole('textbox', { name: 'Title' })).toBe(field)
     expect(document.activeElement).toBe(field)
     expect(field).toHaveValue('Z')
+  })
+
+  it('grows with its content in a compact diagram instead of scrolling on its own', async () => {
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={[step('a', 'Pass on')]}
+        edges={[]}
+        selectedId="a"
+        selectedCard={{ label: 'Step', onClose: vi.fn(), render: () => <p>Fields</p> }}
+        onOpen={vi.fn()}
+        compact
+      />,
+    )
+    await act(async () => {})
+    expect(screen.getByRole('dialog', { name: 'Step' })).toHaveAttribute('data-grows')
+    const css = readFileSync(join(__dirname, 'FlowDiagram.css'), 'utf8')
+    const rule = (selector: string) => {
+      const at = css.indexOf(`${selector} {`)
+      expect(at).toBeGreaterThanOrEqual(0)
+      return css.slice(at, css.indexOf('}', at))
+    }
+    expect(rule('.flow-diagram__card[data-grows]')).toMatch(/max-height:\s*none/)
+    expect(rule('.flow-diagram__card[data-grows]')).toMatch(/overflow:\s*visible/)
+    expect(rule('.flow-diagram__card[data-grows] [data-card-footer]')).toMatch(/position:\s*static/)
   })
 })

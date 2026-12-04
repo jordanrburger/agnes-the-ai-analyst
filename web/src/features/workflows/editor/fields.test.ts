@@ -122,6 +122,10 @@ describe('person step control', () => {
       { key: 'output_schema', value: null },
     ])
     expect(answer!.also!({ answer: 'required' }, question)).toEqual([])
+    expect(answer!.read(question)).toEqual({ answer: 'required' })
+    expect(answer!.read({ ...question, answer: 'none' })).toEqual({ answer: 'none' })
+    expect(answer!.write!({ answer: 'required' }, question)).toBeNull()
+    expect(answer!.write!({ answer: 'none' }, question)).toBe('none')
   })
 })
 
