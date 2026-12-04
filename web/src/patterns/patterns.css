@@ -5672,6 +5672,12 @@ body:has(.view-as-banner) .page-skeleton__viewer {
   min-height: 0;
 }
 
+@media (max-width: 767px) {
+  .page-skeleton__viewer-actions > :first-child {
+    display: none;
+  }
+}
+
 .page-skeleton__header {
   margin-top: 8px;
   padding-bottom: 22px;
