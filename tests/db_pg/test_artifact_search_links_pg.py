@@ -1252,6 +1252,17 @@ def test_a_next_page_and_a_repeated_search_reuse_work_but_never_access(
     assert page(2, q="nest") == [one]
     assert passages()[sent:] and not any("secret" in d for d in passages()[sent:])
 
+    decisions = f"/api/artifacts/{one}/decisions"
+    made = c.post(decisions, json={"title": "Hub", "statement": "Use the zanzibar hub", "rationale": "r"}, headers=me)
+    assert made.status_code == 201 and run_index_job({"artifact_id": one}) == {"status": "indexed"}, made.text
+    assert page(0, q="zanzibar") == [three]
+    edited = c.patch(f"{decisions}/{made.json()['id']}", json={"statement": "Use the daily hub"}, headers=me)
+    assert edited.status_code == 200 and run_index_job({"artifact_id": one}) == {"status": "indexed"}, edited.text
+    semantic_search._SCORES.clear()
+    sent = len(passages())
+    ranked = [page(offset, q="zanzibar") for offset in (1, 2)]
+    assert [one] in ranked and not any("zanzibar hub" in d for d in passages()[sent:]), ranked
+
     assert c.delete(f"/api/artifacts/{one}", headers=me).status_code == 204
     semantic_search._SCORES.clear()
     sent = len(passages())

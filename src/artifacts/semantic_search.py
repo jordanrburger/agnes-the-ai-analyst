@@ -251,15 +251,19 @@ def _cached_scores(reranker: RerankerConfig, query: str, documents: list[str], d
     return scores
 
 
-def _current_sections(by_id: dict[str, Any], rows: dict[str, Any]) -> dict[str, Any]:
-    from src.repositories import artifact_pages_repo
+def _current_sections(by_id: dict[str, Any], rows: dict[str, Any], fingerprint: str) -> dict[str, Any]:
+    from src.repositories import artifact_pages_repo, artifact_search_sections_repo
 
     found = {artifact_id: by_id.get(artifact_id) or {} for artifact_id in rows}
-    pages = artifact_pages_repo().get_many(
-        [s["page_id"] for c in found.values() for s in c.get("sections") or [] if s.get("page_id")]
+    cached = [(artifact_id, s) for artifact_id, c in found.items() for s in c.get("sections") or []]
+    pages = artifact_pages_repo().get_many([s["page_id"] for _, s in cached if s.get("page_id")])
+    indexed = artifact_search_sections_repo().texts(
+        [(artifact_id, s["page_id"], s["ordinal"]) for artifact_id, s in cached], fingerprint
     )
 
     def current(artifact_id: str, section: dict[str, Any]) -> bool:
+        if (artifact_id, section["page_id"], section["ordinal"], section["text"]) not in indexed:
+            return False
         if not section.get("page_id"):
             return found[artifact_id].get("version_number") == rows[artifact_id].get("head_version")
         page = pages.get(section["page_id"]) or {}
@@ -597,7 +601,7 @@ def _semantic(
         if keep:
             _RANKINGS.set(key, ranking)
         if cached:
-            by_id = _current_sections(by_id, found_rows)
+            by_id = _current_sections(by_id, found_rows, config.fingerprint)
         with _timed(outcome, "section_rerank"):
             chosen = _section_reranked(query, readable[:SECTION_RERANK_RESULTS], by_id, deadline, outcome)
     best_sections: dict[str, dict[str, Any]] = {}
