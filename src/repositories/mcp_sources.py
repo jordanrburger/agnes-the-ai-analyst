@@ -60,6 +60,10 @@ def validate_source_fields(
     validate_oauth_scope_coupling(auth_method, transport, scope)
 
 
+def source_target_changed(seen: Dict[str, Any], current: Dict[str, Any]) -> bool:
+    return any((seen.get(key) or "") != (current.get(key) or "") for key in ("transport", "url", "auth_method"))
+
+
 class _KeepDisplayName:
     def __repr__(self) -> str:
         return "KEEP_DISPLAY_NAME"

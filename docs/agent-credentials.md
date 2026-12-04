@@ -75,7 +75,10 @@ stored for. When an admin changes the URL an http or sse source is called at
 (a stdio source turned http or sse included), switches the source to or from
 OAuth, or deletes it, every agent's credential for that source is removed. On
 an update the removal commits in the same Postgres transaction as the source
-row, so no call sees the new address with the old credential. Storing a
+row, together with the removal of the source's shared secret, personal tokens
+and OAuth sign-ins, so no call sees the new address with an old credential.
+Saving a personal token or the shared secret is ordered against the change in
+the same way as saving an agent's credential. Storing a
 credential holds a shared lock on the source row while it checks the source
 and writes: a credential committed before such a change is removed by it, and
 a save that was in flight during the change is refused with

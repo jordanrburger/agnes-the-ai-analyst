@@ -33,6 +33,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from app.secrets_vault import decrypt_optional, encrypt_secret
 from src.agent_credentials import BINDING_KINDS
+from src.repositories.mcp_sources_pg import hold_source
 
 logger = logging.getLogger(__name__)
 
@@ -135,15 +136,7 @@ class AgentCredentialsPgRepository:
         token = encrypt_secret(_envelope(agent_id, kind, ref, value))
         with self._engine.begin() as conn:
             if accept_source is not None:
-                source = (
-                    conn.execute(
-                        sa.text("SELECT id, transport, url, auth_method FROM mcp_sources WHERE id = :ref FOR SHARE"),
-                        {"ref": ref},
-                    )
-                    .mappings()
-                    .first()
-                )
-                accept_source(dict(source) if source else None)
+                accept_source(hold_source(conn, ref))
             conn.execute(
                 sa.text(
                     """INSERT INTO agent_credentials

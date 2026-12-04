@@ -15,6 +15,18 @@ from sqlalchemy.engine import Connection, Engine
 from src.repositories.mcp_sources import KEEP_DISPLAY_NAME, _KeepDisplayName, validate_source_fields
 
 
+def hold_source(conn: Connection, source_id: str) -> Optional[Dict[str, Any]]:
+    row = (
+        conn.execute(
+            sa.text("SELECT id, transport, url, auth_method FROM mcp_sources WHERE id = :id FOR SHARE"),
+            {"id": source_id},
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row else None
+
+
 class MCPSourcePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from app.secrets_vault import decrypt_optional, encrypt_secret
 
@@ -128,15 +128,14 @@ class MCPUserOAuthTokenPgRepository:
                 {"source_id": source_id, "user_id": user_id},
             )
 
-    def delete_for_source(self, source_id: str) -> int:
+    def delete_for_source(self, source_id: str, conn: Connection | None = None) -> int:
         """Drop every user's tokens for ``source_id`` (source-delete cascade).
         Returns the deleted-row count."""
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text("DELETE FROM mcp_user_oauth_tokens WHERE source_id = :source_id"),
-                {"source_id": source_id},
-            )
-            return result.rowcount or 0
+        statement = sa.text("DELETE FROM mcp_user_oauth_tokens WHERE source_id = :source_id")
+        if conn is not None:
+            return conn.execute(statement, {"source_id": source_id}).rowcount or 0
+        with self._engine.begin() as own:
+            return own.execute(statement, {"source_id": source_id}).rowcount or 0
 
     def has(self, source_id: str, user_id: str) -> bool:
         with self._engine.connect() as conn:

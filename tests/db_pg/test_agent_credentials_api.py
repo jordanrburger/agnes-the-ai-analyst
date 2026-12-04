@@ -227,17 +227,19 @@ class TestOwnerLifecycle:
         ids=["url_change", "oauth_to_bearer"],
     )
     def test_repointing_or_leaving_oauth_removes_the_agents_credential(self, pg, auth_method, change):
-        from src.repositories import agent_credentials_repo, audit_repo
+        from src.repositories import agent_credentials_repo, audit_repo, per_user_secrets_repo
 
         c = pg["client"]
         agent_id = _create_agent(c, pg["owner"])
         sid = _source(auth_method=auth_method, scope="per_user")
         agent_credentials_repo().upsert(agent_id, "mcp_source", sid, _SECRET, actor_id="owner1")
+        per_user_secrets_repo().upsert(sid, "owner1", "personal-token")
 
         r = c.put(f"/api/admin/mcp-sources/{sid}", json=change, headers=_auth(pg["admin"]))
         assert r.status_code == 200, r.text
 
         assert agent_credentials_repo().list_for_agent(agent_id) == []
+        assert per_user_secrets_repo().has(sid, "owner1") is ("url" not in change)
         rows, _ = audit_repo().query(action="mcp_source.update", limit=5)
         assert "agent_credentials" in repr(rows[0]["params"])
 
@@ -259,11 +261,20 @@ class TestOwnerLifecycle:
         assert r.json()["detail"] == "mcp_source_not_found"
         assert mcp_sources_repo().get(sid) is None
 
-    def test_two_overlapping_updates_do_not_undo_each_other(self, pg, monkeypatch):
+    def test_an_update_that_loses_to_another_writes_and_discards_nothing(self, pg, monkeypatch):
         import app.api.admin_mcp as admin_mcp
-        from src.repositories import mcp_sources_repo
+        from src.repositories import (
+            agent_credentials_repo,
+            mcp_sources_repo,
+            per_user_secrets_repo,
+            shared_secrets_repo,
+        )
 
+        agent_id = _create_agent(pg["client"], pg["owner"])
         sid = _source()
+        agent_credentials_repo().upsert(agent_id, "mcp_source", sid, _SECRET, actor_id="owner1")
+        shared_secrets_repo().upsert(sid, "shared-token")
+        per_user_secrets_repo().upsert(sid, "owner1", "personal-token")
         validate = admin_mcp.validate_source_fields
 
         def disable_then_validate(**fields):
@@ -273,12 +284,16 @@ class TestOwnerLifecycle:
             validate(**fields)
 
         monkeypatch.setattr(admin_mcp, "validate_source_fields", disable_then_validate)
-        r = pg["client"].put(f"/api/admin/mcp-sources/{sid}", json={"name": "renamed"}, headers=_auth(pg["admin"]))
+        r = pg["client"].put(
+            f"/api/admin/mcp-sources/{sid}", json={"url": "https://moved.example.com/mcp"}, headers=_auth(pg["admin"])
+        )
 
         assert r.status_code == 409, r.text
         assert r.json()["detail"] == "mcp_source_changed"
         row = mcp_sources_repo().get(sid)
-        assert (row["name"], row["enabled"]) == (f"name-{sid}", False)
+        assert (row["url"], row["enabled"]) == ("https://mcp.example.com/mcp", False)
+        assert shared_secrets_repo().has(sid) and per_user_secrets_repo().has(sid, "owner1")
+        assert len(agent_credentials_repo().list_for_agent(agent_id)) == 1
 
     @pytest.mark.parametrize(
         ("change", "code"),

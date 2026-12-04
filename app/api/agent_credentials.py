@@ -55,6 +55,7 @@ from src.agent_credentials import (
 )
 from src.audit_helpers import log_safe
 from src.repositories import agent_credentials_repo, mcp_sources_repo
+from src.repositories.mcp_sources import source_target_changed
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ def _require_secret_source(source: dict[str, Any] | None) -> dict[str, Any]:
 
 def _require_same_source(seen: dict[str, Any], source: dict[str, Any] | None) -> None:
     current = _require_secret_source(source)
-    if any((current.get(key) or "") != (seen.get(key) or "") for key in ("transport", "url", "auth_method")):
+    if source_target_changed(seen, current):
         raise _err(
             409,
             "mcp_source_changed",
