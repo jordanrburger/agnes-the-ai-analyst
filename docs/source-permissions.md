@@ -376,8 +376,11 @@ matched exactly, a two-part path in the project the job runs in, and a table
 the caller may not read is never named, with one exception: when the table is
 not in the caller's stack but sits in a Data Package they can add,
 `addable_packages` maps the path to `{catalog_name, packages}` for up to three
-paths and the hint gives the `agnes stack add data_package <id>` command, the
-same thing a query by the catalog name already tells them) when, outside string literals and comments
+paths and the hint opens with one line per table giving the
+`agnes stack add data_package <id>` command, the same thing a query by the
+catalog name already tells them; the lines come first and stay within a length
+budget because an MCP caller sees only the first 600 characters of an error)
+when, outside string literals and comments
 (read by BigQuery's own lexical rules), it contains:
 
 - a backtick-quoted name that could be part of a path: anything between

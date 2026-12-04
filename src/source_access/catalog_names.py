@@ -79,6 +79,7 @@ _OPERATOR_AFTER_TABLE = re.compile(
     r"\s*(?:(?:PIVOT|MATCH_RECOGNIZE)\s*\(|UNPIVOT\s*(?:\(|(?:INCLUDE|EXCLUDE)\b))", re.IGNORECASE
 )
 _STATEMENT_START = re.compile(r"[\s(]*(?:SELECT|WITH)\b", re.IGNORECASE)
+ADDABLE_LEAD_BUDGET = 420
 _NEXT_TOKEN = re.compile(r"\s*(?:(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<other>.))?", re.DOTALL)
 
 
@@ -342,16 +343,9 @@ def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
 
     names = readable_catalog_names(user, sql)
     addable = addable_catalog_names(user, sql)
-    hint = CATALOG_NAMES_HINT
+    hint = _addable_lead(addable) + CATALOG_NAMES_HINT
     if names:
         hint += " Use: " + "; ".join(f"{written} -> {name}" for written, name in names.items()) + "."
-    for written, entry in addable.items():
-        listed = ", ".join(f"'{package['name']}'" for package in entry["packages"])
-        hint += (
-            f" {written} is the table '{entry['catalog_name']}', which is not in your stack but is in a Data "
-            f"Package you can add: {listed}. Run `agnes stack add data_package {entry['packages'][0]['id']}`, "
-            f"then query it by its catalog name."
-        )
     refusal = SourceAccessRefusal(
         "passthrough_path_unsupported",
         hint=hint,
@@ -363,6 +357,24 @@ def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
     if addable:
         refusal.extra["addable_packages"] = addable
     raise refusal
+
+
+def _addable_lead(addable: dict[str, dict[str, Any]]) -> str:
+    lines: list[str] = []
+    used = 0
+    for entry in addable.values():
+        line = (
+            f"'{entry['catalog_name']}' is not in your stack; add its Data Package with "
+            f"`agnes stack add data_package {entry['packages'][0]['id']}`, then query it by that name. "
+        )
+        if used + len(line) > ADDABLE_LEAD_BUDGET:
+            break
+        lines.append(line)
+        used += len(line)
+    left = len(addable) - len(lines)
+    if left:
+        lines.append(f"{left} more in addable_packages. ")
+    return "".join(lines)
 
 
 def addable_catalog_names(user: Any, sql: str, *, limit: int = 3) -> dict[str, dict[str, Any]]:

@@ -690,27 +690,40 @@ def test_the_query_audit_row_names_the_rule_that_fired_and_counts_rewritten_path
 def test_a_refused_path_to_a_table_in_a_package_the_caller_can_add_says_how_to_add_it(
     renamed_view, analyst_with_svc, monkeypatch
 ):
+    import json
+
     from src.db import get_system_db
+    from src.mcp_tooling import TOOL_ERROR_LIMIT
     from tests.conftest import grant_table_via_package
 
     monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "0")
     monkeypatch.delenv("AGNES_INSTANCE_EXPERIENCE", raising=False)
     _register("bq.ops.extra", name="extra", bucket="ops", source_table="extra_src", connection_id="bq-service")
+    _register("bq.ops.more", name="more", bucket="ops", source_table="more_src", connection_id="bq-service")
     conn = get_system_db()
     try:
-        pkg_id = grant_table_via_package(
+        extra_pkg = grant_table_via_package(
             conn, "bq.ops.extra", "analyst1", group_name="ExtraReaders", requirement="available"
+        )
+        more_pkg = grant_table_via_package(
+            conn, "bq.ops.more", "analyst1", group_name="MoreReaders", requirement="available"
         )
     finally:
         conn.close()
 
-    r = _post(renamed_view, analyst_with_svc, "SELECT * FROM `test-data-prj.ops.extra_src` CROSS JOIN fin.hidden_v")
+    r = _post(
+        renamed_view,
+        analyst_with_svc,
+        "SELECT * FROM `test-data-prj.ops.extra_src` JOIN `test-data-prj.ops.more_src` USING (id) CROSS JOIN fin.hidden_v",
+    )
 
     assert r.status_code == 403, r.text
     detail = r.json()["detail"]
     assert detail["variant"] == "catalog_names"
-    [package] = detail["addable_packages"]["test-data-prj.ops.extra_src"]["packages"]
     assert detail["addable_packages"]["test-data-prj.ops.extra_src"]["catalog_name"] == "extra"
-    assert package["id"] == pkg_id
-    assert pkg_id in detail["hint"]
+    [package] = detail["addable_packages"]["test-data-prj.ops.more_src"]["packages"]
+    assert package["id"] == more_pkg
+    shown_to_an_mcp_caller = json.dumps(detail, ensure_ascii=False)[:TOOL_ERROR_LIMIT]
+    assert extra_pkg in shown_to_an_mcp_caller
+    assert more_pkg in shown_to_an_mcp_caller
     assert "hr_view" not in r.text
