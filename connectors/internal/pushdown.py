@@ -22,6 +22,7 @@ _MAX_IN_VALUES = 1000
 _SAFE_TEXT_RE = re.compile(r"^[^\x00%\\]{1,500}$")
 _TIME_TYPES = frozenset({"timestamp without time zone", _TIMESTAMPTZ, "date"})
 _TEXT_TYPES = frozenset({"text", "character varying"})
+_NULL_CHECK_TYPES = _TEXT_TYPES | _TIME_TYPES | {"boolean"}
 _UNIT_SECONDS = {
     "microsecond": (1e-6, 1e-6),
     "millisecond": (1e-3, 1e-3),
@@ -323,6 +324,8 @@ def _condition(item: Pushed, column_types: Mapping[str, str]) -> str | None:
         return None
     column = quote_ident(item.column)
     if isinstance(item, NullCheck):
+        if column_type not in _NULL_CHECK_TYPES:
+            return None
         return f"{column} IS NULL" if item.is_null else f"{column} IS NOT NULL"
     if isinstance(item, BoolIs):
         return f"{column} = {'TRUE' if item.value else 'FALSE'}" if column_type == "boolean" else None

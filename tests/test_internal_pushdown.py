@@ -50,7 +50,12 @@ def test_a_deeply_nested_filter_falls_back_instead_of_failing():
 
 
 TELEMETRY = "agnes_telemetry_everyone"
-TZ_COLUMNS = {"occurred_at": "timestamp with time zone", "is_error": "boolean", "skill_name": "text"}
+TZ_COLUMNS = {
+    "occurred_at": "timestamp with time zone",
+    "is_error": "boolean",
+    "skill_name": "text",
+    "duration_ms": "integer",
+}
 
 
 def _telemetry_where(where, column_types=TZ_COLUMNS, *, joined=""):
@@ -70,6 +75,7 @@ def _telemetry_where(where, column_types=TZ_COLUMNS, *, joined=""):
         ("is_error IS FALSE", 'WHERE "is_error" = FALSE'),
         ("NOT is_error", 'WHERE "is_error" = FALSE'),
         ("NOT skill_name", ""),
+        ("duration_ms IS NOT NULL", ""),
         ("is_error IS NOT TRUE", ""),
         ("is_error IS NOT FALSE", ""),
         ("is_error IS DISTINCT FROM TRUE", ""),
