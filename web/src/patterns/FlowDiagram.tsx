@@ -2281,7 +2281,11 @@ function Diagram({
     content = (
       <Frame height={height} banded={banded} floating={floating}>
         <Canvas
-          key={`${layout.vertical}:${layout.width}:${layout.height}:${compact ? 'compact' : height}`}
+          key={
+            compact
+              ? `${layout.vertical}:compact`
+              : `${layout.vertical}:${layout.width}:${layout.height}:${height}`
+          }
           label={label}
           nodes={current.nodes}
           edges={current.edges}
