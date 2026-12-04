@@ -136,6 +136,7 @@ import { NewArtifactDialog } from './NewArtifactDialog'
 import { AddToSpaceDialog, canEditSomeSpace, useSpaces } from './AddToSpaceDialog'
 import { NewSheetDialog } from '../artifact-sheet/NewSheetDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
+import { ImportKnowledgePanel } from './ImportKnowledgePanel'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { DataAppShareDialog } from '../data-app-detail/DataAppShareDialog'
@@ -337,6 +338,7 @@ export interface ArtifactsFiltersPageProps {
   instanceSettings?: ArtifactSettings
   appTrash?: boolean
   newArtifactRequest?: number
+  importOutcome?: string | null
   canChat?: boolean
   agentProfiles: boolean
   recentlyOpened?: boolean
@@ -373,6 +375,7 @@ export function ArtifactsFiltersPage({
   instanceSettings,
   appTrash = false,
   newArtifactRequest = 0,
+  importOutcome = null,
   canChat = false,
   agentProfiles,
   recentlyOpened = false,
@@ -1019,6 +1022,8 @@ export function ArtifactsFiltersPage({
     setNewDesignSystemOpen(true)
   }
   const [addContentSystemOpen, setAddContentSystemOpen] = useState(false)
+  const importOn = isAdmin && instanceSettings?.confluence_import_enabled === true
+  const [importOpen, setImportOpen] = useState(importOutcome != null)
   const importWorkedExamples = useMutation({
     mutationFn: api.importContentSystemExamples,
     onSuccess: (result) => {
@@ -2023,6 +2028,9 @@ export function ArtifactsFiltersPage({
     ...(headerSearch
       ? [{ label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) }]
       : []),
+    ...(headerSearch && importOn && !isLibrary
+      ? [{ label: 'Import knowledge', onSelect: () => setImportOpen(true) }]
+      : []),
     ...(['systems', 'trash'] as const).map((target) => ({
       label: PLACE_TITLES[target],
       onSelect: () => openPlace(target),
@@ -2357,9 +2365,22 @@ export function ArtifactsFiltersPage({
     </Button>
   )
   const examplesBusy = importExamples.isPending || importWorkedExamples.isPending
+  const importButton =
+    importOn && !isLibrary ? (
+      <Button type="button" variant="secondary" onClick={() => setImportOpen(true)}>
+        Import knowledge
+      </Button>
+    ) : null
   const headerSecondary =
     lookNext || !isLibrary
-      ? watchesButton
+      ? importButton
+        ? (
+            <>
+              {watchesButton}
+              {importButton}
+            </>
+          )
+        : watchesButton
       : isAdmin && (
           <DropdownMenu>
             <DropdownMenu.Trigger asChild>
@@ -2806,6 +2827,14 @@ export function ArtifactsFiltersPage({
               onOpenChange={setAddContentSystemOpen}
               instanceName={instanceName}
             />
+            {importOn && (
+              <ImportKnowledgePanel
+                client={client}
+                open={importOpen}
+                onOpenChange={setImportOpen}
+                outcome={importOutcome}
+              />
+            )}
           </div>
           {docked && drawerOpen && (
             <aside
