@@ -530,11 +530,6 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
 
-      - name: Install the suite from the candidate's lock
-        id: install
-        working-directory: candidate
-        run: scripts/ci/install-from-lock.sh dev server
-
       - name: Pull the browser image
         id: browsers
         if: matrix.shard.shard == 'ui'
@@ -553,6 +548,11 @@ jobs:
             exit 1
           fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
 
       - name: Install the Codex CLI
         if: matrix.shard.shard == 'codex'
@@ -888,12 +888,6 @@ jobs:
         if: steps.failed.outputs.count != '0'
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
 
-      - name: Install the suite from the candidate's lock
-        id: install
-        if: steps.failed.outputs.count != '0'
-        working-directory: candidate
-        run: scripts/ci/install-from-lock.sh dev server
-
       - name: Pull the browser image
         id: browsers
         if: steps.failed.outputs.has_ui != '0'
@@ -912,6 +906,12 @@ jobs:
             exit 1
           fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        if: steps.failed.outputs.count != '0'
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
 
       - name: Install the Codex CLI
         if: steps.failed.outputs.has_codex != '0'
@@ -1158,12 +1158,6 @@ jobs:
         if: steps.failed.outputs.count != '0'
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
 
-      - name: Install the suite from the candidate's lock
-        id: install
-        if: steps.failed.outputs.count != '0'
-        working-directory: candidate
-        run: scripts/ci/install-from-lock.sh dev server
-
       - name: Pull the browser image
         id: browsers
         if: steps.failed.outputs.has_ui != '0'
@@ -1182,6 +1176,12 @@ jobs:
             exit 1
           fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        if: steps.failed.outputs.count != '0'
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
 
       - name: Install the Codex CLI
         if: steps.failed.outputs.has_codex != '0'
