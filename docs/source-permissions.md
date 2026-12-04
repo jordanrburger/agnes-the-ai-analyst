@@ -373,7 +373,11 @@ physical location of a registered table the caller may read, `catalog_names`
 maps that path to the table's catalog name and the hint lists the pairs, up
 to ten, so the statement can be rewritten in one step; the location is
 matched exactly, a two-part path in the project the job runs in, and a table
-the caller may not read is never named) when, outside string literals and comments
+the caller may not read is never named, with one exception: when the table is
+not in the caller's stack but sits in a Data Package they can add,
+`addable_packages` maps the path to `{catalog_name, packages}` for up to three
+paths and the hint gives the `agnes stack add data_package <id>` command, the
+same thing a query by the catalog name already tells them) when, outside string literals and comments
 (read by BigQuery's own lexical rules), it contains:
 
 - a backtick-quoted name that could be part of a path: anything between

@@ -14378,7 +14378,11 @@ applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
 A statement whose every path is the location of exactly one registered table
 the caller may read is not refused: each path is replaced with the catalog
 name and the statement runs. Every `passthrough_path_unsupported` detail carries
-`variant`, a code for the rule that fired.
+`variant`, a code for the rule that fired. When a refused path is the location
+of a table that is not in the caller's stack but sits in a Data Package they can
+add, the detail also carries `addable_packages` (`{path: {catalog_name,
+packages: [{id, name}]}}`) and the hint names the `agnes stack add data_package`
+command.
 BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 `/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
 materialized table built from tables that now read as passthrough, or with no

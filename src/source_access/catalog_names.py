@@ -341,10 +341,18 @@ def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
     from app.auth.session_binding import acting_user_id
 
     names = readable_catalog_names(user, sql)
+    addable = addable_catalog_names(user, sql)
     hint = CATALOG_NAMES_HINT
     if names:
         hint += " Use: " + "; ".join(f"{written} -> {name}" for written, name in names.items()) + "."
-    raise SourceAccessRefusal(
+    for written, entry in addable.items():
+        listed = ", ".join(f"'{package['name']}'" for package in entry["packages"])
+        hint += (
+            f" {written} is the table '{entry['catalog_name']}', which is not in your stack but is in a Data "
+            f"Package you can add: {listed}. Run `agnes stack add data_package {entry['packages'][0]['id']}`, "
+            f"then query it by its catalog name."
+        )
+    refusal = SourceAccessRefusal(
         "passthrough_path_unsupported",
         hint=hint,
         user_id=acting_user_id(user),
@@ -352,6 +360,39 @@ def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
         variant="catalog_names",
         **({"catalog_names": names} if names else {}),
     )
+    if addable:
+        refusal.extra["addable_packages"] = addable
+    raise refusal
+
+
+def addable_catalog_names(user: Any, sql: str, *, limit: int = 3) -> dict[str, dict[str, Any]]:
+    from src.rbac import addable_packages_of_table, can_access_table
+
+    found: dict[str, dict[str, Any]] = {}
+    try:
+        entries = table_position_entries(sql)
+        job_project = _job_project()
+        located = _registered_locations()
+        for _start, _end, parts in entries:
+            written = ".".join(parts)
+            location = _location(parts, job_project)
+            if location is None or written in found or len(found) >= limit:
+                continue
+            rows = located.get(location, [])
+            if any(can_access_table(user, str(row.get("id") or "")) for row in rows):
+                continue
+            for row in rows:
+                table_id = str(row.get("id") or "")
+                packages = addable_packages_of_table(user, table_id) if table_id else []
+                if packages:
+                    found[written] = {
+                        "catalog_name": str(row.get("name") or table_id),
+                        "packages": [{"id": str(p["id"]), "name": str(p["name"])} for p in packages],
+                    }
+                    break
+    except Exception as exc:  # noqa: BLE001
+        logger.info("addable package lookup skipped: %s", type(exc).__name__)
+    return found
 
 
 def _job_project() -> str | None:

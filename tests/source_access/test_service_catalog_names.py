@@ -685,3 +685,32 @@ def test_the_query_audit_row_names_the_rule_that_fired_and_counts_rewritten_path
     assert "credential" not in by_result["error.403"]
     assert by_result["success"]["rewritten_paths"] == 1
     assert "credential" not in by_result["success"]
+
+
+def test_a_refused_path_to_a_table_in_a_package_the_caller_can_add_says_how_to_add_it(
+    renamed_view, analyst_with_svc, monkeypatch
+):
+    from src.db import get_system_db
+    from tests.conftest import grant_table_via_package
+
+    monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "0")
+    monkeypatch.delenv("AGNES_INSTANCE_EXPERIENCE", raising=False)
+    _register("bq.ops.extra", name="extra", bucket="ops", source_table="extra_src", connection_id="bq-service")
+    conn = get_system_db()
+    try:
+        pkg_id = grant_table_via_package(
+            conn, "bq.ops.extra", "analyst1", group_name="ExtraReaders", requirement="available"
+        )
+    finally:
+        conn.close()
+
+    r = _post(renamed_view, analyst_with_svc, "SELECT * FROM `test-data-prj.ops.extra_src` CROSS JOIN fin.hidden_v")
+
+    assert r.status_code == 403, r.text
+    detail = r.json()["detail"]
+    assert detail["variant"] == "catalog_names"
+    [package] = detail["addable_packages"]["test-data-prj.ops.extra_src"]["packages"]
+    assert detail["addable_packages"]["test-data-prj.ops.extra_src"]["catalog_name"] == "extra"
+    assert package["id"] == pkg_id
+    assert pkg_id in detail["hint"]
+    assert "hr_view" not in r.text
