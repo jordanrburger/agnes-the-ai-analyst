@@ -451,7 +451,7 @@ export function EditConnectorDialog({
               </Note>
             )}
             {connector && !connector.service_account_active && (
-              <Note tone="warn" heading="Its service account is deactivated">
+              <Note tone="neutral" heading="Its service account is deactivated">
                 It can’t file reports, post comments or read its feed until the account is active
                 again. {activateHint}
               </Note>
