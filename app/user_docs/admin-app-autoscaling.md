@@ -1,6 +1,6 @@
 ---
 title: "Admin guide: Autoscaling Apps"
-summary: Let Agnes review your Apps on a schedule and keep their size right, and how to read what it decided.
+summary: Let {{ brand }} review your Apps on a schedule and keep their size right, and how to read what it decided.
 section: For admins
 order: 45
 audience: admin
@@ -18,11 +18,11 @@ In **Server config**, switch on **data_app_autoscaling_enabled**. It starts in
 nothing. Choose the mode in **data_app_autoscaling_mode**:
 
 - **dry_run**: records each decision.
-- **notify_only**: also sends every Admin a notification in Agnes.
+- **notify_only**: also sends every Admin a notification in {{ brand }}.
 - **auto**: also changes the App's size by one step and redeploys it. If the
   redeploy fails, the size is restored and the decision shows as not applied
   with the reason `redeploy_failed`; the notification says the App could not be
-  scaled. If the App starts but the Agnes runner reports that it does not answer
+  scaled. If the App starts but the {{ brand }} runner reports that it does not answer
   within about 90 seconds, the old size is put back, the reason is
   `app_failed_to_start` or `app_not_serving`, and the notification says the
   size was put back. If restoring the size fails too, the reason is

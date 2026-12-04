@@ -14703,6 +14703,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_data_app_trust_api_data_apps__slug__trust_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/ui-commands": {
         parameters: {
             query?: never;
@@ -30786,6 +30802,9 @@ export interface components {
             tabs?: {
                 [key: string]: unknown;
             }[];
+            trust?: {
+                [key: string]: unknown;
+            } | null;
             ui_targets?: {
                 [key: string]: unknown;
             }[];
@@ -31638,6 +31657,29 @@ export interface components {
         AppProgressOwnerOut: {
             email?: string | null;
             name: string;
+        };
+        AppTrustEntityOut: {
+            entity: string;
+            label: string;
+        };
+        AppTrustOut: {
+            app: string;
+            applies: boolean;
+            details_tab?: string | null;
+            failed_count: number;
+            freshness_measured?: boolean | null;
+            missing: components["schemas"]["AppTrustEntityOut"][];
+            no_data: boolean;
+            period: string;
+            reasons?: string[];
+            sources_tab?: string | null;
+            stale_tables: components["schemas"]["AppTrustTableOut"][];
+            verdict?: ("ok" | "stale" | "blocked") | null;
+        };
+        AppTrustTableOut: {
+            key: string;
+            label: string;
+            last_import?: string | null;
         };
         AppliedPurchaseFilters: {
             agent_id?: string | null;
@@ -45999,7 +46041,6 @@ export interface components {
             question_decide?: boolean | null;
             questions?: boolean | null;
             skill_proposals?: boolean | null;
-            team_hint?: boolean | null;
             topic_findings?: boolean | null;
         };
         MemoryRevisionOut: {
@@ -109488,6 +109529,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppTrashOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_data_app_trust_api_data_apps__slug__trust_get: {
+        parameters: {
+            query?: {
+                period?: string | null;
+                tab?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppTrustOut"];
                 };
             };
             401: {

@@ -11,9 +11,9 @@ from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.super_admin import can_read_transcripts, require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
+from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.corporate_memory.curation import curated_domain_ids, explicit_curated_domain_ids
-from src.corporate_memory.curator_routing import routing_on
 from src.corporate_memory.open_questions import (
     OpenQuestion,
     OpenQuestionError,
@@ -123,25 +123,24 @@ class OpenQuestionOut(BaseModel):
     domain_suggested: bool = Field(
         False,
         description="True when no admin set `domain` and it was suggested from the source gaps found in the same "
-        "conversations or from the wording of the domain and its knowledge. Only while curator routing is on.",
+        "conversations or from the wording of the domain and its knowledge.",
     )
     domain_confident: bool = Field(
         False,
         description="True when the suggested domain clears the confidence bar: it comes from source gaps in the same "
         "conversations whose domain a person set, or the wording covers at least "
         "`corporate_memory_v2.question_domain_coverage` of a domain's words and scores `question_domain_margin` "
-        "times the runner-up. While question routing is on (`memory_question_routing`), such a domain reaches its "
-        "curators without an admin confirming it, until one of them says Not me to the question.",
+        "times the runner-up. Such a domain reaches its curators without an admin confirming it, until one of "
+        "them says Not me to the question.",
     )
     is_question: bool = Field(
         True,
         description="False when every wording states that something is missing rather than asks. Such entries are "
-        "left out of the curated list and the open count while curator routing is on.",
+        "left out of the curated list and the open count.",
     )
     linked_gaps: list[OpenQuestionGapOut] = Field(
         default_factory=list,
-        description="Open source gaps found in the same conversations or worded alike, which would answer it. Only "
-        "while curator routing is on.",
+        description="Open source gaps found in the same conversations or worded alike, which would answer it.",
     )
 
 
@@ -324,8 +323,8 @@ def list_memory_open_questions(
     worded alike that were not grouped, also across Conversation Topics (sharing at least two content words
     and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
     first, then the open groups close in meaning (a stored bge-m3 embedding at cosine 0.75
-    or more), for an admin to merge; nothing is merged until they do. While curator routing is on
-    (`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;
+    or more), for an admin to merge; nothing is merged until they do. Groups sort
+    by distinct people, then conversations, then the longest waiting;
     `suggested_merges` names every other open group in the same cluster of alike wordings, then those close in
     meaning; a group with no domain
     set gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is
@@ -443,7 +442,7 @@ class OpenQuestionDetailOut(BaseModel):
     paraphrase_group: OpenQuestionGroupOut
     askers: OpenQuestionAskersOut | None = Field(
         None,
-        description="Who asked, while deciding in place (`memory_question_decide`) is on: each person the viewer may "
+        description="Who asked: each person the viewer may "
         "see with how many times and when they first and last asked, most times first.",
     )
 
@@ -591,10 +590,10 @@ def confirm_memory_open_question_domains(
 
     A group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a
     domain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin
-    only. `404 question_not_found` when none of the ids is known; `404 not_found` while curator routing
-    (`memory_curator_routing`) is off.
+    only. `404 question_not_found` when none of the ids is known; `404 not_found` while company memory
+    (`corporate_memory_v2`) is off.
     """
-    if not routing_on():
+    if not switch_value("corporate_memory_v2"):
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     try:
         confirmed = confirm_suggested_domains(body.question_ids, actor_id=user["id"])
@@ -657,12 +656,10 @@ def list_curated_open_questions(
     transcripts sees every question that has a domain, any other caller only the domains their curation grants name
     (curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is
     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
-    with no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and
-    it clears the confidence bar, `domain_confident`), and while curator routing is
-    on an entry that is not a question is left out. While business-owner routing is on
-    (`memory_business_owner_routing`), a Decision Owner also sees the questions of the domains they hold decision
-    rights on, limited to the questions that reach them. Needs a curation grant or, with business-owner routing on,
-    decision rights (`403 not_a_curator`).
+    with no domain set by an admin is not listed (a suggested domain does not count unless it clears the confidence
+    bar, `domain_confident`), and an entry that is not a question is left out. A Decision Owner also sees the
+    questions of the domains they hold decision rights on, limited to the questions that reach them. Needs a
+    curation grant or decision rights (`403 not_a_curator`).
     """
     curated = curated_domain_ids(user) if can_read_transcripts(user["id"]) else explicit_curated_domain_ids(user)
     decided = _decided_only_domains(user, curated)
@@ -736,7 +733,7 @@ def draft_memory_open_question_answer(
     may draft 20 times an hour (`429 rate_limited`). `destination` is `decision` for a business call or rule, `metric` for how a
     number is defined and `memory` for a fact, with a one-sentence `reason`; the admin still picks. Nothing is
     stored. On no configured model or a failed call `answer` is null and `failure` says why. `409 question_decided`
-    for a closed question. `404 not_found` while deciding in place (`memory_question_decide`) is off.
+    for a closed question. `404 not_found` while corporate memory (`corporate_memory_v2`) is off.
     """
     _require_decide()
     _under_draft_limit(str(user["id"]))
@@ -773,7 +770,7 @@ def resolve_memory_open_question(
     answered. For `decision` and `metric`, every person who asked, except the caller, is notified now with their own
     wording when they can see the result; `notified` counts them. For `memory` nobody is notified yet: the askers are
     told when the proposal is applied, by a reviewer or by policy, and never if it is rejected. `409 question_decided` for a closed question or one being decided at the same
-    moment. `404 not_found` while deciding in place (`memory_question_decide`) is off.
+    moment. `404 not_found` while corporate memory (`corporate_memory_v2`) is off.
     """
     _require_decide()
     try:
@@ -866,7 +863,7 @@ def get_memory_improvements(
     (most first). A question whose wording names a person, pay, health, a client or another sensitive subject is
     counted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready
     to paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while
-    deciding in place (`memory_question_decide`) is off.
+    corporate memory (`corporate_memory_v2`) is off.
     """
     from src.corporate_memory.improvements import PeriodError, improvements, period, to_markdown
 

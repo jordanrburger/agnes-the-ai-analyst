@@ -461,12 +461,12 @@ auth:
 # --- On-instance conversation facet extraction (optional) ---
 # Distils every conversation into structured, PII-free facets — what the user
 # wanted, whether it worked, why it failed — and surfaces the aggregate at
-# /admin/session-analysis. Off unless `enabled: true`. Unlike
+# /admin/session-analysis. On unless `enabled: false`. Unlike
 # observability.conversation_export above, the analysis stays ON the instance:
 # the only outbound call is to the LLM provider already configured under `ai`.
 #
 # session_analysis:
-#   enabled: false
+#   enabled: true
 #   model: ""              # blank = the instance's own ai.model, which may
 #                          # be a frontier model — NOT a cheap default.
 #                          # One call per conversation, so pinning a small
@@ -568,7 +568,7 @@ auth:
 # regardless of observability.content_export — see docs/session-analysis.md.
 
 # corporate_memory_v2:
-#   enabled: false
+#   enabled: true
 #   model: ""
 #   approval_policy: review      # review | auto
 #   min_distinct_users: 2        # under auto only, 1-50
@@ -579,7 +579,6 @@ auth:
 #   recheck_interval_days: 14     # re-run each item's checks this often; 0 = only when asked
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
-#   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
 
 # brain_score:
 #   weights:

@@ -162,7 +162,10 @@ def test_decided_proposals_leave_the_couldnt_check_count(world):
 def test_a_memory_disabled_instance_shows_no_memory_tile(world, monkeypatch):
     _proposal(world)
     _evaluation(world, _proposal(world), reason="error")
-    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: default)
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: False if keys == ("corporate_memory_v2", "enabled") else default,
+    )
     memory_queue_counts.invalidate_counts()
 
     assert not set(MEMORY_TILES) & set(_needs_you())

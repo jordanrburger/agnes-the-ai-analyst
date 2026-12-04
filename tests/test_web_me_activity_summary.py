@@ -71,6 +71,36 @@ def _seed_session(
     )
 
 
+def _upsert_session(session_file, username, user_id, input_tokens=0):
+    from src.repositories import usage_repo
+
+    now = datetime.now(UTC)
+    usage_repo().upsert_summary(
+        {
+            "session_file": session_file,
+            "session_id": session_file,
+            "username": username,
+            "user_id": user_id,
+            "started_at": now,
+            "ended_at": now,
+            "active_seconds": 0,
+            "wall_seconds": 0,
+            "user_messages": 0,
+            "tool_calls": 0,
+            "tool_errors": 0,
+            "mcp_calls": 0,
+            "subagent_dispatches": 0,
+            "distinct_tools": 0,
+            "primary_model": "claude-x",
+            "input_tokens": input_tokens,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+        },
+        processor_version=2,
+    )
+
+
 def _seed_group(conn, gid, name, is_system=False):
     conn.execute("INSERT INTO user_groups (id, name, is_system) VALUES (?, ?, ?)", [gid, name, is_system])
 
@@ -299,7 +329,7 @@ def _join_leaderboard_refresh() -> None:
     import threading
 
     for thread in threading.enumerate():
-        if thread.name == "leaderboard-refresh":
+        if thread.name == "activity-cache-refresh":
             thread.join(timeout=30)
 
 
@@ -639,6 +669,138 @@ class TestBuildActivitySkills:
         assert contributors == {"Alice": (1, 0), "Bob": (0, 1)}
         assert sum(w["new"] for w in result["weeks"]) == 1
         assert sum(w["updates"] for w in result["weeks"]) == 1
+
+    def test_the_section_is_cached_per_period_until_its_key_is_dropped(self, conn, monkeypatch):
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        now = datetime.now(UTC).replace(tzinfo=None)
+
+        def seed(skill, base):
+            for n, uid in enumerate(("u1", "u2", "u3")):
+                _seed_skill_event(conn, base + n, skill, "builtin", None, uid, now)
+
+        seed("first-skill", 0)
+        first = act.build_activity_skills(30)
+        assert [r["skill"] for r in first["top_skills"]] == ["first-skill"]
+
+        seed("second-skill", 10)
+        assert act.build_activity_skills(30) == first
+
+        coordination().kv_delete(act._skills_key(30))
+        assert {r["skill"] for r in act.build_activity_skills(30)["top_skills"]} == {"first-skill", "second-skill"}
+
+
+def _seed_prewarm_usage(conn):
+    now = datetime.now(UTC)
+    for n, uid in enumerate(("u1", "u2", "u3")):
+        _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        for day in range(n + 1):
+            _seed_session(
+                conn,
+                session_file=f"{uid}-{day}.jsonl",
+                username=f"{uid}@example.com",
+                user_id=uid,
+                started_at=now - timedelta(days=day),
+            )
+        _seed_skill_event(conn, n, "shared-plan", "builtin", None, uid, now.replace(tzinfo=None))
+
+
+def _computed_at(key):
+    import json
+
+    from app.coordination import coordination
+
+    raw = coordination().kv_get(key)
+    return None if raw is None else json.loads(raw)["computed_at"]
+
+
+class TestPrewarmActivityCache:
+    def test_prewarmed_entries_give_the_same_sections_and_requests_do_not_recompute(self, conn, monkeypatch):
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        _seed_prewarm_usage(conn)
+        inline = {d: (act.build_activity_leaderboard("u1", d), act.build_activity_skills(d)) for d in (7, 30, 90)}
+        for d in (7, 30, 90):
+            coordination().kv_delete(act._leaderboard_rows_key(d))
+            coordination().kv_delete(act._skills_key(d))
+
+        assert act.prewarm_activity_cache() == {"attempted": 6}
+        stamps = {k: _computed_at(k) for d in (7, 30, 90) for k in (act._leaderboard_rows_key(d), act._skills_key(d))}
+        assert None not in stamps.values()
+        prewarmed = {d: (act.build_activity_leaderboard("u1", d), act.build_activity_skills(d)) for d in (7, 30, 90)}
+
+        assert prewarmed == inline
+        assert {k: _computed_at(k) for k in stamps} == stamps
+
+    def test_young_entries_are_skipped_and_old_ones_replaced(self, conn, monkeypatch):
+        import json
+
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        _seed_prewarm_usage(conn)
+        act.prewarm_activity_cache()
+        key = act._leaderboard_rows_key(30)
+        fresh_stamp = _computed_at(act._skills_key(30))
+        entry = json.loads(coordination().kv_get(key))
+        coordination().kv_set(key, json.dumps({**entry, "computed_at": 0}), ttl_s=60)
+
+        assert act.prewarm_activity_cache() == {"attempted": 1}
+        assert _computed_at(key) > 0
+        assert _computed_at(act._skills_key(30)) == fresh_stamp
+
+    def test_switches_limit_what_is_written(self, conn, monkeypatch):
+        _seed_prewarm_usage(conn)
+        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        _skills_switch(monkeypatch, True)
+        assert act.prewarm_activity_cache() == {"attempted": 0}
+        assert _computed_at(act._leaderboard_rows_key(30)) is None
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, False)
+        assert act.prewarm_activity_cache() == {"attempted": 3}
+        assert _computed_at(act._leaderboard_rows_key(30)) is not None
+        assert _computed_at(act._skills_key(30)) is None
+
+    def test_a_held_lease_is_skipped_and_the_job_lease_is_released(self, conn, monkeypatch):
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, False)
+        _seed_prewarm_usage(conn)
+        held = act._leaderboard_rows_key(30)
+        assert coordination().lease_acquire(f"{held}:refresh", "other", ttl_s=60)
+
+        assert act.prewarm_activity_cache() == {"attempted": 2}
+        assert _computed_at(held) is None
+        probe = f"{act._leaderboard_rows_key(7)}:refresh"
+        assert coordination().lease_acquire(probe, "probe", ttl_s=60)
+        coordination().lease_release(probe, "probe")
+        coordination().lease_release(f"{held}:refresh", "other")
+
+    def test_a_failing_compute_does_not_stop_the_others_and_releases_its_lease(self, conn, monkeypatch):
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        _seed_prewarm_usage(conn)
+
+        def _boom(since):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(act, "_compute_activity_skills", _boom)
+
+        assert act.prewarm_activity_cache() == {"attempted": 6}
+        assert _computed_at(act._leaderboard_rows_key(90)) is not None
+        assert _computed_at(act._skills_key(90)) is None
+        probe = f"{act._skills_key(90)}:refresh"
+        assert coordination().lease_acquire(probe, "probe", ttl_s=60)
+        coordination().lease_release(probe, "probe")
 
 
 # ---------------------------------------------------------------------------

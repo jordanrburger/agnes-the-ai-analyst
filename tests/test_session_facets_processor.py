@@ -333,6 +333,7 @@ def test_builder_carries_the_configured_per_run_cap(monkeypatch):
         "max_concurrent": 4,
     }
     monkeypatch.setattr("app.instance_config.get_session_analysis_config", lambda: cfg)
+    monkeypatch.setattr("app.instance_config.get_memory_config", lambda: None)
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kw: {})
     monkeypatch.setattr("connectors.llm.create_routed_extractor", lambda *_a, **_k: FakeExtractor())
 

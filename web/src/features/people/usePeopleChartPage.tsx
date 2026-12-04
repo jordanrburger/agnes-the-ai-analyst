@@ -9,13 +9,15 @@ import { PEOPLE_SUBTITLE } from './PeopleIndex'
 import { PeopleToolbar } from './PeopleToolbar'
 import { usePeopleAside } from './PersonPanel'
 import { ReportingTree } from './ReportingTree'
-import { chartScope, includeAgents, isLit, teamShaped } from './peopleScope'
-import { ChartShapeSwitch, TeamChart, type ChartShape } from './TeamChart'
+import { chartScope, includeAgents, isLit, leavingTeam, teamShaped } from './peopleScope'
+import { TeamChart } from './TeamChart'
 import { personId } from './useReportingLines'
 import type { GroupsLayer } from './useGroupsLayer'
 import { useMineUnit } from './useMineUnit'
 import {
+  TOP_FOCUS,
   agentPanelHref,
+  agentsShown,
   peopleHref,
   personPanelHref,
   toggleHighlight,
@@ -54,20 +56,8 @@ export function usePeopleChartPage({
   const teamShape = teamShaped(search, isAdmin)
   const noUnitOfMine = search.who === 'mine' && mine.none === true
   const waiting = !teamShape && (scope.waiting === true || (groups && layer.deciding))
-  const pickShape = (shape: ChartShape) =>
-    go(
-      shape === 'tree'
-        ? { shape: 'tree', ...(noUnitOfMine && { who: undefined }) }
-        : {
-            shape: undefined,
-            from: undefined,
-            hl: undefined,
-            groups: undefined,
-            who: search.who === 'unit' ? 'mine' : search.who,
-            unit: undefined,
-          },
-      true,
-    )
+  const sameTab: Pick<PeopleSearch, 'shape'> = teamShape ? {} : { shape: 'tree' }
+  const toTree: Pick<PeopleSearch, 'shape'> = teamShape ? leavingTeam(search) : { shape: 'tree' }
   const openPerson = (picked: string | undefined) =>
     void navigate({
       href: personPanelHref(search, 'chart', picked),
@@ -96,8 +86,14 @@ export function usePeopleChartPage({
     onPickAgent: openAgent,
     onPickUnit: openUnit,
     onFilterUnit: (picked) =>
-      go({ who: picked ? 'unit' : undefined, unit: picked, unit_panel: undefined }),
-    onStartChart: (picked) => go({ from: picked, focus: undefined, person: undefined }, true),
+      go({
+        who: picked ? 'unit' : undefined,
+        unit: picked,
+        unit_panel: undefined,
+        ...(picked ? toTree : sameTab),
+      }),
+    onStartChart: (picked) =>
+      go({ from: picked, focus: undefined, person: undefined, ...toTree }, true),
     unitHref: (path) => unitPanelHref(search, 'chart', unitParam(path)),
   })
   const selected = search.person
@@ -117,14 +113,25 @@ export function usePeopleChartPage({
         view="chart"
         search={search}
         isAdmin={isAdmin}
+        noUnitOfMine={noUnitOfMine}
         layer={layer}
         searchRef={searchRef}
         hovered={lit}
         onHover={setHovered}
         onFindPerson={(focus) =>
-          go({ from: undefined, focus, person: focus, agent: undefined, q: undefined }, true)
+          go(
+            {
+              from: teamShape ? search.from : undefined,
+              focus,
+              person: focus,
+              agent: undefined,
+              q: undefined,
+              ...sameTab,
+            },
+            true,
+          )
         }
-        onGroup={(id, label) => layer.add(id, label, { q: undefined })}
+        onGroup={(id, label) => layer.add(id, label, { q: undefined, ...toTree })}
       />
     ),
     aside,
@@ -136,19 +143,16 @@ export function usePeopleChartPage({
     ) : teamShape ? (
       <TeamChart
         focus={search.focus}
-        includeAgents={includeAgents(search)}
+        includeAgents={agentsShown(search)}
         viewer={email ?? undefined}
         isAdmin={isAdmin}
         selected={selected}
-        shape="team"
-        onShape={pickShape}
         onFocus={(focus) => go({ focus }, true)}
         onOpenPerson={openPerson}
         onOpenAgent={openAgent}
       />
     ) : (
       <ReportingTree
-        display={<ChartShapeSwitch shape="tree" onShape={pickShape} />}
         show={includeAgents(search) ? 'agents' : 'people'}
         groups={scope.groups}
         accessGroups={scope.accessGroups}
@@ -158,14 +162,16 @@ export function usePeopleChartPage({
         selected={selected}
         onOpenPerson={openPerson}
         onOpenAgent={openAgent}
-        onClearGroup={() => go({ hl: toggleHighlight(search, 'groups').hl, groups: undefined })}
-        onClearWho={() => go({ who: undefined, unit: undefined })}
+        onClearGroup={() =>
+          go({ hl: toggleHighlight(search, 'groups').hl, groups: undefined, shape: 'tree' })
+        }
+        onClearWho={() => go({ who: undefined, unit: undefined, shape: 'tree' })}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
-        focus={search.focus}
+        focus={search.focus === TOP_FOCUS ? undefined : search.focus}
         viewer={email ?? undefined}
         isAdmin={isAdmin}
-        onFrom={(from) => go({ from })}
+        onFrom={(from) => go({ from, shape: 'tree' })}
         onFocus={(focus) => go({ focus })}
       />
     ),

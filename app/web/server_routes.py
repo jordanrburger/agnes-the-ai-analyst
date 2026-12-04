@@ -913,7 +913,12 @@ def artifacts_handoff(
         again = f"/artifacts/handoff?share={quote(share, safe='')}&n={quote(n, safe='')}&b=1"
         bounce = HTMLResponse(
             '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+            '<meta name="color-scheme" content="light dark">'
             f'<meta http-equiv="refresh" content="0;url={html_escape(again, quote=True)}">'
+            "<style>html{background:Canvas}body{margin:0}"
+            "p{margin:40vh 0 0;font:14px system-ui,sans-serif;text-align:center;"
+            "visibility:hidden;animation:bounce-link 0s 2s forwards}"
+            "@keyframes bounce-link{to{visibility:visible}}</style>"
             f'<p><a href="{html_escape(again, quote=True)}">Continue</a></p>',
         )
         bounce.headers["cache-control"] = "no-store"

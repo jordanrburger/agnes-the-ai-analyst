@@ -105,6 +105,7 @@ class UsageEvent(Base):
         Index("idx_usage_events_user_id", "user_id"),
         Index("idx_usage_events_session_file", "session_file"),
         Index("idx_usage_events_occurred_at", "occurred_at"),
+        Index("idx_usage_events_user_time_tool", "user_id", "occurred_at", postgresql_include=["tool_name"]),
     )
 
 
@@ -149,6 +150,7 @@ class UsageSessionSummary(Base):
     __table_args__ = (
         Index("idx_usage_session_started_file", "started_at", "session_file"),
         Index("idx_usage_session_session_id", "session_id"),
+        Index("idx_usage_session_user_started", "user_id", "started_at"),
     )
 
 

@@ -486,6 +486,13 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": ["/admin/issues"],
                 "when": "can_report_issue",
             },
+            {
+                "label": "Issue Connectors",
+                "href": "/admin/issues/connectors",
+                "gloss": "Carry issue reports to and from a chat or ticketing tool",
+                "match": ["/admin/issues/connectors"],
+                "when": "can_report_issue",
+            },
             # Conditional too, on the SAME flag as the Studio row below: the
             # route reads `get_studio_enabled()` and redirects home when it is
             # off, so an unconditional row here would have shipped a link to

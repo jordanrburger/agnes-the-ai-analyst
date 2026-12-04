@@ -213,7 +213,7 @@ change travels, and what hides a document, is in
    sharepoint breakdown <connection-id>` lists what is missing by file type and
    reason. The completeness report (also **Completeness** on the source card)
    lists **uncovered folders**: a folder next to two or more folder scopes
-   that is not a scope itself. Agnes never crawls it. This is how a
+   that is not a scope itself. {{ brand }} never crawls it. This is how a
    folder created after you confirmed the scopes shows up; add it as a scope
    to crawl it. Then sign in as a person who is not an admin (an admin reads every
    collection) and ask the questions your users will ask.

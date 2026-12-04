@@ -152,6 +152,7 @@ class TestRegisterAllKinds:
         "knowledge-repository-relabel-sweep",
         "knowledge-repository-share-writeback",
         "admin-queue-notifications",
+        "activity-prewarm",
         "memory-question-asks",
         "new-agent-cleanup",
         "sharepoint-crawl-watch",

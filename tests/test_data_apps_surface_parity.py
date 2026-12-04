@@ -66,6 +66,11 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "exempt: Home's close card reads it; in a terminal agnes app actions call runs the declared progress action",
         "exempt: Home's close card reads it; agents call the declared progress action with data_app_action_read",
     ),
+    "trust": (
+        "GET /api/data-apps/{slug}/trust",
+        "exempt: the app page's data bar reads it; in a terminal agnes app actions call runs the declared check",
+        "exempt: the app page's data bar reads it; agents call the declared check with data_app_action_read",
+    ),
     "ui_step": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_step"),
     "ui_commands_poll": (
         "GET /api/data-apps/{slug}/ui-commands",
@@ -231,6 +236,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "ui_command": ("", "exempt: UI commands are sent by agents, the person watches them run in the viewer"),
     "action_read": ("", "exempt: an agent's read-only action call, the person sees nothing change"),
     "progress": ("web/src/features/dashboard/useAppProgress.ts", "app-progress"),
+    "trust": ("web/src/features/data-app-view/useAppTrust.ts", "app-trust"),
     "ui_step": ("", "exempt: UI steps are sent by agents, the person watches them run in the viewer"),
     "ui_commands_poll": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
     "ui_command_result": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),

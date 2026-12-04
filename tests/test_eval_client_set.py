@@ -168,14 +168,71 @@ def test_waits_for_the_answer_after_a_handoff(question_set, tmp_path: Path):
     from scripts.eval.client_set.run import AskPlan, await_handoff
 
     plan = AskPlan(qs=question_set, checks=[], base_url="http://x", token="t", out_dir=tmp_path, handoff_wait_s=60)
-    first = [{"role": "user", "content": "Q"}, {"role": "assistant", "content": "I asked the close agent."}]
-    later = first + [{"role": "user", "content": "Message from agent"}, {"role": "assistant", "content": "Final."}]
+    handed = {"role": "assistant", "content": "I asked the close agent.", "created_at": "2026-01-01T10:00:00+00:00"}
+    first = [{"role": "user", "content": "Q", "created_at": "2026-01-01T09:59:50+00:00"}, handed]
+    final = {"role": "assistant", "content": "Final.", "sources": {"declared": True, "claims": []}}
+    final["created_at"] = "2026-01-01T10:00:30+00:00"
+    later = first + [{"role": "user", "content": "Message from agent"}, final]
     reads = iter([first, later, later])
     row = {"session_id": "s", "answer": "I asked the close agent.", "tool_calls": [{"name": "mcp__x__message_agent"}]}
+    row.update(usage={"total": 5}, latency_s=5.0)
 
     out = await_handoff(row, plan, fetch=lambda _sid: next(reads), sleep=lambda _s: None)
 
     assert out["answer"] == "Final."
     assert out["first_answer"] == "I asked the close agent."
     assert out["handoff"]["replied"] is True
+    assert out["sources"] == final["sources"]
+    assert (out["usage"], out["tool_calls"]) == (None, [])
+    assert out["latency_s"] == 40.0
     assert await_handoff({"session_id": "s", "answer": "a", "tool_calls": []}, plan)["answer"] == "a"
+
+
+def test_behaviour_counts_tools_and_verified_citations(tmp_path: Path):
+    path = tmp_path / "set.yaml"
+    path.write_text(
+        'format: agnes.answer-checks/v1\nset: {id: s, version: "1"}\nchecks:\n'
+        "  - {id: owner, tags: [find], question: 'Who?', "
+        "expect: {kind: list, items: [Lena], cites: [contract.md, profile.md, review.md], "
+        "tools: [collections_search]}}\n"
+    )
+    claims = [
+        {"kind": "document", "ref": "docs/contract.md (section 2)", "verified": True},
+        {"kind": "document", "ref": "profile", "verified": True},
+        {"kind": "document", "ref": "review.md", "verified": False},
+    ]
+    attempts = [
+        {
+            "check_id": "owner",
+            "repeat": 1,
+            "answer": "Lena",
+            "tool_calls": [{"name": "mcp__agnes__collections_search"}],
+            "sources": {"declared": True, "claims": claims},
+            "usage": {"total": 100, "output": 10},
+            "latency_s": 20.0,
+        },
+        {"check_id": "owner", "repeat": 2, "answer": "Lena", "tool_calls": None, "sources": None, "latency_s": 40.0},
+    ]
+    qs = load_set(path)
+    (tmp_path / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
+
+    summary = write_report(tmp_path, qs, grade_attempts(qs, attempts, None), None)
+
+    find = summary["behaviour"]["groups"]["find"]
+    assert (find["right_tool"], find["cited"], find["unverified"], find["latency_s"]) == (
+        1.0,
+        pytest.approx(2 / 3),
+        1,
+        30.0,
+    )
+    assert summary["behaviour"]["tools"] == {"collections_search": 1}
+
+
+def test_the_synthetic_agent_set_cites_documents_that_exist():
+    root = Path(__file__).parent / "fixtures" / "eval"
+    qs = load_set(root / "agent_outfitters.yaml")
+    documents = {p.name for p in (root / "outfitters" / "documents").glob("*.md")}
+
+    assert {name for c in qs.checks for name in c.expect.get("cites") or []} <= documents
+    assert grade(check(qs, "count-net45"), "COUNT: 5.").outcome == CORRECT
+    assert grade(check(qs, "count-net45"), "COUNT: 50").outcome != CORRECT

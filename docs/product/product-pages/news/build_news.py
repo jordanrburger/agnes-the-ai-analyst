@@ -78,7 +78,9 @@ REQUIRED = [
     "importance",
 ]
 MAXLEN = {"title_en": 90, "summary_en": 320}
-LINK_RE = re.compile(r"^/features(/(ask-agnes|company-data|metrics|company-knowledge|agents|artifacts|data-apps|skills-and-plugins|your-tools|governance|agent-wallet|technical))?(#[a-z0-9-]+)?$")
+LINK_RE = re.compile(
+    r"^/features(/(ask-agnes|company-data|metrics|company-knowledge|agents|artifacts|data-apps|skills-and-plugins|your-tools|governance|agent-wallet|technical))?(#[a-z0-9-]+)?$"
+)
 FEATURE_RE = re.compile(r"^(p0[1-9]|p1[01]|platform)\.[a-z0-9-]+$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 FORBIDDEN_IN_TEXT = re.compile(r"\b[0-9a-f]{10,40}\b|\b[A-Z]{2,6}-\d+\b")
@@ -358,7 +360,7 @@ def main() -> None:
     src = Path(args.input)
     if not src.exists():
         sys.exit(f"input not found: {src} (pass --input news/sample.json to preview)")
-    doc = json.loads(src.read_text(encoding="utf-8"))
+    doc = json.loads(src.read_text(encoding="utf-8").replace("{{ brand }}", "Agnes"))
     errors = validate(doc)
     if src.resolve() == NEWS_JSON.resolve():
         errors += validate_provenance(doc, json.loads(PROVENANCE.read_text(encoding="utf-8")))

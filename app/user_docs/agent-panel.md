@@ -1,7 +1,7 @@
 ---
 title: The agent panel
 summary: A side panel that shows one agent, what it can reach and who owns it, opened from the agent's name in a conversation or from its card in Agents.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 13
 requires: agent_panel
 ---

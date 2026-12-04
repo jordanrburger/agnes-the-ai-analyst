@@ -1,7 +1,7 @@
 ---
 title: Standing instructions
 summary: Tell an agent once how you want it to work with you, and it remembers, in every chat and every run.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 14
 requires: standing_instructions
 ---

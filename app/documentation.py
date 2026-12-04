@@ -53,8 +53,8 @@ DOCS_DIR = Path(__file__).resolve().parent / "user_docs"
 SECTIONS: tuple[str, ...] = (
     "Getting started",
     "Working with data",
-    "Using Agnes in your tools",
-    "Building with Agnes",
+    "Using {{ brand }} in your tools",
+    "Building with {{ brand }}",
     "Help and privacy",
     "For admins",
 )
@@ -637,8 +637,10 @@ def get_page(slug: str) -> DocPage | None:
 
 
 def substitute(text: str, *, brand: str, server_url: str) -> str:
+    from app.instance_config import fix_brand_articles
+
     values = {"brand": brand, "server_url": server_url}
-    return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), text)
+    return fix_brand_articles(_PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), text), brand)
 
 
 #: In-app pages that exist only while a feature is on — each redirects away
@@ -661,6 +663,7 @@ GATED_PATHS: dict[str, str] = {
     "/me/issues?scope=assigned": "responder_queues",
     "/admin/issues": "issue_reports",
     "/admin/issues/triage": "issue_triage",
+    "/admin/issues/connectors": "issue_reports",
     "/news": "news",
     "/features": "agnes_features",
     "/features/whats-new": "agnes_features",

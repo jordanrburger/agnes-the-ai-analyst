@@ -1,12 +1,14 @@
 import { Badge, Button, Select, Textarea } from '@keboola/design'
 import {
-  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
+  type InfiniteData,
+  type UseInfiniteQueryResult,
+  type UseQueryResult,
 } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError, loadFailureReason } from '../../api/errorMessages'
 import {
@@ -19,6 +21,7 @@ import {
   ListSearch,
   LoadFailed,
   Note,
+  SkeletonText,
   StateView,
   type NoteItem,
   ViewTabs,
@@ -37,13 +40,17 @@ import { LeaderboardPerson } from './leaderboardPerson'
 
 import {
   meActivityApi,
+  PERIOD_CHOICES,
+  queriesPagesQuery,
   SESSIONS_PAGE,
+  sessionsQuery,
+  syncPagesQuery,
+  tokensQuery,
   type Rating,
   type ActivityLeaderboard,
   type ActivitySkills,
   type ActivityStrip,
   type ActivitySummary,
-  type AuditCursor,
   type AuditEventRow,
   type SelfSessionRow,
   type SelfTokens,
@@ -57,15 +64,18 @@ import { useUrlSearchTerm } from '../../patterns/listState'
 export const RECORD_VIEWS = ['sessions', 'ratings', 'tokens', 'queries', 'sync'] as const
 export type RecordView = (typeof RECORD_VIEWS)[number]
 export const RHYTHM_METRICS = ['sessions', 'tokens', 'prompts'] as const
+export const DEFAULT_RHYTHM = 'tokens' satisfies (typeof RHYTHM_METRICS)[number]
 export type RhythmMetric = (typeof RHYTHM_METRICS)[number]
 
 export interface ActivityContext {
-  refetchSummary: () => unknown
   api: ApiClient
   view: RecordView
   rhythm: RhythmMetric
   days: number
+  offset: number
   updating: boolean
+  summary: Pick<UseQueryResult<ActivitySummary>, 'data' | 'isError' | 'refetch'>
+  onOffsetChange: (offset: number) => void
   onDaysChange: (days: number) => void
   onRhythmChange: (metric: RhythmMetric) => void
   onViewChange: (view: RecordView) => void
@@ -93,11 +103,46 @@ const RHYTHM_NOTES: Record<RhythmMetric, string> = {
 }
 
 function useTokens(api: ApiClient, days: number) {
-  return useQuery({
-    queryKey: ['me-activity', 'tokens', days],
-    queryFn: () => meActivityApi(api).tokens(days),
-    placeholderData: keepPreviousData,
-  })
+  return useQuery(tokensQuery(api, days))
+}
+
+function Busy({
+  on,
+  className,
+  children,
+}: {
+  on: boolean
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div className={className} aria-busy={on || undefined}>
+      {children}
+    </div>
+  )
+}
+
+function SummaryBlock({
+  ctx,
+  className,
+  children,
+}: {
+  ctx: ActivityContext
+  className?: string
+  children: (summary: ActivitySummary) => ReactNode
+}) {
+  const { data, isError } = ctx.summary
+  return (
+    <Busy on={ctx.updating} className={className}>
+      {data ? (
+        children(data)
+      ) : isError ? (
+        <LoadFailed what="this part of your activity" query={ctx.summary} />
+      ) : (
+        <StateView state="loading" message="Loading your activity…" />
+      )}
+    </Busy>
+  )
 }
 
 function tokenTotal(totals: SelfTokens['totals']): number {
@@ -128,43 +173,53 @@ function RhythmSelect({
   )
 }
 
+const PENDING_VALUE = (
+  <>
+    <SkeletonText width={50} size="title" />
+    <span className="tw:sr-only">Loading</span>
+  </>
+)
+
 function TokenTotalValue({ api, days }: { api: ApiClient; days: number }) {
   const tokens = useTokens(api, days)
   if (tokens.isError) return <>—</>
-  if (!tokens.data) return <>…</>
+  if (!tokens.data) return PENDING_VALUE
   return <>{formatCount(tokenTotal(tokens.data.totals))}</>
 }
 
-function overviewTiles(summary: ActivitySummary, api: ApiClient): KpiTile[] {
-  const { strip, days } = summary
+function overviewTiles(ctx: ActivityContext): KpiTile[] {
+  const days = ctx.summary.data?.days ?? ctx.days
+  const strip = ctx.summary.data?.strip
+  const num = (pick: (strip: ActivityStrip) => number) =>
+    strip ? formatNumber(pick(strip)) : PENDING_VALUE
   return [
     {
       label: 'Tokens',
-      value: <TokenTotalValue api={api} days={days} />,
+      value: <TokenTotalValue api={ctx.api} days={days} />,
       footnote: 'Input, output and cache tokens',
     },
     {
       label: 'Active days',
-      value: formatNumber(strip.active_days),
+      value: num((s) => s.active_days),
       footnote: `Out of the last ${days} days`,
     },
     {
       label: 'Sessions',
-      value: formatNumber(strip.sessions),
+      value: num((s) => s.sessions),
       footnote:
-        strip.pending_sessions > 0
+        strip && strip.pending_sessions > 0
           ? `${strip.pending_sessions} more waiting to be processed`
           : 'Each one a chance to make progress',
     },
     {
       label: 'Tools explored',
-      value: formatNumber(strip.tools_explored),
+      value: num((s) => s.tools_explored),
       footnote: 'Distinct tools your sessions used',
     },
     {
       label: 'Data you read',
-      value: formatNumber(strip.distinct_resources),
-      footnote: strip.resources_sampled
+      value: num((s) => s.distinct_resources),
+      footnote: strip?.resources_sampled
         ? 'Distinct tables in your newest 500 queries'
         : 'Distinct tables your queries touched',
     },
@@ -261,22 +316,28 @@ function TokenSummary({ api, days }: { api: ApiClient; days: number }) {
   if (!tokens.data) return <StateView state="loading" message="Loading token data…" />
   const { totals } = tokens.data
   return (
-    <FactList
-      layout="grid"
-      facts={[
-        { label: 'Tokens in total', value: formatNumber(tokenTotal(totals)) },
-        { label: 'Estimated cost', value: formatCost(totals) },
-        { label: 'Input', value: formatNumber(totals.input) },
-        { label: 'Output', value: formatNumber(totals.output) },
-        { label: 'Cache read', value: formatNumber(totals.cache_read) },
-        { label: 'Cache write', value: formatNumber(totals.cache_creation) },
-      ]}
-    />
+    <Busy on={tokens.isPlaceholderData}>
+      <FactList
+        layout="grid"
+        facts={[
+          { label: 'Tokens in total', value: formatNumber(tokenTotal(totals)) },
+          { label: 'Estimated cost', value: formatCost(totals) },
+          { label: 'Input', value: formatNumber(totals.input) },
+          { label: 'Output', value: formatNumber(totals.output) },
+          { label: 'Cache read', value: formatNumber(totals.cache_read) },
+          { label: 'Cache write', value: formatNumber(totals.cache_creation) },
+        ]}
+      />
+    </Busy>
   )
 }
 
-function recordHref(days: number, view: RecordView): string {
-  return `/me/activity?days=${days}&view=${view}`
+export function recordHref(
+  days: number,
+  view: RecordView,
+  rhythm: RhythmMetric = DEFAULT_RHYTHM,
+): string {
+  return `/me/activity?days=${days}&view=${view}${rhythm === DEFAULT_RHYTHM ? '' : `&rhythm=${rhythm}`}`
 }
 
 export const UPLOAD_ONLY_TITLE = 'Only sessions uploaded from your workspace are counted'
@@ -326,7 +387,8 @@ export function activityNoteItems(summary: ActivitySummary): ActivityNote[] {
   )
 }
 
-export function activityNotes(summary: ActivitySummary): ReactNode {
+export function activityNotes(summary: ActivitySummary | undefined): ReactNode {
+  if (!summary) return null
   const items = activityNoteItems(summary)
   const only = items[0]
   if (!only) return null
@@ -383,18 +445,22 @@ function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
   ]
 }
 
-function personalSections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
-  const { strip, days } = summary
+function personalSections(ctx: ActivityContext): DetailSection[] {
+  const { days } = ctx
+  const shownDays = ctx.summary.data?.days ?? days
+  const range = ctx.summary.data?.strip.range_label
   const sections: DetailSection[] = [
     {
       id: 'overview',
       title: 'Your activity',
       frame: false,
-      meta: overviewMeta(strip.range_label, ctx.updating ? ctx.days : null),
+      meta: range
+        ? overviewMeta(range, ctx.updating ? days : null)
+        : `Your own picture for the last ${days} days. ${ACTIVE_DAY_METHOD}`,
       actions: (
         <TimeRange
           value={String(ctx.days)}
-          options={summary.period_days_choices.map((choice) => ({
+          options={PERIOD_CHOICES.map((choice) => ({
             value: String(choice),
             label: `${choice}d`,
             title: `Last ${choice} days`,
@@ -402,21 +468,33 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
           onChange={(value) => ctx.onDaysChange(Number(value))}
         />
       ),
-      body: <KpiTiles label="Your activity" tiles={overviewTiles(summary, ctx.api)} columns={3} />,
+      body: (
+        <Busy on={ctx.updating}>
+          {!ctx.summary.data && ctx.summary.isError ? (
+            <LoadFailed what="your activity" query={ctx.summary} />
+          ) : (
+            <KpiTiles label="Your activity" tiles={overviewTiles(ctx)} columns={3} />
+          )}
+        </Busy>
+      ),
     },
     {
       id: 'milestones',
       title: 'Make it a habit',
       meta: 'Every active day counts.',
       body: (
-        <FactList
-          layout="grid"
-          facts={strip.milestones.map((milestone) => ({
-            key: String(milestone.threshold),
-            label: `${milestone.threshold} active days`,
-            value: milestoneText(milestone),
-          }))}
-        />
+        <SummaryBlock ctx={ctx}>
+          {({ strip }) => (
+            <FactList
+              layout="grid"
+              facts={strip.milestones.map((milestone) => ({
+                key: String(milestone.threshold),
+                label: `${milestone.threshold} active days`,
+                value: milestoneText(milestone),
+              }))}
+            />
+          )}
+        </SummaryBlock>
       ),
     },
   ]
@@ -428,13 +506,17 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       meta: RHYTHM_NOTES[ctx.rhythm],
       actions: <RhythmSelect metric={ctx.rhythm} onChange={ctx.onRhythmChange} />,
       body: (
-        <RhythmChart
-          strip={strip}
-          metric={ctx.rhythm}
-          api={ctx.api}
-          days={days}
-          refetchSummary={ctx.refetchSummary}
-        />
+        <SummaryBlock ctx={ctx} className="tw:min-h-52">
+          {({ strip }) => (
+            <RhythmChart
+              strip={strip}
+              metric={ctx.rhythm}
+              api={ctx.api}
+              days={shownDays}
+              refetchSummary={ctx.summary.refetch}
+            />
+          )}
+        </SummaryBlock>
       ),
     },
     {
@@ -442,49 +524,61 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       title: 'Your go-to toolkit',
       meta: 'What is helping you get there.',
       body: (
-        <div className="tw:grid tw:gap-6 tw:md:grid-cols-2">
-          <CountList
-            title="Tools"
-            rows={strip.top_tools}
-            empty="No tool calls recorded in this period yet — they appear once a session has been processed."
-          />
-          <CountList
-            title="Data"
-            rows={strip.top_resources}
-            empty="No data reads logged in this period."
-          />
-        </div>
+        <SummaryBlock ctx={ctx}>
+          {({ strip }) => (
+            <div className="tw:grid tw:gap-6 tw:md:grid-cols-2">
+              <CountList
+                title="Tools"
+                rows={strip.top_tools}
+                empty="No tool calls recorded in this period yet — they appear once a session has been processed."
+              />
+              <CountList
+                title="Data"
+                rows={strip.top_resources}
+                empty="No data reads logged in this period."
+              />
+            </div>
+          )}
+        </SummaryBlock>
       ),
     },
-    ...claudeAccountSections(strip),
+    ...(ctx.summary.data ? claudeAccountSections(ctx.summary.data.strip) : []),
     {
       id: 'prompts',
       title: 'Your prompts',
       meta: 'Questions and instructions you sent to an agent.',
       body: (
-        <>
-          <FactList
-            layout="grid"
-            facts={[
-              { label: 'Prompts', value: formatNumber(strip.prompts.total) },
-              { label: 'Prompted sessions', value: formatNumber(strip.prompts.prompted_sessions) },
-              {
-                label: 'Prompts per session',
-                value: strip.prompts.per_session == null ? '–' : String(strip.prompts.per_session),
-              },
-            ]}
-          />
-          {strip.daily_available && strip.prompts.total > 0 ? (
-            <Chart
-              label={`Daily prompts in the last ${days} days`}
-              kind="bar"
-              data={strip.daily}
-              xKey="label"
-              series={[{ dataKey: 'prompts', name: 'Prompts', color: 2 }]}
-              empty="No prompts on any day of this period."
-            />
-          ) : null}
-        </>
+        <SummaryBlock ctx={ctx}>
+          {({ strip }) => (
+            <>
+              <FactList
+                layout="grid"
+                facts={[
+                  { label: 'Prompts', value: formatNumber(strip.prompts.total) },
+                  {
+                    label: 'Prompted sessions',
+                    value: formatNumber(strip.prompts.prompted_sessions),
+                  },
+                  {
+                    label: 'Prompts per session',
+                    value:
+                      strip.prompts.per_session == null ? '–' : String(strip.prompts.per_session),
+                  },
+                ]}
+              />
+              {strip.daily_available && strip.prompts.total > 0 ? (
+                <Chart
+                  label={`Daily prompts in the last ${shownDays} days`}
+                  kind="bar"
+                  data={strip.daily}
+                  xKey="label"
+                  series={[{ dataKey: 'prompts', name: 'Prompts', color: 2 }]}
+                  empty="No prompts on any day of this period."
+                />
+              ) : null}
+            </>
+          )}
+        </SummaryBlock>
       ),
       footer:
         'A prompt is a message you typed, counted apart from tool activity and model calls. The average uses sessions that contain a prompt.',
@@ -495,7 +589,9 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       meta: 'What your sessions spent in the selected period, and what that is worth.',
       body: <TokenSummary api={ctx.api} days={days} />,
       footer: (
-        <AppLink href={`${recordHref(days, 'tokens')}#record`}>See the breakdown by model</AppLink>
+        <AppLink href={`${recordHref(days, 'tokens', ctx.rhythm)}#record`}>
+          See the breakdown by model
+        </AppLink>
       ),
     },
   ]
@@ -799,15 +895,18 @@ function sessionColumns(
   ]
 }
 
-function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
-  const [page, setPage] = useState({ days, offset: 0 })
-  const offset = page.days === days ? page.offset : 0
-  const setOffset = (next: number) => setPage({ days, offset: next })
-  const sessions = useQuery({
-    queryKey: ['me-activity', 'sessions', days, offset],
-    queryFn: () => meActivityApi(api).sessions(days, offset),
-    placeholderData: keepPreviousData,
-  })
+function SessionsRecord({
+  api,
+  days,
+  offset,
+  setOffset,
+}: {
+  api: ApiClient
+  days: number
+  offset: number
+  setOffset: (offset: number) => void
+}) {
+  const sessions = useQuery(sessionsQuery(api, days, offset))
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState<SelfSessionRow | null>(null)
   const restrict = useMutation({
@@ -831,6 +930,10 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
   })
   const total = sessions.data?.total ?? 0
   const paging = sessions.isPlaceholderData
+  const lastOffset = Math.floor((Math.max(total, 1) - 1) / SESSIONS_PAGE) * SESSIONS_PAGE
+  useEffect(() => {
+    if (!paging && total > 0 && offset > lastOffset) setOffset(lastOffset)
+  }, [paging, total, offset, lastOffset, setOffset])
   return (
     <>
       <Lead>{`Every session from your Claude Code workspace in the last ${days} days.`}</Lead>
@@ -845,13 +948,13 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
         rowKey={(row) => row.session_file}
         state={listState(sessions.isError, sessions.data?.rows)}
         tableClassName="ds-table"
+        onRetry={() => void sessions.refetch()}
         messages={{
           loading: 'Loading sessions…',
           empty:
             'No sessions in this period — open Claude Code in your workspace and they appear here.',
           failed: couldNotLoad('the sessions', sessions.error),
         }}
-        onRetry={() => void sessions.refetch()}
         footer={
           total > SESSIONS_PAGE ? (
             <Pager
@@ -953,12 +1056,12 @@ function TokensRecord({ api, days }: { api: ApiClient; days: number }) {
         rowKey={(row) => row.model ?? 'unknown'}
         state={listState(tokens.isError, tokens.data?.by_model)}
         tableClassName="ds-table"
+        onRetry={() => void tokens.refetch()}
         messages={{
           loading: 'Loading token data…',
           empty: 'No token data in this period.',
           failed: couldNotLoad('the token data', tokens.error),
         }}
-        onRetry={() => void tokens.refetch()}
       />
       <h3 className="tw:mt-6 tw:mb-2 tw:text-sm tw:font-semibold">Heaviest sessions</h3>
       <IndexBody
@@ -967,12 +1070,12 @@ function TokensRecord({ api, days }: { api: ApiClient; days: number }) {
         rowKey={(row) => row.session_file}
         state={listState(tokens.isError, tokens.data?.top_sessions)}
         tableClassName="ds-table"
+        onRetry={() => void tokens.refetch()}
         messages={{
           loading: 'Loading sessions…',
           empty: 'No sessions in this period.',
           failed: couldNotLoad('the token data', tokens.error),
         }}
-        onRetry={() => void tokens.refetch()}
       />
       <Lead>
         Cost is estimated from the tokens above at this instance&apos;s configured model prices — a
@@ -984,20 +1087,6 @@ function TokensRecord({ api, days }: { api: ApiClient; days: number }) {
 
 function eventKey(row: AuditEventRow, index: number): string {
   return row.id ?? `${row.timestamp ?? ''}-${index}`
-}
-
-function useEventPages<T extends { rows: AuditEventRow[]; next_cursor?: AuditCursor | null }>(
-  key: string,
-  days: number,
-  fetchPage: (cursor: AuditCursor | null) => Promise<T>,
-) {
-  return useInfiniteQuery({
-    queryKey: ['me-activity', key, days],
-    queryFn: ({ pageParam }) => fetchPage(pageParam),
-    initialPageParam: null as AuditCursor | null,
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
-    placeholderData: keepPreviousData,
-  })
 }
 
 type EventRow = AuditEventRow & { key: string }
@@ -1037,14 +1126,14 @@ function flatten(pages: { rows: AuditEventRow[] }[] | undefined): EventRow[] | u
     .map((row, index) => ({ ...row, key: eventKey(row, index) }))
 }
 
-function EventsRecord({
+function EventsRecord<T extends { rows: AuditEventRow[] }>({
   pages,
   columns,
   empty,
   failed,
   loading,
 }: {
-  pages: ReturnType<typeof useEventPages>
+  pages: UseInfiniteQueryResult<InfiniteData<T>>
   columns: Column<EventRow>[]
   empty: string
   failed: string
@@ -1080,7 +1169,7 @@ function EventsRecord({
 }
 
 function QueriesRecord({ api, days }: { api: ApiClient; days: number }) {
-  const pages = useEventPages('queries', days, (cursor) => meActivityApi(api).queries(days, cursor))
+  const pages = useInfiniteQuery(queriesPagesQuery(api, days))
   return (
     <>
       <Lead>{`Every query and catalog read logged against your account in the last ${days} days.`}</Lead>
@@ -1174,15 +1263,9 @@ function RatingsRecord({ api }: { api: ApiClient }) {
 
 function SyncRecord({ api, days }: { api: ApiClient; days: number }) {
   const [now] = useState(() => new Date())
-  const sync = useQuery({
-    queryKey: ['me-activity', 'sync-head', days],
-    queryFn: () => meActivityApi(api).sync(days, null),
-    placeholderData: keepPreviousData,
-  })
-  const pages = useEventPages('sync', days, (cursor) => meActivityApi(api).sync(days, cursor))
-  const lastPull = sync.data?.last_pull_at
-    ? formatTimestamp(sync.data.last_pull_at, { now })
-    : 'never'
+  const pages = useInfiniteQuery(syncPagesQuery(api, days))
+  const lastPullAt = pages.data?.pages[0]?.last_pull_at
+  const lastPull = lastPullAt ? formatTimestamp(lastPullAt, { now }) : 'never'
   return (
     <>
       <Lead>
@@ -1199,30 +1282,23 @@ function SyncRecord({ api, days }: { api: ApiClient; days: number }) {
   )
 }
 
-function RecordBody({
-  api,
-  days,
-  view,
-  onViewChange,
-}: {
-  api: ApiClient
-  days: number
-  view: RecordView
-  onViewChange: (view: RecordView) => void
-}) {
+function RecordBody({ ctx }: { ctx: ActivityContext }) {
+  const { api, days, view, rhythm, onViewChange } = ctx
   return (
     <>
       <ViewTabs
         views={RECORD_VIEWS.map((id) => ({
           id,
           label: RECORD_LABELS[id],
-          href: recordHref(days, id),
+          href: recordHref(days, id, rhythm),
         }))}
         activeId={view}
         onSelect={(id) => onViewChange(id as RecordView)}
         compact
       />
-      {view === 'sessions' ? <SessionsRecord api={api} days={days} /> : null}
+      {view === 'sessions' ? (
+        <SessionsRecord api={api} days={days} offset={ctx.offset} setOffset={ctx.onOffsetChange} />
+      ) : null}
       {view === 'ratings' ? <RatingsRecord api={api} /> : null}
       {view === 'tokens' ? <TokensRecord api={api} days={days} /> : null}
       {view === 'queries' ? <QueriesRecord api={api} days={days} /> : null}
@@ -1364,12 +1440,13 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
   ]
 }
 
-export function activitySections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
-  const sections = personalSections(summary, ctx)
-  const board = summary.leaderboard
+export function activitySections(ctx: ActivityContext): DetailSection[] {
+  const summary = ctx.summary.data
+  const sections = personalSections(ctx)
+  const board = summary?.leaderboard
     ? leaderboardSections(summary.leaderboard, summary.days, summary.upload_only != null)
     : []
-  const skills = summary.skills ? skillsSections(summary.skills, summary.days) : []
+  const skills = summary?.skills ? skillsSections(summary.skills, summary.days) : []
   return [
     ...sections,
     ...enterpriseSections(ctx.enterprise),
@@ -1378,15 +1455,8 @@ export function activitySections(summary: ActivitySummary, ctx: ActivityContext)
     {
       id: 'record',
       title: 'The record behind the numbers',
-      meta: `Every session, what it cost, the data it read and your workspace syncs — the last ${summary.days} days, newest first.`,
-      body: (
-        <RecordBody
-          api={ctx.api}
-          days={summary.days}
-          view={ctx.view}
-          onViewChange={ctx.onViewChange}
-        />
-      ),
+      meta: `Every session, what it cost, the data it read and your workspace syncs — the last ${ctx.days} days, newest first.`,
+      body: <RecordBody ctx={ctx} />,
     },
   ]
 }

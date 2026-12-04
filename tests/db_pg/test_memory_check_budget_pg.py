@@ -239,18 +239,10 @@ def _finished_evaluation(stores, *, name, cost, reason):
 
 
 def test_recovery_counts_an_evaluation_at_the_mean_cost_of_recent_ones_when_measured(stores, now, monkeypatch):
-    from app import switches
     from src.corporate_memory import check_budget, check_recovery
     from src.corporate_memory.checks import BUDGET_REASON
 
     config = {"check_daily_budget_usd": 5.0, "check_runs_per_arm": 3}
-    measured = {"on": True}
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name: measured["on"] if name == check_recovery.MEASURED_ESTIMATE_SWITCH else real(name),
-    )
     monkeypatch.setattr(check_budget, "typical_attempt_cost", lambda _now: 0.2)
     assert check_recovery.evaluation_estimate(config, now) == pytest.approx(4.8)
     _finished_evaluation(stores, name="alpha", cost=1.0, reason="lift")
@@ -258,5 +250,3 @@ def test_recovery_counts_an_evaluation_at_the_mean_cost_of_recent_ones_when_meas
     _finished_evaluation(stores, name="gamma", cost=0.3, reason=BUDGET_REASON)
     _finished_evaluation(stores, name="delta", cost=0.0, reason="lift")
     assert check_recovery.evaluation_estimate(config, now) == pytest.approx(1.5)
-    measured["on"] = False
-    assert check_recovery.evaluation_estimate(config, now) == pytest.approx(4.8)

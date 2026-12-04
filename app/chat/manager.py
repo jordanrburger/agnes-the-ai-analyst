@@ -118,8 +118,16 @@ from app.chat.message_parts import (
     parts_to_tool_results,
 )
 from app.chat.persistence import ChatRepository
+from app.chat.presentation import parse as presentation_parse
+from app.chat.presentation import turn_note as presentation_turn_note
 from app.chat.profile_context import PROFILE_KV_PREFIX
-from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, DATA_APP_ASK_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
+from app.chat.profiles import (
+    ARTIFACT_DISCUSS_SLUG,
+    DATA_APP_ASK_SLUG,
+    DATA_APP_DISCUSS_SLUG,
+    WORKFLOW_DESIGNER_SLUG,
+    ChatProfile,
+)
 from app.chat.provider import (
     RUNNER_UNREACHABLE_RC,
     SandboxCapacityError,
@@ -142,8 +150,6 @@ from app.chat.session_status import (
 )
 from app.chat.sources import RECORD_KINDS
 from app.chat.sources import verdict as sources_verdict
-from app.chat.presentation import parse as presentation_parse
-from app.chat.presentation import turn_note as presentation_turn_note
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import (
@@ -5359,7 +5365,7 @@ class ChatManager:
                 raise
             prepared_session = copy.deepcopy(session)
             session_dir = await self._run_workspace_preparation(
-                session, lambda: self._prepare_user_session_dir(prepared_session, designer_prof)
+                session, lambda: self._prepare_user_session_dir(prepared_session, designer_prof), threaded=True
             )
             live.session_dir = session_dir
             return session_dir
@@ -5371,7 +5377,7 @@ class ChatManager:
         )
         prepared_session = copy.deepcopy(session)
         session_dir = await self._run_workspace_preparation(
-            session, lambda: self._prepare_user_session_dir(prepared_session, prof)
+            session, lambda: self._prepare_user_session_dir(prepared_session, prof), threaded=True
         )
         live.session_dir = session_dir
         live.companion_fingerprint = resolution.pin_fingerprint
@@ -7399,7 +7405,7 @@ class ChatManager:
             elif session_dir is None:
                 prepared_session = copy.deepcopy(session)
                 session_dir = await self._run_workspace_preparation(
-                    session, lambda: self._prepare_user_session_dir(prepared_session)
+                    session, lambda: self._prepare_user_session_dir(prepared_session), threaded=True
                 )
         tool_fingerprint = await asyncio.to_thread(_current_tool_fingerprint, session.agent_id)
         try:
@@ -7582,7 +7588,7 @@ class ChatManager:
         else:
             prepared_session = copy.deepcopy(session)
             session_dir = await self._run_workspace_preparation(
-                session, lambda: self._prepare_user_session_dir(prepared_session, ensure=True)
+                session, lambda: self._prepare_user_session_dir(prepared_session, ensure=True), threaded=True
             )
         live = LiveSession(
             chat_id=chat_id,
@@ -8290,7 +8296,7 @@ class ChatManager:
             from src.repositories import users_repo
 
             user = users_repo().get_by_email(session.user_email)
-            if not user:
+            if not user or not computers_service.host_ready():
                 return None
             return computers_service.computer_for_run(self._load_agent_row(session.agent_id, session), user["id"])
 
@@ -12662,7 +12668,11 @@ class ChatManager:
 
     async def _app_agent_handoff_grant(self, live: LiveSession, frame: dict) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"))
-        if tool != approval_policy.AGENT_HANDOFF_TOOL or not live.agent_id or live.profile != DATA_APP_ASK_SLUG:
+        if (
+            tool != approval_policy.AGENT_HANDOFF_TOOL
+            or not live.agent_id
+            or live.profile not in (DATA_APP_ASK_SLUG, DATA_APP_DISCUSS_SLUG)
+        ):
             return None
         from app.instance_config import get_agent_data_app_access_enabled
 

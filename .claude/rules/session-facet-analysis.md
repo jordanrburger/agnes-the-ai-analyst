@@ -19,8 +19,8 @@ error, which outranks everything inferred from the transcript — and stores whi
 on every row, so a surprising verdict is always traceable. Storage
 (`session_facets`, Postgres-only under the A3 ratchet) is cached on
 `(source, thread_id, conversation_end, prompt_version)` so a conversation is billed one LLM
-call only when it actually changes; off by default via
-`session_analysis.enabled`. A second increment layers leaf-topic clustering
+call only when it actually changes; on by default, with
+`session_analysis.enabled` as its kill switch. A second increment layers leaf-topic clustering
 on top, in four more Postgres-only tables (migration `0146`): an hourly
 `session-topics-assign` LIGHT-lane job embeds distilled facet text (never raw
 transcripts) and assigns it to the active KMeans run. It job-chains a

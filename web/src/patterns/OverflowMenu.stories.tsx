@@ -131,6 +131,32 @@ export const GenericTooltip: Story = {
   },
 }
 
+export const DisabledReasonOnAPhone: Story = {
+  parameters: {
+    viewport: { defaultViewport: 'mobile1' },
+    docs: {
+      description: {
+        story:
+          'A menu where an item is disabled with a `disabledReason` gets the same fixed width as a menu with descriptions, so the reason wraps instead of running off a phone screen, and it keeps 16 px from the screen edges.',
+      },
+    },
+  },
+  args: {
+    label: 'Actions for Retired bot',
+    items: [
+      { label: 'Edit…', onSelect: fn() },
+      {
+        label: 'Rotate token…',
+        disabled: true,
+        disabledReason:
+          'Its service account is deactivated, so a new token would not work. Activate it in People, under Service accounts.',
+        onSelect: fn(),
+      },
+      { label: 'Resync…', onSelect: fn() },
+    ],
+  },
+}
+
 export const GroupedWithDescriptions: Story = {
   parameters: {
     docs: {

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from time import monotonic
 from typing import Any
@@ -28,6 +29,7 @@ from src.data_apps.views import (
     VIEWS_FILE,
     HARD_MAX_ROW_LIMIT,
     VIEWS_FILE_MAX_BYTES,
+    TrustDeclaration,
     ViewsDeclaration,
     ViewsError,
     bind_action,
@@ -178,6 +180,7 @@ def agent_access_state(row: Mapping[str, Any], stored: Mapping[str, Any] | None 
             "tabs": [],
             "actions": [],
             "ui_targets": [],
+            "trust": None,
             "allowed_agents": None,
             "append_agents": [],
             "_sha": None,
@@ -235,6 +238,7 @@ def agent_access_state(row: Mapping[str, Any], stored: Mapping[str, Any] | None 
         "tabs": [t.public() for t in declaration.tabs] if declaration else [],
         "actions": [a.public() for a in declaration.actions] if declaration else [],
         "ui_targets": [t.public() for t in declaration.ui_targets] if declaration else [],
+        "trust": declaration.trust.public() if declaration and declaration.trust else None,
         "allowed_agents": _allowed_agent_details(stored.get("allowed_agent_ids")),
         "append_agents": _allowed_agent_details(stored.get("append_agent_ids")) or [],
         "_sha": sha,
@@ -551,6 +555,7 @@ def run_action(
     *,
     declaration: ViewsDeclaration,
     require_read_only: bool = False,
+    record_activity: bool = True,
 ) -> tuple[dict[str, Any], ActingIdentity]:
     from app.auth.data_app_viewer import VIEWER_HEADER, mint_viewer_assertion
 
@@ -594,7 +599,8 @@ def run_action(
         raise ViewAccessError("app_unreachable", 502) from exc
     except UnicodeError as exc:
         raise ViewAccessError("app_unreachable", 502) from exc
-    _record_app_activity(row)
+    if record_activity:
+        _record_app_activity(row)
     raw = b"".join(chunks)
     content = raw[:ACTION_BODY_MAX_BYTES]
     truncated = len(raw) > ACTION_BODY_MAX_BYTES
@@ -872,3 +878,144 @@ def read_progress(
     if shaped is None:
         raise ViewAccessError("progress_unavailable", 502, {"status_code": result.get("status_code")})
     return {"app": row["slug"], "report": report, "period": period, **shaped}, identity
+
+
+TRUST_VERDICTS = ("ok", "stale", "blocked")
+TRUST_REASONS_MAX = 3
+TRUST_TEXT_MAX = 200
+TRUST_LIST_MAX = 200
+_CURRENCY_SYMBOLS = {"CZK": "Kč", "EUR": "€", "USD": "$", "GBP": "£"}
+_TB_DETAIL = re.compile(r"difference\s+(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d.]|,\d)", re.IGNORECASE)
+_COMPLETENESS_DETAIL = re.compile(r"(\d+)\s+missing\s+of\s+(\d+)", re.IGNORECASE)
+
+
+def _trust_text(value: Any) -> str:
+    return " ".join(str(value).split())[:TRUST_TEXT_MAX] if isinstance(value, (str, int, float)) else ""
+
+
+def _readable(code: str) -> str:
+    words = " ".join(code.replace("_", " ").replace("-", " ").split())
+    return words[:1].upper() + words[1:].lower() if words else ""
+
+
+def _money(amount: float, currency: str) -> str:
+    size = f"{abs(amount):,.0f}"
+    symbol = _CURRENCY_SYMBOLS.get(currency)
+    return f"{symbol}{size}" if symbol else f"{size} {currency}".strip()
+
+
+def _check_reason(check: Mapping[str, Any], trust: TrustDeclaration) -> str:
+    """One failed data check as a sentence a person reads, never the app's raw codes when it can help it."""
+    source = _trust_text(check.get("source")).lower()
+    name = _trust_text(check.get("check"))
+    detail = _trust_text(check.get("detail"))
+    if source == "trial_balance":
+        company = trust.label(name) if name else "A company"
+        found = _TB_DETAIL.search(detail)
+        if found:
+            try:
+                amount = float(found.group(1).replace(",", ""))
+            except ValueError:
+                amount = None
+            if amount is not None:
+                return f"{company}: the trial balance is off by {_money(amount, trust.currency)}."
+        return f"{company}: the trial balance doesn't balance."
+    if source == "completeness":
+        found = _COMPLETENESS_DETAIL.search(detail)
+        what = _readable(name).lower() or "records"
+        if found:
+            return f"{found.group(1)} of {found.group(2)} expected {what} are missing."
+    label = _readable(name) if name else "A data check"
+    if source == "score" and detail:
+        return f"{label}: {detail}"
+    return f"{label} check failed." if name else "A data check failed."
+
+
+def trust_shape(body: Any, trust: TrustDeclaration) -> dict[str, Any] | None:
+    """The app's data check in the shape the page shows it, or None when it isn't the agreed shape.
+
+    ``{"verdict": "stale", "tables": [{"key": "journal", "last_import": "...", "stale": true}],
+    "data_version": {"present": true, "missing_subunits": [...], "versions": [...]},
+    "failed_checks": [{"source": "trial_balance", "check": "<company>", "detail": "difference 12400"}],
+    "source": {"freshness_measured": true}}``. The app's ``reason`` is written for agents and is not
+    shown; the app's text is untrusted, so only short plain strings are kept.
+    """
+    if not isinstance(body, Mapping) or body.get("verdict") not in TRUST_VERDICTS:
+        return None
+    tables = body.get("tables") if isinstance(body.get("tables"), list) else []
+    stale_tables = [
+        {
+            "key": _trust_text(t.get("key")),
+            "label": _readable(_trust_text(t.get("key"))),
+            "last_import": _trust_text(t.get("last_import")) or None,
+        }
+        for t in tables[:TRUST_LIST_MAX]
+        if isinstance(t, Mapping) and t.get("stale") is True and _trust_text(t.get("key"))
+    ]
+    version = body.get("data_version") if isinstance(body.get("data_version"), Mapping) else {}
+    raw_missing = version.get("missing_subunits") if isinstance(version.get("missing_subunits"), list) else []
+    missing = [
+        {"entity": code, "label": trust.label(code)}
+        for code in (_trust_text(m) for m in raw_missing[:TRUST_LIST_MAX])
+        if code
+    ]
+    versions = version.get("versions") if isinstance(version.get("versions"), list) else []
+    no_data = version.get("present") is False or (bool(version) and not versions and not missing)
+    raw_checks = body.get("failed_checks") if isinstance(body.get("failed_checks"), list) else []
+    checks = [c for c in raw_checks if isinstance(c, Mapping)][:TRUST_LIST_MAX]
+    source = body.get("source") if isinstance(body.get("source"), Mapping) else {}
+    measured = source.get("freshness_measured")
+    return {
+        "verdict": body["verdict"],
+        "stale_tables": stale_tables,
+        "missing": missing,
+        "no_data": bool(no_data) and body["verdict"] == "blocked",
+        "failed_count": len(checks),
+        "reasons": [_check_reason(c, trust) for c in checks[:TRUST_REASONS_MAX]],
+        "freshness_measured": measured if isinstance(measured, bool) else None,
+    }
+
+
+def default_trust_period(today: date | None = None) -> str:
+    """The month a page checks when the app doesn't say which month is on screen: the month being closed."""
+    today = today or datetime.now(UTC).date()
+    year, month = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
+    return f"{year:04d}-{month:02d}"
+
+
+def read_trust(
+    row: Mapping[str, Any],
+    period: str | None,
+    tab: str | None,
+    caller: Any,
+    *,
+    declaration: ViewsDeclaration,
+    runner: Callable[..., tuple[dict[str, Any], ActingIdentity]] | None = None,
+) -> tuple[dict[str, Any], ActingIdentity | None]:
+    """Whether the data behind ``period`` (YYYY-MM) can be trusted on ``tab``, from the app's declared check, as the caller.
+
+    A page the declaration doesn't cover answers ``applies: false`` without asking the app.
+    """
+    trust = declaration.trust
+    if trust is None:
+        raise ViewAccessError("trust_not_declared", 404, {})
+    period = period or default_trust_period()
+    match = re.fullmatch(r"(\d{4})-(\d{2})", period)
+    if not match or not 1 <= int(match.group(2)) <= 12:
+        raise ViewAccessError("period_invalid", 422, {"expected": "YYYY-MM"})
+    base: dict[str, Any] = {
+        "app": row["slug"],
+        "period": period,
+        "details_tab": trust.details_tab or None,
+        "sources_tab": trust.sources_tab or None,
+    }
+    if tab is not None and tab not in trust.tabs:
+        return {**base, "applies": False}, None
+    value = f"{match.group(1)}{match.group(2)}" if trust.period_format == "YYYYMM" else period
+    result, identity = (runner or functools.partial(run_action, record_activity=False))(
+        row, trust.action, {trust.period_parameter: value}, caller, declaration=declaration, require_read_only=True
+    )
+    shaped = trust_shape(result.get("body"), trust) if result.get("ok") and not result.get("truncated") else None
+    if shaped is None:
+        raise ViewAccessError("trust_unavailable", 502, {"status_code": result.get("status_code")})
+    return {**base, "applies": True, **shaped}, identity

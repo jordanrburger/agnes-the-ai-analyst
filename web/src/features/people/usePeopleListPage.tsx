@@ -92,6 +92,7 @@ export function usePeopleListPage({
     void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })
   const lit = effectiveHighlights(search, isAdmin)
   const mine = useMineUnit(email, enabled && search.who === 'mine')
+  const noUnitOfMine = search.who === 'mine' && mine.none === true
   const scope = listScope(search, { isAdmin, mine })
   const outside = search.who === 'unit' && search.unit === NOT_IN_DIRECTORY_PARAM
   const withGroups = scope.clients.includes('groups')
@@ -250,12 +251,13 @@ export function usePeopleListPage({
       count: nobody ? undefined : 'auto',
     },
     tabs: nobody ? (
-      <PeopleTabs active="list" search={search} />
+      <PeopleTabs view="list" search={search} isAdmin={isAdmin} noUnitOfMine={noUnitOfMine} />
     ) : (
       <PeopleToolbar
         view="list"
         search={search}
         isAdmin={isAdmin}
+        noUnitOfMine={noUnitOfMine}
         layer={layer}
         searchRef={searchRef}
         onFindPerson={(picked) =>
@@ -277,7 +279,7 @@ export function usePeopleListPage({
       onChange: (q) => go({ ...search, q: q || undefined }),
       onClear: () => go({ ...search, ...DISPLAY_DEFAULTS, q: undefined }),
       server: true,
-      drawn: { inputRef: searchRef, filtered: !noUnit && displayChanged(search, isAdmin, false) },
+      drawn: { inputRef: searchRef, filtered: !noUnit && displayChanged(search, isAdmin, 'list') },
     },
     query: {
       data: shown,

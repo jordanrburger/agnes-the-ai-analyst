@@ -354,7 +354,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # engine sandbox's no-CLI rendering is a different document and is
         # covered in tests/test_claude_md_renderer.py, not here.
         "has_cli": True,
-        "instance": {"name": "Agnes Eval", "subtitle": ""},
+        "instance": {"name": "Agnes Eval", "subtitle": "", "brand": "Agnes"},
         "server": {
             "url": "https://agnes.example.com",
             "hostname": "agnes.example.com",

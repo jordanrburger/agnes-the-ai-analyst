@@ -1001,6 +1001,7 @@ class LiveDataService:
             resolution = None
             tables: list[str] | None = None
             read: list[str] | None = None
+            bases: bq_references.SourceBases | None = None
             try:
                 sql = reader_params.default_sql(query) if query.parameters else query.sql
                 if query.metric is not None or query.certified is not None:
@@ -1063,6 +1064,9 @@ class LiveDataService:
                 }
                 evidence = certified_entries.attempt_evidence(resolution) if prior is None else prior.get("evidence")
                 write = self._carried_write(query, prior, message, evidence)
+                if not write["object_key"]:
+                    record = None if bases is None else self._failed_run_record(bases, sql, tables)
+                    write = {**write, "source_bases": record}
                 if isinstance(exc, row_cap.PartialResult):
                     write = {**write, "truncated": over_cap, "source_tables": read}
                 elif prior is None and isinstance(exc, ArtifactError) and exc.code == "result_too_large":
@@ -3687,6 +3691,13 @@ class LiveDataService:
         if tables is None:
             return None
         return result_record(bases, self._table_rows(tables))
+
+    def _failed_run_record(self, bases: Any, sql: str, tables: Any) -> Any:
+        try:
+            return self._result_record(bases, sql, tables=tables)
+        except Exception:
+            log.warning("artifacts: could not record the tables of a failed query", exc_info=True)
+            return None
 
     def _stored_withheld(self, gate: Any, record: Any, tables: Any) -> bool:
         if not isinstance(tables, list):

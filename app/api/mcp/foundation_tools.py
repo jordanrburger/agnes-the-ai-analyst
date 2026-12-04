@@ -2724,7 +2724,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         "session_analysis",
         "enabled",
         "AGNES_SESSION_ANALYSIS_ENABLED",
-        False,
+        True,
     ),
     (
         frozenset(
@@ -10113,8 +10113,8 @@ def register_foundation_tools(
         ``level``, ``kind``, ``status`` and their window, narrowed by ``node_id`` or ``level``
         like the tree (empty for ``level="theme"``: findings sit on Topics and
         Categories; ``counts`` always cover every finding) (``truncated`` past 200), never the conversations behind them (join ``node_id`` against the tree for names
-        and health). While the ``agent_instruction_proposals`` switch is on,
-        and no ``node_id`` or ``level`` narrows them, they also carry agent
+        and health). When no ``node_id`` or ``level`` narrows them, they
+        also carry agent
         findings (``agent_low_success``, ``level`` ``agent``): a named agent
         whose conversations succeed well below the rest of the instance on the
         same Topics, with ``agent_id`` set and ``node_id`` null. While Topic
@@ -10206,8 +10206,7 @@ def register_foundation_tools(
         Reads ``GET /api/admin/session-analysis/history`` and
         ``/snapshots[/{id}|/compare|/{id}/download]``; mirrors ``agnes admin
         session-analysis history`` and ``snapshots list|show|compare|export``.
-        Taking a snapshot is CLI and REST only. Snapshots need the
-        ``session_analysis_snapshots`` switch; everything needs an admin PAT
+        Taking a snapshot is CLI and REST only. Everything needs an admin PAT
         and the Postgres app-state backend.
         """
         root = f"{base_url}/api/admin/session-analysis"

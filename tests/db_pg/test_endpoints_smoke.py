@@ -1719,14 +1719,9 @@ class TestMemoryLoopReadsSmoke:
         assert c.get("/api/memory/pipeline", headers=_analyst_headers(seeded_app_both)).status_code == 403
 
     def test_use_report_is_admin_only_and_404_while_its_switch_is_off(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         assert c.get("/api/memory/use-report", headers=_analyst_headers(seeded_app_both)).status_code == 403
-        off = c.get("/api/memory/use-report", headers=h)
-        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_use_report" or real(name))
         on = c.get("/api/memory/use-report", headers=h)
         expected = 501 if seeded_app_both["backend"] == "duckdb" else 200
         assert on.status_code == expected, on.text
@@ -1776,14 +1771,9 @@ class TestMemoryOpenQuestionsSmoke:
 
 class TestMemoryQuestionDecideSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         base = "/api/memory/open-questions"
-        assert c.post(f"{base}/q_x/draft", json={}, headers=h).json()["detail"]["error"] == "not_found"
-        real = switches.switch_value
-        on = {"corporate_memory_v2", "memory_question_decide"}
-        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
         responses = [
             c.post(f"{base}/q_x/draft", json={}, headers=h),
             c.post(f"{base}/q_x/resolution", json={"target": "decision", "text": "Yes."}, headers=h),
@@ -1801,16 +1791,11 @@ class TestMemoryQuestionDecideSmoke:
 
 class TestMemoryQuestionOffersSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         pref = "/api/me/preferences/question-offers"
-        assert c.get(pref, headers=h).status_code == 404
         from app.api import memory_question_offers
 
-        real = switches.switch_value
-        on = {"corporate_memory_v2", "memory_question_offers"}
-        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
         monkeypatch.setattr(memory_question_offers, "offers_on", lambda: True)
         responses = [
             c.get(pref, headers=h),
@@ -1865,6 +1850,7 @@ class TestMemoryQuestionAsksSmoke:
 
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         base = "/api/memory/question-asks"
+        monkeypatch.setattr("app.api.memory_question_asks.asks_on", lambda: False)
         assert c.get(base, headers=h).status_code == 404
         monkeypatch.setattr(question_routing, "asks_on", lambda: True)
         monkeypatch.setattr("app.api.memory_question_asks.asks_on", lambda: True)
@@ -1888,6 +1874,7 @@ class TestMemoryOwnerDigestSmoke:
         from src.corporate_memory import question_routing
 
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        monkeypatch.setattr(question_routing, "owners_on", lambda: False)
         assert c.get("/api/memory/owner-digest", headers=h).status_code == 404
         monkeypatch.setattr(question_routing, "owners_on", lambda: True)
         response = c.get("/api/memory/owner-digest", headers=h)
@@ -1902,13 +1889,9 @@ class TestMemoryOwnerDigestSmoke:
 
 class TestMemorySourceGapsSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         base = "/api/memory/source-gaps"
-        assert c.get(base, headers=h).status_code == 404
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_curator_routing" or real(name))
         responses = [
             c.get(base, headers=h),
             c.put(f"{base}/prop_x/domain", json={"domain_id": None}, headers=h),
@@ -7097,12 +7080,6 @@ class TestSessionAnalysisSmoke:
         assert body["launch"]["source"] is None
 
     def test_snapshots_round_trip_on_pg_and_fail_clean_on_duckdb(self, seeded_app_both, monkeypatch):
-        from app import switches
-
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "session_analysis_snapshots" else real(name)
-        )
         env = seeded_app_both
         c, h = env["client"], self._headers(env)
         r = c.post("/api/admin/session-analysis/snapshots", json={"label": "At launch"}, headers=h)
@@ -7192,13 +7169,13 @@ class TestSessionAnalysisSmoke:
             return
         assert r.status_code == 200, r.text
         body = r.json()
-        # Off by default; the scheduler follows a config save within a minute (#2855).
-        assert body["enabled"] is False
+        assert body["enabled"] is True
         assert "scheduler_requires_restart" not in body
 
-    def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both):
+    def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both, monkeypatch):
         """A run costs money per conversation; it must not start when off."""
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
         r = env["client"].post("/api/admin/session-analysis/run?corpus=both", headers=self._headers(env))
         if env["backend"] == "duckdb":
             assert r.status_code in (409, 501), r.text
@@ -7228,30 +7205,33 @@ class TestSessionAnalysisSmoke:
         # No facet row stored for this thread — 404, not a 500.
         assert r.status_code == 404, r.text
 
-    def test_reextract_is_refused_while_the_feature_is_off(self, seeded_app_both):
+    def test_reextract_is_refused_while_the_feature_is_off(self, seeded_app_both, monkeypatch):
         """The disabled check runs before any repository read, so both
         backends answer the same way here — unlike the rest of this page."""
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
         r = env["client"].post(
             "/api/admin/session-analysis/facets/chat/does-not-exist/reextract",
             headers=self._headers(env),
         )
         assert r.status_code == 409, r.text
 
-    def test_capture_is_refused_while_session_analysis_is_off(self, seeded_app_both):
+    def test_capture_is_refused_while_session_analysis_is_off(self, seeded_app_both, monkeypatch):
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
         r = env["client"].post(
             "/api/admin/session-analysis/facets/chat/does-not-exist/capture",
             headers=self._headers(env),
         )
         assert r.status_code == 409, r.text
 
-    def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
+    def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both, monkeypatch):
         """Clustering off closes the gate before session_topics_repo() (PG-only)
         is ever resolved, so DuckDB and Postgres answer identically here —
         unlike the summary/facets/status/run routes above, which reach a
         PG-only repo unconditionally and so split 501-vs-200."""
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED", "false")
         r = env["client"].get("/api/admin/session-analysis/topics", headers=self._headers(env))
         assert r.status_code == 200, r.text
         body = r.json()

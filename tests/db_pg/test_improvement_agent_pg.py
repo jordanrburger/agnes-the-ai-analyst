@@ -943,7 +943,7 @@ def test_an_author_in_several_groups_holds_the_open_proposal_they_repeat(store, 
     _run(Scripted())
     lesson = _lessons(proposals)[statement]
     assert lesson["payload"]["scope_held"] is True
-    config = {"approval_policy": "auto", "min_distinct_users": 1, "settle_unproven": True}
+    config = {"approval_policy": "auto", "min_distinct_users": 1}
     assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
     evaluation = {"status": "unverified", "reason": "no_lift", "baseline_rate": 1.0, "candidate_rate": 1.0}
     assert already_known({**lesson, "status": "unverified"}, config, evaluation) is False
@@ -991,7 +991,6 @@ def test_the_outside_group_warning_follows_who_joined_and_their_current_groups(s
 
 @pytest.fixture
 def team_groups(store, monkeypatch):
-    from app import switches
     from src.repositories import (
         memory_domains_repo,
         resource_grants_repo,
@@ -1000,8 +999,6 @@ def team_groups(store, monkeypatch):
         users_repo,
     )
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
     ids = {}
     for name, domain in (("Sales", "md_sales"), ("Support", "md_support"), ("All staff", "md_staff")):
         group = user_groups_repo().ensure(name)
@@ -1120,7 +1117,6 @@ def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(s
 def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_proposal(
     store, team_groups, monkeypatch
 ):
-    from app import switches
     from src.corporate_memory.policy import counted_support, policy_decision
 
     signals, proposals, _ = store
@@ -1145,17 +1141,11 @@ def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_
     lesson = _lessons(proposals)[statement]
     assert counted_support(lesson) == 2
     assert policy_decision({**lesson, "status": "verified"}, config) == "auto"
-    on = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and on(name))
-    assert counted_support({**lesson, "support_distinct_users": 3}) == 3
 
 
 def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeypatch):
-    from app import switches
     from src.repositories import user_group_members_repo, user_groups_repo
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
     gamma = user_groups_repo().ensure("Gamma")
     user_group_members_repo().add_member("gamma_user", gamma["id"], source="admin")
     signals, proposals, _ = store
@@ -1318,7 +1308,7 @@ def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_jo
     reader = MemoryReader.organisation()
     gaps = [proposals.get(row["id"], reader=reader) for row in proposals.list(target_kind="source_gap", reader=reader)]
     assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
-    config = {"approval_policy": "auto", "min_distinct_users": 1, "settle_unproven": True}
+    config = {"approval_policy": "auto", "min_distinct_users": 1}
     verified = {**lesson, "status": "verified", "support_distinct_users": 5}
     assert policy_decision(verified, config) == "review"
     unproven = {**lesson, "status": "unverified"}

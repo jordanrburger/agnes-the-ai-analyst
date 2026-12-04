@@ -1365,12 +1365,6 @@ def get_unsaved_changes_guard_enabled() -> bool:
     return bool(switch_value("unsaved_changes_guard"))
 
 
-def get_learned_check_results_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("learned_check_results"))
-
-
 def get_admin_apps_status_marks_enabled() -> bool:
     from app.switches import switch_value
 
@@ -2213,6 +2207,12 @@ def with_brand(text: str, *, html: bool = False) -> str:
     article = "n" if brand[:1].lower() in "aeiou" else ""
     text = _ARTICLE_BEFORE_BRAND.sub(lambda m: f"{m.group(1)}{article} {BRAND_PLACEHOLDER}", text)
     return text.replace(BRAND_PLACEHOLDER, brand)
+
+
+def fix_brand_articles(text: str, brand: str) -> str:
+    article = "n" if brand[:1].lower() in "aeiou" else ""
+    pattern = re.compile(rf"\b([Aa])n? (?={re.escape(brand)}\b)")
+    return pattern.sub(lambda m: f"{m.group(1)}{article} ", text)
 
 
 def with_brand_deep(value: Any) -> Any:
@@ -4477,7 +4477,9 @@ def get_session_analysis_config() -> dict | None:
     a scheduler tick, and a typo in ``instance.yaml`` should degrade the
     feature, not take the tick down with it.
     """
-    if not feature_enabled("session_analysis", "enabled", env_var="AGNES_SESSION_ANALYSIS_ENABLED", default=False):
+    from app.switches import switch_value
+
+    if not switch_value("session_analysis"):
         return None
 
     model = str(get_value("session_analysis", "model", default="") or "").strip()
@@ -4796,7 +4798,7 @@ def memory_keep_quoted_min_chars() -> int:
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
-    if not feature_enabled("corporate_memory_v2", "enabled", default=False):
+    if not switch_value("corporate_memory_v2"):
         return None
     policy = get_value("corporate_memory_v2", "approval_policy", default="review")
     default, lo, hi = MEMORY_MIN_DISTINCT_USERS_BOUNDS
@@ -4813,7 +4815,6 @@ def get_memory_config() -> dict | None:
         **_memory_check_config(),
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
-        "settle_unproven": bool(switch_value("memory_settle_unproven")),
     }
 
 
@@ -5041,10 +5042,6 @@ AGENT_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
 def get_agent_findings_config() -> AgentFindingThresholds | None:
     findings = get_session_analysis_findings_config()
     if findings is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("agent_instruction_proposals"):
         return None
     defaults = AgentFindingThresholds()
     ints = {

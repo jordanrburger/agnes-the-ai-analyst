@@ -29,7 +29,6 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "chat_data_overview",
         "chat_durable_turns",
         "company_decisions",
-        "corporate_memory_v2",
         "desktop_app_download",
         "graph",
         "knowledge_repository",

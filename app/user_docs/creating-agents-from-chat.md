@@ -1,7 +1,7 @@
 ---
 title: Creating an agent from chat
 summary: Ask one of your agents to create a new agent for you, in your chat on the web, in Slack or in Teams.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 11
 requires: agent_chat_setup
 ---
@@ -155,7 +155,7 @@ address and secret appear once on the card after you apply it.
 The agent never asks you to type a password or token in the chat. To give it
 its own token for a connection, a Git token, a new agent token or a change
 trigger secret, it shows a card with **Open secure form**: what you type there
-goes straight to Agnes, never into the chat.
+goes straight to {{ brand }}, never into the chat.
 
 ## Connecting a service from the chat
 
@@ -166,7 +166,7 @@ so the agent carries on with the job; Undo on the card takes it back. If
 you are already signed in, the card offers "Use in" the agent instead. If an admin
 limited the service to other groups, "Ask an admin for access" sends your request to
 the admins' Inbox; you get a notice when they decide, and can connect it then. A
-service nobody has added to Agnes yet can only be added by an admin, in MCP sources.
+service nobody has added to {{ brand }} yet can only be added by an admin, in MCP sources.
 
 A chat works without your admin rights, so an admin needs a service shared with
 them like everyone else. For an admin the card says so and offers "Give me access",
@@ -183,8 +183,8 @@ that isn't listed. The same card then shows in the chat.
 
 ## From Claude and the command line
 
-You can also create and change agents from Claude through your Agnes connector:
-ask Claude to "create an Agnes agent called Pipeline Watch". The same works on
+You can also create and change agents from Claude through your {{ brand }} connector:
+ask Claude to "create an {{ brand }} agent called Pipeline Watch". The same works on
 the command line with your own token: `agnes agent create "Pipeline Watch"`,
 then `agnes agent update pipeline-watch --tone friendly`. The agent is ready at
 once, yours, and gets no data, plugin or connection you cannot use yourself.

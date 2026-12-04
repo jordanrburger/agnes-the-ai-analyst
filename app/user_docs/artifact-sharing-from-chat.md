@@ -1,7 +1,7 @@
 ---
 title: Sharing an artifact from the chat
 summary: Ask the chat to share an artifact with a person or a group, change their role, and undo it.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 34
 ---
 

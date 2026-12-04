@@ -58,6 +58,7 @@ from app.instance_config import (
     get_admin_apps_status_marks_enabled,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
+    get_artifact_viewer_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_agent_data_app_access_enabled,
@@ -69,7 +70,6 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_knowledge_enabled,
-    get_learned_check_results_enabled,
     get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
@@ -1983,6 +1983,8 @@ def page_skeleton(path: str, user_id: str | None = None) -> Markup:
         kind = skeletons["routes"].get(_ROUTE_PARAM.sub(r"$\1", path), "page")
         if kind == "home" and not _home_focus_enabled(user_id):
             kind = "home-classic"
+        if kind == "artifact":
+            kind = "viewer" if get_artifact_viewer_enabled() else "detail"
         return Markup(skeletons["kinds"].get(kind) or skeletons["kinds"]["page"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
         return Markup("")
@@ -2186,10 +2188,14 @@ def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list
     return cached[1]
 
 
+def branded_route_title(title: str) -> str:
+    return title.replace("{{ brand }}", get_instance_brand_short())
+
+
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
     entry: dict[str, Any] = {"path": route.path, "spa": route.spa or switched_on(route), "chrome": route.chrome}
     if route.title:
-        entry["title"] = route.title
+        entry["title"] = branded_route_title(route.title)
     if route.sheet:
         entry["sheet"] = True
     if route.full_width:
@@ -2407,7 +2413,6 @@ def build_bootstrap(
         "copilot_conversation_prewarm": copilot and early_admission_enabled(chat_config),
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
-        "learned_check_results": get_learned_check_results_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "agent_topics": agent_topics_nav_enabled(raw_user),
@@ -2517,19 +2522,15 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         "questions": _memory_question_reader_visible(user),
         "curated_domain_ids": sorted(curated_domain_ids(user) or []),
     }
-    if switch_value("memory_team_hint_scope"):
-        roles["team_hint"] = True
     if _cant_answer_reports_available():
         roles["data_requests"] = True
-    if _corporate_memory_available() and switch_value("memory_curator_routing"):
+    if _corporate_memory_available():
+        from src.semantic.effective import annotations_enabled
+
         roles["curator_routing"] = True
-    if _corporate_memory_available() and switch_value("memory_business_owner_routing"):
         roles["business_owner_routing"] = True
         if _decision_owner_reads_questions(user):
             roles["decision_owner"] = True
-    if _corporate_memory_available() and switch_value("memory_question_decide"):
-        from src.semantic.effective import annotations_enabled
-
         roles["question_decide"] = True
         roles["metric_notes"] = bool(annotations_enabled())
     if not _topic_findings_available():
@@ -2769,7 +2770,7 @@ def render_shell(
         ctx.update(
             spa_react_chrome=react_chrome,
             spa_admin_styles=react_chrome,
-            spa_title=route.title or route.path,
+            spa_title=branded_route_title(route.title) if route.title else route.path,
             spa_stylesheets=list(route.stylesheets),
             spa_sheet=route.sheet,
             spa_full_width=route.full_width or chrome != route.chrome or full_width_under_knowledge(route.path),

@@ -748,7 +748,7 @@ def questions_draft(question_id: str, as_json: bool = typer.Option(False, "--jso
     """Ask Agnes to draft an answer to an open knowledge question.
 
     Draft an answer with a suggested destination (memory, decision or metric) and why; nothing is stored. Makes
-    one model call. Needs deciding in place (memory_question_decide) on.
+    one model call. Needs corporate memory on.
     """
     resp = api_post(f"/api/memory/open-questions/{question_id}/draft", json={})
     if resp.status_code != 200:
@@ -776,8 +776,7 @@ def questions_decide(
     """Decide an open knowledge question in one step and tell the people who asked.
 
     Send the approved answer to company memory (through review), record it as a company decision in your name
-    that closes the question, or propose it as a note on an existing metric. Needs deciding in place
-    (memory_question_decide) on.
+    that closes the question, or propose it as a note on an existing metric. Needs corporate memory on.
     """
     payload: dict = {"target": target, "text": text}
     if title:
@@ -1094,7 +1093,7 @@ def memory_improvements(
     """Show the decisions made, items approved and questions closed in a period.
 
     Show the company decisions, approved company-wide memory and semantic proposals, and the open questions
-    answered or decided in a period, a week by default. Needs deciding in place (memory_question_decide) on.
+    answered or decided in a period, a week by default. Needs corporate memory on.
 
     Server-only: decisions, proposals and open questions are corporate memory app-state on the server, never pulled
     locally.
@@ -1210,7 +1209,7 @@ def memory_use_report(
     """
     resp = api_get("/api/memory/use-report", params={"days": days})
     if resp.status_code != 200:
-        _fail_not_found(resp, "read the memory use report", "Turn on the memory_use_report switch.")
+        _fail(resp, "read the memory use report")
     body = resp.json()
     if as_json:
         _echo_json(body)

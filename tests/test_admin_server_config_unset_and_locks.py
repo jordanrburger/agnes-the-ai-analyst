@@ -101,6 +101,12 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "product_events_access_denials",
         "claude_enterprise_analytics",
         "settings_card_outcomes",
+        "memory_team_hint_scope",
+        "learned_check_results",
+        "agent_instruction_proposals",
+        "session_projection_incremental",
+        "session_topic_name_fit_check",
+        "memory_check_backfill",
         "agent_first_prompts",
     ],
 )
@@ -117,6 +123,22 @@ def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clea
     assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
     assert _post(seeded_app, {"features": {key: None}}).status_code == 200
     assert key not in (_overlay().get("features") or {})
+
+
+@pytest.mark.parametrize("parent", ["snapshots", "brain_use"])
+def test_a_retired_leaf_under_a_retired_object_is_hidden_refused_and_clearable(seeded_app, parent):
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"session_analysis": {"enabled": True, parent: {"enabled": True}}}))
+    assert parent not in _get(seeded_app)["sections"].get("session_analysis", {})
+    exported = seeded_app["client"].get("/api/admin/server-config/overlay", headers=_auth(seeded_app)).json()
+    assert exported["hidden_retired_keys"] == [f"session_analysis.{parent}.enabled"]
+    assert exported["hidden_unknown_keys"] == []
+    refused = _post(seeded_app, {"session_analysis": {parent: {"enabled": True}}})
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
+    cleared = _post(seeded_app, {"session_analysis": {parent: {"enabled": None}}})
+    assert cleared.status_code == 200, cleared.text
+    assert parent not in (_overlay().get("session_analysis") or {})
 
 
 def test_retired_key_does_not_block_its_siblings(seeded_app):

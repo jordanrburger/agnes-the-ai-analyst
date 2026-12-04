@@ -226,7 +226,7 @@ def joined(lines: list[str], a: int, b: int, strip_list: bool = False) -> str:
 
 
 def parse_page(path: Path, slug: str) -> dict:
-    raw = path.read_text(encoding="utf-8")
+    raw = path.read_text(encoding="utf-8").replace("{{ brand }}", "Agnes")
     raw = SOURCES_RE.sub("", raw).rstrip() + "\n"
     lines = raw.split("\n")
     page: dict = {
@@ -515,7 +515,7 @@ SHOW_PLACEHOLDERS = False
 
 
 def media_manifest() -> dict[tuple[str, int], str]:
-    doc = json.loads(MEDIA.read_text(encoding="utf-8"))
+    doc = json.loads(MEDIA.read_text(encoding="utf-8").replace("{{ brand }}", "Agnes"))
     return {(e["page"], e["n"]): e["file"] for e in doc["images"]}
 
 

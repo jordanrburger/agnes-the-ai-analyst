@@ -4129,6 +4129,13 @@ CATALOG: dict[str, AuditEvent] = {
         "as the person asking (Home's report card). Params carry the report, the month and the identity it ran "
         "as, never the answer.",
     ),
+    "data_app.trust_read": AuditEvent(
+        "data_app.trust_read",
+        "read",
+        "Whether a month's data can be trusted was read from a hosted data app's declared data check, as the "
+        "person asking (the app page's Old data bar and Not ready stop). Params carry the month, the page, the "
+        "verdict and the identity it ran as, never the reasons.",
+    ),
     "data_app.agent_action_call": AuditEvent(
         "data_app.agent_action_call",
         "mutation",

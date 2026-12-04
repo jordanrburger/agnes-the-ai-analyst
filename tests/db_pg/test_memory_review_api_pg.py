@@ -295,7 +295,6 @@ def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
 
 
 def test_with_the_team_hint_switch_review_flags_one_person_reaching_everyone_and_offers_the_groups(api, monkeypatch):
-    from app import switches
     from src.repositories import improvement_proposals_repo, resource_grants_repo, user_groups_repo
 
     c, admin = api["client"], api["admin"]
@@ -311,10 +310,6 @@ def test_with_the_team_hint_switch_review_flags_one_person_reaching_everyone_and
     def listed():
         return {p["id"]: p for p in c.get("/api/memory/proposals", headers=admin).json()["proposals"]}
 
-    off = listed()
-    assert (off[wide["id"]]["single_person_org_wide"], off[held["id"]]["team_hint_choices"]) == (False, [])
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
     on = listed()
     assert on[wide["id"]]["single_person_org_wide"] is True
     assert on[restricted["id"]]["single_person_org_wide"] is False

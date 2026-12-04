@@ -17,7 +17,6 @@ from src.corporate_memory.curator_routing import (
     domain_profiles,
     is_question,
     linked,
-    routing_on,
 )
 from src.corporate_memory.curator_routing import wording as routing_wording
 from src.corporate_memory.explicit_capture import prepare_statement
@@ -385,12 +384,10 @@ def _group(
 
 def _all_groups(
     *,
-    route: bool = False,
     suggestions: bool = False,
     gaps: list[GapRef] | None = None,
     profiles: list[DomainProfile] | None = None,
 ) -> list[OpenQuestion]:
-    routed = route or gaps is not None or routing_on()
     repo = memory_open_questions_repo()
     reader = MemoryReader.organisation()
     rows = repo.questions(prompt_version=SIGNALS_PROMPT_VERSION, reader=reader)
@@ -433,12 +430,9 @@ def _all_groups(
     flagged = _flagged_topics()
     for group in groups:
         group.topics = [{**topic, "finding_id": flagged.get(topic["topic_id"])} for topic in group.topics]
-    if routed:
-        _route(groups, gaps, profiles)
-    else:
-        groups.sort(key=lambda g: not any(topic["finding_id"] for topic in g.topics))
+    _route(groups, gaps, profiles)
     if suggestions:
-        _attach_suggestions(groups, clustered=routed)
+        _attach_suggestions(groups, clustered=True)
     return groups
 
 
@@ -543,7 +537,7 @@ def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[Op
     from src.corporate_memory.question_routing import asks_on
 
     routing = asks_on()
-    candidates = [g for g in _all_groups(route=routing) if g.status == QUESTION_OPEN and g.is_question]
+    candidates = [g for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question]
     if routing:
         from src.corporate_memory.question_inbox import dropped_suggestions
 
@@ -578,7 +572,7 @@ def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
 
 
 def routed_open_groups() -> list[OpenQuestion]:
-    return [g for g in _all_groups(route=True, suggestions=True) if g.status == QUESTION_OPEN]
+    return [g for g in _all_groups(suggestions=True) if g.status == QUESTION_OPEN]
 
 
 def find_open_question(question_id: str) -> OpenQuestion:

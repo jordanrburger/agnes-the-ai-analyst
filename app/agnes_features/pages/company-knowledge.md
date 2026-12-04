@@ -1,8 +1,8 @@
 # Company knowledge
 
-**In Agnes:** Memory, Collections
+**In {{ brand }}:** Memory, Collections
 
-Agnes finds your company's documents, applies the rules your organization has written down, and remembers your own preferences, so nobody has to explain the same thing twice.
+{{ brand }} finds your company's documents, applies the rules your organization has written down, and remembers your own preferences, so nobody has to explain the same thing twice.
 
 > **Status:** Available
 
@@ -26,7 +26,7 @@ Data tells you what happened; knowledge tells you how to read it: "partner reven
 
 **Ask one question across everything** · Available — One search covers documents, knowledge items, metric definitions, the glossary and the table catalog. The agent uses it when a question calls for it.
 
-**See facts with the sentence they came from** · Admin turns on [extraction_facts] — Agnes can read documents and keep *claims*: statements about a client, person or engagement, each with its exact quote and date. A file's page shows them with a **Quote** on every row and flags when another document you can open says something different.
+**See facts with the sentence they came from** · Admin turns on [extraction_facts] — {{ brand }} can read documents and keep *claims*: statements about a client, person or engagement, each with its exact quote and date. A file's page shows them with a **Quote** on every row and flags when another document you can open says something different.
 
 **Bring in SharePoint** · Admin turns on [sharepoint] — An admin connects SharePoint sites or folders; they become collections that stay in sync. Per folder the admin decides whether names are pseudonymized and whether SharePoint's own permissions are mirrored. If you can read a collection, you can ask for one folder to be reindexed now, except in pseudonymized folders.
 
@@ -100,7 +100,7 @@ caption: On the way out, knowledge is filtered per caller.
 
 **Two memory stores.** *Corporate memory* holds the organization's knowledge items, grouped into domains and granted to groups as Automatic (the domain always reaches the group's workspaces and agents) or Optional (a person adds it). Separately, an admin marks single items **Required**, the word the business half uses. At session start the agent's workspace receives the Required items plus other approved items according to the instance's setup; in Claude Code, `agnes pull` writes them as rules that load at session start. Where a personal note and corporate knowledge disagree on a business rule, corporate knowledge wins. *Notebooks* hold notes for one agent and its person; personal chat memory is the notebook of a person's default agent (Postgres only).
 
-**Two generations of corporate memory.** The current pipeline picks up candidate items from conversations (corrections in transcripts, the `CLAUDE.local.md` collector, memory mining) for an admin to review. A rebuilt corporate memory sits behind `corporate_memory_v2` (off by default, Postgres only, needs `session_analysis`). Its first stage, M2a, is shipped: session analysis records *memory signals* (moments where people teach, correct or miss knowledge, each with a verbatim quote), approved items keep a full revision history, and proposals go through one review queue for admins and domain curators. Not shipped: M2b, the improvement agent that turns signals into proposals; M3, delivery of the new items to agents and to `knowledge_search`; M4, memory checks. While `corporate_memory_v2` is on, the earlier pickup pipelines, memory mining included, do not run.
+**Two generations of corporate memory.** The current pipeline picks up candidate items from conversations (corrections in transcripts, the `CLAUDE.local.md` collector, memory mining) for an admin to review. A rebuilt corporate memory sits behind `corporate_memory_v2` (on by default, Postgres only, needs `session_analysis`). Its first stage, M2a, is shipped: session analysis records *memory signals* (moments where people teach, correct or miss knowledge, each with a verbatim quote), approved items keep a full revision history, and proposals go through one review queue for admins and domain curators. Not shipped: M2b, the improvement agent that turns signals into proposals; M3, delivery of the new items to agents and to `knowledge_search`; M4, memory checks. While `corporate_memory_v2` is on, the earlier pickup pipelines, memory mining included, do not run.
 
 **Memory mining in detail.** Consent is per person (`/me/memory-mining`, off until opted in). Nothing runs on a schedule: an admin presses **Run memory mining** on the suggestions moderation page (`POST /api/admin/memory-mining/run`). The run skips people who already have a pending proposal, drops a candidate that looks like personal data, and files the rest as corporate-memory suggestions for review. The extraction step is a placeholder today (one "Session insights" proposal per opted-in person). With `corporate_memory_v2` on, the run returns zero candidates.
 
@@ -158,9 +158,9 @@ agnes admin memory signals list
 Designed, not available yet:
 
 - **Rebuilt corporate memory, next stages:** the improvement agent that groups signals and drafts proposals (M2b), delivery of approved items to agents and `knowledge_search` (M3), and automated memory checks (M4), the only path by which an automatic approval policy could apply. Until then every proposal waits for a person.
-- **Memory benchmarks:** running public long-term-memory benchmarks against Agnes, starting with personal chat memory, so each memory change can be measured. Design awaiting review.
+- **Memory benchmarks:** running public long-term-memory benchmarks against {{ brand }}, starting with personal chat memory, so each memory change can be measured. Design awaiting review.
 
 ## Learn more {#more}
 
 - User docs: *Knowledge and memory* (`/documentation/corporate-memory`), *What the chat remembers about you* (`/documentation/chat-memory`), *Privacy and your data* (`/documentation/privacy-and-your-data`), *Finding and adding data* (`/documentation/finding-data`).
-- Related pages: [Chat with Agnes](/features/ask-agnes), [Company data and access](/features/company-data), [Metrics and business definitions](/features/metrics), [Agents that work for you](/features/agents), [Governance, privacy and cost](/features/governance), [Technical deep dive](/features/technical).
+- Related pages: [Chat with {{ brand }}](/features/ask-agnes), [Company data and access](/features/company-data), [Metrics and business definitions](/features/metrics), [Agents that work for you](/features/agents), [Governance, privacy and cost](/features/governance), [Technical deep dive](/features/technical).

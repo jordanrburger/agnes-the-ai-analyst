@@ -1433,7 +1433,9 @@ def seed_builtin_marketplace() -> None:
         target = get_marketplaces_dir() / slug
         if target.exists():
             shutil.rmtree(target)
-        shutil.copytree(_BUILTIN_CONTENT_DIR, target)
+        from src.initial_workspace import copy_branded_file
+
+        shutil.copytree(_BUILTIN_CONTENT_DIR, target, copy_function=copy_branded_file)
         logger.info("built-in marketplace: content baked to %s", target)
     else:
         logger.warning(

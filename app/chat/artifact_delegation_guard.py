@@ -60,14 +60,22 @@ def token_is_chat_session_without_agent_ask(token: str | None) -> bool:
     if not session_id:
         return False
     try:
-        from app.chat.profiles import DATA_APP_ASK_SLUG
+        from app.chat.profiles import DATA_APP_ASK_SLUG, DATA_APP_DISCUSS_SLUG
+        from app.instance_config import get_agent_data_app_access_enabled
         from src.repositories import chat_session_repo
 
         session = chat_session_repo().get_session(str(session_id))
     except Exception:
         logger.exception("chat session lookup failed; hiding agent_ask")
         return True
-    return session is not None and getattr(session, "profile", None) != DATA_APP_ASK_SLUG
+    if session is None:
+        return False
+    profile = getattr(session, "profile", None)
+    if profile == DATA_APP_ASK_SLUG:
+        return False
+    if profile == DATA_APP_DISCUSS_SLUG:
+        return not get_agent_data_app_access_enabled()
+    return True
 
 
 def deny_in_artifact_conversation(request: Any) -> None:

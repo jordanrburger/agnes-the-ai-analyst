@@ -108,6 +108,10 @@ def list_bundled_skills(bundled_template_dir: Path) -> list[dict]:
     # avoids making the menu depend on a filesystem convergence having already
     # run for this user. (Devin Review on #1239.)
     from app.chat.workdir import skill_disabled_on_this_instance
+    from app.instance_config import get_instance_brand_short
+    from src.initial_workspace import brand_template_text
+
+    brand = get_instance_brand_short()
 
     for skill_dir in sorted(skills_dir.iterdir()):
         if not skill_dir.is_dir():
@@ -122,7 +126,9 @@ def list_bundled_skills(bundled_template_dir: Path) -> list[dict]:
         except OSError:
             logger.warning("chat skills: unreadable bundled SKILL.md %s", skill_md, exc_info=True)
             continue
-        out.append({"name": name, "description": description, "source": "bundled"})
+        out.append(
+            {"name": name, "description": description and brand_template_text(description, brand), "source": "bundled"}
+        )
     return out
 
 

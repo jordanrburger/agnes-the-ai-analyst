@@ -1,0 +1,14 @@
+{
+  "path": "/admin/issues/connectors",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Issue Connectors",
+    "chrome": "admin",
+    "admin": true,
+    "guard": "issue_reports"
+  },
+  "gate": {}
+}

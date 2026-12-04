@@ -1,7 +1,7 @@
 ---
 title: Instruction history
 summary: List every earlier version of an agent's instructions and restore one with the CLI, without losing the version you replace.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 13
 requires: agent_instruction_history
 ---
