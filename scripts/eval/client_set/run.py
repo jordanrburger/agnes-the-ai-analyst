@@ -171,11 +171,10 @@ def _answered_after_reply(messages: list[dict[str, Any]]) -> bool:
     return "user" in roles[roles.index("assistant") + 1 :]
 
 
-def _delegated_seconds(messages: list[dict[str, Any]]) -> float | None:
-    first = next(m for m in messages if m.get("role") == "assistant")
+def _exchange_seconds(messages: list[dict[str, Any]]) -> float | None:
     try:
-        started, ended = (datetime.fromisoformat(m["created_at"]) for m in (first, messages[-1]))
-        return (ended - started).total_seconds()
+        started, ended = (datetime.fromisoformat(m["created_at"]) for m in (messages[0], messages[-1]))
+        return round((ended - started).total_seconds(), 1)
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -219,8 +218,7 @@ def await_handoff(
                 row["sources"] = messages[-1].get("sources")
                 row["tool_calls"] = _transcript_calls(messages)
                 row["usage"] = None
-                delegated, asked_s = _delegated_seconds(messages), row.get("latency_s")
-                row["latency_s"] = None if delegated is None or asked_s is None else round(asked_s + delegated, 1)
+                row["latency_s"] = _exchange_seconds(messages)
                 row["handoff"] = {"replied": True, "waited_s": round(time.monotonic() - started, 1)}
                 return row
             seen = len(messages)

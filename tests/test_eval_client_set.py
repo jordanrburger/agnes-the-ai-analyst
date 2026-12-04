@@ -169,13 +169,13 @@ def test_waits_for_the_answer_after_a_handoff(question_set, tmp_path: Path):
 
     plan = AskPlan(qs=question_set, checks=[], base_url="http://x", token="t", out_dir=tmp_path, handoff_wait_s=60)
     handed = {"role": "assistant", "content": "I asked the close agent.", "created_at": "2026-01-01T10:00:00+00:00"}
-    first = [{"role": "user", "content": "Q"}, handed]
+    first = [{"role": "user", "content": "Q", "created_at": "2026-01-01T09:59:50+00:00"}, handed]
     final = {"role": "assistant", "content": "Final.", "sources": {"declared": True, "claims": []}}
     final["created_at"] = "2026-01-01T10:00:30+00:00"
     later = first + [{"role": "user", "content": "Message from agent"}, final]
     reads = iter([first, later, later])
     row = {"session_id": "s", "answer": "I asked the close agent.", "tool_calls": [{"name": "mcp__x__message_agent"}]}
-    row.update(usage={"total": 5}, latency_s=100.0)
+    row.update(usage={"total": 5}, latency_s=5.0)
 
     out = await_handoff(row, plan, fetch=lambda _sid: next(reads), sleep=lambda _s: None)
 
@@ -184,7 +184,7 @@ def test_waits_for_the_answer_after_a_handoff(question_set, tmp_path: Path):
     assert out["handoff"]["replied"] is True
     assert out["sources"] == final["sources"]
     assert (out["usage"], out["tool_calls"]) == (None, [])
-    assert out["latency_s"] == 130.0
+    assert out["latency_s"] == 40.0
     assert await_handoff({"session_id": "s", "answer": "a", "tool_calls": []}, plan)["answer"] == "a"
 
 

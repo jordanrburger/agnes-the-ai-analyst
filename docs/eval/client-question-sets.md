@@ -78,8 +78,8 @@ Two optional fields of `expect` measure how the answer was found, apart from whe
 right tool, expected documents cited, unverified sources, and the median tool calls, seconds and tokens, per first tag
 and overall, then how many attempts used each tool. With `--compare` it repeats the previous run's table. What the
 instance did not report shows as `–`, not as zero. Tool calls and citations come from the session transcript, which an
-agent token cannot read: run with a user's token to get them. After a handoff the tool calls and seconds cover the whole
-exchange (the delegated part by the server's message times) and the tokens show as `–`.
+agent token cannot read: run with a user's token to get them. After a handoff the tool calls cover the whole exchange,
+the seconds run from the question to the final answer by the server's message times and the tokens show as `–`.
 
 ## The synthetic agent set
 
