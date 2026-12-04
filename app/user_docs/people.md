@@ -96,8 +96,8 @@ below, wrapped into rows. Click a card and that person moves to the middle
 with their manager and their reports. Click the manager's card, or a name in
 the line of names above the chart, to go back up. **Back to the top** shows the
 person at the top of the company and everyone who reports to them, and
-**Show my team** brings you back; when you are at the top yourself, Team opens
-on your team and there is no Back to the top. If the reporting lines do not hold you, Team
+**Show my team** brings you back. Back to the top is offered whenever it shows
+more than you see: not when you are the only person at the top yourself. If the reporting lines do not hold you, Team
 opens at the top. The person in the middle carries their agents as small chips inside
 their card and **Details** opens their panel; the cards below count their
 reports and agents; when a person has more agents than fit there, **+N more**

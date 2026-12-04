@@ -133,7 +133,7 @@ export function TeamChart({
   const viewerIn = Boolean(viewer && !data.viewer_outside_directory)
   const youAreFocus = Boolean(viewer && team.focus.email?.toLowerCase() === viewer.toLowerCase())
   const toMine = viewerIn && !youAreFocus
-  const toTop = Boolean(data.focus_id) && team.trail.length > 1
+  const toTop = Boolean(data.focus_id) && (team.trail.length > 1 || data.roots_total > 1)
   const focusName = linesName(team.focus)
   const reportsWord = pluralize(team.reports.length, 'direct report', 'direct reports')
   return framed(

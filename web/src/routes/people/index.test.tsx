@@ -33,7 +33,11 @@ const ME = {
 
 const requested: URL[] = []
 
-const lines: { match: boolean; outside: boolean } = { match: false, outside: false }
+const lines: { match: boolean; outside: boolean; roots: number } = {
+  match: false,
+  outside: false,
+  roots: 0,
+}
 
 const MEMBER = (email: string, name: string) => ({
   email,
@@ -77,6 +81,7 @@ beforeEach(() => {
   requested.length = 0
   lines.match = false
   lines.outside = false
+  lines.roots = 0
   search.body = SEARCH
   me.body = ME
   me.fails = false
@@ -140,6 +145,34 @@ beforeEach(() => {
         outside_directory_count: 1,
         directory_empty: false,
         viewer_outside_directory: true,
+        highlight_total: 0,
+        highlight_revealed: 0,
+      })
+    const asked = url.searchParams.get('focus')
+    if (url.pathname === '/api/directory/reporting-lines' && lines.roots > 0 && asked)
+      return json({
+        nodes: [
+          {
+            id: `person:${asked}`,
+            kind: 'person',
+            name: asked,
+            email: asked,
+            parent_id: null,
+            root_reason: 'no_manager',
+            level: 0,
+            children_count: 0,
+            descendants_count: 0,
+            children_included: true,
+            status: 'active',
+          },
+        ],
+        root_ids: [`person:${asked}`],
+        roots_total: lines.roots,
+        focus_id: `person:${asked}`,
+        total: lines.roots,
+        outside_directory_count: 0,
+        directory_empty: false,
+        viewer_outside_directory: false,
         highlight_total: 0,
         highlight_revealed: 0,
       })
@@ -267,6 +300,17 @@ describe('the Team tab', () => {
     requested.length = 0
     mount('/people?view=chart&focus=top')
     await waitFor(() => expect(teamCalls()).toEqual([null]))
+  })
+
+  it('offers Back to the top on a person at the top only while the company has other people at the top', async () => {
+    lines.roots = 2
+    mount('/people?view=chart&focus=bo@example.com')
+    expect(await screen.findByRole('button', { name: 'Back to the top' })).toBeTruthy()
+    cleanup()
+    lines.roots = 1
+    mount('/people?view=chart')
+    await waitFor(() => expect(document.querySelector('.org-team')).not.toBeNull())
+    expect(screen.queryByRole('button', { name: 'Back to the top' })).toBeNull()
   })
 })
 
