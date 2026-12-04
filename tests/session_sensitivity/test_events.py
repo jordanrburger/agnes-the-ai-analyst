@@ -459,8 +459,8 @@ def test_a_text_holding_the_first_marker_masks_with_the_next():
 
 
 def test_a_text_holding_every_marker_still_masks_glued_tails_and_key_bodies():
-    text = "".join(ev._MARKERS) + f" {GHP}_tail {SK} <secret>false {PEM}"
+    text = "".join(ev._MARKERS) + f" {GHP}_tail {SK} <secret>false {PEM} x{ev._MARKERS[0]}{AWS}"
     sent = ev.mask_secrets(text)
-    assert sent == "".join(ev._MARKERS[1:]) + " <secret> <secret> <secret>false <secret>"
+    assert sent == " " + "".join(ev._MARKERS[1:]) + " <secret> <secret> <secret>false <secret> x <secret>"
     assert PEM_BODY not in sent
     assert ev._event("k", "user", text, None).sha256 == _main_sha("k", "user", text)

@@ -106,10 +106,10 @@ def _masked(text: str) -> tuple[str, str]:
     marker = next((marker for marker in _MARKERS if marker not in text), None)
     hashed = None
     if marker is None:
-        # The text holds every marker: the sent text drops the first one, so every mask rule still runs.
+        # The text holds every marker: the sent text gets a space for the first one, so every mask rule still runs.
         marker = _MARKERS[0]
         hashed = _HASH_MASK.sub(SECRET_PLACEHOLDER, text)
-        text = text.replace(marker, "")
+        text = text.replace(marker, " ")
     cut = _HASH_MASK.sub(marker, text)
     sent = _SENT_MASKS[marker].sub(SECRET_PLACEHOLDER, cut).replace(marker, SECRET_PLACEHOLDER)
     return (cut.replace(marker, SECRET_PLACEHOLDER) if hashed is None else hashed), sent
