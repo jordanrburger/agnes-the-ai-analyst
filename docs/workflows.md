@@ -1019,7 +1019,8 @@ opens it with `GET /api/workflow-tasks/{id}` and `/workflow-tasks/<id>`, which s
 needed. The migration's downgrade
 turns `delivered` rows into `cancelled` and marks them in `idempotency_key`, so upgrading again restores exactly
 those rows and leaves cancelled questions alone. In the editor, choosing *No answer, only a message* on a step that
-has answer fields, checks or an escalation removes them in the same edit.
+has answer fields, checks or an escalation removes them in the same edit. The **Answer** select shows *The person
+answers* for a step that leaves `answer` out and writes no `answer: required`: picking that option removes the key.
 
 **Escalation of an unanswered question.** A `human` step that waits for an answer may carry
 `escalate: {after_hours, to, mode}` (schema: `after_hours` a whole number from 1 to 720, `to` and `after_hours`
@@ -1044,7 +1045,15 @@ an unanswered question still expires, fails the step and counts as a failed run.
 People section is off, the directory names no active manager, a role nobody holds, an inactive person, or the second
 person is the assignee) the row is still marked escalated with no second person, the task stays with the assignee
 and the workflow's owner gets one `workflow_task_not_escalated` notification that says why. Workflow approvals are
-not escalated this way.
+not escalated this way. In the editor the setting is three catalogue fields of the `human` kind,
+`escalate.after_hours` (a number with the schema's limits), `escalate.to` (a binding field of person and role
+bindings with the fixed option `manager`, without the binding the step itself asks) and `escalate.mode` (a
+select), placed right after the Answer select, which decides whether they exist, and drawn as one control
+(`escalateControl` in `web/src/features/workflows/editor/fields.ts`): the last two show only while the hours are
+filled in, filling in the hours writes the whole `escalate` object in one edit (`to: manager` unless another is
+picked), emptying them removes the key, and opening the panel writes nothing. The empty hours field shows *Never*
+as its placeholder (D98), and a value the schema refuses there reads "Set whole hours from 1 to 720"
+(`_schema_issues`). A step with `answer: none` gets none of the three.
 
 Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
 deputy, token or agent path; after an escalation, whoever `may_answer` allows): under the root-run lock the row must

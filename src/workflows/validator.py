@@ -26,6 +26,8 @@ from src.workflows.dsl import (
     DSL_VERSION,
     ESCALATE_ADD,
     ESCALATE_TO_MANAGER,
+    MAX_ESCALATE_HOURS,
+    MIN_ESCALATE_HOURS,
     JIRA_PROJECT_PATTERN,
     MAX_CONTROL_DEPTH,
     MAX_DEFINITION_BYTES,
@@ -2041,6 +2043,8 @@ def _schema_issues(definition: Any) -> list[Issue]:
         elif error.validator == "minLength" and error.instance == "":
             key = error.absolute_path[-1] if error.absolute_path else None
             message = _EMPTY_FIELD.get(key, "Fill this in") if isinstance(key, str) else "Fill this in"
+        elif list(error.absolute_path)[-2:] == ["escalate", "after_hours"]:
+            message = f"Set whole hours from {MIN_ESCALATE_HOURS} to {MAX_ESCALATE_HOURS}"
         elif error.validator in ("oneOf", "anyOf") and list(error.absolute_path) == ["trigger"]:
             where, message = _trigger_issue(error.instance)
             parts = [where]

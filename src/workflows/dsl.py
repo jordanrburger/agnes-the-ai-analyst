@@ -912,11 +912,42 @@ def editor_catalogue(
                     "answer",
                     "Answer",
                     "Whether the run waits for the person. With no answer the person gets the task as a message in "
-                    "their inbox and the run goes on at once.",
+                    "their inbox and the run goes on at once; such a step keeps no answer fields, checks or "
+                    "escalation.",
                     "select",
                     options=[
                         {"value": "required", "label": "The person answers"},
                         {"value": ANSWER_NONE, "label": "No answer, only a message"},
+                    ],
+                ),
+                _field(
+                    step,
+                    "escalate.after_hours",
+                    "Escalate after (hours)",
+                    f"Whole hours without an answer, from {MIN_ESCALATE_HOURS} to {MAX_ESCALATE_HOURS}, after which "
+                    "the question also goes to a second person, once. Empty means it is never escalated. Escalating "
+                    "gives the question no more time: it still expires when it would have.",
+                    "number",
+                ),
+                _field(
+                    step,
+                    "escalate.to",
+                    "Escalate to",
+                    "Who gets the question then: the manager of whoever was asked, from the People directory, or a "
+                    "person or role this workflow uses.",
+                    "binding",
+                    binding_kinds=("person", "role"),
+                    options=[{"value": ESCALATE_TO_MANAGER, "label": "The manager of whoever was asked"}],
+                ),
+                _field(
+                    step,
+                    "escalate.mode",
+                    "Who can answer then",
+                    "Whether the person asked first can still answer once the question is escalated.",
+                    "select",
+                    options=[
+                        {"value": ESCALATE_ADD, "label": "Both people; the first answer counts"},
+                        {"value": ESCALATE_HAND_OVER, "label": "Only the second person"},
                     ],
                 ),
                 _field(
@@ -930,7 +961,7 @@ def editor_catalogue(
                 ),
             ],
             [],
-            _yaml_only(("checks", "Checks"), ("escalate", "Escalation")),
+            _yaml_only(("checks", "Checks")),
         ),
         "workflow": _kind(
             step,
