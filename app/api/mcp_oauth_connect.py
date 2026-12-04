@@ -294,6 +294,7 @@ async def oauth_connect_callback(
         OAuthTransportError,
         build_oauth_http_client,
         exchange_code_for_token,
+        mcp_oauth_allowed_private_hosts,
     )
 
     if user is None:
@@ -410,7 +411,7 @@ async def oauth_connect_callback(
         )
 
     try:
-        async with build_oauth_http_client() as http_client:
+        async with build_oauth_http_client(allowed_private_hosts=mcp_oauth_allowed_private_hosts()) as http_client:
             token_set = await exchange_code_for_token(
                 token_endpoint=client_row["token_endpoint"],
                 client_id=client_row["client_id"],

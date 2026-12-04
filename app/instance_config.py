@@ -2350,7 +2350,9 @@ def get_ssrf_allowed_hosts() -> frozenset[str]:
     + initial-workspace clone URLs, the Keboola ``stack_url`` in the configure
     wizard, and the URL-bearing server-config fields checked by
     ``_validate_urls_in_patch`` (``data_source.keboola.stack_url``,
-    ``marketplace.curators_url``).
+    ``marketplace.curators_url``). The SSO issuer check and the outbound MCP
+    OAuth client (discovery, registration, token exchange and refresh, and
+    the manual client endpoints) honour the same list, per host.
 
     The motivating case is an organization hosting its git behind an internal
     GitHub Enterprise / GitLab on a private network — a legitimate clone target

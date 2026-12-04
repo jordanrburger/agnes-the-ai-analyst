@@ -133,6 +133,27 @@ def resolve_safe(
     return True, "", chosen_ip
 
 
+def private_networks_for(
+    url: str,
+    private_networks: PrivateNetworks,
+    allowed_private_hosts: frozenset[str] = frozenset(),
+) -> PrivateNetworks:
+    """The private-network mode for one request: ``allow`` for a host the
+    operator listed in ``allowed_private_hosts``, otherwise ``private_networks``.
+
+    Decided per URL, so a redirect from a listed host to an unlisted private
+    one is still refused. ``allow`` admits only RFC 1918 and ``fc00::/7``;
+    loopback, link-local and metadata addresses stay refused.
+    """
+    if private_networks != "refuse" or not allowed_private_hosts:
+        return private_networks
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return private_networks
+    return "allow" if host in allowed_private_hosts else private_networks
+
+
 class SSRFRejected(Exception):
     """Raised inside the SSRF-guard transports when a (initial or redirected)
     URL fails :func:`resolve_safe`.
@@ -181,18 +202,20 @@ class SSRFGuardTransport(httpx.HTTPTransport):
         https_only: bool = False,
         private_networks: PrivateNetworks = "refuse",
         require_global: bool = False,
+        allowed_private_hosts: frozenset[str] = frozenset(),
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
         self._https_only = https_only
         self._private_networks = private_networks
         self._require_global = require_global
+        self._allowed_private_hosts = allowed_private_hosts
 
     def _resolve(self, url: str) -> Tuple[bool, str, str]:
         return resolve_safe(
             url,
             https_only=self._https_only,
-            private_networks=self._private_networks,
+            private_networks=private_networks_for(url, self._private_networks, self._allowed_private_hosts),
             **({"require_global": True} if self._require_global else {}),
         )
 
@@ -215,18 +238,20 @@ class SSRFGuardAsyncTransport(httpx.AsyncHTTPTransport):
         https_only: bool = False,
         private_networks: PrivateNetworks = "refuse",
         require_global: bool = False,
+        allowed_private_hosts: frozenset[str] = frozenset(),
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
         self._https_only = https_only
         self._private_networks = private_networks
         self._require_global = require_global
+        self._allowed_private_hosts = allowed_private_hosts
 
     def _resolve(self, url: str) -> Tuple[bool, str, str]:
         return resolve_safe(
             url,
             https_only=self._https_only,
-            private_networks=self._private_networks,
+            private_networks=private_networks_for(url, self._private_networks, self._allowed_private_hosts),
             **({"require_global": True} if self._require_global else {}),
         )
 
@@ -252,18 +277,20 @@ class SSRFGuardHttpx2AsyncTransport(httpx2.AsyncHTTPTransport):
         https_only: bool = False,
         private_networks: PrivateNetworks = "refuse",
         require_global: bool = False,
+        allowed_private_hosts: frozenset[str] = frozenset(),
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
         self._https_only = https_only
         self._private_networks = private_networks
         self._require_global = require_global
+        self._allowed_private_hosts = allowed_private_hosts
 
     def _resolve(self, url: str) -> tuple[bool, str, str]:
         return resolve_safe(
             url,
             https_only=self._https_only,
-            private_networks=self._private_networks,
+            private_networks=private_networks_for(url, self._private_networks, self._allowed_private_hosts),
             **({"require_global": True} if self._require_global else {}),
         )
 
@@ -307,10 +334,19 @@ def build_async_client(
     https_only: bool = False,
     private_networks: PrivateNetworks = "refuse",
     headers: Optional[dict] = None,
+    allowed_private_hosts: frozenset[str] = frozenset(),
 ) -> httpx.AsyncClient:
-    """Async counterpart of :func:`build_client`."""
+    """Async counterpart of :func:`build_client`.
+
+    ``allowed_private_hosts`` lets each listed host reach a private address,
+    checked per request (see :func:`private_networks_for`).
+    """
     return httpx.AsyncClient(
-        transport=SSRFGuardAsyncTransport(https_only=https_only, private_networks=private_networks),
+        transport=SSRFGuardAsyncTransport(
+            https_only=https_only,
+            private_networks=private_networks,
+            allowed_private_hosts=allowed_private_hosts,
+        ),
         timeout=timeout,
         follow_redirects=follow_redirects,
         max_redirects=max_redirects,

@@ -159,3 +159,44 @@ def test_site_local_ipv6_is_refused_when_a_global_address_is_required(monkeypatc
     ok, reason, _ = guard.resolve_safe("https://collector.example", require_global=True)
     assert not ok and reason == f"address_not_global: {address}"
     assert guard.resolve_safe("https://collector.example")[0] is True
+
+
+def _hosts_resolving_to(monkeypatch, table):
+    def _getaddrinfo(host, *a, **k):
+        address = table[host]
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        return [(family, socket.SOCK_STREAM, 0, "", (address, 0))]
+
+    monkeypatch.setattr(guard.socket, "getaddrinfo", _getaddrinfo)
+
+
+def test_a_listed_host_reaches_a_private_address_and_a_redirect_to_an_unlisted_one_is_refused(monkeypatch):
+    import httpx
+
+    _hosts_resolving_to(
+        monkeypatch,
+        {"mcp.corp.example": "10.0.0.5", "other.corp.example": "10.0.0.6", "evil.corp.example": "127.0.0.1"},
+    )
+    redirect_to = {}
+
+    async def _parent(self, request):
+        target = redirect_to.get(request.headers["Host"])
+        if target:
+            return httpx.Response(302, headers={"Location": target}, request=request)
+        return httpx.Response(200, request=request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _parent)
+    allowed = frozenset({"mcp.corp.example", "evil.corp.example"})
+
+    async def _get(url, allowed_private_hosts):
+        async with guard.build_async_client(https_only=True, allowed_private_hosts=allowed_private_hosts) as client:
+            return (await client.get(url)).status_code
+
+    assert asyncio.run(_get("https://mcp.corp.example/.well-known/x", allowed)) == 200
+    with pytest.raises(guard.SSRFRejected):
+        asyncio.run(_get("https://mcp.corp.example/.well-known/x", frozenset()))
+    with pytest.raises(guard.SSRFRejected):
+        asyncio.run(_get("https://evil.corp.example/", allowed))
+    redirect_to["mcp.corp.example"] = "https://other.corp.example/token"
+    with pytest.raises(guard.SSRFRejected):
+        asyncio.run(_get("https://mcp.corp.example/.well-known/x", allowed))
