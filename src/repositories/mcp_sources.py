@@ -163,6 +163,7 @@ class MCPSourceRepository:
         scope: str = "shared",
         connect_hint: Optional[str] = None,
         display_name: Optional[str] | _KeepDisplayName = KEEP_DISPLAY_NAME,
+        expected_updated_at: Optional[datetime] = None,
     ) -> bool:
         validate_source_fields(
             transport=transport,
@@ -171,8 +172,9 @@ class MCPSourceRepository:
             auth_method=auth_method,
             scope=scope,
         )
+        unchanged = "" if expected_updated_at is None else " AND updated_at = ?"
         row = self.conn.execute(
-            """UPDATE mcp_sources SET
+            f"""UPDATE mcp_sources SET
                    name = ?,
                    transport = ?,
                    command = ?,
@@ -185,7 +187,7 @@ class MCPSourceRepository:
                    scope = ?,
                    connect_hint = ?,
                    updated_at = ?
-               WHERE id = ?
+               WHERE id = ?{unchanged}
                RETURNING id""",
             [
                 name,
@@ -201,6 +203,7 @@ class MCPSourceRepository:
                 connect_hint,
                 datetime.now(timezone.utc),
                 id,
+                *([] if expected_updated_at is None else [expected_updated_at]),
             ],
         ).fetchone()
         return row is not None

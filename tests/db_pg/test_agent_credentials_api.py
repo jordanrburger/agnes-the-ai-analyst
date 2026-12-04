@@ -259,12 +259,36 @@ class TestOwnerLifecycle:
         assert r.json()["detail"] == "mcp_source_not_found"
         assert mcp_sources_repo().get(sid) is None
 
+    def test_two_overlapping_updates_do_not_undo_each_other(self, pg, monkeypatch):
+        import app.api.admin_mcp as admin_mcp
+        from src.repositories import mcp_sources_repo
+
+        sid = _source()
+        validate = admin_mcp.validate_source_fields
+
+        def disable_then_validate(**fields):
+            row = mcp_sources_repo().get(sid)
+            kept = {k: v for k, v in row.items() if k not in ("created_at", "updated_at", "enabled")}
+            assert mcp_sources_repo().update(**kept, enabled=False)
+            validate(**fields)
+
+        monkeypatch.setattr(admin_mcp, "validate_source_fields", disable_then_validate)
+        r = pg["client"].put(f"/api/admin/mcp-sources/{sid}", json={"name": "renamed"}, headers=_auth(pg["admin"]))
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "mcp_source_changed"
+        row = mcp_sources_repo().get(sid)
+        assert (row["name"], row["enabled"]) == (f"name-{sid}", False)
+
     @pytest.mark.parametrize(
-        ("change", "status", "kept"),
-        [({"url": "https://moved.example.com/mcp"}, 204, 1), ({"auth_method": "oauth"}, 409, 0)],
+        ("change", "code"),
+        [
+            ({"url": "https://moved.example.com/mcp"}, "mcp_source_changed"),
+            ({"auth_method": "oauth"}, "oauth_source_not_supported"),
+        ],
         ids=["url_change", "to_oauth"],
     )
-    def test_a_credential_stored_during_a_source_change_waits_and_meets_the_new_source(self, pg, change, status, kept):
+    def test_a_credential_save_in_flight_during_a_source_change_waits_and_is_refused(self, pg, change, code):
         import threading
 
         from src.repositories import agent_credentials_repo, mcp_sources_repo
@@ -282,12 +306,13 @@ class TestOwnerLifecycle:
             "scope": "per_user",
             **change,
         }
-        answers: list[int] = []
-        writer = threading.Thread(
-            target=lambda: answers.append(
-                _put(c, pg["owner"], agent_id, "mcp_source", sid, {"value": _SECRET}).status_code
-            )
-        )
+        answers: list[tuple[int, str]] = []
+
+        def save():
+            r = _put(c, pg["owner"], agent_id, "mcp_source", sid, {"value": _SECRET})
+            answers.append((r.status_code, r.json()["detail"]["code"]))
+
+        writer = threading.Thread(target=save)
 
         with credentials.begin() as conn:
             assert sources.update(**fields, conn=conn)
@@ -296,9 +321,8 @@ class TestOwnerLifecycle:
             assert writer.is_alive()
         writer.join(10)
 
-        assert answers == [status]
-        assert len(credentials.list_for_agent(agent_id)) == kept
-        assert credentials.get_secret(agent_id, "mcp_source", sid) == (_SECRET if kept else None)
+        assert answers == [(409, code)]
+        assert credentials.list_for_agent(agent_id) == []
 
 
 class TestValidation:

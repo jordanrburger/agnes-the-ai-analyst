@@ -155,7 +155,15 @@ class McpSourceGone(LookupError):
     pass
 
 
-def apply_mcp_source_update(fields: dict[str, Any], *, drop_credentials: bool) -> int:
+class McpSourceChanged(RuntimeError):
+    pass
+
+
+def _missed_update(sources: Any, source_id: str) -> Exception:
+    return McpSourceChanged(source_id) if sources.get(source_id) is not None else McpSourceGone(source_id)
+
+
+def apply_mcp_source_update(fields: dict[str, Any], *, drop_credentials: bool, expected_updated_at: Any = None) -> int:
     from src.repositories import RequiresPostgresBackend, agent_credentials_repo, mcp_sources_repo
 
     sources = mcp_sources_repo()
@@ -166,12 +174,12 @@ def apply_mcp_source_update(fields: dict[str, Any], *, drop_credentials: bool) -
         except RequiresPostgresBackend:
             credentials = None
     if credentials is None:
-        if not sources.update(**fields):
-            raise McpSourceGone(fields["id"])
+        if not sources.update(**fields, expected_updated_at=expected_updated_at):
+            raise _missed_update(sources, fields["id"])
         return 0
     with credentials.begin() as conn:
-        if not sources.update(**fields, conn=conn):
-            raise McpSourceGone(fields["id"])
+        if not sources.update(**fields, expected_updated_at=expected_updated_at, conn=conn):
+            raise _missed_update(sources, fields["id"])
         return credentials.delete_for_binding(BINDING_MCP_SOURCE, fields["id"], conn=conn)
 
 

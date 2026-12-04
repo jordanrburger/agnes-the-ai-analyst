@@ -31,6 +31,7 @@ credentials through a brokered replay. There is deliberately no MCP tool.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from typing import Any
 
@@ -102,7 +103,7 @@ def _deny_non_human(user: Any, request: Request) -> None:
     deny_non_human(user, request, what="Agent credentials are")
 
 
-def _require_secret_source(source: dict[str, Any] | None) -> None:
+def _require_secret_source(source: dict[str, Any] | None) -> dict[str, Any]:
     if source is None:
         raise _err(404, "mcp_source_not_found", "MCP source not found")
     auth_method = (source.get("auth_method") or "").lower()
@@ -118,10 +119,22 @@ def _require_secret_source(source: dict[str, Any] | None) -> None:
             "source_auth_method_not_supported",
             "This MCP source does not authenticate with a bearer or basic credential",
         )
+    return source
+
+
+def _require_same_source(seen: dict[str, Any], source: dict[str, Any] | None) -> None:
+    current = _require_secret_source(source)
+    if any((current.get(key) or "") != (seen.get(key) or "") for key in ("transport", "url", "auth_method")):
+        raise _err(
+            409,
+            "mcp_source_changed",
+            "The MCP source's address or sign-in method changed while the credential was being saved; "
+            "check the source and save the credential again",
+        )
 
 
 def _validate_mcp_source(agent: dict[str, Any], ref: str, config: dict[str, Any] | None) -> dict[str, Any]:
-    _require_secret_source(mcp_sources_repo().get(ref))
+    source = _require_secret_source(mcp_sources_repo().get(ref))
     from app.api.mcp_policy import CallerAuthority, connection_scope_ids
 
     reachable = connection_scope_ids(CallerAuthority(user_id=agent.get("owner_user_id"), agent_id=agent["id"]))
@@ -133,7 +146,7 @@ def _validate_mcp_source(agent: dict[str, Any], ref: str, config: dict[str, Any]
         )
     if config:
         raise _err(422, "invalid_config", "An MCP source credential takes no config")
-    return {}
+    return source
 
 
 def _validate_git(ref: str, config: dict[str, Any] | None, value: str) -> dict[str, Any]:
@@ -289,8 +302,11 @@ async def set_agent_credential(
         from app.api.mcp_policy import refuse_purchased_access_source
 
         refuse_purchased_access_source(ref, user_id=user["id"], surface="agent_credential")
-        config = _validate_mcp_source(agent, ref, body.config)
+        seen = await asyncio.to_thread(_validate_mcp_source, agent, ref, body.config)
+        accept_source = functools.partial(_require_same_source, seen)
+        config: dict[str, Any] = {}
     else:
+        accept_source = None
         config = _validate_git(ref, body.config, body.value)
         if GITHUB_APP_CONFIG_KEY in config:
             await _check_github_app(config, body.value)
@@ -303,7 +319,7 @@ async def set_agent_credential(
             body.value,
             config=config,
             actor_id=user["id"],
-            accept_source=_require_secret_source if kind == BINDING_MCP_SOURCE else None,
+            accept_source=accept_source,
         )
     except VaultKeyNotConfiguredError as exc:
         raise _err(

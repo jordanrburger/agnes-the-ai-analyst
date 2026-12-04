@@ -61,7 +61,12 @@ from app.switches import switch_value
 from connectors.mcp import classifier as mcp_classifier
 from connectors.mcp.google_oauth import uses_sign_in_client
 from src import mcp_source_health
-from src.agent_credentials import McpSourceGone, apply_mcp_source_update, drop_mcp_source_credentials
+from src.agent_credentials import (
+    McpSourceChanged,
+    McpSourceGone,
+    apply_mcp_source_update,
+    drop_mcp_source_credentials,
+)
 from src.audit_helpers import log_safe
 from src.identifier_validation import MAX_IDENTIFIER_CHARS, is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
@@ -1624,7 +1629,10 @@ async def update_mcp_source(
     were removed.
 
     Answers ``404 mcp_source_not_found`` when the source was deleted while
-    the request was in flight; the update never creates a source.
+    the request was in flight; the update never creates a source. Answers
+    ``409 mcp_source_changed`` when another request changed the source after
+    this one read it; nothing is written, so read the source and send the
+    update again.
     """
     repo = mcp_sources_repo()
     existing = repo.get(source_id)
@@ -1816,10 +1824,15 @@ async def update_mcp_source(
 
     try:
         dropped_agent_credentials = await asyncio.to_thread(
-            apply_mcp_source_update, merged, drop_credentials=url_repointed or was_oauth != still_oauth
+            apply_mcp_source_update,
+            merged,
+            drop_credentials=url_repointed or was_oauth != still_oauth,
+            expected_updated_at=existing.get("updated_at"),
         )
     except McpSourceGone as exc:
         raise HTTPException(status_code=404, detail="mcp_source_not_found") from exc
+    except McpSourceChanged as exc:
+        raise HTTPException(status_code=409, detail="mcp_source_changed") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (duckdb.ConstraintException, sa_exc.IntegrityError) as err:

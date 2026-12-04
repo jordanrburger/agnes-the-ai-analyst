@@ -77,9 +77,10 @@ OAuth, or deletes it, every agent's credential for that source is removed. On
 an update the removal commits in the same Postgres transaction as the source
 row, so no call sees the new address with the old credential. Storing a
 credential holds a shared lock on the source row while it checks the source
-and writes: a credential checked against the configuration before such a
-change is removed by it, and one stored after it is checked against the new
-configuration and kept. The `mcp_source.update` audit row lists
+and writes: a credential committed before such a change is removed by it, and
+a save that was in flight during the change is refused with
+`409 mcp_source_changed`, because the address or sign-in method is no longer
+the one the save was checked against. The `mcp_source.update` audit row lists
 `agent_credentials` in `purged_kinds` when any were removed.
 
 On any other source the agent's credential is sent even when its owner holds

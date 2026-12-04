@@ -119,6 +119,7 @@ class MCPSourcePgRepository:
         scope: str = "shared",
         connect_hint: Optional[str] = None,
         display_name: Optional[str] | _KeepDisplayName = KEEP_DISPLAY_NAME,
+        expected_updated_at: Optional[datetime] = None,
         conn: Optional[Connection] = None,
     ) -> bool:
         validate_source_fields(
@@ -129,6 +130,7 @@ class MCPSourcePgRepository:
             scope=scope,
         )
         keep_display_name = isinstance(display_name, _KeepDisplayName)
+        unchanged = "" if expected_updated_at is None else " AND updated_at = :expected_updated_at"
         statement = sa.text(
             f"""UPDATE mcp_sources SET
                    name            = :name,
@@ -144,7 +146,7 @@ class MCPSourcePgRepository:
                    connect_hint    = :connect_hint,
                    display_name    = {"display_name" if keep_display_name else ":display_name"},
                    updated_at      = :now
-               WHERE id = :id"""
+               WHERE id = :id{unchanged}"""
         )
         params: Dict[str, Any] = {
             "id": id,
@@ -163,6 +165,8 @@ class MCPSourcePgRepository:
         }
         if not keep_display_name:
             params["display_name"] = display_name
+        if expected_updated_at is not None:
+            params["expected_updated_at"] = expected_updated_at
         if conn is not None:
             return (conn.execute(statement, params).rowcount or 0) > 0
         with self._engine.begin() as own:

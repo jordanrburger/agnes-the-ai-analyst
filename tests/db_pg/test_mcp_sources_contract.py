@@ -101,6 +101,10 @@ def test_update_changes_an_existing_row_and_never_creates_one(repo):
     row = repo.get("s1")
     assert (row["url"], row["enabled"]) == ("https://b.example.com/mcp", False)
 
+    assert repo.update(**fields, expected_updated_at=row["updated_at"]) is True
+    assert repo.update(**fields, enabled=False, expected_updated_at=row["updated_at"]) is False
+    assert repo.get("s1")["enabled"] is True
+
 
 def test_env_round_trips_on_both_backends(repo):
     """Per-source non-secret env survives upsert→get as a dict on both engines."""

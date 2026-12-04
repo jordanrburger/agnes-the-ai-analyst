@@ -5,8 +5,10 @@
   address, and one left over from before a switch to OAuth became usable
   again after the switch back. The removal now commits together with the
   source change, and a credential being stored at that moment is either
-  removed with it or checked against the new configuration. The agent's
+  removed with it or refused with `409 mcp_source_changed`. The agent's
   owner sets a new credential afterwards; the `mcp_source.update` audit row
   lists `agent_credentials` in `purged_kinds`.
 - **Updating an MCP source that was deleted in the meantime answers
-  `404 mcp_source_not_found`** instead of creating it again.
+  `404 mcp_source_not_found`** instead of creating it again, and two
+  overlapping updates of one source no longer undo each other: the later one
+  answers `409 mcp_source_changed` and writes nothing.

@@ -137,7 +137,7 @@ class AgentCredentialsPgRepository:
             if accept_source is not None:
                 source = (
                     conn.execute(
-                        sa.text("SELECT id, auth_method FROM mcp_sources WHERE id = :ref FOR SHARE"),
+                        sa.text("SELECT id, transport, url, auth_method FROM mcp_sources WHERE id = :ref FOR SHARE"),
                         {"ref": ref},
                     )
                     .mappings()
