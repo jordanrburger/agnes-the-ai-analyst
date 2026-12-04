@@ -1975,6 +1975,7 @@ export const ChatPage = ({
       onEscape={shortcuts.arm}
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
+      working={session.state.turnInFlight && !askNotSentYet(session.state)}
       busy={false}
       sendWhileAnswering={sendWhileAnswering || proposeEdits}
       readOnly={readOnly}
