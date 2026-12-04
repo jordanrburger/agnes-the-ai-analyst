@@ -279,7 +279,7 @@ export function usePeopleListPage({
       onChange: (q) => go({ ...search, q: q || undefined }),
       onClear: () => go({ ...search, ...DISPLAY_DEFAULTS, q: undefined }),
       server: true,
-      drawn: { inputRef: searchRef, filtered: !noUnit && displayChanged(search, isAdmin, false) },
+      drawn: { inputRef: searchRef, filtered: !noUnit && displayChanged(search, isAdmin, 'list') },
     },
     query: {
       data: shown,

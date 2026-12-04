@@ -1,6 +1,10 @@
 ### Changed
 - **People has one row of three tabs: Team, Whole tree and List.** The separate
   Team / Whole tree switch above the chart is gone; Team and Whole tree are tabs
-  next to List, in place of the Org chart tab. Links keep working, and picking
-  Team still turns off a highlight or a picked unit, which only the whole tree
-  and the List can show. See [People](/documentation/people).
+  next to List, in place of the Org chart tab. Links keep working. Team does
+  not show a highlight or a picked unit, and now keeps them, so they are back
+  when you open Whole tree or the List. See [People](/documentation/people).
+- **Display on People offers only what the open tab shows.** On Team it holds
+  just Include agents; Who and Light up are on Whole tree and the List, where
+  they work, and changing them no longer moves you to another tab. Levels shown
+  appears on Whole tree only while Who is Whole company and nothing is lit.

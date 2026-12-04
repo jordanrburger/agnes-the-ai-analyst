@@ -13,6 +13,9 @@ export const DEFAULT_PEOPLE_WHO: PeopleWho = 'mine'
 export const PEOPLE_WHO = ['mine', 'unit'] as const
 export type PeopleWho = (typeof PEOPLE_WHO)[number]
 
+export const PEOPLE_SHAPES = ['team', 'tree'] as const
+export type PeopleShape = (typeof PEOPLE_SHAPES)[number]
+
 export const PEOPLE_HIGHLIGHTS = [
   'leads',
   'agents',
@@ -61,7 +64,7 @@ export interface PeopleSearch {
   agent?: string
   unit_panel?: string
   lines?: string
-  shape?: 'tree'
+  shape?: PeopleShape
 }
 
 const text = (value: unknown): string | undefined =>
@@ -117,6 +120,9 @@ export function toggleHighlight(search: PeopleSearch, hl: PeopleHighlight): Peop
 }
 
 const whoOf = (value: unknown): PeopleWho | undefined => PEOPLE_WHO.find((who) => who === value)
+
+const shapeOf = (value: unknown): PeopleShape | undefined =>
+  PEOPLE_SHAPES.find((shape) => shape === value)
 
 const HIGHLIGHT_OF_GROUP: Partial<Record<PeopleGroup, PeopleHighlight>> = {
   leads: 'leads',
@@ -201,6 +207,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
   const lit: readonly PeopleHighlight[] = asked.length > 0 ? asked : fromGroup ? [fromGroup] : []
   const hl = lit.length > 0 ? hlParam(lit) : undefined
   const unit = text(raw.unit)
+  const shape = shapeOf(raw.shape)
   const askedWho = whoOf(raw.who)
   const who: PeopleWho | undefined =
     askedWho === 'unit' || (askedWho === undefined && unit)
@@ -228,7 +235,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     ...(text(raw.agent) && { agent: text(raw.agent) }),
     ...(text(raw.unit_panel) && { unit_panel: text(raw.unit_panel) }),
     ...(text(raw.lines) && { lines: text(raw.lines) }),
-    ...(raw.shape === 'tree' && { shape: 'tree' as const }),
+    ...(shape && { shape }),
   }
 }
 

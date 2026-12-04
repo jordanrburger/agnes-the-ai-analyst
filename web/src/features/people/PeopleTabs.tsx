@@ -24,7 +24,7 @@ export function PeopleTabs({
   const active = peopleTabOf(search, view, isAdmin)
   const tabs = PEOPLE_TAB_IDS.map((id) => ({
     id,
-    href: peopleTabHref(search, id, noUnitOfMine),
+    href: peopleTabHref(search, id, isAdmin, noUnitOfMine),
   }))
   const items: SectionTab[] = tabs.map((tab) => ({
     label: PEOPLE_TAB_LABELS[tab.id],

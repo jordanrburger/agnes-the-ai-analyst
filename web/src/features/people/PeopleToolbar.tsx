@@ -6,6 +6,7 @@ import { GroupsKey } from './GroupsKey'
 import { PeopleDisplay } from './PeopleDisplay'
 import { PeopleFind } from './PeopleFind'
 import { PeopleTabs } from './PeopleTabs'
+import { leavingTeam, peopleTabOf } from './peopleScope'
 import { peopleHref, type PeopleSearch, type PeopleViewId } from './peopleView'
 import type { GroupsLayer } from './useGroupsLayer'
 
@@ -34,6 +35,7 @@ export function PeopleToolbar({
 }) {
   const navigate = useNavigate()
   const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units })
+  const tab = peopleTabOf(search, view, isAdmin)
   const go = (next: PeopleSearch) =>
     void navigate({
       href: peopleHref({ ...search, ...next }, view),
@@ -51,18 +53,20 @@ export function PeopleToolbar({
           inputRef={searchRef}
           onQuery={(q) => go({ q: q || undefined })}
           onPerson={(email) => onFindPerson(email)}
-          onUnit={(unit) => go({ who: 'unit', unit, q: undefined })}
+          onUnit={(unit) => go({ who: 'unit', unit, q: undefined, ...leavingTeam(search) })}
           onGroup={onGroup}
         />
         <PeopleDisplay
-          view={view}
+          tab={tab}
           search={search}
           isAdmin={isAdmin}
           units={units.data?.units ?? []}
           layer={layer}
-          onChange={go}
+          onChange={(next) => go(tab === 'tree' ? { ...next, shape: 'tree' } : next)}
         />
-        {layer.active && <GroupsKey layer={layer} hovered={hovered} onHover={onHover} />}
+        {layer.active && tab !== 'team' && (
+          <GroupsKey layer={layer} hovered={hovered} onHover={onHover} />
+        )}
       </div>
     </>
   )

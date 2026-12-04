@@ -183,13 +183,16 @@ describe('the People route', () => {
     expect(screen.queryByRole('searchbox', { name: 'Find a unit' })).toBeNull()
   })
 
-  it('selects the tab the address shows, and Team drops what only the whole tree and the List show', async () => {
+  it('selects the tab the address shows, and Team keeps what only the whole tree and the List show', async () => {
     mount('/people?view=chart&hl=leads')
     expect(await screen.findByRole('tab', { name: 'Whole tree' })).toHaveAttribute(
       'aria-selected',
       'true',
     )
-    expect(screen.getByRole('tab', { name: 'Team' })).toHaveAttribute('href', '/people?view=chart')
+    expect(screen.getByRole('tab', { name: 'Team' })).toHaveAttribute(
+      'href',
+      '/people?view=chart&hl=leads&shape=team',
+    )
     expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute(
       'href',
       '/people?view=list&hl=leads',
@@ -210,7 +213,7 @@ describe('the People route', () => {
 
 describe('the People toolbar', () => {
   it('shows one search and one Display that says what is applied', async () => {
-    mount('/people?view=chart&who=mine')
+    mount('/people?view=chart&who=mine&shape=tree')
     expect(
       await screen.findByRole('combobox', { name: 'Find a person, unit or group' }),
     ).toBeTruthy()
@@ -255,8 +258,35 @@ describe('the People Display', () => {
     expect(within(light).queryAllByRole('switch', { checked: true })).toEqual([])
   })
 
+  it('offers on Team only what Team shows, and keeps a lit highlight for the other tabs', async () => {
+    mount('/people?view=chart&who=mine&hl=leads&shape=team')
+    expect(await screen.findByRole('tab', { name: 'Team' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Display' }))
+    const who = await screen.findByRole('group', { name: 'Who' })
+    expect(within(who).getByRole('switch', { name: 'Include agents' })).toBeChecked()
+    expect(within(who).queryByRole('radio')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Light up' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Levels shown' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Whole tree' })).toHaveAttribute(
+      'href',
+      '/people?view=chart&who=mine&hl=leads&shape=tree',
+    )
+  })
+
+  it('offers Levels shown on the whole tree only while nothing narrows or lights it', async () => {
+    mount('/people?view=chart&shape=tree')
+    await userEvent.click(await screen.findByRole('button', { name: /^Display · Whole company/ }))
+    expect(await screen.findByRole('combobox', { name: 'Levels shown' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('radio', { name: 'My unit' }))
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Levels shown' })).toBeNull())
+    expect(screen.getByRole('tab', { name: 'Whole tree' })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('picks a unit by typing its name under Who', async () => {
-    mount('/people?view=chart&who=mine')
+    mount('/people?view=chart&who=mine&shape=tree')
     await userEvent.click(await screen.findByRole('button', { name: 'Display · My unit' }))
     await userEvent.click(await screen.findByRole('radio', { name: 'A unit…' }))
     await userEvent.type(screen.getByRole('combobox', { name: 'Unit' }), 'sal')

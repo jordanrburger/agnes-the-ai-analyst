@@ -29,11 +29,14 @@ export const forcesAgents = (search: PeopleSearch): boolean =>
 export const includeAgents = (search: PeopleSearch): boolean =>
   agentsShown(search) || forcesAgents(search)
 
+const teamByDefault = (search: PeopleSearch, isAdmin: boolean): boolean =>
+  !search.from && search.who !== 'unit' && effectiveHighlights(search, isAdmin).length === 0
+
 export const teamShaped = (search: PeopleSearch, isAdmin: boolean): boolean =>
-  search.shape !== 'tree' &&
-  !search.from &&
-  search.who !== 'unit' &&
-  effectiveHighlights(search, isAdmin).length === 0
+  search.shape === 'team' || (search.shape !== 'tree' && teamByDefault(search, isAdmin))
+
+export const leavingTeam = (search: PeopleSearch): Pick<PeopleSearch, 'shape'> =>
+  search.shape === 'team' ? { shape: undefined } : {}
 
 export const PEOPLE_TAB_IDS = ['team', 'tree', 'list'] as const
 export type PeopleTabId = (typeof PEOPLE_TAB_IDS)[number]
@@ -59,6 +62,7 @@ export const peopleTabOf = (
 export function peopleTabHref(
   search: PeopleSearch,
   tab: PeopleTabId,
+  isAdmin: boolean,
   noUnitOfMine: boolean,
 ): string {
   if (tab === 'list') return peopleHref({ ...search, shape: undefined }, 'list')
@@ -68,15 +72,7 @@ export function peopleTabHref(
       'chart',
     )
   return peopleHref(
-    {
-      ...search,
-      shape: undefined,
-      from: undefined,
-      hl: undefined,
-      groups: undefined,
-      who: search.who === 'unit' ? 'mine' : search.who,
-      unit: undefined,
-    },
+    { ...search, shape: teamByDefault(search, isAdmin) ? undefined : 'team' },
     'chart',
   )
 }
