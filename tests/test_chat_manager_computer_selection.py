@@ -26,6 +26,7 @@ COMPUTER = {"id": "c1", "incus_name": "agnes-c-1", "status": "running", "owner_u
 def wired(manager, monkeypatch):  # noqa: F811
     monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
     monkeypatch.setattr(computers_service, "computer_for_run", lambda agent, user_id: COMPUTER)
+    monkeypatch.setattr(computers_service, "host_ready", lambda: True)
     monkeypatch.setattr("src.computers.config.switch_value", lambda name: True)
 
     class Users:
@@ -128,6 +129,20 @@ def test_confined_session_uses_docker(wired, profile):
 def test_a_person_without_a_computer_uses_docker(wired, monkeypatch):
     mgr, docker, _, _ = wired
     monkeypatch.setattr(computers_service, "computer_for_run", lambda agent, user_id: None)
+
+    async def run():
+        s, task = await _start(mgr)
+        assert mgr._live[s.id].provider_kind == "docker"
+        await _stop(mgr, s, task, docker)
+
+    asyncio.run(run())
+    mgr._computer_provider.spawn.assert_not_awaited()
+    mgr._provider.spawn.assert_awaited_once()
+
+
+def test_conversations_use_docker_until_the_computers_host_is_ready(wired, monkeypatch):
+    mgr, docker, _, _ = wired
+    monkeypatch.setattr(computers_service, "host_ready", lambda: False)
 
     async def run():
         s, task = await _start(mgr)

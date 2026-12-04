@@ -68,6 +68,13 @@ def test_delete_cascades_assignments(repo):
     assert repo.assignment("agent1") is None
 
 
+def test_any_started_needs_a_computer_that_ran(repo):
+    box = _make(repo)
+    assert repo.any_started() is False
+    repo.touch(box["id"])
+    assert repo.any_started() is True
+
+
 def test_idle_since_filters_by_last_used_and_status(repo, pg_engine_at_head):
     old = _make(repo)
     fresh = _make(repo)
