@@ -64,9 +64,16 @@ steps. `scenario.sh use <name>` gives the hard states the handoff names.
 
 ## Share it as an artifact
 
-Every `/prototype` round that passes the UI flow's gate ends by publishing the
-prototype as one private artifact, so anyone it is shared with can click
-through it without running Agnes:
+A `/prototype` round ends with the running local instance and its captures.
+At the end of the first round the agent asks the person once whether to save
+the prototype as one private artifact, so anyone it is shared with can click
+through it without running Agnes. On yes it publishes, and the artifact's id
+in `prototype/artifact.json` is the approval: every later round that changes
+the prototype adds a new version without asking, and the UI flow's gate holds
+the stop until it does. On no (`python3 scripts/dev/ui_flow.py artifact
+declined`) nothing is published and the agent does not ask again; the person
+can ask for the link later. Readers' comments are read at the start of a round
+only when an artifact exists. Publishing:
 
 ```bash
 python3 scripts/dev/prototype_artifact.py publish --profile dev

@@ -82,9 +82,13 @@ few real people before they decide anything.
 
 ## Share it as a link
 
-Every round ends with a link. The agent records the screens of the local demo
-world, builds the prototype's real React into one file and publishes it as a
-**private** artifact on the test instance. It opens as a short document: what
+A round ends with your local Agnes and its screenshots. At the end of the
+first round the agent asks you once whether to save the prototype as a link.
+Say yes and it records the screens of the local demo world, builds the
+prototype's real React into one file and publishes it as a **private**
+artifact on the test instance; from then on each round updates that link
+without asking. Say no and nothing is published; you can ask for the link
+at any later round. The artifact opens as a short document: what
 changed, where to look, what is simulated, and a button that opens the changed
 screen, then the prototype itself in a window you can **Expand** to the whole
 page (**Escape** brings you back). Whoever you share the link with can click
@@ -92,8 +96,9 @@ through it in their browser, with nothing to install. It runs on the recorded
 demo data only, and only the screens your prototype is about (ask for "the
 whole app" if you want people to click around everything): what the recording
 does not hold is marked **Not recorded**,
-anything that would save is marked **Simulated** and saves nothing, and a
-**Prototype** button lists the recorded screens and every mark.
+anything that would save is marked **Simulated** and saves nothing, and
+**What is simulated** above the window lists the recorded screens and every
+mark.
 
 The link stays the same from round to round: each round adds a new version to
 the same artifact. People you share it with can comment on it. At the start of

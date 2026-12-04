@@ -49,7 +49,8 @@ from prototype_artifact_page import (
 from prototype_artifact_share import NoServer, ShareRefused, fenced_comment, guard_profile, list_comments
 from prototype_artifact_share import answer as answer_comments
 from prototype_artifact_share import publish as publish_artifact
-from ui_flow import NOTES, PROTOTYPE, evidence, mode_of, sandbox_of
+from ui_flow import record as record_on_branch
+from ui_flow import NOTES, PROTOTYPE, PUBLISHED_CONFIG_KEY, change_stamp, evidence, mode_of, sandbox_of
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "web"
@@ -701,6 +702,12 @@ def handoff_note() -> Path | None:
         return None
 
 
+def remember_published() -> None:
+    stamp = change_stamp(ROOT)
+    if stamp is not None and mode_of(ROOT) == PROTOTYPE:
+        record_on_branch(ROOT, PUBLISHED_CONFIG_KEY, stamp)
+
+
 def default_title() -> str:
     topic = git("rev-parse", "--abbrev-ref", "HEAD").removeprefix("proto/").replace("-", " ").strip()
     return f"Prototype: {topic}"
@@ -852,6 +859,7 @@ def run(args: argparse.Namespace, out: Path) -> int:
             print(f"prototype: {what} the private artifact {done.artifact_id}")
             print(f"prototype: link {done.url}")
             print("prototype: the artifact id is kept in prototype/artifact.json; commit it on the prototype branch")
+            remember_published()
         if times:
             spent = ", ".join(f"{step} {seconds / 60:.1f} min" for step, seconds in times.items())
             print(f"prototype: time {spent}, total {sum(times.values()) / 60:.1f} min")

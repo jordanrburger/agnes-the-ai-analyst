@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -85,6 +86,21 @@ NO_DECISION = re.compile(r"^\s*(?:\(|\[|<|$)|\b(?:waiting|pending|tbd|todo|undec
 BASE_CONFIG_KEY = "agnesprotobase"
 SKIP_CONFIG_KEY = "agnesuiflowskip"
 TOOLING_CONFIG_KEY = "agnesuiflowtooling"
+ARTIFACT_CONFIG_KEY = "agnesprototypeartifact"
+PUBLISHED_CONFIG_KEY = "agnesprototypepublished"
+ARTIFACT_STORE = "prototype/artifact.json"
+ARTIFACT_ANSWERS = ("asked", "declined")
+ARTIFACT_STATES = {
+    "unasked": "not asked yet; the end of this round asks the person once",
+    "asked": "asked, waiting for the person's answer; not asked again",
+    "declined": "declined; nothing is published and the person is not asked again",
+    "published": "approved, and this round is published",
+    "stale": "approved, and the prototype changed since it was last published",
+}
+ARTIFACT_QUESTION = (
+    "Shall I save this prototype as a private artifact on the dev instance, so you have a link to share? "
+    "Later rounds would then update the same link without asking again."
+)
 SAVED_WORK_SUBJECT = "chore: save work in progress before prototype"
 FAILED_CAPTURE_SUFFIX = "-failed.png"
 OPEN_LINK = re.compile(r"^Open:\s*http://127\.0\.0\.1:(\d+)(/\S*)", re.MULTILINE)
@@ -903,6 +919,10 @@ def stop_todos(root: Path) -> list[Todo]:
         unlisted = findings_todo(sandbox, mode)
         if unlisted is not None:
             todos.append(unlisted)
+    if mode == PROTOTYPE:
+        shared = artifact_todo(root)
+        if shared is not None:
+            todos.append(shared)
     if mode == PROTOTYPE and not screenshots_enough and not instance_is_up(sandbox):
         todos.append(
             Todo(
@@ -912,6 +932,50 @@ def stop_todos(root: Path) -> list[Todo]:
             )
         )
     return todos
+
+
+def artifact_approved(root: Path) -> bool:
+    try:
+        store = json.loads((root / ARTIFACT_STORE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(store, dict) and any(
+        isinstance(entry, dict) and entry.get("artifact_id") for entry in store.values()
+    )
+
+
+def artifact_answer(root: Path) -> str | None:
+    answers = [value for value in branch_values(root, ARTIFACT_CONFIG_KEY) if value in ARTIFACT_ANSWERS]
+    return answers[-1] if answers else None
+
+
+def published_stamp(root: Path) -> str | None:
+    stamps = branch_values(root, PUBLISHED_CONFIG_KEY)
+    return stamps[-1] if stamps else None
+
+
+def artifact_state(root: Path) -> str:
+    if artifact_approved(root):
+        return "published" if published_stamp(root) == change_stamp(root) else "stale"
+    return artifact_answer(root) or "unasked"
+
+
+def artifact_todo(root: Path) -> Todo | None:
+    state = artifact_state(root)
+    if state == "stale":
+        return Todo(
+            "artifact-publish",
+            "the person approved sharing this prototype as an artifact and it changed since it was last published: "
+            "`python3 scripts/dev/prototype_artifact.py publish --profile dev`, then commit `prototype/artifact.json`",
+        )
+    if state != "unasked":
+        return None
+    return Todo(
+        "artifact-ask",
+        f'end your message with this question, once: "{ARTIFACT_QUESTION}" Then record that you asked: '
+        f"`python3 {SCRIPT} artifact asked`. On yes, publish (`python3 scripts/dev/prototype_artifact.py publish "
+        f"--profile dev`); on no, record it (`python3 {SCRIPT} artifact declined`) and publish nothing",
+    )
 
 
 def ready_todos(root: Path) -> list[Todo]:
@@ -1028,6 +1092,8 @@ def status(root: Path) -> str:
     tooling = tooling_reason(root)
     if tooling is not None:
         lines.append(f"rules, gates, agents and skills may change: {tooling}")
+    if mode == PROTOTYPE:
+        lines.append(f"artifact: {ARTIFACT_STATES[artifact_state(root)]}")
     try:
         todos = ready_todos(root) if mode == IMPLEMENTATION else stop_todos(root)
     except GateError as error:
@@ -1066,11 +1132,19 @@ def main(argv: list[str]) -> int:
             record(root, TOOLING_CONFIG_KEY, argv[2].strip())
             print("ui flow: rules, gates, agents and skills may change on this branch; say why in the PR body")
             return 0
+        if argv[1:2] == ["artifact"] and len(argv) == 3 and argv[2] in ARTIFACT_ANSWERS:
+            if mode_of(root) != PROTOTYPE:
+                sys.stderr.write("ui_flow: FAILED only a prototype branch is shared as an artifact\n")
+                return 1
+            record(root, ARTIFACT_CONFIG_KEY, argv[2])
+            print(f"ui flow: artifact {argv[2]} on this branch; {ARTIFACT_STATES[argv[2]]}")
+            return 0
         if len(argv) != 2 or argv[1] not in commands:
             sys.stderr.write(
                 "usage: ui_flow.py status|stamp|review-path|states\n"
                 '       ui_flow.py skip <path> "<why it is not visual>"\n'
                 '       ui_flow.py tooling "<the person\'s words>"\n'
+                "       ui_flow.py artifact asked|declined\n"
             )
             return 2
         if argv[1] == "stamp":

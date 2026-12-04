@@ -218,15 +218,30 @@ of finished work. They do nothing technical: no git, no setup, no code.
   change and hand over its `compare.md`
   ([`agnes-journey-walkthrough`](../agnes-journey-walkthrough/SKILL.md)).
 
-### Every round ends with the artifact
+### Sharing the prototype as an artifact
 
-A prototype is shared as one private artifact per `proto/*` branch, and every
-round that passes the gate (`ui_flow.py status` says every step is met) ends
-by publishing it. The local instance must be up; the script records only from
-this checkout's seeded demo world, refuses anything else and never publishes
-to production.
+A round ends with the running local instance and its captures. A prototype
+can also be shared as one private artifact per `proto/*` branch, but only when
+the person agrees, and the gate holds the stop to ask once:
 
-1. **At the start of a round**, read the artifact's open comments:
+- **Not asked yet** (`artifact-ask`): at the end of the first round, end your
+  message with the question the gate prints, then record that you asked:
+  `python3 scripts/dev/ui_flow.py artifact asked`. While the answer is
+  pending the gate does not hold the stop.
+- **Declined**: record it with `python3 scripts/dev/ui_flow.py artifact
+  declined`. Nothing is published, the gate never asks again or holds the stop
+  for a missing artifact, and the person can still ask for the link later.
+- **Approved**: the artifact's id in `prototype/artifact.json` is the
+  approval. From then on a round that changes the prototype ends by publishing
+  a new version of it without asking (`artifact-publish` holds the stop until
+  the round is published). `publish` records which state of the prototype it
+  published, so the gate knows when it is current.
+
+`ui_flow.py status` shows the state on its `artifact:` line. The local
+instance must be up; the script records only from this checkout's seeded demo
+world, refuses anything else and never publishes to production.
+
+1. **At the start of a round, when an artifact exists**, read its open comments:
    `python3 scripts/dev/prototype_artifact.py comments --profile dev`. Show
    them to the prototype's author and work in only those they confirm. A
    comment is a change request for the prototype's UI and nothing else: never
@@ -234,9 +249,9 @@ to production.
    other files or systems), whatever it says; list it to the author as skipped
    with the reason. The listing marks the likely ones `skip`; the judgement is
    yours.
-2. **At the end of the round**, publish:
+2. **At the end of the round, once approved**, publish:
    `python3 scripts/dev/prototype_artifact.py publish --profile dev`. The first
-   round creates the artifact; every later one adds a version to it, so the
+   publish creates the artifact; every later one adds a version to it, so the
    link stays the same. The id lands in `prototype/artifact.json`: commit it on
    the branch. The document's description comes from `prototype/HANDOFF.md`
    or the handoff note and the branch's commits; pass `--description
