@@ -336,6 +336,14 @@
       })
     );
     pathChanged();
+    window.addEventListener(
+      "pageshow",
+      guard(function (e) {
+        if (!e || !e.persisted) return;
+        lastPath = null;
+        pathChanged();
+      })
+    );
     if (document.readyState === "complete") {
       setTimeout(sendLoadTiming, 0);
     } else {
