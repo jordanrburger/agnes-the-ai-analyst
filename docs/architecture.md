@@ -2525,7 +2525,7 @@ Postgres — same dedup behavior, different mechanism per backend.
 lifespan when the process's `AGNES_ROLE` includes the worker plane): up to
 four lanes share one asyncio loop — heavy (concurrency 1), light
 (concurrency **configurable**, default 2 — `worker.light_concurrency`, clamped
-to `[1, 16]`, resolved once at worker start), agent (concurrency 4, the long `agent_response` turns, kept
+to `[1, 16]`, read each time a light job is claimed), agent (concurrency 4, the long `agent_response` turns, kept
 apart so a 30-minute agent turn never holds up scheduled maintenance), and extraction (concurrency **configurable**, default 1 —
 `extraction.concurrency` / `AGNES_EXTRACTION_CONCURRENCY`, clamped to
 `[1, 8]`, resolved once at worker start; spec §7.5 — see below and

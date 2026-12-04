@@ -6596,7 +6596,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "jobs",
         "help": "How many light background jobs, such as artifact imports and Confluence Space imports, the worker runs "
-        "at the same time, 1 to 16. Applies after the worker restarts.",
+        "at the same time, 1 to 16. Read each time a light job is claimed.",
     },
     "server.public_url": {
         "label": "Public address",

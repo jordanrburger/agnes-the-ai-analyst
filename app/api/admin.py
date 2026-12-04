@@ -6451,7 +6451,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_policies": "live",  # matches its switch
     "wallet": "live",
     "knowledge_import": "live",
-    "worker": "restart",
+    "worker": "live",
     "voice": "live",
     "teams": "live",
     "google_chat": "live",
@@ -6551,7 +6551,6 @@ _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "data_source": ("scheduler", "worker"),
     "features": ("api",),
     "telegram": (),
-    "worker": ("worker",),
 }
 
 
@@ -11715,7 +11714,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "light_concurrency": {
             "kind": "int",
             "default": 2,
-            "hint": "How many light background jobs, such as artifact imports and Confluence Space imports, the worker runs at the same time, 1 to 16. Applies after the worker restarts.",
+            "hint": "How many light background jobs, such as artifact imports and Confluence Space imports, the worker runs at the same time, 1 to 16. Read each time a light job is claimed.",
         },
     },
     "wallet": {

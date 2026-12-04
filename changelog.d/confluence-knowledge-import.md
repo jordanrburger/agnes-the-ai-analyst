@@ -25,6 +25,6 @@
 
 ### Changed
 - **The worker's light lane has a configurable slot count**, `worker.light_concurrency` (default 2, 1 to 16,
-  applies after the worker restarts); a Space import handles up to `knowledge_import.concurrency` (default 4)
+  read each time a light job is claimed); a Space import handles up to `knowledge_import.concurrency` (default 4)
   artifacts at once. An artifact page tree may now be 30 levels deep instead of 11, and an artifact archive can
   carry each uploaded file's original name (capability `asset_names`).
