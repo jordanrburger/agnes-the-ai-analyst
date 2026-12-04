@@ -13,6 +13,31 @@ export type AppLinkProps = Omit<
   ref?: Ref<HTMLAnchorElement>
   external?: boolean
   externalMark?: boolean
+  inText?: boolean
+}
+
+function withMark(children: ReactNode, mark: ReactNode): ReactNode {
+  const parts = Array.isArray(children) ? [...(children as ReactNode[])] : [children]
+  const last = parts.at(-1)
+  if (typeof last !== 'string' || last.length === 0)
+    return (
+      <>
+        {children}
+        <span className="app-link__mark">{mark}</span>
+      </>
+    )
+  const chars = Array.from(last)
+  const tail = chars.pop()
+  return (
+    <>
+      {parts.slice(0, -1)}
+      {chars.join('')}
+      <span className="app-link__mark">
+        {tail}
+        {mark}
+      </span>
+    </>
+  )
 }
 
 export function AppLink({
@@ -21,6 +46,7 @@ export function AppLink({
   onClick: onClickProp,
   external = false,
   externalMark = true,
+  inText = false,
   ...rest
 }: AppLinkProps) {
   const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
@@ -42,6 +68,9 @@ export function AppLink({
   }
   if (external) {
     const label = rest['aria-label']
+    const mark = externalMark ? (
+      <ExternalLink aria-hidden size={12} className="app-link__external" />
+    ) : null
     return (
       <a
         {...rest}
@@ -51,8 +80,14 @@ export function AppLink({
         rel="noopener noreferrer"
         onClick={onClick}
       >
-        {children}
-        {externalMark && <ExternalLink aria-hidden size={12} className="app-link__external" />}
+        {mark && inText ? (
+          withMark(children, mark)
+        ) : (
+          <>
+            {children}
+            {mark}
+          </>
+        )}
         <span className="tw:sr-only"> (opens in a new tab)</span>
       </a>
     )

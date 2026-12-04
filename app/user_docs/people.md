@@ -377,10 +377,11 @@ An owner can give an agent a place beyond the default:
   checked as an owner's). Placing it moves neither
   accountability nor access: the owner still answers for it, and the unit's
   people can use it only if the owner also shares it with their group.
-- **A backup**: one of the agent's contacts, who answers for it when the owner
-  cannot, and who is offered first when the owner leaves. When the backup's
-  account is deactivated they stop being the backup of every agent, and the
-  agent's page shows **No backup** until the owner names another.
+- **A backup**: a colleague who answers for it when the owner cannot (one of
+  the agent's contacts where agents can ask their contacts questions), and
+  who is offered first when the owner leaves. When the backup's account is
+  deactivated they stop being the backup of every agent, and the agent's page
+  shows **No backup** until the owner names another.
 
 You set these in two ways. On the agent's page, the **Where it belongs** section lists
 Unit ("Owner's unit · Controlling", or "… · follows ‹agent›" when it sits under

@@ -56,11 +56,11 @@ from app.auth.super_admin import require_audit_log_access, require_super_admin, 
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_admin_apps_status_marks_enabled,
+    get_agent_data_app_access_enabled,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
-    get_agent_data_app_access_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -252,6 +252,12 @@ def _chat_channels_available() -> bool:
     return channels_enabled() and use_pg()
 
 
+def _voice_calls_available() -> bool:
+    from src.voice.config import voice_config
+
+    return voice_config().enabled
+
+
 def _personal_agent_available(_request: Request, user: dict[str, Any] | None) -> bool:
     from src.personal_agent.audience import personal_agent_eligible
 
@@ -419,6 +425,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_apps": data_apps_nav_enabled,
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
+    "voice_calls": _voice_calls_available,
     "collaborative_sessions": _collaborative_sessions_available,
     "chat_admin_writes": _chat_admin_writes_available,
     "agent_workflows_authoring": workflow_authoring_available,

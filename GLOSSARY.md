@@ -2483,7 +2483,7 @@ The person who answers for an agent: its owner. Every place an agent appears in 
 _Avoid_: manager (of an agent), sponsor, responsible person, supervisor
 
 **Backup**:
-The one Agent Contact its owner marked to answer for an agent when the owner cannot. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
+The one person its owner named to answer for an agent when the owner cannot: one of its Agent Contacts where those exist, otherwise any active colleague other than the owner. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
 _Avoid_: deputy, stand-in, second owner, co-owner
 
 **Route**:

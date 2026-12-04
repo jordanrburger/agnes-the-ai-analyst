@@ -3,7 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { AppLink, FactList, ListRow, SidePanelSection, type Fact } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { guardOn } from '../../bootstrap'
 import { peopleApi, unitsKey } from './api'
+import { BackupPersonDialog } from './BackupPersonDialog'
 import {
   agentHref,
   agentLedUnits,
@@ -28,6 +30,7 @@ import {
   placeOf,
   placeRefusal,
   usePlaceSave,
+  type AgentContact,
   type PlacePatch,
 } from './placeApi'
 
@@ -110,11 +113,17 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
     queryFn: peopleApi.units,
     enabled: picking === 'unit' || shown.unit_source === 'agent_led',
   })
+  const contactsOn = guardOn('agent_topics')
   const contacts = useQuery({
     queryKey: placeKeys.contacts(agentId),
     queryFn: () => placeApi.contacts(agentId),
-    enabled: canEdit,
+    enabled: canEdit && contactsOn,
   })
+  const [pickedBackup, setPickedBackup] = useState<AgentContact | null>(null)
+  const backupPeople = useMemo(
+    () => (contactsOn ? contacts.data : pickedBackup ? [pickedBackup] : undefined),
+    [contactsOn, contacts.data, pickedBackup],
+  )
   const parents = useQuery({
     queryKey: placeKeys.parents(agentId),
     queryFn: () => placeApi.parents(agentId),
@@ -124,9 +133,9 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
   const names = useMemo(
     () => ({
       agents: new Map((parents.data ?? []).map((agent) => [agent.id, agent.name])),
-      people: new Map((contacts.data ?? []).map((person) => [person.user_id, person])),
+      people: new Map((backupPeople ?? []).map((person) => [person.user_id, person])),
     }),
-    [parents.data, contacts.data],
+    [parents.data, backupPeople],
   )
   const save = usePlaceSave(agentId, names, setShown)
 
@@ -149,10 +158,10 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
           })),
       ]
     : undefined
-  const backupOptions: PlaceOption[] | undefined = contacts.data
+  const backupOptions: PlaceOption[] | undefined = backupPeople
     ? [
         { value: NONE, label: 'No backup' },
-        ...contacts.data
+        ...backupPeople
           .filter((person) => person.user_id !== shown.owner.user_id)
           .map((person) => ({ value: person.user_id, label: personName(person) })),
       ]
@@ -275,23 +284,46 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
             onSave={(value) => submit({ unit_path: value === NONE ? null : unitPathOf(value) })}
             onClose={close}
           />
-          <PlacePicker
-            open={picking === 'backup'}
-            title="Change backup"
-            intro="The backup answers for the agent when its owner cannot. Pick one of the agent’s contacts."
-            label="Backup"
-            placeholder="Search contacts"
-            options={backupOptions}
-            loading="Loading contacts…"
-            failed={contacts.isError}
-            empty="The agent has no contacts yet. Add a colleague as a contact first, then make them the backup."
-            current={before.backup_user_id ?? NONE}
-            saving={save.isPending}
-            error={picking === 'backup' ? error : undefined}
-            onRetry={() => void contacts.refetch()}
-            onSave={(value) => submit({ backup_user_id: value === NONE ? null : value })}
-            onClose={close}
-          />
+          {contactsOn ? (
+            <PlacePicker
+              open={picking === 'backup'}
+              title="Change backup"
+              intro="The backup answers for the agent when its owner cannot. Pick one of the agent’s contacts."
+              label="Backup"
+              placeholder="Search contacts"
+              options={backupOptions}
+              loading="Loading contacts…"
+              failed={contacts.isError}
+              empty="The agent has no contacts yet. Add a colleague as a contact first, then make them the backup."
+              current={before.backup_user_id ?? NONE}
+              saving={save.isPending}
+              error={picking === 'backup' ? error : undefined}
+              onRetry={() => void contacts.refetch()}
+              onSave={(value) => submit({ backup_user_id: value === NONE ? null : value })}
+              onClose={close}
+            />
+          ) : (
+            <BackupPersonDialog
+              open={picking === 'backup'}
+              ownerUserId={shown.owner.user_id ?? ''}
+              current={
+                shown.backup?.user_id
+                  ? {
+                      user_id: shown.backup.user_id,
+                      email: shown.backup.email,
+                      name: shown.backup.name,
+                    }
+                  : null
+              }
+              saving={save.isPending}
+              error={picking === 'backup' ? error : undefined}
+              onSave={(person) => {
+                setPickedBackup(person)
+                submit({ backup_user_id: person?.user_id ?? null })
+              }}
+              onClose={close}
+            />
+          )}
           <PlacePicker
             open={picking === 'parent'}
             title="Change the agent it sits under"
