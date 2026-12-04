@@ -40,7 +40,7 @@ def test_runs_the_agent_with_the_profile_policy(monkeypatch):
         "created": 1,
         "stopped_early": False,
         "vectors": {"status": "ok", "embedded": 0},
-        "checks": {"status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": []},
+        "checks": {"status": "disabled", "reason": "requires the Postgres app-state backend", "proposal_ids": []},
     }
     assert seen == {"extractor": "extractor", "policy": "policy", "embed": None}
 
@@ -118,7 +118,7 @@ def test_the_job_hands_its_proposals_to_the_memory_check_hook(monkeypatch):
     out = mod.run_corporate_memory_improve({"only": "direct"})
     assert out["checks"] == {
         "status": "disabled",
-        "reason": "corporate_memory_v2 disabled",
+        "reason": "requires the Postgres app-state backend",
         "proposal_ids": ["prop_1"],
     }
 
