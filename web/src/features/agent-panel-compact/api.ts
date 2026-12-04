@@ -66,8 +66,8 @@ export const accessModeOf = (row: unknown, mode: AccessMode): 'all' | 'selected'
   return value === 'all' || value === 'selected' ? value : null
 }
 
-const knowledgeOf = (row: unknown): string[] => {
-  const value: unknown = row && typeof row === 'object' ? Reflect.get(row, 'knowledge') : null
+const idsOf = (row: unknown, field: 'knowledge' | 'connections'): string[] => {
+  const value: unknown = row && typeof row === 'object' ? Reflect.get(row, field) : null
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 }
 
@@ -142,11 +142,23 @@ export function compactPanelApi(api: ApiClient) {
       memoryIds: ReadonlySet<string> = new Set(),
     ) => {
       const row = await agentRow(agentId)
-      const narrowed = narrowedByKnowledge(knowledgeOf(row), knowledge, memoryIds)
+      const narrowed = narrowedByKnowledge(idsOf(row, 'knowledge'), knowledge, memoryIds)
       return unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {
           ...agentPath(agentId),
           body: { knowledge, ...heldAccess(row, narrowed) },
+        }),
+      )
+    },
+    removeConnection: async (agentId: string, sourceId: string) => {
+      const row = await agentRow(agentId)
+      return unwrap(
+        api.PUT('/api/v1/agents/{agent_id}', {
+          ...agentPath(agentId),
+          body: {
+            connections: idsOf(row, 'connections').filter((id) => id !== sourceId),
+            ...heldAccess(row, ['connections_mode']),
+          },
         }),
       )
     },

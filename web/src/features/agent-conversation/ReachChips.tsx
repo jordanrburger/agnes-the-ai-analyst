@@ -1,3 +1,4 @@
+import { OverflowMenu } from '../../patterns/OverflowMenu'
 import { ResourceChip } from '../../patterns/ResourceChip'
 import { pluralize } from '../../patterns/pluralize'
 import { hiddenKind, reachChip, type reachGroups } from '../agents-list/AgentDetail'
@@ -13,9 +14,11 @@ export function ReachChips({
   connectionMarks = false,
   lead,
   onConnect,
+  onRemove,
 }: {
   lead?: string
   onConnect?: (sourceId: string, fixHref: string) => void
+  onRemove?: (sourceId: string, name: string) => void
   groups: ReturnType<typeof reachGroups>
   missing: number
   recipient: boolean
@@ -39,16 +42,32 @@ export function ReachChips({
                   key={`${item.type}:${item.id ?? item.name}`}
                   className="agent-panel-about__line"
                 >
-                  <ResourceChip
-                    size="sm"
-                    neutral
-                    {...chip}
-                    onFix={
-                      onConnect && sourceId && fixHref
-                        ? () => onConnect(sourceId, fixHref)
-                        : undefined
-                    }
-                  />
+                  <span className="agent-panel-about__item">
+                    <ResourceChip
+                      size="sm"
+                      neutral
+                      {...chip}
+                      onFix={
+                        onConnect && sourceId && fixHref
+                          ? () => onConnect(sourceId, fixHref)
+                          : undefined
+                      }
+                    />
+                    {onRemove && sourceId && !g.areaOpen ? (
+                      <OverflowMenu
+                        label={`More for ${chip.name}`}
+                        variant="invisible"
+                        size="icon-xs"
+                        items={[
+                          {
+                            label: 'Remove…',
+                            danger: true,
+                            onSelect: () => onRemove(sourceId, chip.name),
+                          },
+                        ]}
+                      />
+                    ) : null}
+                  </span>
                   {trouble ? <span className="agent-panel-about__trouble">· {trouble}</span> : null}
                 </li>
               )

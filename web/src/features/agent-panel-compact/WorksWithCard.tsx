@@ -1,15 +1,15 @@
 import { ButtonInline } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
-import { OverflowMenu, StateView } from '../../patterns'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ConfirmAction, OverflowMenu, StateView } from '../../patterns'
 import type { AgentReach, AgentsListApi } from '../agents-list/api'
 import { reachGroups } from '../agents-list/AgentDetail'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { ReachChips } from '../agent-conversation/ReachChips'
-import { agentReachQuery } from '../agents-list/agentQueries'
+import { agentDetailKey, agentReachKey, agentReachQuery } from '../agents-list/agentQueries'
 import { CardFailed } from './CardFailed'
 import { reconnectCount } from './model'
 import { PanelCard } from './PanelCard'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 type ReachGroups = ReturnType<typeof reachGroups>
 
@@ -37,8 +37,10 @@ export function WorksWithCard({
   connectionMarks = false,
   extra,
   onConnect,
+  onRemoveConnection,
 }: {
   onConnect?: (sourceId: string, fixHref: string) => void
+  onRemoveConnection?: (sourceId: string) => Promise<unknown>
   extra?: ReactNode
   agent: AgentIndexRow
   client: AgentsListApi
@@ -50,6 +52,17 @@ export function WorksWithCard({
   const reach = useQuery<AgentReach>({
     ...agentReachQuery(agent.id, () => client.reach(agent.id)),
     retry: false,
+  })
+  const queryClient = useQueryClient()
+  const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null)
+  const remove = useMutation({
+    mutationFn: async (sourceId: string) => onRemoveConnection?.(sourceId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: agentReachKey(agent.id) })
+      void queryClient.invalidateQueries({ queryKey: agentDetailKey(agent.id) })
+      void queryClient.invalidateQueries({ queryKey: ['chat-connection-card'] })
+    },
+    meta: { success: 'Connection removed from this agent.' },
   })
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
@@ -112,9 +125,22 @@ export function WorksWithCard({
           owner={owner}
           connectionMarks={connectionMarks}
           onConnect={onConnect}
+          onRemove={onRemoveConnection ? (id, name) => setRemoving({ id, name }) : undefined}
         />
       )}
       {extra}
+      <ConfirmAction
+        open={removing !== null}
+        title={`Remove ${removing?.name ?? ''} from this agent?`}
+        body="The agent can no longer use its tools. An open conversation with it changes at your next message."
+        confirmLabel="Remove"
+        busy={remove.isPending}
+        onCancel={() => setRemoving(null)}
+        onConfirm={() => {
+          if (removing) remove.mutate(removing.id)
+          setRemoving(null)
+        }}
+      />
     </PanelCard>
   )
 }

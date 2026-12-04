@@ -885,6 +885,18 @@
   align-items: center;
   gap: 4px 6px;
 }
+.agent-panel-about__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.agent-panel-about__item > * {
+  flex-shrink: 0;
+}
+.agent-panel-about__item > .resource-chip {
+  flex-shrink: 1;
+  min-width: 0;
+}
 .agent-panel-about__stack > *,
 .agent-panel-about__line > *,
 .agent-detail__chips,
