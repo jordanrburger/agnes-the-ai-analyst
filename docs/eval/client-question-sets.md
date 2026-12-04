@@ -77,7 +77,9 @@ Two optional fields of `expect` measure how the answer was found, apart from whe
 `ask` records each attempt's tool calls, sources, seconds and tokens. The scorecard ends with a **Behaviour** table:
 right tool, expected documents cited, unverified sources, and the median tool calls, seconds and tokens, per first tag
 and overall, then how many attempts used each tool. With `--compare` it repeats the previous run's table. What the
-instance did not report shows as `–`, not as zero.
+instance did not report shows as `–`, not as zero. Tool calls and citations come from the session transcript, which an
+agent token cannot read: run with a user's token to get them. After a handoff the tool calls and seconds cover the whole
+exchange and the tokens show as `–`.
 
 ## The synthetic agent set
 

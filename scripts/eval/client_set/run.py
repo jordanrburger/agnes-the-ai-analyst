@@ -13,6 +13,7 @@ import httpx
 from scripts.eval.arms import AgentSurface, ArmExecutionError, ChatSurface, InteractiveChatSurface, JobFailed
 from scripts.eval.client_set.spec import Check, QuestionSet
 from scripts.eval.question_choice import offered_label
+from scripts.eval.tool_chain import extract_tool_calls
 
 ATTEMPTS = "attempts.jsonl"
 MANIFEST = "manifest.json"
@@ -112,9 +113,18 @@ def _tool_calls(surface: AgentSurface, result: dict[str, Any], token: str, timeo
         calls = surface.fetch_tool_calls(result, token=token, timeout_s=timeout_s)
     except Exception:  # noqa: BLE001
         return None
-    if calls is None:
-        return None
+    return None if calls is None else _call_rows(calls)
+
+
+def _call_rows(calls: list[Any]) -> list[dict]:
     return [{"name": c.name, "ordinal": c.ordinal, "arguments": c.arguments} for c in calls]
+
+
+def _transcript_calls(messages: list[dict[str, Any]]) -> list[dict] | None:
+    try:
+        return _call_rows(extract_tool_calls(messages))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _sources(surface: AgentSurface, result: dict[str, Any], token: str, timeout_s: float) -> dict | None:
@@ -198,7 +208,12 @@ def await_handoff(
                 row["first_answer"] = row.get("answer")
                 row["answer"] = _text(messages[-1].get("content"))
                 row["sources"] = messages[-1].get("sources")
-                row["handoff"] = {"replied": True, "waited_s": round(time.monotonic() - started, 1)}
+                row["tool_calls"] = _transcript_calls(messages)
+                row["usage"] = None
+                waited = round(time.monotonic() - started, 1)
+                if row.get("latency_s") is not None:
+                    row["latency_s"] = round(row["latency_s"] + waited, 1)
+                row["handoff"] = {"replied": True, "waited_s": waited}
                 return row
             seen = len(messages)
         sleep(HANDOFF_POLL_S)
@@ -226,6 +241,7 @@ def run_attempt(surface: AgentSurface, check: Check, repeat: int, plan: AskPlan)
         "error": None,
         "error_code": None,
     }
+    answered = None
     try:
         result = surface.ask(check.question, token=plan.token, timeout_s=plan.timeout_s)
     except JobFailed as exc:
@@ -238,6 +254,7 @@ def run_attempt(surface: AgentSurface, check: Check, repeat: int, plan: AskPlan)
     except httpx.HTTPError as exc:
         row.update(error=f"http: {exc}"[:500])
     else:
+        answered = time.monotonic()
         raw = result.get("raw") or {}
         row["answer"] = result.get("answer")
         row["session_id"] = surface.session_id(result)
@@ -251,7 +268,7 @@ def run_attempt(surface: AgentSurface, check: Check, repeat: int, plan: AskPlan)
         row["usage"] = _usage(raw)
         row["tool_calls"] = _tool_calls(surface, result, plan.token, min(plan.timeout_s, 60.0))
         row["sources"] = _sources(surface, result, plan.token, min(plan.timeout_s, 60.0))
-    row["latency_s"] = round(time.monotonic() - started, 1)
+    row["latency_s"] = round((answered or time.monotonic()) - started, 1)
     return row
 
 

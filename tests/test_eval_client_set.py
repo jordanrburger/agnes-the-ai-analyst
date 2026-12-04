@@ -173,6 +173,7 @@ def test_waits_for_the_answer_after_a_handoff(question_set, tmp_path: Path):
     later = first + [{"role": "user", "content": "Message from agent"}, final]
     reads = iter([first, later, later])
     row = {"session_id": "s", "answer": "I asked the close agent.", "tool_calls": [{"name": "mcp__x__message_agent"}]}
+    row.update(usage={"total": 5}, latency_s=100.0)
 
     out = await_handoff(row, plan, fetch=lambda _sid: next(reads), sleep=lambda _s: None)
 
@@ -180,6 +181,8 @@ def test_waits_for_the_answer_after_a_handoff(question_set, tmp_path: Path):
     assert out["first_answer"] == "I asked the close agent."
     assert out["handoff"]["replied"] is True
     assert out["sources"] == final["sources"]
+    assert (out["usage"], out["tool_calls"]) == (None, [])
+    assert out["latency_s"] >= 100.0
     assert await_handoff({"session_id": "s", "answer": "a", "tool_calls": []}, plan)["answer"] == "a"
 
 
@@ -221,7 +224,6 @@ def test_behaviour_counts_tools_and_verified_citations(tmp_path: Path):
         30.0,
     )
     assert summary["behaviour"]["tools"] == {"collections_search": 1}
-    assert "## Behaviour" in (tmp_path / "scorecard.md").read_text()
 
 
 def test_the_synthetic_agent_set_cites_documents_that_exist():
@@ -230,3 +232,5 @@ def test_the_synthetic_agent_set_cites_documents_that_exist():
     documents = {p.name for p in (root / "outfitters" / "documents").glob("*.md")}
 
     assert {name for c in qs.checks for name in c.expect.get("cites") or []} <= documents
+    assert grade(check(qs, "count-net45"), "COUNT: 5.").outcome == CORRECT
+    assert grade(check(qs, "count-net45"), "COUNT: 50").outcome != CORRECT

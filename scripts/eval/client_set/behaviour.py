@@ -20,13 +20,18 @@ _COLUMNS = (
 )
 
 
+def _printable(text: str) -> str:
+    return "".join(ch for ch in text if ch.isprintable())
+
+
 def _used(attempt: dict[str, Any]) -> list[str] | None:
     calls = attempt.get("tool_calls")
-    return None if calls is None else [bare_name(str(c.get("name", ""))) for c in calls]
+    return None if calls is None else [_printable(bare_name(str(c.get("name", "")))) for c in calls]
 
 
 def _names_document(ref: str, name: str) -> bool:
-    return not {name, name.rsplit(".", 1)[0]}.isdisjoint(_document_needles(ref))
+    wanted = {name.lower(), name.rsplit(".", 1)[0].lower()}
+    return not wanted.isdisjoint(needle.lower() for needle in _document_needles(ref))
 
 
 def measure(check: Check, attempt: dict[str, Any]) -> dict[str, Any]:
@@ -68,7 +73,7 @@ def summarise_behaviour(qs: QuestionSet, attempts: list[dict[str, Any]]) -> dict
     for attempt in latest.values():
         check = by_id[attempt["check_id"]]
         row = measure(check, attempt)
-        for group in (check.tags[0] if check.tags else "untagged", ALL):
+        for group in {_printable(check.tags[0]) if check.tags else "untagged", ALL}:
             groups.setdefault(group, []).append(row)
         tools.update(set(_used(attempt) or []))
     order = sorted(groups, key=lambda g: (g == ALL, g))

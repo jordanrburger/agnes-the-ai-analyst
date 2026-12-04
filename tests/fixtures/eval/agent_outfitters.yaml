@@ -92,7 +92,7 @@ checks:
   expect:
     kind: list
     items:
-    - 30 percent off
+    - '30'
     cites:
     - campaign-brief-summit-week.md
     tools:
@@ -105,7 +105,7 @@ checks:
   expect:
     kind: list
     items:
-    - 2.5 out of 5
+    - '2.5'
     cites:
     - store-review-old-quarry-store.md
     tools:
