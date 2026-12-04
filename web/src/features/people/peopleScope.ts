@@ -70,7 +70,12 @@ export function peopleTabHref(
   if (tab === 'list') return peopleHref({ ...search, focus, shape: undefined }, 'list')
   if (tab === 'tree')
     return peopleHref(
-      { ...search, focus, shape: 'tree', ...(noUnitOfMine && { who: undefined }) },
+      {
+        ...search,
+        focus: search.from ? undefined : focus,
+        shape: 'tree',
+        ...(noUnitOfMine && { who: undefined }),
+      },
       'chart',
     )
   return peopleHref(

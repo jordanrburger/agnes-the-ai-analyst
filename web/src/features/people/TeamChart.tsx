@@ -78,13 +78,12 @@ export function TeamChart({
   const query = teamQuery(asked ?? own, includeAgents)
   const answer = useQuery({
     queryKey: own ? [...linesKey(query), 'or-top'] : linesKey(query),
-    queryFn: () =>
-      own
-        ? reportingLines(query).catch((error: unknown) => {
-            if (notFound(error)) return reportingLines(teamQuery(undefined, includeAgents))
-            throw error
-          })
-        : reportingLines(query),
+    queryFn: async () => {
+      const found = await reportingLines(query)
+      return !own || found.focus_id || found.directory_empty
+        ? found
+        : reportingLines(teamQuery(undefined, includeAgents))
+    },
     placeholderData: keepPreviousData,
   })
   const prefetch = (id: string) => {
@@ -134,7 +133,7 @@ export function TeamChart({
   const viewerIn = Boolean(viewer && !data.viewer_outside_directory)
   const youAreFocus = Boolean(viewer && team.focus.email?.toLowerCase() === viewer.toLowerCase())
   const toMine = viewerIn && !youAreFocus
-  const toTop = Boolean(data.focus_id)
+  const toTop = Boolean(data.focus_id) && team.trail.length > 1
   const focusName = linesName(team.focus)
   const reportsWord = pluralize(team.reports.length, 'direct report', 'direct reports')
   return framed(

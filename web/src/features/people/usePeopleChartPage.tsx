@@ -121,7 +121,7 @@ export function usePeopleChartPage({
         onFindPerson={(focus) =>
           go(
             {
-              from: undefined,
+              from: teamShape ? search.from : undefined,
               focus,
               person: focus,
               agent: undefined,

@@ -117,10 +117,32 @@ beforeEach(() => {
       lines.outside &&
       url.searchParams.has('focus')
     )
-      return json(
-        { detail: { error: 'reporting_lines_node_not_found', message: 'Nobody matches.' } },
-        404,
-      )
+      return json({
+        nodes: [
+          {
+            id: 'person:ceo@example.com',
+            kind: 'person',
+            name: 'Cleo',
+            email: 'ceo@example.com',
+            parent_id: null,
+            root_reason: 'no_manager',
+            level: 0,
+            children_count: 1,
+            descendants_count: 1,
+            children_included: false,
+            status: 'active',
+          },
+        ],
+        root_ids: ['person:ceo@example.com'],
+        roots_total: 1,
+        focus_id: null,
+        total: 2,
+        outside_directory_count: 1,
+        directory_empty: false,
+        viewer_outside_directory: true,
+        highlight_total: 0,
+        highlight_revealed: 0,
+      })
     if (url.pathname === '/api/directory/reporting-lines')
       return json({
         nodes: [
@@ -235,6 +257,11 @@ describe('the Team tab', () => {
     lines.outside = true
     mount('/people?view=chart')
     await waitFor(() => expect(teamCalls()).toEqual(['ada@example.com', null]))
+    expect(
+      requested
+        .filter((url) => url.pathname === '/api/directory/reporting-lines')
+        .map((url) => url.searchParams.get('depth')),
+    ).toEqual(['0', '1'])
     await waitFor(() => expect(document.querySelector('.org-team')).not.toBeNull())
     cleanup()
     requested.length = 0
