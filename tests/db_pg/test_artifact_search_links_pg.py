@@ -1150,7 +1150,7 @@ def test_a_next_page_and_a_repeated_search_reuse_work_but_never_access(
     state_backend, seeded_app_both, array_sections, monkeypatch
 ):
     _skip_unless_pg(state_backend)
-    from src.artifacts import search_cache, section_vectors, semantic_search
+    from src.artifacts import section_vectors, semantic_search
     from src.artifacts.search_models import RerankerConfig, SearchModelSkipped
 
     embedded: list[str] = []
@@ -1203,12 +1203,15 @@ def test_a_next_page_and_a_repeated_search_reuse_work_but_never_access(
     page(1, headers=_auth(seeded_app_both["admin_token"]))
     assert len(embedded) == 4
 
+    page(0, q="capybara diet")
+    semantic_search._SCORES.clear()
     refusing.append(True)
     page(0, q="capybara diet")
     refusing.clear()
     page(1, q="capybara diet")
-    assert len(embedded) == 6
+    assert len(embedded) == 7
 
+    page(0)
     three = publish("Three")
     before = len(reranked)
     assert page(0) == [three]
@@ -1216,7 +1219,7 @@ def test_a_next_page_and_a_repeated_search_reuse_work_but_never_access(
     assert "Three" in first_lines and not first_lines & {"One", "Two"}
 
     assert c.delete(f"/api/artifacts/{one}", headers=me).status_code == 204
-    search_cache.scores.clear()
+    semantic_search._SCORES.clear()
     before = len(reranked)
     assert page(2) == []
     assert not any(d.endswith("of One") for d in reranked[before:])

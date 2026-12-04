@@ -2693,9 +2693,8 @@ other words still comes up, and the part of it that matched best is named under
 the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
 searched too: when the best match is on a Page, the result names that Page (in
 `agnes artifact list`, as `page:`). A search ranked this way
-shows at most 200 results. Its next pages keep the order of the first one for up
-to two minutes, so results do not move between pages, unless that first answer was
-marked as partial. By meaning it considers the passages closest to your
+shows at most 200 results. For about two minutes its next pages normally keep the
+order of the first one, so results do not move between pages. By meaning it considers the passages closest to your
 question across the instance, so in a narrow view, such as your own artifacts,
 an artifact with no passage among them and none of your words may not be
 listed. An artifact edited or added moments ago can for a while be found by its

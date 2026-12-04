@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 import time
@@ -13,7 +14,8 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from src.artifacts import search_cache, search_mirror
+from app.api.v2_cache import TTLCache
+from src.artifacts import search_mirror
 from src.artifacts.search_models import (
     EmbeddingsConfig,
     RerankerConfig,
@@ -47,6 +49,10 @@ RESCUE_RESERVE_MS = 200
 MIN_REPORTED_VECTORS = 100
 SECTION_WINDOWS = 8
 SECTION_RERANK_RESULTS = 5
+CACHED_SCORES = 4000
+CACHED_SCORE_SECONDS = 600
+CACHED_RANKINGS = 8
+CACHED_RANKING_SECONDS = 120
 INDEX_CHECK_INTERVAL_SECONDS = 60.0
 
 SEMANTIC = "semantic"
@@ -93,6 +99,8 @@ class _Ranking:
 
 
 _WORD_THREADS = threading.BoundedSemaphore(2)
+_SCORES = TTLCache(maxsize=CACHED_SCORES, ttl_seconds=CACHED_SCORE_SECONDS)
+_RANKINGS = TTLCache(maxsize=CACHED_RANKINGS, ttl_seconds=CACHED_RANKING_SECONDS)
 
 
 def _start_word_search(search: Callable[[], list[dict[str, Any]]]) -> Future[list[dict[str, Any]]]:
@@ -224,15 +232,23 @@ def _budget_ms(deadline: float) -> int:
     return remaining
 
 
+def clear_caches() -> None:
+    _SCORES.clear()
+    _RANKINGS.clear()
+
+
+def _cache_key(*parts: Any) -> str:
+    return hashlib.sha256(repr(parts).encode("utf-8", "backslashreplace")).hexdigest()
+
+
 def _cached_scores(reranker: RerankerConfig, query: str, documents: list[str], deadline: float) -> list[float]:
-    keys = [search_cache.key(reranker, query, document) for document in documents]
-    scores = [search_cache.scores.get(key) for key in keys]
+    keys = [_cache_key(reranker, query, document) for document in documents]
+    scores = [_SCORES.get(key) for key in keys]
     missing = [i for i, score in enumerate(scores) if score is None]
-    if missing:
-        found = rerank(reranker, query, [documents[i] for i in missing], deadline)
-        for i, score in zip(missing, found, strict=True):
-            scores[i] = score
-            search_cache.scores.put(keys[i], score)
+    found = rerank(reranker, query, [documents[i] for i in missing], deadline)
+    for i, score in zip(missing, found, strict=True):
+        scores[i] = score
+        _SCORES.set(keys[i], score)
     return scores
 
 
@@ -397,12 +413,16 @@ def _rank(
     *,
     query: str,
     config: EmbeddingsConfig,
-    sections: Any,
-    filters: dict[str, Any],
+    list_kwargs: dict[str, Any],
     deadline: float,
     outcome: SearchOutcome,
 ) -> _Ranking:
+    from src.repositories import artifact_search_sections_repo
     from src.repositories.artifact_search_sections_pg import vector_literal
+
+    sections = artifact_search_sections_repo()
+    filters = {k: v for k, v in list_kwargs.items() if k != "opens_for_all"}
+    filters["include_trashed"] = False
 
     with bounded_statements(_budget_ms(deadline)):
         with _timed(outcome, "setup"):
@@ -505,20 +525,16 @@ def _semantic(
 ) -> None:
     from app.artifacts.access import human_id
     from src.artifacts.result_address import Hit
-    from src.repositories import artifact_search_sections_repo
 
     repo = artifacts.repo
     uid = human_id(actor)
     config = embeddings_config()
     if config is None:
         raise SearchModelError("embeddings are not configured")
-    sections = artifact_search_sections_repo()
     if list_kwargs.get("status") == "trashed":
         raise SearchModelError("semantic search covers live artifacts only")
-    filters = {k: v for k, v in list_kwargs.items() if k != "opens_for_all"}
-    filters["include_trashed"] = False
     query = q.strip()
-    key = search_cache.key(
+    key = _cache_key(
         uid,
         query,
         config,
@@ -526,31 +542,25 @@ def _semantic(
         _pages_enabled(),
         sorted((k, sorted(v) if isinstance(v, (set, frozenset, list, tuple)) else v) for k, v in list_kwargs.items()),
     )
-    ranking = search_cache.rankings.get(key) if offset else None
+    ranking = _RANKINGS.get(key) if offset else None
     if ranking is None:
         ranking = _rank(
-            repo,
-            uid,
-            query=query,
-            config=config,
-            sections=sections,
-            filters=filters,
-            deadline=deadline,
-            outcome=outcome,
+            repo, uid, query=query, config=config, list_kwargs=list_kwargs, deadline=deadline, outcome=outcome
         )
-        if not outcome.partial:
-            search_cache.rankings.put(key, ranking)
+        if outcome.partial or len(ranking.fused) <= limit:
+            _RANKINGS.invalidate(key)
+        else:
+            _RANKINGS.set(key, ranking)
     else:
         outcome.stats.update(ranking.stats)
     by_id = ranking.by_id
     page_ids = ranking.fused[offset : offset + limit]
+    outcome.mode = SEMANTIC
+    outcome.reranked = ranking.reranked
+    outcome.total = len(ranking.fused)
+    if not page_ids:
+        return
     with bounded_statements(_budget_ms(deadline)):
-        outcome.mode = SEMANTIC
-        outcome.reranked = ranking.reranked
-        outcome.total = len(ranking.fused)
-        if not page_ids:
-            return
-        _budget_ms(deadline)
         with _timed(outcome, "hydrate"):
             rows, _ = repo.list_view(
                 uid,
@@ -580,10 +590,8 @@ def _semantic(
     without_section = [artifact_id for artifact_id in found_rows if artifact_id not in best_sections]
     with _timed(outcome, "snippets"):
         snippets = _snippets(repo, without_section, query, deadline, outcome)
-    for artifact_id in page_ids:
-        row = found_rows.get(artifact_id)
-        if row is None:
-            continue
+    for artifact_id in readable:
+        row = found_rows[artifact_id]
         best = best_sections.get(artifact_id)
         if best is not None:
             row["best_section"] = best
