@@ -164,8 +164,8 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
      re.compile(
          r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
          r"(?:[^-]*+(?:-(?!----)[^-]*+)*+-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
-         r"|(?:(?:(?<=[\n-])|(?<=\\n))[ \t>]*+[A-Za-z][A-Za-z0-9-]{0,63}: [^\\\r\n\"]*+"
-         r"|[A-Za-z0-9+/=\\\r\n \t>]"
+         r"|(?:(?:\r?\n|\\n)[ \t>]*+(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID|Cipher|Key-ID): [^\\\r\n\"]*+"
+         r"|(?:[ \t>\r\n]|\\[nrt]?+)*+(?:[A-Za-z0-9+/=]{16,}+|[A-Za-z0-9+/=]{1,15}+(?=[ \t]*+(?:\r?\n|\\n|\Z|\")))"
          r"|\"[\s,:\[\]{}\\]*+(?:\"[\w-]{0,64}\\*+\"[\s:\\]*+)?\")*+)"
      ),
      "embedded private key"),

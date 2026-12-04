@@ -312,6 +312,14 @@ def test_adjacent_keys_and_other_private_key_blocks_leave_no_key_text(text):
         assert part not in event.text, event.text
 
 
+def test_a_footerless_key_does_not_swallow_the_role_lines_after_it():
+    text = f"user: here {PEM_HEAD}\n{PEM_BODY}\nassistant: thanks\nuser: bye"
+    masked = ev.mask_secrets(text)
+    assert PEM_BODY[:12] not in masked
+    assert "assistant: thanks" in masked
+    assert "user: bye" in masked
+
+
 def test_masking_a_long_text_of_footerless_headers_stays_fast():
     import time
 
