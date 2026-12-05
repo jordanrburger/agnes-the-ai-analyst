@@ -42,6 +42,7 @@ import { drawnEdges, roundOf, unrollRun } from './runUnroll'
 import type { StepEdit } from './editor/DiagramEditor'
 import type { StepFocus } from './RunDetail'
 import { StepCard, type StepParty } from './StepCard'
+import { waitRef } from './StepWaits'
 import type {
   AgentRunRef,
   Definition,
@@ -57,6 +58,7 @@ const FlowDiagram = lazy(() =>
 )
 
 const POLL_MS = 4000
+const autoOpened: { key: string | null } = { key: null }
 
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
 export const NO_RUN = '__no_run__'
@@ -663,6 +665,14 @@ export function RunOverlayDiagram({
   const waitingId = drawn
     ? Object.keys(statuses).find((key) => statuses[key]?.tone === 'needs-you')
     : undefined
+  const viewerWait = rootSteps.find((step) => step.waits_for?.you)
+  const waitKey =
+    runId && waitingId ? `${runId}:${(viewerWait && waitRef(viewerWait)) ?? waitingId}` : null
+  useEffect(() => {
+    if (!waitKey || !waitingId || autoOpened.key === waitKey) return
+    autoOpened.key = waitKey
+    setOpened(waitingId)
+  }, [waitKey, waitingId])
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">

@@ -1831,8 +1831,13 @@ function SelectedCardView({
   align?: 'start' | 'center' | 'end'
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const [cardEl, setCardEl] = useState<HTMLDivElement | null>(null)
+  const attach = useCallback((node: HTMLDivElement | null) => {
+    ref.current = node
+    setCardEl(node)
+  }, [])
   useEffect(() => {
-    const el = ref.current
+    const el = cardEl
     const host = el?.closest('.react-flow')
     if (!el || !host || !onRoom) return
     let frame = 0
@@ -1858,7 +1863,7 @@ function SelectedCardView({
       cancelAnimationFrame(frame)
       watch.disconnect()
     }
-  }, [nodeId, onRoom])
+  }, [nodeId, onRoom, cardEl])
   const { getViewport, setViewport } = useReactFlow()
   const closeRef = useRef(card.onClose)
   closeRef.current = card.onClose
@@ -1976,7 +1981,7 @@ function SelectedCardView({
     }
   }, [still])
   useEffect(() => {
-    const el = ref.current
+    const el = cardEl
     if (!el || still) return
     let done = false
     const reveal = () => {
@@ -2017,7 +2022,7 @@ function SelectedCardView({
       cancelAnimationFrame(frame)
       watch.disconnect()
     }
-  }, [nodeId, coveredRight, getViewport, setViewport, onRoom, still])
+  }, [nodeId, coveredRight, getViewport, setViewport, onRoom, still, cardEl])
   return (
     <NodeToolbar
       nodeId={nodeId}
@@ -2027,7 +2032,7 @@ function SelectedCardView({
       align={align}
     >
       <div
-        ref={ref}
+        ref={attach}
         className="flow-diagram__card nodrag nopan nowheel"
         data-grows={onRoom ? true : undefined}
         role="dialog"

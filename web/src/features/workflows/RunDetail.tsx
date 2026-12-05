@@ -491,7 +491,7 @@ function AnswerInDiagram({ kind, onOpen }: { kind: 'question' | 'approval'; onOp
   return (
     <div>
       <Button type="button" variant="secondary" size="small" onClick={onOpen}>
-        {kind === 'question' ? 'Answer in the diagram' : 'Open the step'}
+        {kind === 'question' ? 'Answer' : 'Approve or reject'}
       </Button>
     </div>
   )

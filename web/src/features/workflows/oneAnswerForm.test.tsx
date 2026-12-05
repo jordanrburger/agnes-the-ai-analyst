@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { FlowSelectedCard } from '../../patterns/FlowDiagram'
 import { APPROVAL, DEFINITION_V2, RUN_LIVE, RUN_LIVE_DETAIL, WF_ID } from './testing/fixtures'
@@ -48,28 +48,44 @@ const TASK = {
   created_at: '2029-12-30T00:00:00Z',
 }
 
+const WAITING_APPROVAL = {
+  'GET /api/workflow-runs/run-live': runWith({
+    id: 'sr-notify',
+    step_path: 'notify',
+    state: 'waiting_for_approval',
+    decision: { waiting: 'approval', detail: { approval_id: APPROVAL.id } },
+    waits_for: { kind: 'approval', who: 'person', name: 'Tester', you: true },
+  }),
+  'GET /api/workflow-approvals': () => json({ data: [APPROVAL] }),
+}
+
 describe('A run that waits for the viewer', () => {
-  it('shows Approve once, in the step card, whichever way the viewer opens it', async () => {
-    renderAt(RUN_PAGE, {
-      'GET /api/workflow-runs/run-live': runWith({
-        id: 'sr-notify',
-        step_path: 'notify',
-        state: 'waiting_for_approval',
-        decision: { waiting: 'approval', detail: { approval_id: APPROVAL.id } },
-        waits_for: { kind: 'approval', who: 'person', name: 'Tester', you: true },
-      }),
-      'GET /api/workflow-approvals': () => json({ data: [APPROVAL] }),
-    })
-    const steps = await screen.findByRole('list', { name: 'Steps of this run' })
-    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
-    fireEvent.click(within(steps).getByRole('button', { name: 'Open the step' }))
+  it('opens the waiting step card on load with Approve once, and keeps it closed once closed', async () => {
+    renderAt(RUN_PAGE, WAITING_APPROVAL)
     const card = await screen.findByRole('region', { name: 'Step card' })
     expect(await within(card).findByRole('button', { name: 'Approve' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: 'Reject' })).toHaveLength(1)
+    fireEvent.click(within(card).getByRole('button', { name: 'Close' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Step card' })).not.toBeInTheDocument(),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole('region', { name: 'Step card' })).not.toBeInTheDocument()
+    const steps = screen.getByRole('list', { name: 'Steps of this run' })
+    fireEvent.click(within(steps).getByRole('button', { name: 'Approve or reject' }))
+    const again = await screen.findByRole('region', { name: 'Step card' })
+    expect(await within(again).findByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1)
+    fireEvent.click(within(again).getByRole('button', { name: 'Close' }))
+    cleanup()
+    renderAt(RUN_PAGE, WAITING_APPROVAL)
+    expect(await screen.findByRole('list', { name: 'Steps of this run' })).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole('region', { name: 'Step card' })).not.toBeInTheDocument()
   })
 
-  it('shows one answer form for a person step, in the step card', async () => {
+  it('opens a person step card on load with one answer form', async () => {
     renderAt(RUN_PAGE, {
       'GET /api/workflow-runs/run-live': runWith({
         id: 'sr-notify',
@@ -80,11 +96,10 @@ describe('A run that waits for the viewer', () => {
       }),
       'GET /api/workflow-tasks': () => json({ data: [TASK] }),
     })
-    const steps = await screen.findByRole('list', { name: 'Steps of this run' })
-    expect(screen.queryByRole('button', { name: 'Send answer' })).not.toBeInTheDocument()
-    fireEvent.click(within(steps).getByRole('button', { name: 'Answer in the diagram' }))
     const card = await screen.findByRole('region', { name: 'Step card' })
     expect(await within(card).findByRole('button', { name: 'Send answer' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Send answer' })).toHaveLength(1)
+    const steps = screen.getByRole('list', { name: 'Steps of this run' })
+    expect(within(steps).getByRole('button', { name: 'Answer' })).toBeInTheDocument()
   })
 })

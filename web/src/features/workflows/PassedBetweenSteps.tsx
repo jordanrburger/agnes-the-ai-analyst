@@ -155,16 +155,18 @@ export function PassedBetweenSteps({
               onDecide={NOTHING}
             />
           )}
-          <div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => onShow(row.to.nodeId)}
-            >
-              Show in diagram
-            </Button>
-          </div>
+          {actions.length === 0 && (
+            <div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => onShow(row.to.nodeId)}
+              >
+                Show in diagram
+              </Button>
+            </div>
+          )}
         </div>
       ),
     }
