@@ -690,6 +690,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
                     bodies.get(s["run_id"], {}).get(s["step_path"]), s.get("output")
                 ),
                 "answer_schema": person_answer_schema(bodies.get(s["run_id"], {}).get(s["step_path"])),
+                "person_step": is_person_step(bodies.get(s["run_id"], {}).get(s["step_path"])),
             }
             for s in shown
         ],
@@ -705,6 +706,8 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     if not at_least(_level(user, tree[0]["artifact_id"]), "read"):
         result["console"]["definition"] = None
         result["console"]["agent_runs"] = {}
+        for step in result["steps"]:
+            step["answer_schema"] = None
     return result
 
 
@@ -760,11 +763,15 @@ def agent_text_fields(body: Any, output: Any) -> list[str] | None:
     return [name for name in names if isinstance(output.get(name), str)]
 
 
+def is_person_step(body: Any) -> bool:
+    return isinstance(body, dict) and "human" in body
+
+
 def person_answer_schema(body: Any) -> dict[str, Any] | None:
     from src.workflows.human_tasks import answer_schema_of
     from src.workflows.shorthand import ShorthandError, compile_shorthand
 
-    if not isinstance(body, dict) or "human" not in body:
+    if not is_person_step(body):
         return None
     schema = answer_schema_of(body)
     if not schema:

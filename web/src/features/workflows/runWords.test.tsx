@@ -415,10 +415,26 @@ describe('a rejected final approval', () => {
         iteration: 0,
         output: { answer: 'Rejected: No match' },
         answer_schema: null,
+        person_step: false,
       },
     ]
     expect(answeredNotOk(agent)).toBeNull()
     expect(personDecisionAnswer(agent[0]!.output, agent[0])).toBeNull()
+  })
+
+  it('still names a refusal for a viewer who may not read the design', () => {
+    const hidden = [
+      {
+        state: 'succeeded',
+        step_path: 'ok_intake',
+        branch: '',
+        iteration: 0,
+        output: { answer: 'Rejected: Wrong car' },
+        answer_schema: null,
+        person_step: true,
+      },
+    ]
+    expect(answeredNotOk(hidden)).toMatch(/^Rejected at /)
   })
 })
 
@@ -620,6 +636,24 @@ describe('a rejected approval', () => {
     ]
     expect(runFailure(detail('succeeded', steps)).reason).toMatch(/Wrong warehouse.*went on/)
     expect(answeredNotOk(steps as never)).toMatch(/, the run went on$/)
+  })
+
+  it('treats a plain question answered in text with Rejected like a handled refusal', () => {
+    const steps = [
+      {
+        id: 's3',
+        run_id: 'r',
+        step_path: 'ask',
+        branch: '',
+        iteration: 0,
+        state: 'succeeded',
+        output: { answer: 'Rejected: Wrong car' },
+        answer_schema: FREE_TEXT,
+      },
+    ]
+    const failure = runFailure(detail('succeeded', steps))
+    expect(failure.heading).toMatch(/was rejected/)
+    expect(failure.reason).toMatch(/Wrong car.*went on/)
   })
 })
 

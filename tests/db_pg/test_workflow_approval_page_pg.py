@@ -291,3 +291,41 @@ def test_a_nested_rejection_reason_is_shown_only_to_an_editor_of_the_nested_work
     artifact_id = parent_saved["artifact_id"]
     assert console.rejection_reason(parent["id"], artifact_id, {"id": OWNER}) == "secret plan"
     assert console.rejection_reason(parent["id"], artifact_id, {"id": THIRD}) == console.NESTED_REJECTION
+
+
+ASK = """
+workflow: human-demo
+goal: "A named person answers before the run goes on"
+trigger: {manual: true}
+bindings:
+  checker: {person: wf-other}
+do:
+  - ok_to_file:
+      human: $bindings.checker
+      task: "Is the intake complete?"
+"""
+
+
+def test_a_person_step_answer_schema_reaches_only_who_may_read_the_design(svc, switch_on):  # noqa: F811
+    from src.repositories import workflow_runs_repo
+    from src.workflows import service as workflows
+    from src.workflows.canonical import parse_definition_text
+    from src.workflows.engine import runs as engine_runs
+
+    saved = workflows.create_workflow(
+        actor={"id": OWNER}, title=None, raw=parse_definition_text(ASK), artifacts_service=svc
+    )
+    run = _running_run(_activate(saved))
+    workflow_runs_repo().ensure_step_run(run["id"], "ok_to_file")
+    _deputy(saved["artifact_id"], THIRD, datetime.now(UTC) + timedelta(days=1))
+
+    def step(user_id: str) -> dict:
+        detail = engine_runs.inspect_run(user={"id": user_id}, caller_user_id=user_id, run_id=run["id"])
+        return next(s for s in detail["steps"] if s["step_path"] == "ok_to_file")
+
+    owner = step(OWNER)
+    assert owner["person_step"] is True
+    assert owner["answer_schema"]["properties"]["answer"]["type"] == "string"
+    deputy = step(THIRD)
+    assert deputy["person_step"] is True
+    assert deputy["answer_schema"] is None

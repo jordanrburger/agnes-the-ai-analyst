@@ -317,11 +317,12 @@ export function verdictWord(text: string): string | null {
   )
 }
 
-const VERDICT_HEAD = /^(OK|Not OK|Approve|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
+const VERDICT_HEAD = /^(OK|Not OK|Approved|Approve|Rejected|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
 
 export interface AnswerStep {
   step_path?: string
   answer_schema?: Record<string, unknown> | null
+  person_step?: boolean
 }
 
 const BUTTON_ANSWER = /^(Approved|Rejected)(?::\s*([\s\S]*))?$/
@@ -350,7 +351,7 @@ function buttonAnswer(output: unknown, step: AnswerStep | undefined): PersonAnsw
 }
 
 function notAPerson(step: AnswerStep | undefined): boolean {
-  return step !== undefined && step.answer_schema === null
+  return step?.person_step === false
 }
 
 export function personAnswer(output: unknown, step?: AnswerStep): PersonAnswer | null {

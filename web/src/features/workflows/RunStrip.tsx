@@ -61,7 +61,10 @@ export function shortRunId(id: string): string {
 }
 
 type OutcomeStep = Partial<
-  Pick<RunStep, 'state' | 'output' | 'step_path' | 'branch' | 'iteration' | 'answer_schema'>
+  Pick<
+    RunStep,
+    'state' | 'output' | 'step_path' | 'branch' | 'iteration' | 'answer_schema' | 'person_step'
+  >
 > & {
   approval?: { outcome: string; reason: string | null } | null
 }

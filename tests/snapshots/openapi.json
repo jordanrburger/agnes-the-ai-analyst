@@ -149066,7 +149066,7 @@
             "type": "array"
           },
           "steps": {
-            "description": "The run's steps. A step an approval stopped or decided carries `approval`: `{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data carries `data_reads`, every query, search and read its agent ran in order (`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and `data_limits` `{queries, rows, queries_used, rows_used}`. A person step carries `answer_schema`, the JSON Schema its answer had to satisfy; it is null for every other step.",
+            "description": "The run's steps. A step an approval stopped or decided carries `approval`: `{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data carries `data_reads`, every query, search and read its agent ran in order (`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and `data_limits` `{queries, rows, queries_used, rows_used}`. Every step carries `person_step`, true when a person answers it, and `answer_schema`, the JSON Schema a person step's answer had to satisfy; it is null for every other step and for a caller who may not read the workflow's design.",
             "items": {
               "additionalProperties": true,
               "type": "object"
