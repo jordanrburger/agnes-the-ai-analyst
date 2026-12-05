@@ -16,6 +16,15 @@ OPENAPI_PATH = "/openapi.json"
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
+def has_get_operation(spec: object) -> bool:
+    if not isinstance(spec, dict) or not isinstance(spec.get("openapi"), str):
+        return False
+    paths = spec.get("paths")
+    if not isinstance(paths, dict):
+        return False
+    return any(isinstance(item, dict) and isinstance(item.get("get"), dict) for item in paths.values())
+
+
 def safe_origin(base_url: str) -> bool:
     parsed = urllib.parse.urlsplit(base_url)
     return parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in LOOPBACK_HOSTS)
@@ -28,7 +37,10 @@ class RefuseRedirect(urllib.request.HTTPRedirectHandler):
 
 def warm(base_url: str, token: str, *, attempts: int, timeout_s: float) -> str | None:
     url = base_url.rstrip("/") + OPENAPI_PATH
-    opener = urllib.request.build_opener(RefuseRedirect)
+    handlers: list[urllib.request.BaseHandler] = [RefuseRedirect()]
+    if urllib.parse.urlsplit(base_url).scheme == "http":
+        handlers.append(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(*handlers)
     failure = "not attempted"
     for attempt in range(1, attempts + 1):
         request = urllib.request.Request(
@@ -42,12 +54,8 @@ def warm(base_url: str, token: str, *, attempts: int, timeout_s: float) -> str |
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError) as exc:
             failure = f"attempt {attempt}: {type(exc).__name__}"
             continue
-        if (
-            not isinstance(spec, dict)
-            or not isinstance(spec.get("openapi"), str)
-            or not isinstance(spec.get("paths"), dict)
-        ):
-            failure = f"attempt {attempt}: the answer is not an OpenAPI schema"
+        if not has_get_operation(spec):
+            failure = f"attempt {attempt}: the answer is not an OpenAPI schema with a GET operation"
             continue
         size = len(body)
         print(f"{OPENAPI_PATH}: {size} bytes in {time.monotonic() - started:.1f}s (attempt {attempt})")
