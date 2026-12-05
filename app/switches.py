@@ -4445,7 +4445,10 @@ SWITCHES: tuple[Switch, ...] = (
             "and an archive that needs the `page_tree` or `original_dates` capability is refused. Original dates: with it on, an imported artifact "
             "lists, sorts and shows its source dates; off, the system dates. Origin: with it on the Artifacts list filters by "
             "where an artifact came from; off, an explicit `origin` answers `404 confluence_import_disabled`. Stored trees are kept and every "
-            "response stays complete. Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
+            "response stays complete. Connecting Confluence ships in the same switch: an admin connects it from the Artifacts page "
+            "(`/api/knowledge-imports`); off, every route except close answers `404 confluence_import_disabled`, and close still wipes the credentials. "
+            "A read-only inventory of the connected site (counts and metadata, no page content) ships in the same switch and stops when it goes off. "
+            "Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
         ),
     ),
     Switch(

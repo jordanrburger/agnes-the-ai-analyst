@@ -118,3 +118,21 @@ describe('PanelSteps', () => {
     expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
   })
 })
+
+describe('PanelSteps holding', () => {
+  it('hides Cancel and disables the primary while a step is holding', () => {
+    render(
+      <PanelSteps
+        open
+        onOpenChange={() => {}}
+        title="Run"
+        label="Run steps"
+        steps={[{ label: 'Work', body: <p>Running</p>, holding: true }]}
+        finishLabel="Done"
+        onFinish={() => {}}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Done' }).getAttribute('aria-disabled')).toBe('true')
+  })
+})

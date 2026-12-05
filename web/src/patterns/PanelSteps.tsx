@@ -75,6 +75,7 @@ export interface PanelStep {
   busyLabel?: string
   alternative?: PanelStepAlternative
   finishes?: boolean
+  holding?: boolean
 }
 
 export interface PanelStepsResult {
@@ -228,9 +229,11 @@ export function PanelSteps({
           Back
         </Button>
       )}
-      <Button type="button" variant="invisible" onClick={close} disabled={busy}>
-        Cancel
-      </Button>
+      {!step?.holding && (
+        <Button type="button" variant="invisible" onClick={close} disabled={busy}>
+          Cancel
+        </Button>
+      )}
       {alternative && (
         <Button
           type="button"
@@ -249,7 +252,8 @@ export function PanelSteps({
         form={formId}
         variant="primary"
         isLoading={pending === 'validate' || pending === 'finish'}
-        disabled={working}
+        disabled={working || step?.holding === true}
+        disabledReason={step?.holding ? 'Wait until this step has finished.' : undefined}
       >
         {submitText}
       </Button>

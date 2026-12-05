@@ -555,7 +555,9 @@ _META = Depends(_reader("meta"))
 _WWW_AUTHENTICATE = 'Bearer realm="agnes-artifacts"'
 
 
-def _handoff_response(request: Request, challenge: HandoffRequired, *, document: bool = False) -> Response:
+def _handoff_response(
+    request: Request, challenge: HandoffRequired, *, document: bool = False, return_to: str | None = None
+) -> Response:
     """Start the one-time handoff, or tell the caller how to get in.
 
     Three answers, by who is asking (:func:`_challenge_format`):
@@ -617,7 +619,7 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
     path = request.url.path
     if path.startswith(INTERNAL_PREFIX + "/"):
         path = path[len(INTERNAL_PREFIX) :]
-    target = path + (f"?{request.url.query}" if request.url.query else "")
+    target = return_to or path + (f"?{request.url.query}" if request.url.query else "")
     encoded = encode_return_cookie(target, challenge.share_id)
     if encoded is not None:
         set_reader_cookie(
@@ -2784,6 +2786,7 @@ def _tail(
         part
         for part in (
             _space_tail(ctx, parent=parent, home=home),
+            _tree_tail(ctx, parent, None) if head else None,
             _map_tail(ctx, request, version=number),
             _menu_tail(ctx, request, number, head=head, space_parent=parent, space_home=home is not None),
             _present_tail(ctx, head=head),
@@ -2872,6 +2875,44 @@ def _map_tail(ctx: ReaderContext, request: Request, *, page_id: str | None = Non
     return script(request, ctx, page_id=page_id, version=version)
 
 
+def _tree_tail(ctx: ReaderContext, parent: dict | None, current: str | None) -> bytes:
+    from src.artifacts import page_tree
+    from src.artifacts.pages import home_page_id
+    from src.knowledge_import import settings as import_settings
+    from src.repositories import artifact_pages_repo
+
+    if not (page_tree.enabled() and space_reader_enabled()) or ctx.artifact.get("head_version") is None:
+        return b""
+    own = home_page_id(ctx.artifact_id)
+    rows, truncated = artifact_pages_repo().sidebar_pages(
+        ctx.artifact_id, current, import_settings.page_tree_max_nodes()
+    )
+    rows = [r for r in rows if r["id"] != own and r.get("trashed_at") is None]
+    if not rows:
+        return b""
+    known = {r["id"] for r in rows}
+    nodes: list[dict] = [
+        {
+            "id": own,
+            "title": str(ctx.artifact.get("title") or "Home"),
+            "url": _context_path("/p/" + quote(ctx.share_id, safe=""), parent),
+            "parent": None,
+        }
+    ]
+    for row in page_tree.depth_first(rows):
+        up = row.get("parent_page_id")
+        nodes.append(
+            {
+                "id": row["id"],
+                "title": str(row["title"]),
+                "url": _context_path(_page_path(ctx, row["id"]), parent),
+                "parent": up if up in known and up != row["id"] else own,
+            }
+        )
+    more = _context_path("/p/" + quote(ctx.share_id, safe="") + "/pages", parent) if truncated else None
+    return pages.page_tree_sidebar(nodes, current if current is not None else own, more_url=more).encode("utf-8")
+
+
 def _space_tail(ctx: ReaderContext, *, parent: dict | None, home: dict | None) -> bytes | None:
     if parent is None and home is None:
         return None
@@ -2934,6 +2975,58 @@ def _follow_on_open(ctx: ReaderContext, request: Request) -> None:
         )
     except Exception:
         log.warning("following on open failed for artifact=%s", ctx.artifact_id, exc_info=True)
+
+
+_CONFLUENCE_CLOUD_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
+_CONFLUENCE_PAGE_ID = re.compile(r"[0-9]{1,20}")
+
+
+def _confluence_missing(request: Request) -> Response:
+    from src.knowledge_import import settings as import_settings
+
+    page = request.path_params.get("page_id", "")
+    site = import_settings.allowed_site()
+    original = (
+        f"https://{site}/wiki/pages/viewpage.action?pageId={page}"
+        if site and _CONFLUENCE_PAGE_ID.fullmatch(str(page))
+        else None
+    )
+    response = HTMLResponse(pages.confluence_page_missing(original), status_code=404)
+    apply_chrome_headers(response)
+    response.headers["content-security-policy"] = GATE_CSP
+    response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+@router.get("/p/confluence/{cloud_id}/{page_id}", dependencies=[Depends(_require_host_scope)])
+def confluence_page_link(request: Request, cloud_id: str, page_id: str) -> Response:
+    from src.artifacts import page_tree
+    from src.repositories import knowledge_imports_repo
+
+    page_tree.require_enabled()
+    if not _CONFLUENCE_CLOUD_ID.fullmatch(cloud_id) or not _CONFLUENCE_PAGE_ID.fullmatch(page_id):
+        return _confluence_missing(request)
+    mapped = knowledge_imports_repo().imported_page(cloud_id, page_id)
+    if (
+        mapped is None
+        or mapped["artifact_status"] == "trashed"
+        or (not mapped["is_home"] and (not mapped["page_exists"] or mapped["page_trashed_at"] is not None))
+    ):
+        return _confluence_missing(request)
+    share_id = str(mapped["share_id"])
+    target = "/p/" + quote(share_id, safe="")
+    if not mapped["is_home"]:
+        target += "/pages/" + quote(str(mapped["page_id"]), safe="")
+    try:
+        resolve_reader_context(request, share_id, need="read")
+    except HandoffRequired as challenge:
+        return _handoff_response(request, challenge, document=True, return_to=target)
+    except (ReaderChallenge, ArtifactError):
+        return _confluence_missing(request)
+    response = RedirectResponse(target, status_code=302)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
 
 
 @router.get("/p/{share_id}", dependencies=[Depends(_require_host_scope)])
@@ -3475,6 +3568,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
     ).encode("utf-8")
     tail = (
         header
+        + _tree_tail(ctx, parent, page["id"])
         + (menu or b"")
         + (_present_tail(ctx, head=False) or b"")
         + _map_tail(ctx, request, page_id=page_id, version=number)

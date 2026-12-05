@@ -1138,6 +1138,7 @@ from app.api.sharing import router as sharing_router
 from app.api.agent_messages import router as agent_messages_router
 from app.api.sharing_rules import router as sharing_rules_router
 from app.api.slack import router as slack_router
+from app.api.knowledge_imports import router as knowledge_imports_router
 from app.api.teams import router as teams_router
 from app.api.source_credentials import router as source_credentials_router
 from app.api.stack import router as stack_router
@@ -4277,6 +4278,7 @@ def create_app() -> FastAPI:
     app.include_router(mcp_user_secrets_router)
     app.include_router(mcp_oauth_connect_router)
     app.include_router(source_credentials_router)
+    app.include_router(knowledge_imports_router)
     app.include_router(mcp_per_table_router)
     app.include_router(memory_domains_router)
     app.include_router(knowledge_digests_router)
