@@ -2490,6 +2490,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
         "hidden": "tuning",
     },
+    "session_analysis.sensitivity.actions.secrets": {
+        "label": "What happens to keys and tokens",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
     "session_analysis.sensitivity.erase_hold_days": {
         "label": "Days before an erased session's content is removed",
         "area": "knowledge",

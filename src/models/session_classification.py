@@ -68,6 +68,7 @@ class SessionClassificationHistory(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
     thread_id: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     rated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provider: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False)
@@ -75,7 +76,11 @@ class SessionClassificationHistory(Base):
     versions: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     decision: Mapped[str] = mapped_column(String, nullable=False)
 
-    __table_args__ = (Index("ix_session_classification_history_thread", "source", "thread_id"),)
+    __table_args__ = (
+        Index("ix_session_classification_history_thread", "source", "thread_id"),
+        Index("ix_session_classification_history_rated", "rated_at", "id"),
+        Index("ix_session_classification_history_user", "user_id", "rated_at", "id"),
+    )
 
 
 class SessionSensitivityState(Base):

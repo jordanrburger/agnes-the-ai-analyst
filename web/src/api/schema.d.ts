@@ -6767,6 +6767,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/sensitivity/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["rating_history_api_admin_session_analysis_sensitivity_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/sensitivity/provider-key": {
         parameters: {
             query?: never;
@@ -18873,6 +18889,38 @@ export interface paths {
         get: operations["own_ratings_api_me_sessions_ratings_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/sessions/ratings/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["own_rating_history_api_me_sessions_ratings_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/sessions/ratings/{source}/{thread_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["report_rating_api_me_sessions_ratings__source___thread_id__report_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -49715,6 +49763,27 @@ export interface components {
         RateRequest: {
             vote: number;
         };
+        RatingHistoryPage: {
+            limit: number;
+            next_cursor?: string | null;
+            rows: components["schemas"]["RatingHistoryRow"][];
+        };
+        RatingHistoryRow: {
+            categories: {
+                [key: string]: components["schemas"]["CategoryScore"];
+            };
+            decision: string;
+            id: number;
+            provider?: string | null;
+            rated_at?: string | null;
+            source: string;
+            status: string;
+            thread_id: string;
+            user_id?: string | null;
+            versions: {
+                [key: string]: unknown;
+            };
+        };
         RatingOut: {
             categories: {
                 [key: string]: components["schemas"]["CategoryScore"];
@@ -49729,6 +49798,15 @@ export interface components {
             versions: {
                 [key: string]: unknown;
             };
+        };
+        RatingReportBody: {
+            reason: string;
+        };
+        RatingReported: {
+            id: string;
+            number: number;
+            source: string;
+            thread_id: string;
         };
         RatingsPage: {
             limit: number;
@@ -82255,6 +82333,52 @@ export interface operations {
             };
         };
     };
+    rating_history_api_admin_session_analysis_sensitivity_history_get: {
+        parameters: {
+            query?: {
+                source?: ("analyst" | "chat") | null;
+                thread_id?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingHistoryPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     provider_key_status_api_admin_session_analysis_sensitivity_provider_key_get: {
         parameters: {
             query?: never;
@@ -82383,6 +82507,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -123203,6 +123328,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -123218,6 +123344,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RatingsPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    own_rating_history_api_me_sessions_ratings_history_get: {
+        parameters: {
+            query?: {
+                source?: ("analyst" | "chat") | null;
+                thread_id?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingHistoryPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_rating_api_me_sessions_ratings__source___thread_id__report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: "analyst" | "chat";
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RatingReportBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingReported"];
                 };
             };
             401: {

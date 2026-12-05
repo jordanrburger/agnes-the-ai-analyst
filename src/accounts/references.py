@@ -443,6 +443,7 @@ _ISSUE_REFS: tuple[Ref, ...] = (
     *_moves("notifications", "resolved_by"),
     *_moves("session_annotations", "updated_by"),
     *_moves("session_classification", "override_by", "user_id"),
+    *_moves("session_classification_history", "user_id"),
     *_labels("session_annotations", "updated_by_email"),
     *_moves("session_facets", "user_id"),
     *_moves("session_saved_views", "user_id"),

@@ -11061,6 +11061,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "default": DEFAULT_SENSITIVITY_ACTIONS["pii_high"],
                             "hint": "High-risk personal data.",
                         },
+                        "secrets": {
+                            "kind": "select",
+                            "options": ["restrict", "erase", "record", "off"],
+                            "default": DEFAULT_SENSITIVITY_ACTIONS["secrets"],
+                            "hint": "Keys and tokens the built-in secret scan finds. The server checks this itself; "
+                            "the rating service never receives the keys.",
+                        },
                     },
                 },
                 "erase_hold_days": {

@@ -30,6 +30,7 @@ type ActivitySearch = {
   rhythm?: RhythmMetric
   skills_q?: string
   contributors_q?: string
+  ratings_q?: string
   offset?: number
 }
 
@@ -47,7 +48,7 @@ export const Route = createFileRoute('/me/activity')({
       days: PERIOD_CHOICES.find((choice) => choice === days),
       view,
       rhythm,
-      ...termParams(raw, ['skills_q', 'contributors_q']),
+      ...termParams(raw, ['skills_q', 'contributors_q', 'ratings_q']),
       offset: aligned > 0 ? aligned : undefined,
     }
   },

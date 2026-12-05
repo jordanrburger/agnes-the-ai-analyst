@@ -143,16 +143,30 @@ What changes for you:
 - **Rating failures never open anything.** If rating fails, the conversation
   stays as closed as it was until a rating succeeds.
 - **Secrets are masked first.** Known kinds of keys and tokens are replaced
-  before a conversation is sent for rating.
+  before a conversation is sent for rating, AWS keys and private keys
+  included. Whether a key was found is recorded as the `secrets` category of
+  the rating.
 
 Collaborative channel threads are not rated and are shared as before. You can
 always mark a session private yourself, and it is never rated afterwards.
 
-You can see how each of your sessions was rated: the Sessions table of
+You can see how each of your sessions and chats was rated: the Ratings view of
+[your activity](/me/activity?view=ratings) lists them with each category's score
+and a Yes or No, the Sessions table of
 [your activity](/me/activity?view=sessions) shows the scores and when the session
 was rated, and `agnes sessions ratings` lists the same for all your rated sessions
 and chats. Other administrators see only whether a conversation is restricted, to
 be erased or not checked yet, never its scores.
+
+If a rating looks wrong, press "Report a wrong rating" on its row in the Ratings
+view, or run `agnes sessions report <id> -m "what is wrong"` (`chat/<id>` for a
+chat). The report is an issue, listed in [your issues](/me/issues), that
+administrators with transcript access read. It carries the decision, not the
+scores. You can restrict your own session at once yourself, without waiting for
+an answer.
+
+What each category means, and what happens after a rating, is in
+[How your sessions are classified](/documentation/session-classification).
 
 #### When your workspace's export policy is off
 

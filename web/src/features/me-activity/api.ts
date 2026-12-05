@@ -14,6 +14,8 @@ export type SelfAudit = components['schemas']['SelfAuditResponse']
 export type SelfSync = components['schemas']['SelfSyncResponse']
 export type AuditEventRow = components['schemas']['AuditEventRow']
 export type AuditCursor = components['schemas']['AuditCursor']
+export type Rating = components['schemas']['RatingOut']
+export type RatingsPage = components['schemas']['RatingsPage']
 export type ClaudeEnterpriseActivity = components['schemas']['ClaudeEnterpriseActivityResponse']
 
 export const SESSIONS_PAGE = 25
@@ -53,6 +55,19 @@ export function meActivityApi(api: ApiClient) {
         api.PUT('/api/upload/restricted-sessions/{session_id}', {
           params: { path: { session_id: sessionId } },
           body: { restricted, source: 'analyst' },
+        }),
+      ),
+    ratings: (offset: number, limit: number, q?: string): Promise<RatingsPage> =>
+      unwrap(
+        api.GET('/api/me/sessions/ratings', {
+          params: { query: { offset, limit, ...(q ? { q } : {}) } },
+        }),
+      ),
+    reportRating: (source: Rating['source'], threadId: string, reason: string) =>
+      unwrap(
+        api.POST('/api/me/sessions/ratings/{source}/{thread_id}/report', {
+          params: { path: { source: source as 'analyst' | 'chat', thread_id: threadId } },
+          body: { reason },
         }),
       ),
     queries: (days: number, cursor: AuditCursor | null, signal?: AbortSignal): Promise<SelfAudit> =>

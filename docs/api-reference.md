@@ -2858,12 +2858,18 @@ conversation. A dry run, the default, stores nothing; `dry_run=false` stores the
 [`session-analysis.md`](session-analysis.md#correct-refusals).
 
 Session sensitivity ratings and backfill (all `404 session_sensitivity_disabled` while the
-`session_sensitivity` switch is off). `GET /api/admin/session-analysis/sensitivity/ratings?limit=&offset=`
-lists every stored rating, newest first: `{total, offset, limit, rows}` with one `{source, thread_id,
+`session_sensitivity` switch is off). `GET /api/admin/session-analysis/sensitivity/ratings?limit=&offset=&q=`
+lists every stored rating, newest first (`q` keeps thread ids that contain it, any case): `{total, offset, limit, rows}` with one `{source, thread_id,
 user_id, rated_at, provider, status, decision, categories: {name: {score, decision}}, versions}` per
 session, never chunk details or provider extras. It needs a super admin while super admin mode is on
 (an ordinary admin gets `403`) and is audited as `session_analysis.sensitivity_rating.list_view`. CLI:
-`agnes sessions ratings --all`; no MCP tool. `POST .../sensitivity/backfill/estimate` with `{"from", "to"}`
+`agnes sessions ratings --all`; no MCP tool. `GET .../sensitivity/history?source=&thread_id=&limit=&cursor=` lists
+the earlier ratings of sessions, newest rating first, as `{limit, rows, next_cursor}` with each row in the same shape plus the row `id`,
+`user_id` being the owner when rated (empty for ratings archived before this version);
+`next_cursor` (null on the last page) is the `cursor` of the next page, and a malformed one gives `400 invalid_cursor`; `thread_id` needs `source`
+(`422` otherwise). Same access as `/ratings`, audited as `session_analysis.sensitivity_rating.history_view`. CLI:
+`agnes sessions ratings --history --all` (`--csv` for a spreadsheet); no MCP tool. A person reads their own earlier
+ratings at `/api/me/sessions/ratings/history`: the ratings made while they owned the session, never those made for an earlier owner. `POST .../sensitivity/backfill/estimate` with `{"from", "to"}`
 (both required, `from` before `to`, at most 366 days apart, otherwise `422`) returns `{sessions,
 chunks_estimate, estimated_usd, provider}`: the sessions whose conversation ended in the window that a run
 would rate, chunks from the average of stored ratings, and the cost for the built-in provider (`null` for
@@ -2919,6 +2925,7 @@ session-analysis snapshots list|take|show|compare|export`. MCP:
 - /api/admin/session-analysis/status
 - /api/admin/session-analysis/sensitivity
 - /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override
+- /api/admin/session-analysis/sensitivity/history
 - /api/admin/session-analysis/sensitivity/ratings
 - /api/admin/session-analysis/sensitivity/backfill/estimate
 - /api/admin/session-analysis/sensitivity/backfill
@@ -12330,12 +12337,28 @@ with a `Retry-After` header. `409` with `feature_disabled` (SharePoint off),
 view-as. Audit `sharepoint.membership_refresh_self`. CLI: `agnes auth
 sharepoint-refresh`.
 
-`GET /api/me/sessions/ratings?limit=&offset=` → the caller's own rated sessions, newest first:
+`GET /api/me/sessions/ratings?limit=&offset=&q=` → the caller's own rated sessions, newest first (`q` keeps thread
+ids that contain it, any case):
 `{total, offset, limit, rows}` with one `{source, thread_id, user_id, rated_at, provider, status,
 decision, categories: {name: {score, decision}}, versions}` per session; never chunk details or provider
 extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switch is off. `GET
 /api/me/stats/sessions` carries the same `scores` and `rated_at` on each of the caller's rated rows. CLI:
 `agnes sessions ratings`. MCP: `session_ratings`.
+
+`GET /api/me/sessions/ratings/history?source=&thread_id=&limit=&cursor=` → the earlier ratings of the caller's
+own sessions only, newest rating first, in the shape of the admin history (`{limit, rows, next_cursor}`, the row `id` too); the current rating is
+in `/ratings`. `thread_id` needs `source` (`422` otherwise); a `thread_id` that is not the caller's own rated
+session, or does not exist, gives `404 rating_not_found`. `404 session_sensitivity_disabled` while the switch
+is off, `403` in view-as. CLI: `agnes sessions ratings --history`. MCP: `session_ratings` with
+`history: true`.
+
+`POST /api/me/sessions/ratings/{source}/{thread_id}/report` with `{reason}` (1 to 8000 characters;
+`source` is `analyst` or `chat`) → `201 {id, number, source, thread_id}`. Files an issue of kind
+`wrong_answer` about one of the caller's own ratings, for administrators with transcript access to read;
+the issue carries the decision and rating date, never scores or conversation text. `404
+session_sensitivity_disabled` while the switch is off, `404 rating_not_found` for a missing, unrated or
+someone else's rating, `403` in view-as. Audit `issue.report`. CLI: `agnes sessions report`. MCP:
+`session_rating_report`.
 
 - /api/me
 - /api/me/connections
@@ -12350,6 +12373,8 @@ extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switc
 - /api/me/profile
 - /api/me/setup-code
 - /api/me/sessions/ratings
+- /api/me/sessions/ratings/history
+- /api/me/sessions/ratings/{source}/{thread_id}/report
 - /api/me/sharepoint-access/membership-refresh
 - /api/me/stats/claude-enterprise
 - /api/me/stats/queries
