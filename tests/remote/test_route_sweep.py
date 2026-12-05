@@ -41,35 +41,45 @@ def excluded_reason(path: str) -> str | None:
     return next((reason for prefix, reason in EXCLUDED_PREFIXES.items() if path.startswith(prefix)), None)
 
 
-def discover_get_routes() -> tuple[list[str], str | None]:
+def discover_get_routes() -> tuple[list[str], str | None, str | None]:
     cfg = get_config()
     if not cfg.configured:
-        return [], MISSING_ENV_REASON
-    try:
-        with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
-            response = admin.get(OPENAPI_PATH)
-    except httpx.HTTPError as exc:
-        return [], f"{OPENAPI_PATH} unavailable: {type(exc).__name__}"
-    spec = json_or_none(response) if response.status_code == 200 else None
-    if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
-        return [], f"{OPENAPI_PATH} unavailable: {brief(response)}"
-    routes = sorted(
-        path
-        for path, operations in spec["paths"].items()
-        if isinstance(operations, dict) and "get" in operations and "{" not in path and excluded_reason(path) is None
-    )
-    return routes, None
+        return [], MISSING_ENV_REASON, None
+    failure = f"{OPENAPI_PATH} was not fetched"
+    for attempt in range(1, cfg.openapi_attempts + 1):
+        try:
+            with RemoteClient(cfg.base_url, cfg.admin_token, cfg.openapi_timeout_s, label="admin") as admin:
+                response = admin.get(OPENAPI_PATH)
+        except httpx.HTTPError as exc:
+            failure = f"{OPENAPI_PATH} unavailable after {attempt} attempt(s): {type(exc).__name__}"
+            continue
+        spec = json_or_none(response) if response.status_code == 200 else None
+        if isinstance(spec, dict) and isinstance(spec.get("paths"), dict):
+            routes = sorted(
+                path
+                for path, operations in spec["paths"].items()
+                if isinstance(operations, dict)
+                and "get" in operations
+                and "{" not in path
+                and excluded_reason(path) is None
+            )
+            return routes, None, None
+        failure = f"{OPENAPI_PATH} unavailable after {attempt} attempt(s): {brief(response)}"
+    return [], None, failure
 
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     if "route" not in metafunc.fixturenames:
         return
-    routes, unavailable = discover_get_routes()
-    if unavailable:
+    routes, skipped, failure = discover_get_routes()
+    if skipped:
         metafunc.parametrize(
             ("role", "route"),
-            [pytest.param("none", "none", marks=pytest.mark.skip(reason=unavailable), id="openapi-unavailable")],
+            [pytest.param("none", "none", marks=pytest.mark.skip(reason=skipped), id="openapi-unavailable")],
         )
+        return
+    if failure:
+        metafunc.parametrize(("role", "route"), [pytest.param("none", failure, id="openapi-unavailable")])
         return
     cases = [
         pytest.param(role, route, id=f"{role}:{route}")
@@ -82,10 +92,14 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
 
 @pytest.fixture
 def role_client(request, role):
+    if role == "none":
+        return None
     return request.getfixturevalue(role)
 
 
 def test_get_route(role, route, role_client, remote_config):
+    if role == "none":
+        pytest.fail(f"route sweep did not run: {route}", pytrace=False)
     try:
         response = role_client.get(route)
     except httpx.TimeoutException:

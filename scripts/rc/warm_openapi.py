@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+OPENAPI_PATH = "/openapi.json"
+
+
+def warm(base_url: str, token: str, *, attempts: int, timeout_s: float) -> str | None:
+    url = base_url.rstrip("/") + OPENAPI_PATH
+    failure = "not attempted"
+    for attempt in range(1, attempts + 1):
+        request = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        )
+        started = time.monotonic()
+        try:
+            with urllib.request.urlopen(request, timeout=timeout_s) as response:
+                size = len(response.read())
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            failure = f"attempt {attempt}: {type(exc).__name__}"
+            continue
+        print(f"{OPENAPI_PATH}: {size} bytes in {time.monotonic() - started:.1f}s (attempt {attempt})")
+        return None
+    return failure
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Fetch /openapi.json once so the instance builds its schema before the shards start."
+    )
+    parser.add_argument("--attempts", type=int, required=True)
+    parser.add_argument("--timeout-s", type=float, required=True)
+    args = parser.parse_args(argv)
+    base_url = os.environ.get("AGNES_RC_URL", "").strip()
+    token = os.environ.get("AGNES_RC_TOKEN", "").strip()
+    if not base_url or not token:
+        print("AGNES_RC_URL and AGNES_RC_TOKEN must be set", file=sys.stderr)
+        return 2
+    failure = warm(base_url, token, attempts=args.attempts, timeout_s=args.timeout_s)
+    if failure:
+        print(f"::warning::{OPENAPI_PATH} was not built ahead of the shards ({failure})")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

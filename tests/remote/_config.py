@@ -27,6 +27,8 @@ HASHED_SLUG_DIGITS = 16
 NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_HTTP_TIMEOUT_S": 30.0,
     "AGNES_RC_STREAM_TIMEOUT_S": 240.0,
+    "AGNES_RC_OPENAPI_TIMEOUT_S": 240.0,
+    "AGNES_RC_OPENAPI_ATTEMPTS": 2,
     "AGNES_RC_UPLOAD_POLL_S": 120.0,
     "AGNES_RC_POLL_INTERVAL_S": 2.0,
     "AGNES_RC_CATALOG_WAIT_S": 330.0,
@@ -76,6 +78,8 @@ class RemoteConfig:
     disposable: bool
     http_timeout_s: float
     stream_timeout_s: float
+    openapi_timeout_s: float
+    openapi_attempts: int
     upload_poll_s: float
     poll_interval_s: float
     catalog_wait_s: float
@@ -179,6 +183,8 @@ def load_config() -> RemoteConfig:
         disposable=_flag(ENV_DISPOSABLE),
         http_timeout_s=_number("AGNES_RC_HTTP_TIMEOUT_S"),
         stream_timeout_s=_number("AGNES_RC_STREAM_TIMEOUT_S"),
+        openapi_timeout_s=_number("AGNES_RC_OPENAPI_TIMEOUT_S"),
+        openapi_attempts=int(_number("AGNES_RC_OPENAPI_ATTEMPTS")),
         upload_poll_s=_number("AGNES_RC_UPLOAD_POLL_S"),
         poll_interval_s=_number("AGNES_RC_POLL_INTERVAL_S"),
         catalog_wait_s=_number("AGNES_RC_CATALOG_WAIT_S"),
