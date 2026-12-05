@@ -292,6 +292,20 @@ def test_failed_request_details_carry_the_routed_path_and_client_errors_log_at_i
     assert slug not in caplog.text
 
 
+def test_malformed_request_url_in_a_detail_does_not_drop_the_batch(caplog):
+    import logging
+
+    events = [
+        _event(detail="GET http://[::1/api/x", status=None),
+        _event(kind="pageview", name=None),
+    ]
+    with caplog.at_level(logging.INFO, logger="app.api.web_telemetry"):
+        r = _client().post(EVENTS, json={"events": events})
+    assert r.status_code == 204
+    recs = [x for x in caplog.records if getattr(x, "event", "") == "client_error"]
+    assert len(recs) == 1
+
+
 def _request(headers: dict, ip: str = "9.9.9.9"):
     from starlette.requests import Request
 
