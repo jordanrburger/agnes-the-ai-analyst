@@ -57,8 +57,10 @@ class WebEvent(Base):
     detail: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     duration_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    client_event_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
+        Index("uq_web_events_client_event_id", "client_event_id", unique=True),
         Index("idx_web_events_recorded", "recorded_at"),
         Index("idx_web_events_kind_time", "kind", "recorded_at"),
         Index("idx_web_events_user_time", "user_id", "recorded_at"),

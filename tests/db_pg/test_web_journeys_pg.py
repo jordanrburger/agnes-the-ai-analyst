@@ -154,6 +154,19 @@ def test_events_summary_ranks_a_scripted_visit(repo):
     assert out["load"][0]["route"] == "/chat" and out["load"][0]["p50_ms"] == 800.0
 
 
+def test_the_same_batch_stored_twice_keeps_one_copy_and_events_without_id_always_store(repo):
+    since = datetime.now(UTC) - timedelta(days=1)
+    batch = [
+        {**_ev("pageview", "/a"), "id": "evt-aaaaaaaa0001"},
+        {**_ev("pageview", "/b"), "id": "evt-aaaaaaaa0002"},
+        _ev("pageview", "/c"),
+    ]
+    repo.record_events("u1", batch)
+    repo.record_events("u1", batch)
+    paths = sorted(r["path"] for r in repo.user_timeline("u1", since))
+    assert paths == ["/a", "/b", "/c", "/c"]
+
+
 def test_user_timeline_is_one_persons_rows_newest_first(repo):
     since = datetime.now(UTC) - timedelta(days=1)
     repo.record_events("u1", [_ev("pageview", "/a"), _ev("pageview", "/b"), _ev("pageview", "/c")])

@@ -34,14 +34,17 @@ def upgrade() -> None:
         sa.Column("detail", sa.String(), nullable=True),
         sa.Column("status", sa.Integer(), nullable=True),
         sa.Column("duration_ms", sa.Float(), nullable=True),
+        sa.Column("client_event_id", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("idx_web_events_recorded", "web_events", ["recorded_at"])
     op.create_index("idx_web_events_kind_time", "web_events", ["kind", "recorded_at"])
     op.create_index("idx_web_events_user_time", "web_events", ["user_id", "recorded_at"])
+    op.create_index("uq_web_events_client_event_id", "web_events", ["client_event_id"], unique=True)
 
 
 def downgrade() -> None:
+    op.drop_index("uq_web_events_client_event_id", table_name="web_events")
     op.drop_index("idx_web_events_user_time", table_name="web_events")
     op.drop_index("idx_web_events_kind_time", table_name="web_events")
     op.drop_index("idx_web_events_recorded", table_name="web_events")

@@ -149,23 +149,26 @@ class WebJourneysPgRepository:
                 "detail": e.get("detail"),
                 "status": e.get("status"),
                 "duration_ms": e.get("duration_ms"),
+                "client_event_id": e.get("id"),
             }
             for e in events
         ]
         with self._engine.begin() as conn:
-            conn.execute(
+            result = conn.execute(
                 sa.text(
                     """
                     INSERT INTO web_events
-                      (id, recorded_at, user_id, visit_id, kind, path, route, name, detail, status, duration_ms)
+                      (id, recorded_at, user_id, visit_id, kind, path, route, name, detail, status, duration_ms,
+                       client_event_id)
                     VALUES
                       (:id, clock_timestamp(), :user_id, :visit_id, :kind, :path, :route, :name, :detail, :status,
-                       :duration_ms)
+                       :duration_ms, :client_event_id)
+                    ON CONFLICT (client_event_id) DO NOTHING
                     """
                 ),
                 rows,
             )
-        return len(rows)
+        return result.rowcount if result.rowcount is not None and result.rowcount >= 0 else len(rows)
 
     def events_summary(self, since: datetime, limit: int = 20) -> dict[str, list[dict[str, Any]]]:
         """What people did in the browser since ``since``, as five ranked
@@ -174,14 +177,21 @@ class WebJourneysPgRepository:
         p = {"since": since, "limit": limit}
         queries = {
             "pages": """
-                SELECT e.route, COUNT(*) AS views, COUNT(DISTINCT e.user_id) AS users,
-                       (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY t.duration_ms)
-                          FROM web_events t
-                         WHERE t.kind = 'timing' AND t.name = 'page_time'
-                           AND t.route = e.route AND t.recorded_at >= :since) AS median_time_ms
-                  FROM web_events e
-                 WHERE e.kind = 'pageview' AND e.recorded_at >= :since
-                 GROUP BY e.route ORDER BY views DESC, e.route LIMIT :limit
+                WITH top AS (
+                    SELECT route, COUNT(*) AS views, COUNT(DISTINCT user_id) AS users
+                      FROM web_events
+                     WHERE kind = 'pageview' AND recorded_at >= :since
+                     GROUP BY route ORDER BY views DESC, route LIMIT :limit
+                ), med AS (
+                    SELECT t.route, percentile_cont(0.5) WITHIN GROUP (ORDER BY t.duration_ms) AS median_time_ms
+                      FROM web_events t
+                     WHERE t.kind = 'timing' AND t.name = 'page_time' AND t.recorded_at >= :since
+                       AND t.route IN (SELECT route FROM top)
+                     GROUP BY t.route
+                )
+                SELECT top.route, top.views, top.users, med.median_time_ms
+                  FROM top LEFT JOIN med ON med.route = top.route
+                 ORDER BY top.views DESC, top.route
             """,
             "exits": """
                 SELECT route, COUNT(*) AS visits, COUNT(DISTINCT user_id) AS users FROM (
