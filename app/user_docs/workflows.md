@@ -665,7 +665,7 @@ The same setting in the YAML view:
 
 - `after_hours` is a whole number of hours, from 1 to 720, counted from the moment the question was asked.
 - `to` is `manager`, the manager of whoever the question went to in the People directory, or `$bindings.<name>` for a person or a role you bound.
-- `mode: add` (used when you leave `mode` out) lets the second person answer too; the first answer counts, and the first person is told that the question was escalated. `mode: hand_over` passes the question on: from then on only the second person can answer.
+- `mode: add` (used when you leave `mode` out) lets the second person answer too; the first answer counts, and the first person is told that the question was escalated. `mode: hand_over` passes the question on: from then on only the second person can answer. On the run page the step says whom it waits for: both people ("Waiting for Dana or Bo") while either of them can answer, only the second one after a hand-over.
 
 The second person finds the question in their Inbox under "Needs you". Its page says who was asked first and since when, and they can answer it even if the workflow is not shared with them. A question is escalated once, to one person. Escalating does not give it more time: a question nobody answers still expires when it would have, the step fails and the run counts as failed, so set `after_hours` well before the question expires. A test run never escalates to anyone else, and a step with `answer: none` cannot escalate. Approvals of an action are not escalated this way.
 

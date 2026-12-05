@@ -102,6 +102,8 @@ export function waitHeading(wait: StepWait): string {
 
 function waitBody(wait: StepWait): string {
   if (wait.who === 'agent') return 'Nothing is sent unless the agent allows it.'
+  if (wait.kind === 'question' && wait.either)
+    return 'Either of them can answer it; the first answer counts. The run goes on once one of them does.'
   if (wait.kind === 'question') return 'Only they can answer it. The run goes on once they do.'
   return 'Only they can approve or reject it. Nothing is sent until then.'
 }

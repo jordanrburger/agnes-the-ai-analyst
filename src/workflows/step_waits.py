@@ -66,27 +66,33 @@ def add_waits_for(steps: list[dict[str, Any]], caller: str | None) -> None:
         if kind == "question":
             task = workflow_human_tasks_repo().get(ref)
             if task is not None and task["state"] == "open":
-                person = str(task["escalated_to_user_id"] if handed_over(task) else task["assignee_user_id"])
+                second = task.get("escalated_to_user_id")
+                either = second is not None and not handed_over(task)
+                person = str(second if handed_over(task) else task["assignee_user_id"])
                 waits[step_id] = {
                     "kind": kind,
                     "who": "person",
                     "user": person,
+                    "also": str(second) if either else None,
                     "you": caller is not None and may_answer(task, caller),
                 }
             continue
         row = approvals.get(ref)
         if row is not None and row["state"] == "pending":
             waits[step_id] = _approval_wait(row, contexts.get(ref), caller)
-    names = _names(wait.get("user") for wait in waits.values())
+    names = _names(user for wait in waits.values() for user in (wait.get("user"), wait.get("also")))
     for step in steps:
         wait = waits.get(str(step["id"]))
-        step["waits_for"] = (
-            None
-            if wait is None
-            else {
-                "kind": wait["kind"],
-                "who": wait["who"],
-                "name": wait.get("name") or names.get(wait.get("user") or ""),
-                "you": wait["you"],
-            }
-        )
+        step["waits_for"] = None if wait is None else _shown_wait(wait, names)
+
+
+def _shown_wait(wait: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
+    name = wait.get("name") or names.get(wait.get("user") or "")
+    also = names.get(wait.get("also") or "")
+    shown = {
+        "kind": wait["kind"],
+        "who": wait["who"],
+        "name": f"{name} or {also}" if name and also else name,
+        "you": wait["you"],
+    }
+    return {**shown, "either": bool(also)} if wait["kind"] == "question" else shown

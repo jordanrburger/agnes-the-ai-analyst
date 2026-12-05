@@ -73,6 +73,7 @@ export interface StepWait {
   who: 'person' | 'owner' | 'agent'
   name: string | null
   you: boolean
+  either?: boolean
 }
 
 export interface RunAttempt {
