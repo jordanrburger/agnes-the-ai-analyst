@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from src.session_sensitivity.contract import CategoryResult
+from src.session_sensitivity.events import SessionEvent
 from src.session_sensitivity.policy import (
     ERASE,
     NORMAL,
+    OFF,
     RECORD,
     RESTRICT,
     decide,
     missing_required,
     never_looser,
+    rule_categories,
+    stored_categories,
 )
 
 ACTIONS = {"personal": ERASE, "pii_high": ERASE, "mnpi": RESTRICT}
@@ -51,3 +55,33 @@ def test_never_looser_while_running():
     assert never_looser(RESTRICT, NORMAL, running=False) == NORMAL
     assert never_looser(NORMAL, ERASE, running=True) == ERASE
     assert never_looser(None, NORMAL, running=True) == NORMAL
+
+
+def _events(*flags: bool) -> list[SessionEvent]:
+    return [SessionEvent(f"k{i}", "user", "text", None, "sha", flag) for i, flag in enumerate(flags)]
+
+
+def test_secrets_rule_marks_yes_when_an_event_holds_a_secret():
+    categories = {"mnpi": _no(), "personal": _no(), "pii_high": _no()}
+    found = rule_categories(_events(False, True), {**ACTIONS, "secrets": RECORD})
+    assert found == {"secrets": CategoryResult(score=100.0, decision="yes")}
+    assert rule_categories(_events(False), {**ACTIONS, "secrets": RECORD}) == {"secrets": _no(0.0)}
+    assert decide({**categories, **found}, {**ACTIONS, "secrets": RECORD}) == NORMAL
+    assert decide({**categories, **found}, {**ACTIONS, "secrets": RESTRICT}) == RESTRICT
+
+
+def test_a_provider_answer_without_secrets_is_not_missing_a_category():
+    full = {"mnpi": _no(), "personal": _no(), "pii_high": _no()}
+    assert missing_required(full, {**ACTIONS, "secrets": RECORD}) is False
+    assert rule_categories(_events(True), {**ACTIONS, "secrets": OFF}) == {}
+
+
+def test_stored_categories_set_an_unmarked_secrets_answer_aside():
+    raw = {"mnpi": {"score": 1.0, "decision": "no"}, "secrets": {"score": 95, "decision": "yes"}}
+    assert stored_categories(raw) == ({"mnpi": _no()}, True)
+    assert stored_categories({**raw, "secrets": {"score": 0, "decision": "no"}}) == ({"mnpi": _no()}, False)
+
+
+def test_stored_categories_keep_a_rule_made_secrets_entry():
+    raw = {"mnpi": {"score": 1.0, "decision": "no"}, "secrets": {"score": 100.0, "decision": "yes", "by": "rule"}}
+    assert stored_categories(raw) == ({"mnpi": _no(), "secrets": _yes(100.0)}, False)

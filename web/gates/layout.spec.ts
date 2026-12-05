@@ -52,6 +52,15 @@ test.describe('layout: detection', () => {
     expect(defects.map((d) => d.kind)).toEqual(['stacked-padding'])
   })
 
+  test('a cover painted as a background image at the top edge is content, not padding', async ({
+    page,
+  }) => {
+    await page.setContent(
+      `<div id="agnes-spa"><div style="border:1px solid #ccc;width:300px"><div style="height:150px;background:linear-gradient(#eee,#ccc)"></div><p style="margin:0;padding:0 16px">Gates app</p></div></div>`,
+    )
+    expect(await findLayoutDefects(page)).toEqual([])
+  })
+
   test('heading-typography: a subtitle whose margin class an inline margin overrides is reported', async ({
     page,
   }) => {

@@ -182,9 +182,166 @@ def test_rejects_a_restricted_principal(client: TestClient, fake_repo: _Recordin
     from app.auth.session_principal import AgentPrincipal
 
     async def _restricted(_user: dict = Depends(get_current_user)):
-        return AgentPrincipal(session_id="co_1", agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
+        return AgentPrincipal(
+            session_id="co_1",
+            agent_id="agent-restricted",
+            owner_user_id=str(TEST_USER["id"]),
+            owner_email=str(TEST_USER["email"]),
+            intersection={},
+        )
 
     client.app.dependency_overrides[require_chat_access] = _restricted
     r = client.post(ENDPOINT, json={"samples": [_sample()]})
     assert r.status_code == 403, r.text
     assert fake_repo.calls == []
+
+
+EVENTS = "/api/telemetry/web-events"
+
+
+def _event(**overrides) -> dict:
+    body = {
+        "kind": "error",
+        "path": "/chat",
+        "visit": "abcdefgh12345678",
+        "name": "fetch",
+        "detail": "GET /api/x",
+        "status": 500,
+    }
+    body.update(overrides)
+    return body
+
+
+def test_errors_are_logged_without_identity_and_stop_the_rest_on_duckdb(caplog):
+    import logging
+
+    client = _client()
+    with caplog.at_level(logging.WARNING, logger="app.api.web_telemetry"):
+        r = client.post(EVENTS, json={"events": [_event(path="/chat?q=secret#x"), _event(kind="pageview", name=None)]})
+    assert r.status_code == 204
+    assert r.headers["X-Agnes-Web-Events"] == "errors-only"
+    recs = [x for x in caplog.records if getattr(x, "event", "") == "client_error"]
+    assert len(recs) == 1
+    assert recs[0].client_error_kind == "fetch"
+    assert recs[0].client_error_status == 500
+    assert recs[0].client_error_path == "/chat"
+    assert TEST_USER["email"] not in caplog.text
+    assert "abcdefgh12345678" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"events": []},
+        {"events": [_event(kind="other")]},
+        {"events": [_event(extra="x")]},
+        {"events": [_event(path="chat")]},
+        {"events": [_event(visit="short")]},
+        {"events": [_event(visit="bad visit id!")]},
+        {"events": [_event()] * 51},
+    ],
+)
+def test_web_events_reject_bad_bodies(body):
+    assert _client().post(EVENTS, json=body).status_code == 422
+
+
+def test_web_events_refuse_a_restricted_principal():
+    from app.auth.session_principal import AgentPrincipal
+
+    client = _client()
+
+    async def _restricted():
+        return AgentPrincipal(
+            session_id="co_1",
+            agent_id="agent-restricted",
+            owner_user_id=str(TEST_USER["id"]),
+            owner_email=str(TEST_USER["email"]),
+            intersection={},
+        )
+
+    client.app.dependency_overrides[get_current_user] = _restricted
+    assert client.post(EVENTS, json={"events": [_event()]}).status_code == 403
+
+
+def test_a_named_page_is_one_route_whatever_its_slug():
+    from app.api.web_telemetry import _route_for
+
+    assert _route_for("/library/finance") == _route_for("/library/marketing")
+
+
+def test_failed_request_details_carry_the_routed_path_and_client_errors_log_at_info(caplog):
+    import logging
+
+    slug = "0123456789abcdef0123"
+    events = [
+        _event(detail=f"GET https://agnes.example/api/catalog/profile/{slug}", path=f"/catalog/{slug}"),
+        _event(detail=f"POST https://agnes.example/api/catalog/profile/{slug} failed: boom", status=None),
+        _event(detail="GET /api/x", status=404, id="evt-abcdefgh1234"),
+        _event(kind="pageview", name=None),
+    ]
+    with caplog.at_level(logging.INFO, logger="app.api.web_telemetry"):
+        r = _client().post(EVENTS, json={"events": events})
+    assert r.status_code == 204
+    recs = [x for x in caplog.records if getattr(x, "event", "") == "client_error"]
+    assert [x.client_error_message for x in recs] == [
+        "GET /api/catalog/profile/:id",
+        "POST /api/catalog/profile/:id failed: boom",
+        "GET /api/x",
+    ]
+    assert [x.levelno for x in recs] == [logging.WARNING, logging.WARNING, logging.INFO]
+    assert slug not in caplog.text
+
+
+def test_malformed_request_url_in_a_detail_does_not_drop_the_batch(caplog):
+    import logging
+
+    events = [
+        _event(detail="GET http://[::1/api/x", status=None),
+        _event(kind="pageview", name=None),
+    ]
+    with caplog.at_level(logging.INFO, logger="app.api.web_telemetry"):
+        r = _client().post(EVENTS, json={"events": events})
+    assert r.status_code == 204
+    recs = [x for x in caplog.records if getattr(x, "event", "") == "client_error"]
+    assert len(recs) == 1
+
+
+def _request(headers: dict, ip: str = "9.9.9.9"):
+    from starlette.requests import Request
+
+    raw = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+    return Request({"type": "http", "headers": raw, "client": (ip, 1), "method": "POST", "path": "/"})
+
+
+def test_web_events_limit_is_per_credential_not_per_ip():
+    from slowapi.errors import RateLimitExceeded
+
+    from app.auth.rate_limit import _rate_limit_exceeded_handler, limiter
+
+    limiter.enabled = True
+    limiter.reset()
+    try:
+        client = _client()
+        client.app.state.limiter = limiter
+        client.app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+        alice = {"Authorization": "Bearer token-of-alice"}
+        bob = {"Authorization": "Bearer token-of-bob"}
+        body = {"events": [_event()]}
+        codes = [client.post(EVENTS, json=body, headers=alice).status_code for _ in range(31)]
+        assert codes[:30] == [204] * 30
+        assert codes[30] == 429
+        assert client.post(EVENTS, json=body, headers=bob).status_code == 204
+        assert client.post(EVENTS, json=body, headers=alice).status_code == 429
+    finally:
+        limiter.enabled = False
+        limiter.reset()
+
+
+def test_principal_key_hashes_the_credential_and_falls_back_to_ip():
+    from app.auth.rate_limit import principal_or_ip_key
+
+    key = principal_or_ip_key(_request({"Authorization": "Bearer token-of-alice"}))
+    assert key.startswith("principal:")
+    assert "token-of-alice" not in key
+    assert principal_or_ip_key(_request({"Cookie": "access_token=token-of-alice"})) == key
+    assert principal_or_ip_key(_request({})) == "9.9.9.9"

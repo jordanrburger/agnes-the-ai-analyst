@@ -73,6 +73,7 @@ flowchart TB
   e_clientApp["Client application<br/>[Software System]"]
   e_appleAssociatedDomains["Apple associated domains CDN<br/>[Software System]"]
   e_mcpClients["MCP client<br/>[Software System]"]
+  e_confluence["Atlassian Confluence<br/>[Software System]"]
   e_confluenceCloud["Confluence Cloud<br/>[Software System]"]
   e_domino["HCL Domino<br/>[Software System]"]
   e_agnes["Agnes<br/>[Software System]"]
@@ -102,6 +103,7 @@ flowchart TB
   e_agnes -->|"Syncs shared folders and verifies enrolled readers’ document access"| e_googleDrive
   e_agnes -->|"Fetches issues, SLA fields and organizations"| e_jira
   e_agnes -->|"Reads pages and attachments under delegated source identities"| e_confluenceCloud
+  e_agnes -->|"Connects one allowed site for a knowledge import: OAuth consent, token…"| e_confluence
   e_agnes -->|"Reads Notes documents and attachments under delegated Domino reader identities"| e_domino
   e_agnes -->|"Delta crawl, permissions and change subscriptions"| e_sharepoint
   e_agnes -->|"Signs users in; group sync; app-only Graph tokens"| e_entra
@@ -153,7 +155,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_googleDrive,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_decisionModel,e_sensitivityProvider,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_peerAgnes,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_clientApp,e_appleAssociatedDomains,e_mcpClients,e_confluenceCloud,e_domino external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_googleDrive,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_decisionModel,e_sensitivityProvider,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_peerAgnes,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_clientApp,e_appleAssociatedDomains,e_mcpClients,e_confluence,e_confluenceCloud,e_domino external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -1882,6 +1884,7 @@ flowchart LR
   e_otlpCollector["OTLP collector<br/>[Software System]"]
   e_clientApp["Client application<br/>[Software System]"]
   e_appleAssociatedDomains["Apple associated domains CDN<br/>[Software System]"]
+  e_confluence["Atlassian Confluence<br/>[Software System]"]
   e_spaAdminData["Admin pages for data, sources, agents and tokens<br/>[Component in Web SPA: React]"]
   e_spaArtifacts["Artifacts pages<br/>[Component in Web SPA: React]"]
   e_spaWorkflows["Workflow pages<br/>[Component in Web SPA: React]"]
@@ -1982,7 +1985,8 @@ flowchart LR
   e_apiSearchModelClient -->|"Embedding and re-ranking requests from separate worker processes that keep…"| e_searchModels
   e_apiSearchModelClient -->|"Reads the search model API key from the vault on every call [SQL]"| e_appState
   e_apiArtifacts -->|"Artifacts tables, and the editor assistant's per-day spend reservations [SQL]"| e_appState
-  e_apiArtifacts -->|"Uploads design-system bundle versions; probes the store [in-process]"| e_apiArtifactsBlobStore
+  e_apiArtifacts -->|"Uploads design-system bundle versions; probes the store; reads the evidence of…"| e_apiArtifactsBlobStore
+  e_apiArtifacts -->|"OAuth consent and token exchange, accessible resources and identity, or an API…"| e_confluence
   e_apiArtifacts -->|"Reads data manifests and snapshots; queues a shared refresh; summarises a…"| e_apiArtifactsLiveData
   e_apiArtifacts -->|"Lists who is reading an artifact page from the live-cursor rooms and applies a…"| e_apiArtifactsReader
   e_apiArtifacts -->|"Suggests a summary on request, sends the telemetry test batch, reads and…"| e_wkArtifactsJobs
@@ -2076,8 +2080,9 @@ flowchart LR
   e_wkWorkflowWatcher -->|"Validates and saves an inert draft version through the normal update path…"| e_apiWorkflows
   e_wkDeliveries -->|"Watch merge rules and share_notify email and chat sends [in-process]"| e_apiArtifactsSharing
   e_wkBrainPages -->|"Publishes Brain Pages and Brain Spaces with origin brain (access is read live…"| e_apiArtifactsService
-  e_wkArtifactsJobs -->|"Deletes and lists artifact objects [in-process]"| e_apiArtifactsBlobStore
-  e_wkArtifactsJobs -->|"Reads version content and records review state [in-process]"| e_apiArtifactsService
+  e_wkArtifactsJobs -->|"Deletes and lists artifact objects; reads stored revisions and files and…"| e_apiArtifactsBlobStore
+  e_wkArtifactsJobs -->|"Reads version content and records review state; creates the Sheet of an…"| e_apiArtifactsService
+  e_wkArtifactsJobs -->|"Writes an imported Confluence database into a Sheet workbook and reads it back…"| e_apiSheetEngine
   e_wkArtifactsJobs -->|"Embeds heading sections of home documents and Pages for semantic search…"| e_apiSearchModelClient
   e_wkRuntime -->|"artifacts-prepare (window, capacity, sweep) and artifacts-prepare-pair, one…"| e_apiArtifactsPreparedNumbers
   e_cliPublish -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
@@ -2097,7 +2102,7 @@ flowchart LR
   class e_spaAdminData,e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiRender,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsPreparedNumbers,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiSheetEngine,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiDataApps,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkMonitoring,e_wkArtifactsJobs,e_wkBrainPages,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
   class e_fetchSqlRunner,e_sheetEngineWorker ephemeral
-  class e_gcp,e_jira,e_searchModels,e_objectStore,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp,e_appleAssociatedDomains external
+  class e_gcp,e_jira,e_searchModels,e_objectStore,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp,e_appleAssociatedDomains,e_confluence external
   class e_appsRunner,e_coordination infra
 ```
 
@@ -3670,6 +3675,7 @@ flowchart LR
   e_marketplaceRepos["Marketplace git repositories<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
+  e_confluence["Atlassian Confluence<br/>[Software System]"]
   e_apiEgressSafety["Egress allowlists and outbound safety<br/>[Component in role: api: Python]"]
   e_apiRepoFactory["Repositories factory<br/>[Component in role: api: Python]"]
   e_apiQuery["Query API<br/>[Component in role: api: FastAPI, DuckDB]"]
@@ -3687,6 +3693,7 @@ flowchart LR
   e_apiArtifactsLiveData["Artifacts live data<br/>[Component in role: api: Python, DuckDB]"]
   e_apiArtifactsBlobStore["Artifacts blob store<br/>[Component in role: api: Python, S3]"]
   e_apiSearchModelClient["Search model client<br/>[Component in role: api: Python, httpx]"]
+  e_apiSheetEngine["Sheet engine<br/>[Component in role: api: Python, IronCalc]"]
   e_apiMarketplaceApi["Marketplace and Store API<br/>[Component in role: api: FastAPI]"]
   e_apiMarketplaceServer["Aggregated marketplace server<br/>[Component in role: api: FastAPI, git]"]
   e_apiBuiltinMarketplace["Built-in marketplace plugins<br/>[Component in role: api: Claude Code plugins]"]
@@ -3812,14 +3819,16 @@ flowchart LR
   e_wkBrainPages -->|"Subject assignment, page writing and sentence checking, comment classification…"| e_wkLlmClient
   e_wkBrainPages -->|"Subjects, item assignments, restructure history, per-sentence sources, comment…"| e_appState
   e_wkBrainTesting -->|"Deletes the rows a Brain Score run tagged and marks its test data deleted [SQL]"| e_appState
-  e_wkArtifactsJobs -->|"Deletes and lists artifact objects [in-process]"| e_apiArtifactsBlobStore
-  e_wkArtifactsJobs -->|"Reads version content and records review state [in-process]"| e_apiArtifactsService
+  e_wkArtifactsJobs -->|"Deletes and lists artifact objects; reads stored revisions and files and…"| e_apiArtifactsBlobStore
+  e_wkArtifactsJobs -->|"Reads version content and records review state; creates the Sheet of an…"| e_apiArtifactsService
+  e_wkArtifactsJobs -->|"Writes an imported Confluence database into a Sheet workbook and reads it back…"| e_apiSheetEngine
   e_wkArtifactsJobs -->|"Summary and code-review prompts [in-process]"| e_wkLlmClient
   e_wkArtifactsJobs -->|"Pinned-IP transport for the telemetry export [in-process]"| e_wkDeliveries
   e_wkArtifactsJobs -->|"Notifies the author of a review verdict [in-process]"| e_apiNotify
   e_wkArtifactsJobs -->|"Artifact usage as OTLP logs [HTTPS]"| e_otlpCollector
   e_wkArtifactsJobs -->|"artifacts-reconcile lease [in-process or Redis]"| e_coordination
   e_wkArtifactsJobs -->|"Blob-deletion outbox, reserved versions, counters, usage records, the search…"| e_appState
+  e_wkArtifactsJobs -->|"Read-only inventory of the one allowed site: spaces, permissions, pages…"| e_confluence
   e_wkArtifactsJobs -->|"Embeds heading sections of home documents and Pages for semantic search…"| e_apiSearchModelClient
   e_wkBrainScore -->|"Runs each answer as a headless chat session bound to the Persona on the live…"| e_gwChatManager
   e_wkBrainScore -->|"Reads an Expected answer into checks, judges an answer and diagnoses a miss…"| e_wkLlmClient
@@ -3828,9 +3837,9 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiEgressSafety,e_apiRepoFactory,e_apiQuery,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiMonitoring,e_apiAgentsApi,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_gwToolRuntime,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkCapabilityEvidence,e_wkOntologyProposal,e_wkExtractionSweep,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainScore,e_wkBrainPages,e_wkBrainTesting component
+  class e_apiEgressSafety,e_apiRepoFactory,e_apiQuery,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiMonitoring,e_apiAgentsApi,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiSheetEngine,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_gwToolRuntime,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkCapabilityEvidence,e_wkOntologyProposal,e_wkExtractionSweep,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainScore,e_wkBrainPages,e_wkBrainTesting component
   class e_appState,e_stateDisk datastore
-  class e_anthropic,e_decisionModel,e_sensitivityProvider,e_marketplaceRepos,e_webhookReceivers,e_otlpCollector external
+  class e_anthropic,e_decisionModel,e_sensitivityProvider,e_marketplaceRepos,e_webhookReceivers,e_otlpCollector,e_confluence external
   class e_coordination infra
 ```
 

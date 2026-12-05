@@ -385,6 +385,8 @@ def _check_assets(manifest: Manifest) -> None:
     for asset in manifest.assets:
         if asset.size == 0:
             raise ArchiveInvalid(f"asset {asset.id[:12]} is empty", reason="unstorable", member=asset.path)
+        if asset.filename is not None:
+            _guard(asset.path, asset_service.stored_filename, asset.filename)
     if len(manifest.assets) > configured["max_assets_per_artifact"]:
         raise ArtifactError(
             "asset_count_exceeded",
@@ -585,11 +587,24 @@ def _same_file(existing: dict[str, Any], spool: UploadSpool) -> None:
         raise IdempotencyKeyReused()
 
 
-def accept(*, svc: Any, owner_user_id: str, spool: UploadSpool, as_copy: bool, idempotency_key: str | None) -> Accepted:
+def accept(
+    *,
+    svc: Any,
+    owner_user_id: str,
+    spool: UploadSpool,
+    as_copy: bool,
+    idempotency_key: str | None,
+    visibility: str | None = None,
+    origin: dict[str, Any] | None = None,
+    owner_limit: int = 1,
+) -> Accepted:
     from app.instance_config import artifacts_config, artifacts_limits
+    from src.models.artifacts import ARTIFACT_VISIBILITIES
 
     if not switch_on():
         raise ImportDisabled()
+    if visibility is not None and visibility not in ARTIFACT_VISIBILITIES:
+        raise InvalidContent("unknown visibility")
     if as_copy and not idempotency_key:
         raise InvalidContent("--as-copy needs an Idempotency-Key header so a retried request does not copy twice")
     repo = svc.repo
@@ -612,6 +627,8 @@ def accept(*, svc: Any, owner_user_id: str, spool: UploadSpool, as_copy: bool, i
     progress = _initial_progress(
         manifest, sha256=spool.sha256, size=spool.size, key=idempotency_key if as_copy else None, as_copy=as_copy
     )
+    if origin is not None:
+        progress["origin"] = origin
     instance_cap = int(artifacts_limits()["max_concurrent_imports"])
     with repo.engine.begin() as conn:
         repo.import_accept_lock(conn)
@@ -625,7 +642,7 @@ def accept(*, svc: Any, owner_user_id: str, spool: UploadSpool, as_copy: bool, i
             clash = repo.find_import(conn, owner_user_id=owner_user_id, export_id=manifest.export_id)
             if clash is not None:
                 raise ImportConflict(clash["id"])
-        if repo.count_importing(conn, owner_user_id=owner_user_id) >= 1:
+        if repo.count_importing(conn, owner_user_id=owner_user_id) >= max(owner_limit, 1):
             raise ImportBusy("import_in_progress", "you already have an import running")
         if repo.count_importing(conn) >= instance_cap:
             raise ImportBusy("import_capacity", "this instance is running as many imports as it allows")
@@ -634,7 +651,7 @@ def accept(*, svc: Any, owner_user_id: str, spool: UploadSpool, as_copy: bool, i
             artifact_id=artifact_id,
             owner_user_id=owner_user_id,
             title=title,
-            visibility=cfg["default_visibility"],
+            visibility=visibility or cfg["default_visibility"],
             instance_audience="shared",
             reader_menu=bool(cfg["reader_menu_default"]),
             digest=None if as_copy else spool.sha256,
@@ -987,7 +1004,7 @@ class _Replay:
                     artifact_id=self.artifact_id,
                     actor_id=self.ctx.owner_user_id,
                     spool=spool,
-                    filename=None,
+                    filename=asset_service.stored_filename(entry.filename),
                     authorize=self.authorize,
                     store=self.svc.store,
                     assets=repo,
@@ -1585,14 +1602,41 @@ def _renew(svc: Any, ctx: ImportContext) -> None:
         ctx.fence(conn)
 
 
+def origin_revoked(conn: Any, origin: dict[str, Any]) -> bool:
+    from src.artifacts import page_tree
+
+    if not page_tree.enabled():
+        return True
+    found = conn.execute(
+        sa.text(
+            "SELECT (r.cancel_requested_at IS NOT NULL) AS cancel, k.generation AS generation, "
+            "k.state AS state, (k.access_token_enc IS NOT NULL) AS tokens "
+            "FROM knowledge_import_artifacts a JOIN knowledge_import_runs r ON r.id = a.run_id "
+            "JOIN knowledge_imports k ON k.id = a.import_id "
+            "WHERE CAST(a.import_id AS TEXT) = :i AND a.export_id = :e"
+        ),
+        {"i": str(origin.get("import")), "e": str(origin.get("export_id"))},
+    ).first()
+    return (
+        found is None
+        or bool(found[0])
+        or found[1] != origin.get("generation")
+        or found[2] == "closed"
+        or not found[3]
+    )
+
+
 def _make_context(svc: Any, row: dict[str, Any], token: str, limit: int) -> ImportContext:
     repo = svc.repo
     artifact_id, owner = row["id"], row["owner_user_id"]
+    origin = (row.get("import_progress") or {}).get("origin")
 
     def fence(conn: Any) -> None:
         reason = repo.fence_import(conn, artifact_id, owner, token, RUN_LEASE_S)
         if reason is not None:
             raise ImportAborted(reason, f"the import cannot continue: {reason.replace('_', ' ')}")
+        if isinstance(origin, dict) and origin_revoked(conn, origin):
+            raise ImportAborted("origin_revoked", "the import cannot continue: the Confluence import was stopped")
 
     def record(conn: Any, path: list[str], value: Any) -> None:
         repo.record_import_progress(conn, artifact_id, path, value)

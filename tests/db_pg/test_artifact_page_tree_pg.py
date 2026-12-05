@@ -92,17 +92,17 @@ def _setup(state_backend, seeded_app_both, monkeypatch, tree: bool = True):
     return seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
 
-def test_move_refuses_a_cycle_depth_twelve_and_another_artifact(
+def test_move_refuses_a_cycle_depth_thirty_one_and_another_artifact(
     state_backend, seeded_app_both, monkeypatch, _artifacts_env
 ):
     c, tok = _setup(state_backend, seeded_app_both, monkeypatch)
     a = _artifact(c, tok)
     chain = [_page(c, tok, a, "L1")]
-    for level in range(2, 12):
+    for level in range(2, 31):
         chain.append(_page(c, tok, a, f"L{level}", chain[-1]))
     too_deep = c.post(
         f"/api/artifacts/{a}/pages",
-        json={"title": "L12", "markdown": "# L12", "parent_page_id": chain[-1]},
+        json={"title": "L31", "markdown": "# L31", "parent_page_id": chain[-1]},
         headers=tok,
     )
     assert too_deep.status_code == 422 and _error(too_deep) == "page_tree_too_deep"
@@ -177,7 +177,7 @@ def test_a_pending_child_stays_consistent_when_its_parent_is_moved_or_trashed(
     c, tok = _setup(state_backend, seeded_app_both, monkeypatch)
     a = _artifact(c, tok)
     chain = [_page(c, tok, a, "L1")]
-    for level in range(2, 11):
+    for level in range(2, 30):
         chain.append(_page(c, tok, a, f"L{level}", chain[-1]))
     holder = _page(c, tok, a, "Holder")
     _sql(

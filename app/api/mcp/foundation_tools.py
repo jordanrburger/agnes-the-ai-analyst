@@ -1460,6 +1460,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_session_taxonomy",
     "admin_session_analysis_status",
     "session_ratings",
+    "session_rating_report",
     "admin_session_sensitivity_backfill_estimate",
     "admin_session_analysis_history",
     "documentation_api",
@@ -2606,7 +2607,9 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: ``data_apps`` are off until an operator opts in. A shared ``default=False``
 #: would have hidden the agent tools from every instance that simply never
 #: mentions the flag — the common case.
-SESSION_SENSITIVITY_TOOL_NAMES = frozenset({"session_ratings", "admin_session_sensitivity_backfill_estimate"})
+SESSION_SENSITIVITY_TOOL_NAMES = frozenset(
+    {"session_ratings", "session_rating_report", "admin_session_sensitivity_backfill_estimate"}
+)
 PEOPLE_TOOL_NAMES = frozenset(
     {
         "directory_search",
@@ -10280,30 +10283,76 @@ def register_foundation_tools(
         return r.json()
 
     @tool(read_only=True)
-    async def session_ratings(limit: int = 50, offset: int = 0) -> dict:
+    async def session_ratings(
+        limit: int = 50, offset: int = 0, history: bool = False, source: str = "", thread_id: str = "", cursor: str = ""
+    ) -> dict:
         """List how sensitive your own sessions were rated, newest first.
 
         Each row has ``thread_id``, ``source``, ``rated_at``, ``provider``,
         ``status``, ``decision`` (``normal``, ``restrict`` or ``erase``),
         ``categories`` (``{name: {score, decision}}``) and ``versions``;
         ``total`` counts all of them. Only the caller's own sessions, never
-        conversation text. Reads ``GET /api/me/sessions/ratings``; mirrors
-        ``agnes sessions ratings``. Listed only while the
+        conversation text. With ``history`` it lists the earlier ratings of
+        your own sessions instead (rows also carry ``id``; ``thread_id`` needs
+        ``source``; no ``total``, and ``next_cursor`` names the next page);
+        other people's ratings are never readable here. Reads
+        ``GET /api/me/sessions/ratings`` or, with ``history``,
+        ``GET /api/me/sessions/ratings/history``; mirrors
+        ``agnes sessions ratings [--history]``. Listed only while the
         ``session_sensitivity`` switch is on.
 
         Args:
             limit: Rows per page, 1 to 200.
-            offset: Rows to skip.
+            offset: Rows to skip; not with ``history``.
+            history: Earlier ratings instead of the current ones.
+            source: With ``history``: only ``analyst`` or ``chat``.
+            thread_id: With ``history``: only this thread; needs ``source``.
+            cursor: With ``history``: the ``next_cursor`` of the previous page.
         """
+        if not history and (source or thread_id or cursor):
+            raise ValueError("source, thread_id and cursor need history=True")
+        if history and offset:
+            raise ValueError("history pages with cursor, not offset")
+        params = {
+            "limit": limit,
+            **{k: v for k, v in (("source", source), ("thread_id", thread_id), ("cursor", cursor)) if v},
+            **({} if history else {"offset": offset}),
+        }
         async with _self_call_client() as c:
             r = await c.get(
-                f"{base_url}/api/me/sessions/ratings",
-                params={"limit": limit, "offset": offset},
+                f"{base_url}/api/me/sessions/ratings{'/history' if history else ''}",
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
         return ensure_output_size(r.json(), "session_ratings", hint="pass a smaller `limit`")
+
+    @tool(read_only=False, idempotent=False)
+    async def session_rating_report(thread_id: str, reason: str, source: str = "analyst") -> dict:
+        """Report that the rating of one of your own sessions or chats is wrong.
+
+        Files an issue that administrators with transcript access read; it
+        carries the decision but no scores and no conversation text. Returns
+        ``id``, ``number``, ``source`` and ``thread_id``. Calls
+        ``POST /api/me/sessions/ratings/{source}/{thread_id}/report``; mirrors
+        ``agnes sessions report``. Listed only while the
+        ``session_sensitivity`` switch is on.
+
+        Args:
+            thread_id: The thread id from ``session_ratings``.
+            reason: What is wrong with the rating, 1 to 8000 characters.
+            source: ``analyst`` for a session, ``chat`` for a chat.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/me/sessions/ratings/{_path_segment(source)}/{_path_segment(thread_id)}/report",
+                json={"reason": reason},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return r.json()
 
     @tool(read_only=True)
     async def admin_session_sensitivity_backfill_estimate(window_from: str, window_to: str) -> dict:

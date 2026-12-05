@@ -240,6 +240,7 @@ def _session_children(source: str, thread: str) -> tuple[Child, ...]:
                 "id",
                 "source",
                 "thread_id",
+                "user_id",
                 "rated_at",
                 "provider",
                 "status",
@@ -248,6 +249,7 @@ def _session_children(source: str, thread: str) -> tuple[Child, ...]:
                 "decision",
             ),
             join=on,
+            refs={"user_id": USER},
             generated_key=True,
         ),
         Child(

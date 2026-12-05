@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from collections.abc import Sequence
 from typing import Any
@@ -39,6 +39,7 @@ from src.session_analysis.record import (
     facets_prompt_version,
 )
 from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
+from src.session_sensitivity.events import mask_secrets
 
 MAX_RESPONSE_TOKENS = 8000
 MIN_CALL_BUDGET_S = 30.0
@@ -237,6 +238,15 @@ def rendered_prompt_hash(
     return hashlib.sha256(f"{model}\n{owner_source or ''}\n{prompt}".encode()).hexdigest()[:32]
 
 
+def _masked_record(record: ConversationRecord) -> ConversationRecord:
+    return replace(
+        record,
+        transcript=mask_secrets(record.transcript or ""),
+        messages=tuple(replace(m, content=mask_secrets(m.content or "")) for m in record.messages),
+        delivered_result=mask_secrets(record.delivered_result) if record.delivered_result else record.delivered_result,
+    )
+
+
 def extract_facets(
     record: ConversationRecord,
     extractor: StructuredExtractor,
@@ -263,7 +273,7 @@ def extract_facets(
     definitions = tuple(brain_definitions or ())
     brain_use = bool(definitions)
     prompt = build_prompt(
-        record,
+        _masked_record(record),
         deterministic,
         knowledge_signals=knowledge_signals,
         personal_signals=personal_signals,
@@ -282,7 +292,7 @@ def extract_facets(
             subject_id=f"{record.source}/{record.thread_id}",
         ):
             payload = extractor.extract_json(
-                prompt=prompt,
+                prompt=mask_secrets(prompt),
                 max_tokens=MAX_RESPONSE_TOKENS,
                 json_schema=facet_schema(
                     knowledge_signals=knowledge_signals, personal_signals=personal_signals, brain_use=brain_use

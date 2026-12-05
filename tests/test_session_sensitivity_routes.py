@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 import app.instance_config as instance_config
 
 
@@ -283,6 +285,29 @@ def test_ordinary_admin_gets_403_on_all_ratings(seeded_app, monkeypatch):
         assert resp.status_code == 403, resp.text
 
 
+def test_a_plain_admin_in_super_admin_mode_gets_403_on_the_rating_history(seeded_app, monkeypatch, super_admin_on):
+    from app.api import admin_session_sensitivity as route
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    monkeypatch.setattr(route, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    super_admin_on(["root@test.com"])
+    resp = seeded_app["client"].get(
+        "/api/admin/session-analysis/sensitivity/history", headers=_auth(seeded_app["admin_token"])
+    )
+    assert resp.status_code == 403, resp.text
+    assert "super_admin_required" in resp.text
+
+
+def test_the_rating_history_checks_its_inputs(seeded_app, monkeypatch):
+    _sensitivity_on(monkeypatch, reaches=True)
+    base = "/api/admin/session-analysis/sensitivity/history"
+    for query in ("?thread_id=t1", "?limit=201", "?source=other"):
+        resp = seeded_app["client"].get(base + query, headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 422, (query, resp.text)
+    resp = seeded_app["client"].get(base + "?cursor=junk", headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 400 and resp.json()["detail"]["error"] == "invalid_cursor"
+
+
 def test_backfill_window_is_validated(seeded_app, monkeypatch):
     _sensitivity_on(monkeypatch, reaches=True)
     for body in (
@@ -357,6 +382,9 @@ def test_ratings_are_withheld_while_viewing_as(seeded_app, monkeypatch):
     )
     monkeypatch.setattr(view_as, "active_ticket", lambda: ticket)
     resp = seeded_app["client"].get("/api/me/sessions/ratings", headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["code"] == "view_as_not_allowed"
+    resp = seeded_app["client"].get("/api/me/sessions/ratings/history", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 403
     assert resp.json()["detail"]["code"] == "view_as_not_allowed"
 
@@ -612,3 +640,17 @@ def test_the_agent_api_reads_a_held_chat_through_the_helper(monkeypatch):
     assert agent_sessions._sensitivity_shown({"id": "builder"}, chat, messages) == (messages, {})
     row["decision"] = "restrict"
     assert agent_sessions._sensitivity_shown({"id": "builder"}, chat, messages) == ([], {"content_hidden": True})
+
+
+def test_the_mcp_tool_refuses_history_filters_without_history():
+    import asyncio
+
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    import app.api.mcp_http as mcp_mod
+
+    with pytest.raises(ValueError, match="history"):
+        asyncio.run(mcp_mod.session_ratings(thread_id="abc", source="chat"))
+    with pytest.raises(ValueError, match="history"):
+        asyncio.run(mcp_mod.session_ratings(cursor="abc"))
+    with pytest.raises(ValueError, match="offset"):
+        asyncio.run(mcp_mod.session_ratings(history=True, offset=10))
