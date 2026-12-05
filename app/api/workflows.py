@@ -341,6 +341,7 @@ class WorkflowAgentChange(BaseModel):
     agent_id: str
     agent_name: str | None = None
     agent_gone: bool = False
+    step_title: str | None = Field(default=None, description="The step's Title in the active version, when it has one.")
 
 
 class WorkflowShow(BaseModel):

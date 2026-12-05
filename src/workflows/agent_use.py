@@ -61,8 +61,19 @@ def agent_changes(activation: Mapping[str, Any] | None) -> list[dict[str, Any]]:
                 "agent_id": str(snap["agent_id"]),
                 "agent_name": agent.get("name") or snap.get("slug"),
                 "agent_gone": not agent or agent.get("deleted_at") is not None,
+                "step_title": None,
             }
         )
+    if out:
+        from src.repositories import workflows_repo
+        from src.workflows import definition_view
+
+        version = workflows_repo().get_version(str(activation["artifact_id"]), int(activation["version_number"]))
+        definition = (version or {}).get("definition") or {}
+        for change in out:
+            body = definition_view.step_body(definition, change["step"]) or {}
+            title = body.get("title")
+            change["step_title"] = title.strip() if isinstance(title, str) and title.strip() else None
     return out
 
 

@@ -57853,6 +57853,7 @@ export interface components {
             agent_id: string;
             agent_name?: string | null;
             step: string;
+            step_title?: string | null;
         };
         WorkflowAskLendersBody: {
             version?: number | null;

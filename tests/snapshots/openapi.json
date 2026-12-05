@@ -192732,6 +192732,18 @@
           "step": {
             "title": "Step",
             "type": "string"
+          },
+          "step_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step's Title in the active version, when it has one.",
+            "title": "Step Title"
           }
         },
         "required": [

@@ -19,7 +19,7 @@ export function AgentChangedDetail({
           <AppLink
             href={`${workflowPage(id, instance)}?tab=diagram&step=${encodeURIComponent(change.step)}`}
           >
-            {stepLabel(change.step, {})}
+            {stepLabel(change.step, { title: change.step_title })}
           </AppLink>
           {change.agent_gone ? (
             ' lost its agent. '
