@@ -714,7 +714,8 @@ def test_a_refused_path_to_a_table_in_a_package_the_caller_can_add_says_how_to_a
     r = _post(
         renamed_view,
         analyst_with_svc,
-        "SELECT * FROM `test-data-prj.ops.extra_src` JOIN `test-data-prj.ops.more_src` USING (id) CROSS JOIN fin.hidden_v",
+        "SELECT * FROM `test-data-prj.ops.extra_src` JOIN `test-data-prj.ops.more_src` USING (id) "
+        "CROSS JOIN `test-data-prj.ops.svc_src` CROSS JOIN fin.hidden_v",
     )
 
     assert r.status_code == 403, r.text
@@ -726,4 +727,6 @@ def test_a_refused_path_to_a_table_in_a_package_the_caller_can_add_says_how_to_a
     shown_to_an_mcp_caller = json.dumps(detail, ensure_ascii=False)[:TOOL_ERROR_LIMIT]
     assert extra_pkg in shown_to_an_mcp_caller
     assert more_pkg in shown_to_an_mcp_caller
+    assert detail["catalog_names"] == {"test-data-prj.ops.svc_src": "svc"}
+    assert "test-data-prj.ops.svc_src -> svc" in shown_to_an_mcp_caller
     assert "hr_view" not in r.text

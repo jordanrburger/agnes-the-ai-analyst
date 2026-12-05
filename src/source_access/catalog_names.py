@@ -343,9 +343,8 @@ def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
 
     names = readable_catalog_names(user, sql)
     addable = addable_catalog_names(user, sql)
-    hint = _addable_lead(addable) + CATALOG_NAMES_HINT
-    if names:
-        hint += " Use: " + "; ".join(f"{written} -> {name}" for written, name in names.items()) + "."
+    use = "Use: " + "; ".join(f"{written} -> {name}" for written, name in names.items()) + ". " if names else ""
+    hint = use + _addable_lead(addable, ADDABLE_LEAD_BUDGET - len(use)) + CATALOG_NAMES_HINT
     refusal = SourceAccessRefusal(
         "passthrough_path_unsupported",
         hint=hint,
@@ -359,7 +358,7 @@ def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
     raise refusal
 
 
-def _addable_lead(addable: dict[str, dict[str, Any]]) -> str:
+def _addable_lead(addable: dict[str, dict[str, Any]], budget: int) -> str:
     lines: list[str] = []
     used = 0
     for entry in addable.values():
@@ -367,7 +366,7 @@ def _addable_lead(addable: dict[str, dict[str, Any]]) -> str:
             f"'{entry['catalog_name']}' is not in your stack; add its Data Package with "
             f"`agnes stack add data_package {entry['packages'][0]['id']}`, then query it by that name. "
         )
-        if used + len(line) > ADDABLE_LEAD_BUDGET:
+        if used + len(line) > budget:
             break
         lines.append(line)
         used += len(line)
