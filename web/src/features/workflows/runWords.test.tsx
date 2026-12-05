@@ -26,7 +26,8 @@ import { LastRun } from './columns'
 import { decisionAnswer, decisionOf, personAnswer, personDecisionAnswer } from './taskAnswer'
 import { RUN_LIVE, RUN_LIVE_DETAIL } from './testing/fixtures'
 import { step } from './testing/runSteps'
-import { outputSummary, resultLine } from './passes'
+import { handoffState, outputSummary, resultLine } from './passes'
+import { StepCardHead } from './StepCardHead'
 import { orderWaiting } from './runPick'
 import { unansweredSteps } from './unanswered'
 
@@ -744,5 +745,47 @@ describe('the status line of a run that waits', () => {
   it('needs the viewer only when the run waits for them', () => {
     expect(line(true)).toBe('needs-you')
     expect(line(false)).toBe('waiting')
+  })
+})
+
+describe('the waiting mark', () => {
+  it('draws the clock beside a status line that waits for someone else', () => {
+    const step = {
+      ...RUN_LIVE_DETAIL.steps[0],
+      state: 'running',
+      waits_for: { kind: 'question', who: 'person', name: 'Bo Lindqvist', you: false },
+    }
+    render(
+      <RunStatus
+        run={{ ...RUN_LIVE, state: 'running' } as never}
+        steps={[step] as never}
+        onReadAsText={() => undefined}
+      />,
+    )
+    const mark = screen.getByText('Waiting for Bo Lindqvist').closest('[data-tone]')
+    expect(mark?.querySelector('.status-mark__shape')).not.toBeNull()
+  })
+
+  it('draws the clock and keeps the whole word readable on the step card head', () => {
+    render(
+      <StepCardHead
+        title="Review the large invoice"
+        status={{ tone: 'waiting', label: 'Waiting for Bo Lindqvist (handed over from Dana Novak)' }}
+      />,
+    )
+    const word = screen.getByText('Waiting for Bo Lindqvist (handed over from Dana Novak)')
+    expect(word.closest('[data-tone]')?.querySelector('.status-mark__shape')).not.toBeNull()
+    expect(word.closest('[title]')?.getAttribute('title')).toBe(
+      'Waiting for Bo Lindqvist (handed over from Dana Novak)',
+    )
+  })
+
+  it('keeps the Handoffs state short, since the To column names who holds the question', () => {
+    const step = {
+      ...RUN_LIVE_DETAIL.steps[0],
+      state: 'running',
+      waits_for: { kind: 'question', who: 'person', name: 'Bo Lindqvist', you: false },
+    }
+    expect(handoffState(step as never)).toEqual({ tone: 'waiting', label: 'Waiting' })
   })
 })

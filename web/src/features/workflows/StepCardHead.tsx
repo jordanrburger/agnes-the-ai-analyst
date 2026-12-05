@@ -30,7 +30,11 @@ export function StepCardHead({
               {kindLabel}
             </Badge>
           )}
-          {status && <StatusMark {...status} />}
+          {status && (
+            <span className="tw:contents" title={status.label}>
+              <StatusMark {...status} glyph={status.tone === 'waiting'} />
+            </span>
+          )}
         </div>
         {menu && menu.length > 0 && (
           <OverflowMenu label={`More for ${title}`} items={[...menu]} variant="invisible" />

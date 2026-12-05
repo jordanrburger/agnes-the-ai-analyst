@@ -21,6 +21,7 @@ interface ActivityItemBase {
   href?: string
   outcome?: ReactNode
   outcomeTone?: StatusTone
+  outcomeGlyph?: boolean
   outcomeDetail?: string
   quietActions?: boolean
   menuLabel?: string
@@ -211,6 +212,7 @@ function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) 
               <StatusMark
                 bare
                 tone={item.outcomeTone ?? item.tone}
+                glyph={item.outcomeGlyph}
                 className="activity-row__mark"
               />
             ) : null}

@@ -200,7 +200,7 @@ function settledDecision(step: RunStep): boolean {
   return DECIDED_STATES.has(stepState(step)) && chosenCase(step)
 }
 
-function stateOf(step: RunStep): { tone: StatusTone; label: string } {
+export function handoffState(step: RunStep): { tone: StatusTone; label: string } {
   if (settledDecision(step)) return { tone: 'stopped', label: HANDED_OVER }
   const approval = approvalOf(step)
   if (approval && approval.outcome !== 'approved')
@@ -209,6 +209,7 @@ function stateOf(step: RunStep): { tone: StatusTone; label: string } {
       label: approval.outcome === 'expired' ? STATUS_WORDS.stopped : 'Refused',
     }
   const mark = stepMark(step)
+  if (mark.tone === 'waiting') return { tone: 'waiting', label: STATUS_WORDS.waiting }
   if (LOUD.has(mark.tone)) return mark
   const state = stepState(step)
   if (state === 'cancelled') return { tone: 'stopped', label: STATUS_WORDS.stopped }
@@ -275,7 +276,7 @@ export function computePasses(input: {
         to: side(crossing.to, receiver),
         what,
         at: receiver.started_at ?? sender?.finished_at ?? run.started_at ?? run.created_at ?? null,
-        state: stateOf(receiver),
+        state: handoffState(receiver),
       })
     }
   }

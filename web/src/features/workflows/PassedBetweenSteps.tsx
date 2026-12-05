@@ -134,6 +134,7 @@ export function PassedBetweenSteps({
       parties: { from: party(row.from), to: party(row.to) },
       outcome: row.state.label || undefined,
       outcomeTone: row.state.tone,
+      outcomeGlyph: row.state.tone === 'waiting',
       when: row.at ? momentWhen(row.at, now) : '',
       current: isOpen,
       open: isOpen,

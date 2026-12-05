@@ -193,6 +193,8 @@ export function RunStatus({
     steps?.some((step) => waitsForSession(step as Pick<RunStep, 'state' | 'decision'>)) === true
   const sentence = queued ? QUEUED_LINE : runSentence(run, steps)
   const waiting = !queued && sentence?.startsWith('Waiting for') === true
+  const forYou = steps?.some((step) => step.waits_for?.you === true) === true
+  const waitTone = forYou ? 'needs-you' : 'waiting'
   const mark = queued ? { tone: 'running' as const, label: QUEUED_WORD } : runMark(run)
   const outcome =
     runOutcome(run, steps, titles) ??
@@ -215,9 +217,9 @@ export function RunStatus({
           <StatusMark
             size="md"
             className="tw:shrink-0"
-            tone={waiting ? (sentence === 'Waiting for you' ? 'needs-you' : 'waiting') : mark.tone}
+            tone={waiting ? waitTone : mark.tone}
             label={waiting && sentence ? sentence : mark.label}
-            glyph={!waiting && mark.tone === 'stopped'}
+            glyph={waiting ? waitTone === 'waiting' : mark.tone === 'stopped'}
           />
         </span>
         {!waiting && sentence && <span>{sentence}</span>}
