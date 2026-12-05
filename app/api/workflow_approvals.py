@@ -229,7 +229,21 @@ def show_approval(approval_id: str, user: Any = Depends(get_current_user)) -> di
     except NotEligible as exc:
         raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such approval"}) from exc
     [titled] = _with_destination_titles([detail], user)
-    return {**titled, "workflow_url": _workflow_url(detail.get("artifact_id"), detail.get("run_id"), user)}
+    return {**titled, "workflow_url": _run_url(detail.get("artifact_id"), detail.get("run_id"), user)}
+
+
+def _run_url(artifact_id: str | None, run_id: str | None, user: Any) -> str | None:
+    from src.repositories import workflow_runs_repo
+    from src.workflows.engine.runs import RunRefused, authorize_run
+
+    run = workflow_runs_repo().get(run_id) if run_id else None
+    if run is None or run["id"] == run["root_run_id"]:
+        return _workflow_url(artifact_id, run_id, user)
+    try:
+        root = authorize_run(user, run, require_person(user), whole_tree=True, deputy_may_view=True)
+    except RunRefused:
+        return _workflow_url(artifact_id, None, user)
+    return _workflow_url(root["artifact_id"], root["id"], user)
 
 
 @router.post("/api/workflow-approvals/{approval_id}/decision", response_model=DecisionOut)

@@ -269,6 +269,16 @@ def _nested_approval(svc, monkeypatch) -> tuple[dict, dict, dict, dict]:  # noqa
     return parent_saved, child_saved, parent, row
 
 
+def test_a_nested_approval_links_to_the_top_level_run_for_who_may_view_it(svc, switch_on, monkeypatch):  # noqa: F811
+    parent_saved, child_saved, parent, row = _nested_approval(svc, monkeypatch)
+    _deputy(child_saved["artifact_id"], OTHER, datetime.now(UTC) + timedelta(days=1))
+
+    owner = _get(monkeypatch, OWNER, row["id"]).json()
+    assert owner["workflow_url"] == f"/workflows/{parent_saved['artifact_id']}?tab=runs&run={parent['id']}"
+    deputy = _get(monkeypatch, OTHER, row["id"]).json()
+    assert deputy["workflow_url"] == f"/workflows/{child_saved['artifact_id']}?tab=runs"
+
+
 def test_a_nested_rejection_reason_is_shown_only_to_an_editor_of_the_nested_workflow(svc, switch_on, monkeypatch):  # noqa: F811
     from src.workflows.engine import console
 
