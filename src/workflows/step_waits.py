@@ -25,7 +25,7 @@ def waiting_on(step: dict[str, Any]) -> tuple[str, str] | None:
     return None
 
 
-def _names(user_ids: Iterable[str | None]) -> dict[str, str]:
+def person_names(user_ids: Iterable[str | None]) -> dict[str, str]:
     from src.repositories import users_repo
 
     ids = sorted({u for u in user_ids if u})
@@ -99,7 +99,9 @@ def add_waits_for(steps: list[dict[str, Any]], caller: str | None) -> None:
         row = approvals.get(ref)
         if row is not None and row["state"] == "pending":
             waits[step_id] = _approval_wait(row, contexts.get(ref), caller)
-    names = _names(user for wait in waits.values() for user in (wait.get("user"), wait.get("also"), wait.get("from")))
+    names = person_names(
+        user for wait in waits.values() for user in (wait.get("user"), wait.get("also"), wait.get("from"))
+    )
     for step in steps:
         wait = waits.get(str(step["id"]))
         step["waits_for"] = None if wait is None else _shown_wait(wait, names)

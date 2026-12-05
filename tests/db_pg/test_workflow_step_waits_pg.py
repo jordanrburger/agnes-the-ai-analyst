@@ -89,3 +89,5 @@ def test_a_handed_over_question_names_who_holds_it_by_the_directory_name(svc, mo
         "either": False,
         "you": True,
     }
+    escalation = human_tasks.view_task(_task(root)["id"], OWNER)["escalation"]
+    assert (escalation["first_person"], escalation["second_person"]) == ("Dana Novak", "Bo Lindqvist")

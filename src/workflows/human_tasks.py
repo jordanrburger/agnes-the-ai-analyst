@@ -132,10 +132,9 @@ def escalation_target(
 
 
 def _person_name(user_id: str) -> str:
-    from src.repositories import users_repo
+    from src.workflows.step_waits import person_names
 
-    user = users_repo().get_by_id(user_id) or {}
-    return str(user.get("name") or user.get("email") or "someone")
+    return person_names([user_id]).get(user_id) or "someone"
 
 
 def assignee_for(ctx: StepContext) -> tuple[str | None, str | None]:
