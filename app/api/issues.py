@@ -32,7 +32,7 @@ import logging
 import os
 import re
 import unicodedata
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from datetime import datetime
@@ -1507,9 +1507,13 @@ def _content_disposition(raw: Any, *, inline: bool) -> str:
     return f"{'inline' if inline else 'attachment'}; filename*=utf-8''{quoted}"
 
 
-def _envelope(rows: list[dict], total: int, limit: int) -> dict[str, Any]:
-    truncated = {"limit": limit, "total": total} if total > len(rows) else None
+def _envelope(rows: list[dict], count: Callable[[], int], limit: int, offset: int = 0) -> dict[str, Any]:
+    total = count() if len(rows) >= limit else 0
+    truncated = {"limit": limit, "total": total} if total > offset + len(rows) else None
     return {"data": rows, "count": len(rows), "truncated": truncated}
+
+
+_MAX_OFFSET = 1_000_000
 
 
 def _clamp(limit: int) -> int:
@@ -2265,6 +2269,7 @@ def view_linked_screenshot(issue_id: str, expires: str, signature: str) -> FileR
 async def list_my_issues(
     status: str | None = None,
     limit: int = Query(default=50, ge=1),
+    offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2276,10 +2281,16 @@ async def list_my_issues(
     """
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
-    rows = repo.list_for_user(reporter_id, status=st, limit=lim, q=q)
     from app.web.route_helpers import support_tracker_categorizes
 
-    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st, q=q), lim)
+    envelope = await run_in_threadpool(
+        lambda: _envelope(
+            repo.list_for_user(reporter_id, status=st, limit=lim, q=q, offset=offset),
+            lambda: repo.count_for_user(reporter_id, status=st, q=q),
+            lim,
+            offset,
+        )
+    )
     rubric = active_rubric()
     queue = rubric is not None and scope_for(user, rubric) is not None
     return {
@@ -2293,6 +2304,7 @@ async def list_my_issues(
 def list_shared_issues(
     status: str | None = None,
     limit: int = Query(default=50, ge=1),
+    offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2309,18 +2321,27 @@ def list_shared_issues(
     reporter_id, _ = _reporter(user)
     withheld, pages = _withheld_surface(user), _withheld_pages(user)
     envelope = _envelope(
-        repo.list_shared_with(reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages, q=q),
-        repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
+        repo.list_shared_with(
+            reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages, q=q, offset=offset
+        ),
+        lambda: repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
         lim,
+        offset,
     )
     _with_reporter_names(envelope["data"], include_name=False)
-    return {**envelope, "categorizes": support_tracker_categorizes()}
+    rubric = active_rubric()
+    return {
+        **envelope,
+        "categorizes": support_tracker_categorizes(),
+        "responder_queue": rubric is not None and scope_for(user, rubric) is not None,
+    }
 
 
 @router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
 async def list_assigned_issues(
     status: str | None = None,
     limit: int = Query(default=100, ge=1),
+    offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2343,13 +2364,18 @@ async def list_assigned_issues(
 
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(user)
-    envelope = _envelope(
-        repo.list_for_responders(scope, status=st, limit=lim, q=q, **hidden),
-        repo.count_for_responders(scope, status=st, q=q, **hidden),
-        lim,
+    envelope = await run_in_threadpool(
+        lambda: _staff_envelope(
+            _envelope(
+                repo.list_for_responders(scope, status=st, limit=lim, q=q, offset=offset, **hidden),
+                lambda: repo.count_for_responders(scope, status=st, q=q, **hidden),
+                lim,
+                offset,
+            )
+        )
     )
     return {
-        **(await run_in_threadpool(_staff_envelope, envelope)),
+        **envelope,
         "categorizes": support_tracker_categorizes(),
         "responder_queue": True,
     }
@@ -2884,6 +2910,7 @@ async def after_comment(
 async def list_issue_queue(
     status: str | None = None,
     limit: int = Query(default=100, ge=1),
+    offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     _admin: dict = Depends(require_admin),
     repo: Any = Depends(_issues_repo),
@@ -2897,13 +2924,18 @@ async def list_issue_queue(
 
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(_admin)
-    envelope = _envelope(
-        repo.list_all(status=st, limit=lim, q=q, **hidden),
-        repo.count_all(status=st, q=q, **hidden),
-        lim,
+    envelope = await run_in_threadpool(
+        lambda: _staff_envelope(
+            _envelope(
+                repo.list_all(status=st, limit=lim, q=q, offset=offset, **hidden),
+                lambda: repo.count_all(status=st, q=q, **hidden),
+                lim,
+                offset,
+            )
+        )
     )
     return {
-        **(await run_in_threadpool(_staff_envelope, envelope)),
+        **envelope,
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }

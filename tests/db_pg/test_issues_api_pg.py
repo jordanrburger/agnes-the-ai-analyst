@@ -335,6 +335,20 @@ def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(
     assert len(narrowed["data"]) == 1
     assert narrowed["truncated"] == {"limit": 1, "total": 2}
 
+    def page(url: str, headers: dict) -> tuple[list[str], dict | None]:
+        answer = c.get(url, headers=headers).json()
+        return [row["id"] for row in answer["data"]], answer["truncated"]
+
+    last, more = page("/api/issues/mine?status=active&limit=1&offset=1", tok)
+    assert len(last) == 1 and last != [narrowed["data"][0]["id"]] and more is None
+    assert page("/api/issues/mine?status=active&offset=2", tok) == ([], None)
+    both, _ = page("/api/admin/issues?status=all&limit=2", adm)
+    first, more = page("/api/admin/issues?status=all&limit=1", adm)
+    second, _ = page("/api/admin/issues?status=all&limit=1&offset=1", adm)
+    assert first + second == both and more["total"] >= 3
+    for refused in ("-1", "99999999999999999999"):
+        assert c.get(f"/api/issues/mine?offset={refused}", headers=tok).status_code == 422
+
     # And the admin queue narrows the same way, on the other column spelling.
     assert titles("/api/admin/issues?status=active", adm) >= {"still open", "parked on the reporter"}
     assert "done" not in titles("/api/admin/issues?status=active", adm)

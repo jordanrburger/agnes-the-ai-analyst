@@ -72428,6 +72428,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                offset?: number;
                 q?: string | null;
             };
             header?: {
@@ -115303,6 +115304,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                offset?: number;
                 q?: string | null;
             };
             header?: {
@@ -115348,6 +115350,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                offset?: number;
                 q?: string | null;
             };
             header?: {
@@ -115393,6 +115396,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                offset?: number;
                 q?: string | null;
             };
             header?: {
