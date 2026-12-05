@@ -10,6 +10,7 @@ import {
   labelSize,
   layoutFlow,
   laneRows,
+  NARROW_LANE_LABEL,
   layoutKey,
   marksStatus,
   narrowViewport,
@@ -568,6 +569,19 @@ describe('laneRows', () => {
     const out = laneRows(small, nodes, [{ from: 'a', to: 'b' }], ['x', 'y'], true)
     expect(out.lanes?.[0]?.height).toBe(72)
     expect(out.labelWidth).toBe(160)
+  })
+
+  it('keeps every step clear of the lane label column on a narrow canvas', () => {
+    const nodes = [card('a', { lane: 'x' }), card('b', { lane: 'x' }), card('c', { lane: 'y' })]
+    const small = base(nodes)
+    small.nodes = small.nodes.map((node) => ({ ...node, width: 84, height: 40 }))
+    const flow = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+    ]
+    const out = laneRows(small, nodes, flow, ['x', 'y'], true, true)
+    expect(out.labelWidth).toBe(NARROW_LANE_LABEL)
+    for (const node of out.nodes) expect(node.x).toBeGreaterThanOrEqual(NARROW_LANE_LABEL)
   })
 
   const fork = (lanes: [string, string]) => {
