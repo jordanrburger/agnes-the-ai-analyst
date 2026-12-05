@@ -32,6 +32,7 @@ const preparationSetup = ({
   deferHistory = false,
   deferAllHistory = false,
   failFirstHistory = false,
+  failLaterHistory = false,
   initialChatId = null as string | null,
   initialNewestFirst = false as boolean | null,
   history = [] as HistoryMessage[],
@@ -54,7 +55,10 @@ const preparationSetup = ({
     if (path === '/api/chat/status/ticket') return response({ ws_url: '/status-stream' })
     if (path.endsWith('/messages')) {
       historyReads.push(path)
-      if (failFirstHistory && historyReads.length === 1)
+      if (
+        (failFirstHistory && historyReads.length === 1) ||
+        (failLaterHistory && historyReads.length > 1)
+      )
         return new Response('unavailable', { status: 503 })
       if (deferAllHistory || (deferHistory && historyReads.length > 1)) {
         const snapshot = structuredClone(messages)
@@ -365,6 +369,38 @@ it('shows and sends a stored waiting message once while the history cannot load'
       socket.sent.filter((f) => f.type === 'user_msg' && f.client_msg_id === 'held'),
     )
     expect(sent).toHaveLength(1)
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('shows and sends a stored waiting message when only the check against the server fails', async () => {
+  writePending('c1', [
+    {
+      id: 'held',
+      text: 'Sent during a restart',
+      afterMessageId: null,
+      unsent: false,
+      at: Date.now(),
+      plain: true,
+    },
+  ])
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1', failLaterHistory: true })
+  try {
+    await waitFor(() =>
+      expect(
+        t.result.current.state.items.some(
+          (item) => item.kind === 'message' && item.message.clientMsgId === 'held',
+        ),
+      ).toBe(true),
+    )
+    await waitFor(() => expect(t.sockets.length).toBeGreaterThan(0))
+    t.frame(t.sockets.length - 1, { type: 'admission_ready', protocol: 1 })
+    await waitFor(() =>
+      expect(t.sockets.at(-1)!.sent.find((f) => f.type === 'user_msg')).toMatchObject({
+        client_msg_id: 'held',
+      }),
+    )
   } finally {
     t.cleanup()
   }

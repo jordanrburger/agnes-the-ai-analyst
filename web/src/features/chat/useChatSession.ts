@@ -735,6 +735,17 @@ export const useChatSession = ({
     [applyHistory, handleAccess, reconcileSteering, readHistory],
   )
 
+  const showHeld = useCallback((id: string) => {
+    const held = readPending(id).filter((s) => !streamRef.current?.isQueued(s.id))
+    if (held.length === 0) return
+    const now = Date.now()
+    dispatch({
+      type: 'restoreUnsent',
+      submits: held.map((s) => ({ clientMsgId: s.id, text: s.text })),
+    })
+    for (const s of held) if (!s.unsent && resumable(s, now)) resumeQueue.current.add(s.id)
+  }, [])
+
   const restorePending = useCallback(
     async (id: string) => {
       const stored = readPending(id)
@@ -762,10 +773,13 @@ export const useChatSession = ({
         }
       } catch (error: unknown) {
         if (errorStatus(error) === 401) expire(stored.map((s) => s.text))
-        else defer(id, () => void restoreRef.current(id), RESTORE_RETRY_MS)
+        else {
+          if (live.current.chatId === id) showHeld(id)
+          defer(id, () => void restoreRef.current(id), RESTORE_RETRY_MS)
+        }
       }
     },
-    [expire, notice, defer],
+    [expire, notice, defer, showHeld],
   )
 
   const retryHistory = useCallback(
@@ -1282,15 +1296,7 @@ export const useChatSession = ({
       }
       if (isTransient(error)) {
         historyFailed.current = id
-        const held = readPending(id)
-        if (held.length > 0) {
-          const now = Date.now()
-          dispatch({
-            type: 'restoreUnsent',
-            submits: held.map((s) => ({ clientMsgId: s.id, text: s.text })),
-          })
-          for (const s of held) if (!s.unsent && resumable(s, now)) resumeQueue.current.add(s.id)
-        }
+        showHeld(id)
         setTopNotice({
           id: 'history-failed',
           tone: 'warn',
@@ -1320,7 +1326,7 @@ export const useChatSession = ({
         RESTORE_COPY.failedToast,
       )
     },
-    [expire, leaveWith, retryHistory, stream, defer],
+    [expire, leaveWith, retryHistory, stream, defer, showHeld],
   )
 
   const modeKnown = newestFirst !== null
