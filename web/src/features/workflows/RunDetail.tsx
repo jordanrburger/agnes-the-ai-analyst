@@ -482,6 +482,21 @@ function StepDetail({
   )
 }
 
+export interface StepFocus {
+  stepId: string
+  at: number
+}
+
+function AnswerInDiagram({ kind, onOpen }: { kind: 'question' | 'approval'; onOpen: () => void }) {
+  return (
+    <div>
+      <Button type="button" variant="secondary" size="small" onClick={onOpen}>
+        {kind === 'question' ? 'Answer' : 'Approve or reject'}
+      </Button>
+    </div>
+  )
+}
+
 const DISCLOSURE_ARTIFACT = /\bin the artifact (\S+?)([.,;]?)(?=\s|$)/
 
 function DisclosureLine({ api, line }: { api: ApiClient; line: string }) {
@@ -714,7 +729,7 @@ export function RunDetail({
   onOpen: (id: string) => void
   onForeign: () => void
   embedded?: boolean
-  renderDiagram?: (definition: Definition, version: number) => ReactNode
+  renderDiagram?: (definition: Definition, version: number, focus: StepFocus | null) => ReactNode
   onShowVersion?: (version: number) => void
   picker?: RunPicker
 }) {
@@ -748,6 +763,7 @@ export function RunDetail({
     setStepsOpen(true)
     return toSteps()
   }, [hash, toSteps])
+  const [focus, setFocus] = useState<StepFocus | null>(null)
   const [cancelling, setCancelling] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
   const [confirmRerun, setConfirmRerun] = useState(false)
@@ -1003,6 +1019,11 @@ export function RunDetail({
       : undefined
   const budgetStop = budgetStep ? budgetStopOf(budgetStep.decision) : null
   const sentBack = sentBackSteps(steps)
+  const inDiagram =
+    embedded &&
+    renderDiagram !== undefined &&
+    !show.deputy_view &&
+    detail.console?.definition != null
   const lastName = allStepNames(detail.console?.definition as Definition | null | undefined).at(-1)
   const items: CollapsibleListItem[] = steps.map((step) => {
     const wasSentBack = sentBack.has(step.id)
@@ -1038,7 +1059,12 @@ export function RunDetail({
           dataNames={dataNames}
           onSettle={onSettle}
           waits={
-            wait ? (
+            wait?.you && inDiagram && !viewerWait(step).approval?.approver_unavailable ? (
+              <AnswerInDiagram
+                kind={wait.kind}
+                onOpen={() => setFocus((last) => ({ stepId: step.id, at: (last?.at ?? 0) + 1 }))}
+              />
+            ) : wait ? (
               <StepWaits
                 wait={wait}
                 waitId={waitId}
@@ -1240,7 +1266,7 @@ export function RunDetail({
       )}
       {!show.deputy_view &&
         detail.console?.definition != null &&
-        renderDiagram?.(detail.console.definition as Definition, usedVersion ?? 0)}
+        renderDiagram?.(detail.console.definition as Definition, usedVersion ?? 0, focus)}
       {!embedded && detail.console && going && <RunProgressView data={detail.console} run={run} />}
       {versionTest && notAcknowledged.length > 0 && (
         <SectionCard

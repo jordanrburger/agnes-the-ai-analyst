@@ -40,7 +40,9 @@ import { useServiceAppNames } from './ServiceJobPicker'
 import { REPEAT_LABEL, repeats } from './laneGraph'
 import { drawnEdges, roundOf, unrollRun } from './runUnroll'
 import type { StepEdit } from './editor/DiagramEditor'
+import type { StepFocus } from './RunDetail'
 import { StepCard, type StepParty } from './StepCard'
+import { waitRef } from './StepWaits'
 import type {
   AgentRunRef,
   Definition,
@@ -56,6 +58,7 @@ const FlowDiagram = lazy(() =>
 )
 
 const POLL_MS = 4000
+const autoOpened: { key: string | null } = { key: null }
 
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
 export const NO_RUN = '__no_run__'
@@ -250,6 +253,7 @@ export function RunOverlayDiagram({
   stepEdit,
   editReason,
   versionNote = true,
+  focus = null,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -265,6 +269,7 @@ export function RunOverlayDiagram({
   stepEdit?: StepEdit
   editReason?: string | null
   versionNote?: boolean
+  focus?: StepFocus | null
 }) {
   const beside = useDesignerBeside()
   const client = useMemo(() => workflowsApi(api), [api])
@@ -479,6 +484,19 @@ export function RunOverlayDiagram({
     },
     [openRow, drawing],
   )
+  const focused = useRef<number | null>(null)
+  useEffect(() => {
+    if (!focus || focused.current === focus.at || !model) return
+    const step = rootSteps.find((one) => one.id === focus.stepId)
+    if (!step) return
+    const nodeId =
+      drawing?.drawnOf.get(step.id) ??
+      model.nodes.find((node) => model.info.get(node.id)?.stepKey === step.step_path)?.id
+    if (!nodeId) return
+    focused.current = focus.at
+    setOpened(nodeId)
+    diagramRef.current?.scrollIntoView?.({ block: 'start' })
+  }, [focus, model, drawing, rootSteps])
   const whoLanes = useMemo(() => {
     if (!model || !definition) return null
     const who =
@@ -647,6 +665,14 @@ export function RunOverlayDiagram({
   const waitingId = drawn
     ? Object.keys(statuses).find((key) => statuses[key]?.tone === 'needs-you')
     : undefined
+  const viewerWait = rootSteps.find((step) => step.waits_for?.you)
+  const waitKey =
+    runId && waitingId ? `${runId}:${(viewerWait && waitRef(viewerWait)) ?? waitingId}` : null
+  useEffect(() => {
+    if (!waitKey || !waitingId || autoOpened.key === waitKey) return
+    autoOpened.key = waitKey
+    setOpened(waitingId)
+  }, [waitKey, waitingId])
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
@@ -709,7 +735,6 @@ export function RunOverlayDiagram({
         <PassedBetweenSteps
           api={api}
           workflowId={id}
-          runId={runId}
           rootId={rootId}
           rows={passes}
           steps={rootSteps}

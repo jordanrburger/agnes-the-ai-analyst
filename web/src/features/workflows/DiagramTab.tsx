@@ -415,9 +415,10 @@ export function DiagramTab({
         onShowVersion={(next) => toDesign({ version: String(next) })}
         picker={runPicker}
         embedded
-        renderDiagram={() =>
+        renderDiagram={(_definition, _version, focus) =>
           editFrame(
             <RunOverlayDiagram
+              focus={focus}
               api={api}
               show={show}
               version={wanted}
