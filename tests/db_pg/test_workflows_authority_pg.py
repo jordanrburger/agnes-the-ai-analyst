@@ -2082,3 +2082,30 @@ def test_an_agent_step_reads_a_lent_connection_with_the_owners_own_access(world)
     user_group_members_repo().add_member(OWNER, group["id"], source="system_seed")
     report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
     assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
+
+
+def test_an_agent_edit_marks_the_workflows_that_use_it_stopped_until_they_are_activated_again(world):
+    from src.repositories import agents_repo
+    from src.workflows.agent_use import agent_changes, workflows_using_agent
+
+    aid = _save(world)
+    activation = _activate(aid)
+    owner = {"id": OWNER}
+
+    listed = workflows_using_agent(owner, "wfa-agent")
+    assert [(w["artifact_id"], w["steps"], w["stopped"]) for w in listed["data"]] == [(aid, ["read", "assess"], False)]
+    assert listed["hidden_count"] == 0
+    assert agent_changes(activation) == []
+
+    assert workflows_using_agent({"id": STRANGER}, "wfa-agent") == {"data": [], "hidden_count": 1}
+
+    agents_repo().update("wfa-agent", system_prompt="Answer in haiku.")
+    assert workflows_using_agent(owner, "wfa-agent")["data"][0]["stopped"] is True
+    assert [c["step"] for c in agent_changes(activation)] == ["read", "assess"]
+
+    again = _activate(aid)
+    assert workflows_using_agent(owner, "wfa-agent")["data"][0]["stopped"] is False
+    assert agent_changes(again) == []
+
+    act.deactivate(user_id=OWNER, artifact_id=aid)
+    assert workflows_using_agent(owner, "wfa-agent")["data"] == []

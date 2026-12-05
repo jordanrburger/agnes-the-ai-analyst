@@ -14,8 +14,8 @@ from app.auth.dependencies import get_current_user
 from src.artifacts import spaces as artifact_spaces
 from src.artifacts.errors import ArtifactError, InvalidState
 from src.audit_helpers import log_safe
+from src.workflows import agent_use, exposure
 from src.workflows import edits as workflow_edits
-from src.workflows import exposure
 from src.workflows import service as workflows
 from src.workflows.dsl import NAME_PATTERN, EditorControl, EditorIcon
 from src.workflows.engine import console
@@ -332,6 +332,13 @@ class WorkflowJobGrantShown(BaseModel):
     granted_at: datetime
 
 
+class WorkflowAgentChange(BaseModel):
+    step: str
+    agent_id: str
+    agent_name: str | None = None
+    agent_gone: bool = False
+
+
 class WorkflowShow(BaseModel):
     artifact_id: str
     title: str | None = None
@@ -345,6 +352,10 @@ class WorkflowShow(BaseModel):
     active_authority_epoch: int | None = None
     active_activation_id: str | None = None
     needs_reactivation: bool = False
+    agent_changes: list[WorkflowAgentChange] = Field(
+        default_factory=list,
+        description="Steps of the active version whose pinned agent was edited, replaced or deleted since activation; those steps stop until the version is activated again.",
+    )
     deputy_view: bool = False
     viewer_is_deputy: bool = Field(
         default=False, description="True when the caller is an active deputy of the workflow's owner."
@@ -801,6 +812,7 @@ def show_workflow(
         "active_authority_epoch": active_epoch,
         "active_activation_id": active["id"] if active else None,
         "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
+        "agent_changes": agent_use.agent_changes(active) if level is not None else [],
         "can_manage": level is not None and pub_access.at_least(level, "manage"),
         "can_test_versions": level is not None
         and pub_access.at_least(level, "manage")

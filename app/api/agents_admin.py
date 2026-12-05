@@ -2080,6 +2080,12 @@ def get_agent(
         admin_reach(user["id"], conn) and admin_reaches_item(row.get("owner_user_id"), user["id"], conn)
     ):
         out["scope"] = scope_rows
+        from src.workflows import exposure
+
+        if exposure.surfaces_on_for(user):
+            from src.workflows.agent_use import workflows_using_agent
+
+            out["workflows_using"] = workflows_using_agent(user, row["id"])
     return out
 
 
