@@ -139,10 +139,10 @@ describe('a rejected run', () => {
 })
 
 describe('a person step answered with OK or Not OK', () => {
-  it('answers with the words it shows', () => {
+  it('stores the answers saved workflows branch on', () => {
     const decision = { field: 'answer', kind: 'named', choices: [], note: undefined } as const
-    expect(decisionAnswer(decision, true, '')).toEqual({ answer: 'OK' })
-    expect(decisionAnswer(decision, false, 'No')).toEqual({ answer: 'Not OK: No' })
+    expect(decisionAnswer(decision, true, '')).toEqual({ answer: 'Approved' })
+    expect(decisionAnswer(decision, false, 'No')).toEqual({ answer: 'Rejected: No' })
   })
 })
 
@@ -271,14 +271,14 @@ describe('a person step without an answer shape', () => {
   it('says Approve and Reject when its name says approval', () => {
     const decision = decisionOf(free, 'approve_reply')
     expect(decision?.words).toBe('approve')
-    expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'Approve' })
-    expect(decisionAnswer(decision!, false, 'Too vague')).toEqual({ answer: 'Reject: Too vague' })
+    expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'Approved' })
+    expect(decisionAnswer(decision!, false, 'Too vague')).toEqual({ answer: 'Rejected: Too vague' })
   })
 
   it('says OK and Not OK when its name says ok', () => {
     const decision = decisionOf(free, 'ok_to_pass_on')
     expect(decision?.words).toBe('ok')
-    expect(decisionAnswer(decision!, false, '')).toEqual({ answer: 'Not OK' })
+    expect(decisionAnswer(decision!, false, '')).toEqual({ answer: 'Rejected' })
   })
 })
 
@@ -381,6 +381,23 @@ describe('a rejected final approval', () => {
     ]
     expect(answeredNotOk(step('Reject: no match'))).toBe('Rejected at Ask, the run went on')
     expect(answeredNotOk(step('Not OK: no match'))).toBe('Not OK at Ask, the run went on')
+  })
+
+  it('reads a stored Rejected by the step buttons OK and Not OK', () => {
+    const answered = (step_path: string) => [
+      {
+        state: 'succeeded',
+        step_path,
+        branch: '',
+        iteration: 0,
+        output: { answer: 'Rejected: no' },
+      },
+    ]
+    expect(answeredNotOk(answered('ok_intake'))).toMatch(/^Not OK at /)
+    expect(answeredNotOk(answered('approve_reply'))).toMatch(/^Rejected at /)
+    expect(personDecisionAnswer({ answer: 'Approved' }, 'ok_intake')?.verdict).toBe('OK')
+    expect(personDecisionAnswer({ answer: 'Approved' }, 'approve_reply')?.verdict).toBe('Approved')
+    expect(personDecisionAnswer({ decision: 'reject' }, 'ok_intake')?.verdict).toBe('Reject')
   })
 })
 

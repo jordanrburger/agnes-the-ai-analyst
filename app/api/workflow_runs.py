@@ -534,7 +534,7 @@ def list_runs(
         row
         | {
             "failure_reason": failure_reason(row, titles.get(str(row["id"])))
-            or (console.rejection_reason(row["id"]) if row.get("state") == "rejected" else None)
+            or (console.rejection_reason(row["id"], pub["id"], user) if row.get("state") == "rejected" else None)
         }
         for row in rows
     ]

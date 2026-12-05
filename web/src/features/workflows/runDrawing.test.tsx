@@ -604,6 +604,35 @@ describe('a rejected person step on the diagram', () => {
     expect(status?.label).toBe('Rejected')
     expect(notOkAnswer({ approved: true })).toBeNull()
   })
+
+  it('reads Not OK on a step whose buttons say OK and Not OK', () => {
+    const model = diagramModel({
+      workflow: 'w',
+      trigger: { schedule: 'every 3h' },
+      do: [
+        { read: { agent: 'reviewer', task: 'Read' } },
+        { ok_intake: { human: 'dana@example.com', task: 'Decide' } },
+      ],
+    })
+    const steps = [
+      stepIn('read', 'succeeded'),
+      stepIn('ok_intake', 'succeeded', { output: { answer: 'Rejected: Wrong car' } }),
+    ]
+    const out = overlayStatuses(model, steps, true)
+    const node = model.nodes.find((n) => model.info.get(n.id)?.stepKey === 'ok_intake')
+    expect(node ? out[node.id]?.label : undefined).toBe('Not OK')
+  })
+
+  it('reads Rejected when the stored answer is Rejected with a note', () => {
+    const model = diagramModel(ASKING)
+    const steps = [
+      stepIn('read', 'succeeded'),
+      stepIn('ask', 'succeeded', { output: { answer: 'Rejected: Too vague' } }),
+    ]
+    const out = overlayStatuses(model, steps, true)
+    const node = model.nodes.find((n) => model.info.get(n.id)?.stepKey === 'ask')
+    expect(node ? out[node.id]?.label : undefined).toBe('Rejected')
+  })
 })
 
 describe('a loop at the very start in By kind', () => {

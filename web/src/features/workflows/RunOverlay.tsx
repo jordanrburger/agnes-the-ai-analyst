@@ -100,11 +100,13 @@ export function overlayStatuses(
       newest &&
       stepState(newest) === 'succeeded' &&
       (meta?.gated === true || node.detail?.startsWith('Waits for ') === true) &&
-      notOkAnswer(newest.output) !== null
+      notOkAnswer(newest.output, newest.step_path) !== null
     )
       statuses[node.id] = {
         tone: 'stopped',
-        label: notOkAnswer(newest.output) === 'Reject' ? 'Rejected' : 'Not OK',
+        label: /^reject(ed)?$/i.test(notOkAnswer(newest.output, newest.step_path) ?? '')
+          ? 'Rejected'
+          : 'Not OK',
         rejected: true,
       }
     else if (newest && stepState(newest) !== 'succeeded') {

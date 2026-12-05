@@ -251,3 +251,43 @@ def test_origins_are_absent_when_the_contract_disagrees_with_the_pinned_definiti
             {"id": row["invocation_id"]},
         )
     assert _get(monkeypatch, THIRD, row["id"]).json()["origins"] is None
+
+
+def _nested_approval(svc, monkeypatch) -> tuple[dict, dict, dict, dict]:  # noqa: F811
+    from src.repositories import workflow_runs_repo
+    from src.workflows.engine import jobs
+
+    monkeypatch.setattr(jobs, "kick_run", lambda root, **_: None)
+    parent_saved, child_saved = _save(svc), _save(svc)
+    parent = _running_run(_activate(parent_saved))
+    runs = workflow_runs_repo()
+    child, _ = runs.create_child_run(
+        parent_run_id=parent["id"], parent_invocation_key="k", activation_id=_activate(child_saved)["id"]
+    )
+    assert runs.transition(child["id"], ("queued",), "running")
+    row = _open_approval(runs.get(child["id"]), (ApprovalSpec("person"),))
+    return parent_saved, child_saved, parent, row
+
+
+def test_a_nested_approval_links_to_the_top_level_run_for_who_may_view_it(svc, switch_on, monkeypatch):  # noqa: F811
+    parent_saved, child_saved, parent, row = _nested_approval(svc, monkeypatch)
+    _deputy(child_saved["artifact_id"], OTHER, datetime.now(UTC) + timedelta(days=1))
+
+    owner = _get(monkeypatch, OWNER, row["id"]).json()
+    assert owner["workflow_url"] == f"/workflows/{parent_saved['artifact_id']}?tab=runs&run={parent['id']}"
+    deputy = _get(monkeypatch, OTHER, row["id"]).json()
+    assert deputy["workflow_url"] == f"/workflows/{child_saved['artifact_id']}?tab=runs"
+
+
+def test_a_nested_rejection_reason_is_shown_only_to_an_editor_of_the_nested_workflow(svc, switch_on, monkeypatch):  # noqa: F811
+    from src.workflows.engine import console
+
+    parent_saved, _child_saved, parent, row = _nested_approval(svc, monkeypatch)
+    A.decide_by_person(
+        approval_id=row["id"], user_id=OWNER, approve=False, payload_hash=row["payload_hash"], reason="secret plan"
+    )
+    _deputy(parent_saved["artifact_id"], THIRD, datetime.now(UTC) + timedelta(days=1))
+
+    artifact_id = parent_saved["artifact_id"]
+    assert console.rejection_reason(parent["id"], artifact_id, {"id": OWNER}) == "secret plan"
+    assert console.rejection_reason(parent["id"], artifact_id, {"id": THIRD}) == console.NESTED_REJECTION

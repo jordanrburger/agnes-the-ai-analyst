@@ -21,15 +21,26 @@ SUMMARY_WINDOW_DEFAULT = timedelta(days=30)
 SUMMARY_WINDOW_MAX = timedelta(days=366)
 
 
-def rejection_reason(run_id: str) -> str | None:
-    from src.repositories import workflow_approvals_repo
+NESTED_REJECTION = "An approval in a nested workflow was refused."
 
-    reasons = [
-        str(row["decision_reason"]).strip()
+
+def rejection_reason(run_id: str, artifact_id: str, user: Any) -> str | None:
+    from app.artifacts.access import at_least
+    from src.repositories import workflow_approvals_repo
+    from src.workflows.engine.runs import _level
+
+    denied = [
+        row
         for row in workflow_approvals_repo().decisions_for_root(run_id)
         if row["state"] == "denied" and (row.get("decision_reason") or "").strip()
     ]
-    return reasons[-1] if reasons else None
+    if not denied:
+        return None
+    row = denied[-1]
+    child = row.get("run_artifact_id")
+    if child and child != artifact_id and not at_least(_level(user, child), "manage"):
+        return NESTED_REJECTION
+    return str(row["decision_reason"]).strip()
 
 
 def initiator_names(user_ids: list[str | None]) -> dict[str, str]:
@@ -130,7 +141,7 @@ def trigger_kind_of(trigger: Any) -> str | None:
     return None
 
 
-def list_summaries(artifact_ids: list[str], now: datetime | None = None) -> dict[str, dict[str, Any]]:
+def list_summaries(artifact_ids: list[str], user: Any, now: datetime | None = None) -> dict[str, dict[str, Any]]:
     from src.repositories import workflow_runs_repo
 
     moment = now or datetime.now(UTC)
@@ -145,7 +156,7 @@ def list_summaries(artifact_ids: list[str], now: datetime | None = None) -> dict
                     "status": run["state"],
                     "started_at": run["started_at"],
                     "finished_at": run["finished_at"],
-                    "reason": rejection_reason(run["id"]) if run["state"] == "rejected" else None,
+                    "reason": rejection_reason(run["id"], aid, user) if run["state"] == "rejected" else None,
                 }
                 if (run := latest.get(aid))
                 else None
