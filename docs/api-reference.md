@@ -6834,9 +6834,13 @@ mirrors run.
 
 All four issue report lists (`/api/issues/mine`, `/api/issues/shared`,
 `/api/issues/assigned`, and `/api/admin/issues`) return HTTP 422 for a
-`limit` below 1. The server caps larger limits at 500.
+`limit` below 1. The server caps larger limits at 500. `offset` (default 0)
+skips that many reports (at most 1,000,000), so a caller reads past the cap
+page by page; `truncated` is `null` on the page that holds the last report.
+`/api/issues/mine` and `/api/issues/shared` also answer `responder_queue`:
+whether the caller is in a responder group.
 
-`GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=]`
+`GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=&offset=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is
 no filter, and `active` is everything not `resolved`, which is what the web
