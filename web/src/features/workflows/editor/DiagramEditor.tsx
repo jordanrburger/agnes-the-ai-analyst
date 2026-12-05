@@ -61,7 +61,7 @@ import { useBoundNames } from '../boundNames'
 import { useReportWorkingCopy } from '../workingCopy'
 import { useWorkflowEditor, type EditorStart } from './useWorkflowEditor'
 import { useYamlHandover } from './YamlView'
-import { useDesignerBeside } from '../WorkflowDesigner'
+import { useDesignerBeside, useDesignerCover } from '../WorkflowDesigner'
 
 const FlowDiagram = lazy(() =>
   import('../../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -247,6 +247,7 @@ export function useDiagramEditor({
   const opened = target ? targetKey(target) : null
   const inCard = !stacked && target !== null && target.kind !== 'settings'
   const overlaid = !stacked && opened !== null && !inCard
+  useDesignerCover(overlaid ? PANEL_COVER : 0)
   useEffect(() => {
     if (!frame) {
       setDock(null)

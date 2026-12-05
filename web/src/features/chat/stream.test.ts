@@ -750,6 +750,28 @@ describe('chat stream: connect and send', () => {
     expect(t.deps.onUndelivered).not.toHaveBeenCalled()
   })
 
+  it('sends a held message as soon as a wake mid-backoff reconnects', async () => {
+    const t = await connected()
+    const mint = vi.mocked(t.deps.mintTicket)
+    const ticket = mint.getMockImplementation()
+    mint.mockRejectedValue(new ApiError('Internal Server Error', 500))
+    t.drop(1006)
+    const sent = t.stream.send('m1', 'held')
+    await vi.advanceTimersByTimeAsync(1_500)
+    if (ticket)
+      mint.mockImplementation(
+        (id) => new Promise((resolve) => setTimeout(() => resolve(ticket(id)), 100)),
+      )
+    t.stream.wake()
+    await vi.advanceTimersByTimeAsync(100)
+    t.accept(t.last(), { type: 'admission_ready', protocol: 1 })
+    await flush()
+    expect(t.last().sent).toContainEqual(
+      expect.objectContaining({ type: 'user_msg', client_msg_id: 'm1', text: 'held' }),
+    )
+    expect(await sent).toBe(true)
+  })
+
   it('reconnects before sending when the socket is gone', async () => {
     const t = await connected()
     t.drop(CLOSE.normal)

@@ -1816,6 +1816,16 @@ const onFrame = (
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
 
+export const askNotSentYet = (state: TranscriptState) =>
+  state.items.some(
+    (item) =>
+      item.kind === 'message' &&
+      item.message.role === 'user' &&
+      item.message.status === 'sending' &&
+      !item.message.steering &&
+      !item.message.waiting,
+  )
+
 export const answerStarted = (state: TranscriptState) =>
   state.turnInFlight && state.computerStarting !== true && !hasSending(state)
 

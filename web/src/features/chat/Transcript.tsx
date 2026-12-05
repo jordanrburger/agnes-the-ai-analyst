@@ -36,6 +36,7 @@ import { standingByMessage } from './standing'
 import { StandingLine } from './StandingLine'
 import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
+import { askNotSentYet } from './transcriptReducer'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { SettingsChangesClient } from '../settings-changes/api'
@@ -107,6 +108,37 @@ const isAnswering = (state: TranscriptState) => {
     last.message.parts.length > 0 &&
     state.activity === null
   )
+}
+
+const queuedMessages = (state: TranscriptState) => {
+  const queued = new Set<string>()
+  if (!state.turnInFlight) return queued
+  const pending = new Set(state.queuedTurnIds ?? [])
+  let busy = false
+  for (const item of state.items) {
+    if (item.kind !== 'message' || item.message.role !== 'user' || item.message.steering) continue
+    const { message } = item
+    if (message.stopConfirmed || message.status === 'failed') continue
+    const turnId = message.turnId
+    if (message.waiting || (busy && turnId !== undefined && pending.has(turnId)))
+      queued.add(message.id)
+    if (turnId !== undefined && (turnId === state.activeTurnId || pending.has(turnId))) busy = true
+  }
+  return queued
+}
+
+const thinkingSlot = (items: readonly TranscriptItem[], queued: ReadonlySet<string>) => {
+  let start = items.length
+  while (start > 0) {
+    const item = items[start - 1]
+    if (item?.kind !== 'message' || item.message.role !== 'user' || item.message.steering) break
+    start -= 1
+  }
+  for (let index = start; index < items.length; index += 1) {
+    const item = items[index]
+    if (item?.kind === 'message' && queued.has(item.message.id)) return index
+  }
+  return items.length
 }
 
 const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant') => {
@@ -267,13 +299,23 @@ export const Transcript = ({
         const view = viewByKey.get(entry.key)
         return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} api={runCardApi} />] : []
       })
-  const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
+  const thinking =
+    state.turnInFlight && !isAnswering(state) && waitingOn(state) === null && !askNotSentYet(state)
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
-  const newest = state.items.at(-1)
+  const queued = queuedMessages(state)
+  const slot = thinkingSlot(state.items, queued)
+  const thinkingAt = slot >= from ? slot : state.items.length
+  const before = state.items[thinkingAt - 1]
   const ownStatus =
-    newest?.kind === 'message' &&
-    newest.message.role === 'assistant' &&
-    newest.message.streaming === true
+    before?.kind === 'message' &&
+    before.message.role === 'assistant' &&
+    before.message.streaming === true
+  const thinkingLine = thinking && !ownStatus && (
+    <ChatThinking
+      label={waiting ?? activityLabel(state.activity)}
+      moment={waiting ? 'connecting' : activityMoment(state.activity)}
+    />
+  )
   const shown = state.items.slice(from)
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
@@ -378,7 +420,14 @@ export const Transcript = ({
           ))}
           {!step?.hidden && !isAutomaticMessage(message, viewer) && (
             <UserMessage
-              message={message}
+              message={
+                queued.has(message.id) &&
+                !message.waiting &&
+                message.status !== 'sending' &&
+                !message.stopConfirmed
+                  ? { ...message, waiting: true }
+                  : message
+              }
               viewer={viewer}
               onRetry={onRetry}
               onDiscard={onDiscard}
@@ -511,18 +560,14 @@ export const Transcript = ({
           )}
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>
+              {offset + from === thinkingAt && thinkingLine}
               {cardsAt(offset + from)}
               {marks.has(offset + from) && <ChatTimeMark value={marks.get(offset + from) ?? ''} />}
               {renderItem(item, offset + from)}
             </Fragment>
           ))}
           {cardsAt(END)}
-          {thinking && !ownStatus && (
-            <ChatThinking
-              label={waiting ?? activityLabel(state.activity)}
-              moment={waiting ? 'connecting' : activityMoment(state.activity)}
-            />
-          )}
+          {thinkingAt === state.items.length && thinkingLine}
         </div>
       </div>
       <JumpToLatest

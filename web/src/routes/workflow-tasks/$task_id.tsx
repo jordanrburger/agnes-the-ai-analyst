@@ -4,7 +4,12 @@ import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
 import { workflowPage } from '../../features/workflows/paths'
 import { TASK_KEY } from '../../features/workflows/keys'
-import { OpenRunButton, TaskAnswerForm, TaskMessage } from '../../features/workflows/TaskAnswerForm'
+import {
+  OpenRunButton,
+  TaskAnswerForm,
+  TaskHandedOver,
+  TaskMessage,
+} from '../../features/workflows/TaskAnswerForm'
 import { answerRows, personDecisionAnswer } from '../../features/workflows/taskAnswer'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
@@ -63,10 +68,17 @@ function WorkflowTaskRoute() {
       sections={(task) => [
         {
           id: 'question',
-          title: task.state === 'delivered' ? 'Message' : 'Your answer',
+          title:
+            task.state === 'delivered'
+              ? 'Message'
+              : task.state === 'open' && !task.can_answer
+                ? 'Question'
+                : 'Your answer',
           body:
             task.state === 'delivered' ? (
               <TaskMessage task={task} />
+            ) : task.state === 'open' && !task.can_answer ? (
+              <TaskHandedOver task={task} />
             ) : task.state === 'open' ? (
               <TaskAnswerForm
                 task={task}
@@ -77,10 +89,16 @@ function WorkflowTaskRoute() {
               />
             ) : task.state === 'answered' ? (
               <Note tone="neutral" heading="Answered">
-                {givenAnswer(task.answer) ? `You answered: ${givenAnswer(task.answer)}. ` : ''}
-                {task.final_step
-                  ? 'Your answer was sent and it ended the run.'
-                  : 'Your answer was sent and the run goes on.'}
+                {givenAnswer(task.answer)
+                  ? `${task.escalation ? 'The answer was' : 'You answered'}: ${givenAnswer(task.answer)}. `
+                  : ''}
+                {task.escalation
+                  ? task.final_step
+                    ? 'The question was answered and it ended the run.'
+                    : 'The question was answered and the run goes on.'
+                  : task.final_step
+                    ? 'Your answer was sent and it ended the run.'
+                    : 'Your answer was sent and the run goes on.'}
               </Note>
             ) : task.state === 'expired' ? (
               <Note tone="warn" heading="This question expired">

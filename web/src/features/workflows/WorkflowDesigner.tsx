@@ -56,6 +56,16 @@ interface DesignerShared {
 
 const DesignerContext = createContext<DesignerShared | null>(null)
 const DESIGNER_ROOM_VAR = '--floating-bar-room'
+const DesignerCoverContext = createContext<((width: number) => void) | null>(null)
+
+export function useDesignerCover(width: number): void {
+  const setCovered = useContext(DesignerCoverContext)
+  useEffect(() => {
+    if (!setCovered) return
+    setCovered(width)
+    return () => setCovered(0)
+  }, [setCovered, width])
+}
 
 export function useDesignerView(): DesignerView {
   return useContext(DesignerContext)?.view ?? 'closed'
@@ -305,6 +315,11 @@ export function WorkflowDesigner({
 
   const [roomRef, room] = useRoomWidth()
   const [columnRef, dock] = useColumnDock()
+  const [covered, setCovered] = useState(0)
+  const clearOfPanel = useMemo(
+    () => (dock && covered > 0 ? { left: dock.left, right: dock.right + covered } : dock),
+    [dock, covered],
+  )
   const attach = useCallback(
     (element: HTMLDivElement | null) => {
       const unroom = roomRef(element)
@@ -357,7 +372,9 @@ export function WorkflowDesigner({
         className={sideOpen ? 'tw:flex tw:items-start tw:gap-4' : 'tw:flex tw:flex-col'}
       >
         <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-          {children}
+          <DesignerCoverContext.Provider value={setCovered}>
+            {children}
+          </DesignerCoverContext.Provider>
           {reserving ? <div ref={reserveDockRoom} aria-hidden className="tw:shrink-0" /> : null}
         </div>
         {designable ? (
@@ -370,7 +387,7 @@ export function WorkflowDesigner({
             onOpen={(text) => openDesigner(text ?? null)}
             onMinimize={minimize}
             onMessage={onMessage}
-            dock={docked ? dock : null}
+            dock={docked ? clearOfPanel : null}
             layout={layout}
             onLayout={setLayout}
             about={about}

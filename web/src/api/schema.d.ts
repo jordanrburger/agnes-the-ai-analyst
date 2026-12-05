@@ -58420,6 +58420,13 @@ export interface components {
             id: string;
             state: string;
         };
+        WorkflowTaskEscalation: {
+            escalated_at?: string | null;
+            first_person: string;
+            mode: string;
+            second_person: string;
+            yours: boolean;
+        };
         WorkflowTaskItem: {
             answer?: {
                 [key: string]: unknown;
@@ -58428,7 +58435,9 @@ export interface components {
                 [key: string]: unknown;
             };
             artifact_id?: string | null;
+            can_answer: boolean;
             created_at: string;
+            escalation?: components["schemas"]["WorkflowTaskEscalation"] | null;
             expires_at: string;
             /**
              * @description True when answering this step ends the run.

@@ -698,6 +698,7 @@ export function checkStats(checks: readonly WorkflowCheck[]): CheckStats {
 export function checkStatus(check: WorkflowCheck): { tone: StatusTone; label: string } {
   if (check.status === 'ok') return { tone: 'ready', label: 'OK' }
   if (check.status === 'unknown') return { tone: 'needs-you', label: 'Unknown' }
+  if (check.status === 'warning') return { tone: 'needs-you', label: 'Warning' }
   return { tone: 'failed', label: 'Problem' }
 }
 

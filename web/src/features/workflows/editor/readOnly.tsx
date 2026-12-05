@@ -97,6 +97,13 @@ function readOnlyControl(control: Control, source: Obj, definition: Definition):
       fields: [shownRow(control.key, group, chosen.length > 0 ? chosen.join(', ') : 'None')],
     }
   }
+  const rows = control.shown?.(source)
+  if (rows)
+    return {
+      key: control.key,
+      read,
+      fields: rows.map((row, index) => shownRow(`${control.key}-${index}`, row.label, row.value)),
+    }
   const value =
     control.fields.length === 1
       ? fieldValue(first, values[first.name], control.key, source, definition)

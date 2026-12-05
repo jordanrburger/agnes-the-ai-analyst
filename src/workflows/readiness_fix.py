@@ -325,6 +325,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "collection_files_are_tables": _designer("list the collection's tables under the agent step's data.tables"),
     "binding_person": _designer("point the binding at an active person"),
     "role_unresolved": _designer("point the binding at a role address that one active person holds"),
+    "escalation_unresolved": _designer("escalate the question to an active person other than the one asked first"),
     "binding_artifact": _designer("point the binding at an artifact the owner can change"),
     "binding_connection": _designer("point the binding at a connection the owner may use"),
     "binding_web_domain": _designer("use a public web domain"),

@@ -1,6 +1,6 @@
 import { MessageBubble } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import { ChatThinking, chatColumn } from '../../patterns'
+import { chatColumn } from '../../patterns'
 import { ChatThreadHeader } from '../../patterns/ChatThread'
 import { peekHomeAsk } from '../../patterns/askHandoff'
 import { handoffSends } from './useBootHandoffs'
@@ -26,7 +26,6 @@ export function ChatHandoffPending() {
             <MessageBubble variant="user" status="sending" createdAt={new Date().toISOString()}>
               <span className="tw:whitespace-pre-wrap">{question}</span>
             </MessageBubble>
-            <ChatThinking label="Thinking…" />
           </div>
         </div>
       )}

@@ -735,6 +735,17 @@ export const useChatSession = ({
     [applyHistory, handleAccess, reconcileSteering, readHistory],
   )
 
+  const showHeld = useCallback((id: string) => {
+    const held = readPending(id).filter((s) => !streamRef.current?.isQueued(s.id))
+    if (held.length === 0) return
+    const now = Date.now()
+    dispatch({
+      type: 'restoreUnsent',
+      submits: held.map((s) => ({ clientMsgId: s.id, text: s.text })),
+    })
+    for (const s of held) if (!s.unsent && resumable(s, now)) resumeQueue.current.add(s.id)
+  }, [])
+
   const restorePending = useCallback(
     async (id: string) => {
       const stored = readPending(id)
@@ -743,28 +754,32 @@ export const useChatSession = ({
       try {
         const rows = await live.current.client.after(id, first.afterMessageId)
         if (live.current.chatId !== id) return
-        const rest = settleAgainstRows(stored, rows, live.current.viewerEmail)
+        const rest = settleAgainstRows(readPending(id), rows, live.current.viewerEmail)
         const now = Date.now()
         const resume = new Set(rest.filter((s) => resumable(s, now)).map((s) => s.id))
         writePending(
           id,
           rest.map((s) => (resume.has(s.id) ? s : { ...s, unsent: true })),
         )
-        if (rest.length === 0) return
+        const shown = rest.filter((s) => !streamRef.current?.isQueued(s.id))
+        if (shown.length === 0) return
         dispatch({
           type: 'restoreUnsent',
-          submits: rest.map((s) => ({ clientMsgId: s.id, text: s.text })),
+          submits: shown.map((s) => ({ clientMsgId: s.id, text: s.text })),
         })
-        for (const clientMsgId of resume) resumeQueue.current.add(clientMsgId)
+        for (const s of shown) if (resume.has(s.id)) resumeQueue.current.add(s.id)
         if (rest.some((s) => !s.unsent && !resume.has(s.id))) {
           notice({ tone: 'warn', text: undeliveredCopy(live.current.brand) })
         }
       } catch (error: unknown) {
         if (errorStatus(error) === 401) expire(stored.map((s) => s.text))
-        else defer(id, () => void restoreRef.current(id), RESTORE_RETRY_MS)
+        else {
+          if (live.current.chatId === id) showHeld(id)
+          defer(id, () => void restoreRef.current(id), RESTORE_RETRY_MS)
+        }
       }
     },
-    [expire, notice, defer],
+    [expire, notice, defer, showHeld],
   )
 
   const retryHistory = useCallback(
@@ -772,7 +787,9 @@ export const useChatSession = ({
       if (live.current.chatId !== id || historyFailed.current !== id) return
       const current = live.current.state
       if (current.turnInFlight || hasSending(current)) {
-        if (!quiet) {
+        if (current.turnInFlight && !hasSending(current))
+          setTopNotice({ id: 'history-failed', tone: 'info', text: HISTORY_RETRY_WAIT })
+        else if (!quiet) {
           ownLine.current = HISTORY_RETRY_WAIT
           setLine({ text: HISTORY_RETRY_WAIT, tone: 'info' })
         }
@@ -787,6 +804,7 @@ export const useChatSession = ({
           clearWait()
           setTopNotice(null)
           applyHistory(id, page)
+          void restoreRef.current(id)
         },
         (error: unknown) => {
           if (live.current.chatId !== id || handleAccess(error)) return
@@ -1278,6 +1296,7 @@ export const useChatSession = ({
       }
       if (isTransient(error)) {
         historyFailed.current = id
+        showHeld(id)
         setTopNotice({
           id: 'history-failed',
           tone: 'warn',
@@ -1307,7 +1326,7 @@ export const useChatSession = ({
         RESTORE_COPY.failedToast,
       )
     },
-    [expire, leaveWith, retryHistory, stream, defer],
+    [expire, leaveWith, retryHistory, stream, defer, showHeld],
   )
 
   const modeKnown = newestFirst !== null

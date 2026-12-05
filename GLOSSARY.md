@@ -2491,7 +2491,7 @@ The person who answers for an agent: its owner. Every place an agent appears in 
 _Avoid_: manager (of an agent), sponsor, responsible person, supervisor
 
 **Backup**:
-The one Agent Contact its owner marked to answer for an agent when the owner cannot. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
+The one person its owner named to answer for an agent when the owner cannot: one of its Agent Contacts where those exist, otherwise any active colleague other than the owner. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
 _Avoid_: deputy, stand-in, second owner, co-owner
 
 **Route**:
@@ -2816,8 +2816,12 @@ A decision by a named person, or by an approver agent, on the exact content of o
 _Avoid_: Sign-off, confirmation
 
 **Workflow Task**:
-A question a human step of a Workflow asks one named person. Only that person answers it, in their own signed-in session, in the shape the step declares; the run goes on with the answer. It expires if unanswered and is closed by a cancel or a handover. It is not a Workflow Approval, which decides one outside action, and not a Workflow Message, which asks for nothing.
+A question a human step of a Workflow asks one named person. Only that person answers it, in their own signed-in session, in the shape the step declares; the run goes on with the answer. After a Workflow Task Escalation a second person may answer it too, or instead. It expires if unanswered and is closed by a cancel or a handover. It is not a Workflow Approval, which decides one outside action, and not a Workflow Message, which asks for nothing.
 _Avoid_: To-do, assignment, ticket. The web app calls it a question: "Questions for you".
+
+**Workflow Task Escalation**:
+The passing of an unanswered Workflow Task to a second person after the hours its step sets (`escalate`): the manager of whoever was asked, or a named person or role. It happens once, to one person, and never in a test run. In the mode `add` both people may answer and the first answer counts; in the mode `hand_over` only the second person may. It does not move the task's expiry. With nobody to pass it to, the task stays with the first person and the Workflow's owner is told.
+_Avoid_: Reminder (nothing is repeated to the first person), reassignment, delegation, Workflow Handover (which changes the owner of a Workflow). Not the "agent or person" step of a Workflow Approval.
 
 **Workflow Message**:
 A text a human step of a Workflow sends one named person without asking for an answer (`answer: none`). The person gets it in their Inbox and reads it on a page of its own, which needs no access to the Workflow; the run goes on at once and later steps read nothing from it. It goes to the same person a Workflow Task of that step would go to, and a test run sends it to whoever started the test.

@@ -40,6 +40,7 @@ import { quietHelp } from './fieldHelp'
 import { stepsOf, stepTitles } from './ops'
 import { problemsAt, type PlacedIssue } from './problems'
 import { readOnlyControls } from './readOnly'
+import { useRemovedWithAnswer } from './removedWithAnswer'
 import { withYamlEdit } from './YamlView'
 import { shownControls, type StructurePanel } from './structure'
 
@@ -307,6 +308,7 @@ export function StepFields({
     },
     [apply, applyTogether, stepName],
   )
+  const removed = useRemovedWithAnswer(body, onChange)
   if (!body) return null
   const heading = headingOf(target, body)
   const sectionId = sectionIdOf(target)
@@ -338,6 +340,7 @@ export function StepFields({
               }))}
             />
           ) : null}
+          {removed.note}
           {groups.map((group, position) => {
             const form = (
               <PanelForm
@@ -353,7 +356,7 @@ export function StepFields({
                     : undefined
                 }
                 titles={titles}
-                onChange={onChange}
+                onChange={removed.onChange}
               />
             )
             return group.title === null ? (

@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from services.session_processors.usage_lib import (
@@ -56,6 +57,8 @@ from src.repositories.usage_turns_pg import _TOKEN_COLUMNS, TURN_DAY_AGGREGATES
 logger = logging.getLogger(__name__)
 
 _EXPORT_FETCH_ROWS = 5000
+_STORED_SINCE = datetime(2000, 1, 1, tzinfo=UTC)
+_STORED_DAYS_AHEAD = 730
 _ROLLUP_STREAM_OPTIONS = {"stream_results": True, "yield_per": 5000}
 
 _EVENT_COLS = [
@@ -270,10 +273,10 @@ def _summary_params(summary: dict, processor_version: int) -> dict:
     }
 
 
-_INSERT_EVENT_SQL = sa.text(
-    f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) "
-    f"VALUES ({','.join(f':{c}' for c in _EVENT_COLS)}) ON CONFLICT (id) DO NOTHING"
-)
+_EVENT_STATEMENT_ROWS = 1000
+_EVENT_DELETE_ROWS = 200_000
+_REATTRIBUTE_ROWS = 1000
+_EVENTS_TABLE = sa.table("usage_events", *(sa.column(c) for c in _EVENT_COLS))
 
 
 def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int) -> None:
@@ -286,7 +289,9 @@ def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int
             row["is_error"] = False
         row["processor_version"] = processor_version
         params.append(row)
-    conn.execute(_INSERT_EVENT_SQL, params)
+    for start in range(0, len(params), _EVENT_STATEMENT_ROWS):
+        batch = params[start : start + _EVENT_STATEMENT_ROWS]
+        conn.execute(pg_insert(_EVENTS_TABLE).values(batch).on_conflict_do_nothing(index_elements=["id"]))
 
 
 _TELEMETRY_KPIS_SQL = """SELECT SUM(n) FILTER (WHERE by_tool = 0),
@@ -605,9 +610,9 @@ class UsagePgRepository:
     ) -> tuple[str, dict]:
         params = _activity_params(since, user_id, until)
         if unbounded:
-            params["since_day"] = date(1, 1, 1)
-            params["since"] = datetime(1, 1, 1, tzinfo=UTC)
-            params["until"] = date(9999, 12, 31)
+            params["since_day"] = _STORED_SINCE.date()
+            params["since"] = _STORED_SINCE
+            params["until"] = datetime.now(UTC).date() + timedelta(days=_STORED_DAYS_AHEAD)
         if user_ids is not None:
             params["user_ids"] = list(user_ids)
             user_filter = "AND user_id = ANY(CAST(:user_ids AS text[]))"
@@ -2268,8 +2273,20 @@ class UsagePgRepository:
             ref_id = parent or None
             if (source, ref_id) != (row.source, row.ref_id):
                 changed.append({"id": row.id, "source": source, "ref_id": ref_id})
-        if changed:
-            conn.execute(sa.text("UPDATE usage_events SET source = :source, ref_id = :ref_id WHERE id = :id"), changed)
+        for start in range(0, len(changed), _REATTRIBUTE_ROWS):
+            batch = changed[start : start + _REATTRIBUTE_ROWS]
+            conn.execute(
+                sa.text(
+                    "UPDATE usage_events u SET source = v.source, ref_id = v.ref_id "
+                    "FROM unnest(CAST(:ids AS text[]), CAST(:sources AS text[]), CAST(:refs AS text[])) "
+                    "AS v(id, source, ref_id) WHERE u.id = v.id"
+                ),
+                {
+                    "ids": [c["id"] for c in batch],
+                    "sources": [c["source"] for c in batch],
+                    "refs": [c["ref_id"] for c in batch],
+                },
+            )
         return len(changed)
 
     def replace_events_in(
@@ -2520,16 +2537,7 @@ class UsagePgRepository:
         engine.begin(); returns per-table deleted counts. When
         ``clear_processors`` is given, the matching ``session_processor_state``
         rows are deleted in the SAME transaction (reported under ``state_rows``)
-        so the reprocess reset is all-or-nothing — see the DuckDB sibling.
-
-        Deliberately NOT mirroring the DuckDB sibling's batched, multi-checkpoint
-        ``usage_events`` deletion: that works around a DuckDB app-state storage
-        bug (a single DELETE that (nearly) empties a large ``usage_events``
-        crashes DuckDB at its next CHECKPOINT), which Postgres does not have —
-        measured at 1,000,000 expired rows, a single unbatched DELETE here costs
-        ~1.3s. ``events`` stays in this one transaction with everything else, so
-        this side keeps the plain all-or-nothing reset the DuckDB sibling's
-        docstring describes giving up for events."""
+        so the reprocess reset is all-or-nothing — see the DuckDB sibling."""
         out: dict[str, int] = {}
         with self._engine.begin() as conn:
             if clear_processors:
@@ -2538,8 +2546,16 @@ class UsagePgRepository:
                     {"names": list(clear_processors)},
                 ).all()
                 out["state_rows"] = len(state_rows)
+            out["events"] = 0
+            while True:
+                deleted = conn.execute(
+                    sa.text("DELETE FROM usage_events WHERE id IN (SELECT id FROM usage_events LIMIT :n)"),
+                    {"n": _EVENT_DELETE_ROWS},
+                ).rowcount
+                out["events"] += deleted
+                if deleted < _EVENT_DELETE_ROWS:
+                    break
             for key, table in (
-                ("events", "usage_events"),
                 ("session_summary", "usage_session_summary"),
                 ("tool_daily", "usage_tool_daily"),
                 ("marketplace_item_daily", "usage_marketplace_item_daily"),

@@ -632,14 +632,27 @@ class WorkflowHumanTask(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+    escalate_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalated_to_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    escalation_mode: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         CheckConstraint(_in("state", HUMAN_TASK_STATES), name="ck_workflow_human_tasks_state"),
         CheckConstraint("(state = 'answered') = (answered_at IS NOT NULL)", name="ck_workflow_human_tasks_answered"),
+        CheckConstraint(
+            "escalation_mode IS NULL OR escalation_mode IN ('add', 'hand_over')",
+            name="ck_workflow_human_tasks_escalation_mode",
+        ),
         UniqueConstraint("step_run_id", name="uq_workflow_human_tasks_step"),
         Index("ix_workflow_human_tasks_assignee", "assignee_user_id", "state"),
         Index("ix_workflow_human_tasks_root", "root_run_id", "state"),
         Index("ix_workflow_human_tasks_expiry", "expires_at", postgresql_where=text("state = 'open'")),
+        Index(
+            "ix_workflow_human_tasks_escalated_to",
+            "escalated_to_user_id",
+            postgresql_where=text("state = 'open' AND escalated_to_user_id IS NOT NULL"),
+        ),
     )
 
 
