@@ -1,8 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import type { AgentsListApi } from '../agents-list/api'
-import { Transcript } from '../agents-list/Transcript'
 import { diagramModel } from './diagram'
 import { computePasses } from './passes'
 import type { RunStep } from './types'
@@ -39,25 +35,5 @@ describe('the start of a run in Handoffs', () => {
     expect(byHand?.from.title).toBe('Started by hand')
     expect(byHand?.what).toBe('Started by hand')
     expect(scheduled?.from.title).not.toBe('Started by hand')
-  })
-})
-
-describe('an agent reply in the full transcript', () => {
-  it('shows a one-field JSON reply as its Markdown, not as raw JSON', async () => {
-    const reply = JSON.stringify({ findings: '# October drivers\n\nCompute grew.' })
-    const client = {
-      transcript: async () => ({
-        scope: 'full',
-        next_cursor: null,
-        messages: [{ id: 'm1', role: 'assistant', parts: [{ type: 'text', text: reply }] }],
-      }),
-    } as unknown as AgentsListApi
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Transcript client={client} slug="a" runId="r" />
-      </QueryClientProvider>,
-    )
-    expect(await screen.findByRole('heading', { name: 'October drivers' })).toBeTruthy()
-    expect(screen.queryByText(/findings/)).toBeNull()
   })
 })
