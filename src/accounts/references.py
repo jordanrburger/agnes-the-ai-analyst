@@ -507,6 +507,7 @@ _OPERATIONS_REFS: tuple[Ref, ...] = (
     *_moves("telemetry_batches", "owner_user_id"),
     *_moves("ui_preview_feedback", "user_id"),
     *_moves("usage_events", "user_id"),
+    *_moves("web_events", "user_id"),
     *_moves("usage_session_summary", "user_id"),
     *_moves("usage_turn_days", "user_id"),
     *_moves("usage_turns", "user_id"),

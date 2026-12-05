@@ -1354,6 +1354,7 @@ POSTURE: dict[str, str] = {
     # of numbers per sample; there's nothing an admin needs to see PER
     # request beyond what the aggregate read below already answers.
     "POST /api/telemetry/web-journeys": "exempt:noise",
+    "POST /api/telemetry/web-events": "exempt:noise",
     "POST /api/otlp/v1/{signal}": "exempt:noise",
     "PUT /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.assign",
     "DELETE /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.unassign",
@@ -2221,6 +2222,7 @@ READ_POSTURE: dict[str, str] = {
     # Web-chat journey timings (#2951 phase 1) — a cross-user aggregate like
     # chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/web-journeys": "usage.web_journeys",
+    "GET /api/admin/telemetry/web-events": "usage.web_events",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "usage.facets",
     "GET /api/admin/telemetry/kpis": "usage.kpis",
