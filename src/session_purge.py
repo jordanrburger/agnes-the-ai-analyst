@@ -34,6 +34,7 @@ class PurgeReport:
     transcript_files: int = 0
     usage_events: int = 0
     usage_turns: int = 0
+    web_events: int = 0
     processor_state: int = 0
     annotations: int = 0
     facets: int = 0
@@ -211,7 +212,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
 
     report.usage_events += _attempt(report, "usage_events", lambda: usage_repo().purge_for_user(user_id))
     report.usage_turns += _attempt(report, "usage_turns", lambda: usage_turns_repo().delete_for_user(user_id))
-    report.usage_events += _attempt(report, "web_events", lambda: web_journeys_repo().delete_events_for_user(user_id))
+    report.web_events += _attempt(report, "web_events", lambda: web_journeys_repo().delete_events_for_user(user_id))
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().purge_user(user_id))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_user_identity(user_id))
     report.llm_calls += _attempt(report, "llm_calls", lambda: llm_calls_repo().scrub_user_identity(user_id))
