@@ -365,11 +365,7 @@ describe('Workflow detail', () => {
       within(dialog).getByText('What changes compared with the active version 1'),
     ).toBeInTheDocument()
     expect(within(dialog).getByText('Changed step: Notify')).toBeInTheDocument()
-    expect(
-      await within(dialog).findByText(
-        /Runs of version 1 that are still going stop at their next step/,
-      ),
-    ).toBeInTheDocument()
+    expect(await within(dialog).findByText(/Still open: 2 runs of version 1/)).toBeInTheDocument()
     expect(
       within(dialog).getByText(
         'This version will run with your rights: 4 steps, every 3 hours (counted from activation) and when you press Run now. A later version has to be activated again.',
@@ -653,7 +649,7 @@ describe('Workflow detail', () => {
       const listsChanges = async () => {
         const dialog = await screen.findByRole('dialog')
         expect(
-          await within(dialog).findByText(/Runs of version 2 that are still going stop/),
+          await within(dialog).findByText(/Still open: 2 runs of version 2/),
         ).toBeInTheDocument()
         expect(within(dialog).queryByText(/Could not load version/)).not.toBeInTheDocument()
         fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))

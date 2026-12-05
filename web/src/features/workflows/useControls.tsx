@@ -7,10 +7,19 @@ import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { usePauseResume } from './usePauseResume'
 import { isActiveChanged, isNotReady, notReadyBlockers, workflowError } from './errors'
-import { ACTIVATION_VERSION_KEY, ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY } from './keys'
+import {
+  ACTIVATION_VERSION_KEY,
+  ALL_OF,
+  LIST_KEY,
+  READINESS_ALL,
+  READINESS_KEY,
+  RUNS_KEY,
+  RUNS_PAGE,
+} from './keys'
 import {
   activationConsequences,
   activationHeadline,
+  openRunsWarning,
   otherChangesText,
   stepChangeText,
 } from './activationCopy'
@@ -179,6 +188,12 @@ export function useWorkflowControls(
   const activeDefinition = activeShown
     ? show?.version?.definition
     : activeFetched.data?.version?.definition
+  const openRuns = useQuery({
+    queryKey: [...RUNS_KEY(id), 'open', activeNumber] as const,
+    queryFn: () => client.openLiveRuns(id, activeNumber as number),
+    enabled: activating && id !== '' && activeNumber !== null,
+  })
+  const openWarning = openRunsWarning(activeNumber, openRuns.data ?? [], RUNS_PAGE)
   const baseline = dialogReadiness.data
     ? (dialogReadiness.data.current_activation_id ?? null)
     : undefined
@@ -386,7 +401,8 @@ export function useWorkflowControls(
   }
   const targetPending = !targetShown && targetFetched.isPending
   const activePending = activeNumber !== null && !activeShown && activeFetched.isPending
-  const consequencesLoading = target !== null && (targetPending || activePending)
+  const openRunsPending = activeNumber !== null && openRuns.isPending
+  const consequencesLoading = target !== null && (targetPending || activePending || openRunsPending)
   const dialogPending =
     target !== null && ((dialogReadiness.isPending && probeReport === null) || consequencesLoading)
   useEffect(() => {
@@ -498,6 +514,18 @@ export function useWorkflowControls(
             )}
           </div>
         )}
+        {openWarning && (
+          <Note
+            heading={openWarning.heading}
+            items={openWarning.items.map((item) => ({
+              id: item.id,
+              tone: 'warn' as const,
+              title: item.text,
+            }))}
+          >
+            {openWarning.footer}
+          </Note>
+        )}
         {consequencesLoading ? (
           <p className="tw:m-0 tw:text-sm">Checking what changes…</p>
         ) : consequencesFailed ? (
@@ -510,6 +538,9 @@ export function useWorkflowControls(
               ))}
             </ul>
           )
+        )}
+        {openRuns.isError && (
+          <p className="tw:m-0 tw:text-sm">Could not check which runs are still open.</p>
         )}
         {required.length > 0 && (
           <ActivationDataReach

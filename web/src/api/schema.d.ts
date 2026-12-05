@@ -51171,6 +51171,7 @@ export interface components {
             started_from?: "jira" | null;
             state: string;
             trigger_kind: string;
+            waits_for?: components["schemas"]["RunWaitOut"][] | null;
         };
         RunConversationResponse: {
             live: boolean;
@@ -51361,6 +51362,12 @@ export interface components {
             cache_read?: number | null;
             input?: number | null;
             output?: number | null;
+        };
+        RunWaitOut: {
+            kind: "question" | "approval";
+            name?: string | null;
+            who: "person" | "owner" | "agent";
+            you: boolean;
         };
         RunnerEventPayload: {
             action: string;
@@ -153959,6 +153966,7 @@ export interface operations {
                 limit?: number;
                 before?: string | null;
                 definition_version?: number | null;
+                waits_for?: boolean;
                 since?: string | null;
                 until?: string | null;
                 status?: ("running" | "needs_you" | "failed" | "stopped" | "finished")[] | null;

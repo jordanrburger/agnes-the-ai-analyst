@@ -2,6 +2,8 @@ import { allStepNames, humanize, isObj, scheduleText, type StepTitles } from './
 import { pluralize } from '../../patterns/pluralize'
 import type { Definition } from './types'
 import { currentBrand } from '../../brand'
+import { relativeAgo } from '../../patterns/moment'
+import type { WorkflowRun } from './types'
 
 const STEP_VERBS: Record<string, string> = {
   added: 'New step',
@@ -83,9 +85,6 @@ export function activationConsequences(
 ): string[] {
   const lines: string[] = []
   if (activeVersion != null) {
-    lines.push(
-      `Runs of version ${activeVersion} that are still going stop at their next step and are marked Failed (the activation was replaced); what they already did stays.`,
-    )
     const was = triggerOf(active)
     const will = triggerOf(target)
     if (typeof was.schedule === 'string' && typeof will.schedule !== 'string')
@@ -98,4 +97,45 @@ export function activationConsequences(
       "If the workflow's webhook is turned on in Settings, anything that calls it will start this version.",
     )
   return lines
+}
+
+const OPEN_RUNS_SHOWN = 3
+
+function waitText(run: WorkflowRun): string {
+  const wait = run.waits_for?.[0]
+  if (!wait) return run.state === 'queued' ? 'not started yet' : 'still running'
+  if (wait.who === 'agent') return "waiting for an agent's approval"
+  const noun = wait.kind === 'question' ? 'answer' : 'approval'
+  if (wait.you) return `waiting for your ${noun}`
+  if (wait.name) return `waiting for ${wait.name}'s ${noun}`
+  return wait.who === 'owner'
+    ? `waiting for the ${noun} of the workflow owner`
+    : `waiting for the ${noun} of a person`
+}
+
+export interface OpenRunsWarning {
+  heading: string
+  items: { id: string; text: string }[]
+  footer: string
+}
+
+export function openRunsWarning(
+  activeVersion: number | null | undefined,
+  runs: readonly WorkflowRun[],
+  pageSize: number,
+): OpenRunsWarning | null {
+  if (activeVersion == null || runs.length === 0) return null
+  const capped = runs.length >= pageSize
+  const shown = runs.slice(0, OPEN_RUNS_SHOWN).map((run) => {
+    const more = (run.waits_for?.length ?? 0) > 1 ? ' and more' : ''
+    return { id: run.id, text: `Started ${relativeAgo(run.created_at)}, ${waitText(run)}${more}` }
+  })
+  const rest = runs.length - shown.length
+  return {
+    heading: `Still open: ${capped ? 'at least ' : ''}${pluralize(runs.length, 'run')} of version ${activeVersion}`,
+    items:
+      rest > 0 ? [...shown, { id: 'rest', text: `and ${rest}${capped ? '+' : ''} more` }] : shown,
+    footer:
+      'Activating stops each open run at its next step and marks it Failed (the activation was replaced). A run ended this way is not counted toward pausing the workflow. What it already did stays.',
+  }
 }

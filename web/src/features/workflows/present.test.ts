@@ -538,7 +538,7 @@ describe.each([
     2,
     SCHEDULED,
     HOOKED,
-    [/Runs of version 2/, /webhook will no longer start/],
+    [/webhook will no longer start/],
     [/schedule of version/, /Scheduled runs/],
   ],
   [
@@ -546,7 +546,7 @@ describe.each([
     2,
     MANUAL,
     SCHEDULED,
-    [/Runs of version 2/, /schedule of version 2 will no longer/],
+    [/schedule of version 2 will no longer/],
     [/webhook/, /Scheduled runs \(/],
   ],
   [
@@ -554,8 +554,8 @@ describe.each([
     2,
     SCHEDULED,
     SCHEDULED,
-    [/Runs of version 2/],
-    [/no longer start/, /Scheduled runs/],
+    [],
+    [/Runs of version/, /no longer start/, /Scheduled runs/],
   ],
 ])('activationConsequences: %s', (_name, active, target, was, present, absent) => {
   it('lists only what applies', () => {
