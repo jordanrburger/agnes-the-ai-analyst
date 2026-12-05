@@ -266,7 +266,8 @@ class RunDetailOut(BaseModel):
         "expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data "
         "carries `data_reads`, every query, search and read its agent ran in order "
         "(`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and "
-        "`data_limits` `{queries, rows, queries_used, rows_used}`."
+        "`data_limits` `{queries, rows, queries_used, rows_used}`. A person step carries `answer_schema`, the "
+        "JSON Schema its answer had to satisfy; it is null for every other step."
     )
     invocations: list[dict[str, Any]]
     paths: dict[str, Any]
@@ -629,7 +630,8 @@ _BUDGET_SENTENCE = "{step} stopped at its budget: the next answer would have cos
 def _app_job_title(body: Any) -> str | None:
     if not isinstance(body, dict) or str(body.get("call") or body.get("action") or "") != "app.run_job":
         return None
-    values = body.get("input") if isinstance(body.get("input"), dict) else {}
+    given = body.get("input")
+    values = given if isinstance(given, dict) else {}
     job, app = values.get("job"), values.get("app")
     if not isinstance(job, str) or not isinstance(app, str) or not job or not app:
         return None

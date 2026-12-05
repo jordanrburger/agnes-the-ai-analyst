@@ -65,6 +65,7 @@ export interface RunStep {
   data_limits?: unknown
   waits_for?: StepWait | null
   agent_text_fields?: string[] | null
+  answer_schema?: Record<string, unknown> | null
   agent_run_id?: string | null
 }
 

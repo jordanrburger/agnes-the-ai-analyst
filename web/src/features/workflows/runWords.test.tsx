@@ -391,15 +391,42 @@ describe('a rejected final approval', () => {
         branch: '',
         iteration: 0,
         output: { answer: 'Rejected: no' },
+        answer_schema: FREE_TEXT,
       },
     ]
+    const person = (step_path: string) => ({ step_path, answer_schema: FREE_TEXT })
     expect(answeredNotOk(answered('ok_intake'))).toMatch(/^Not OK at /)
     expect(answeredNotOk(answered('approve_reply'))).toMatch(/^Rejected at /)
-    expect(personDecisionAnswer({ answer: 'Approved' }, 'ok_intake')?.verdict).toBe('OK')
-    expect(personDecisionAnswer({ answer: 'Approved' }, 'approve_reply')?.verdict).toBe('Approved')
-    expect(personDecisionAnswer({ decision: 'reject' }, 'ok_intake')?.verdict).toBe('Reject')
+    expect(personDecisionAnswer({ answer: 'Approved' }, person('ok_intake'))?.verdict).toBe('OK')
+    expect(personDecisionAnswer({ answer: 'Approved' }, person('approve_reply'))?.verdict).toBe(
+      'Approved',
+    )
+    expect(personDecisionAnswer({ decision: 'reject' }, person('ok_intake'))?.verdict).toBe(
+      'Reject',
+    )
+  })
+
+  it('leaves an agent step output as its own text', () => {
+    const agent = [
+      {
+        state: 'succeeded',
+        step_path: 'ok_check',
+        branch: '',
+        iteration: 0,
+        output: { answer: 'Rejected: No match' },
+        answer_schema: null,
+      },
+    ]
+    expect(answeredNotOk(agent)).toBeNull()
+    expect(personDecisionAnswer(agent[0]!.output, agent[0])).toBeNull()
   })
 })
+
+const FREE_TEXT = {
+  type: 'object',
+  properties: { answer: { type: 'string' } },
+  required: ['answer'],
+}
 
 describe('an answered person step', () => {
   it('shows the button words, not raw values', () => {

@@ -616,7 +616,10 @@ describe('a rejected person step on the diagram', () => {
     })
     const steps = [
       stepIn('read', 'succeeded'),
-      stepIn('ok_intake', 'succeeded', { output: { answer: 'Rejected: Wrong car' } }),
+      stepIn('ok_intake', 'succeeded', {
+        output: { answer: 'Rejected: Wrong car' },
+        answer_schema: FREE_TEXT,
+      }),
     ]
     const out = overlayStatuses(model, steps, true)
     const node = model.nodes.find((n) => model.info.get(n.id)?.stepKey === 'ok_intake')
@@ -624,16 +627,32 @@ describe('a rejected person step on the diagram', () => {
   })
 
   it('reads Rejected when the stored answer is Rejected with a note', () => {
-    const model = diagramModel(ASKING)
+    const model = diagramModel({
+      workflow: 'w',
+      trigger: { schedule: 'every 3h' },
+      do: [
+        { read: { agent: 'reviewer', task: 'Read' } },
+        { approve_draft: { human: 'dana@example.com', task: 'Decide' } },
+      ],
+    })
     const steps = [
       stepIn('read', 'succeeded'),
-      stepIn('ask', 'succeeded', { output: { answer: 'Rejected: Too vague' } }),
+      stepIn('approve_draft', 'succeeded', {
+        output: { answer: 'Rejected: Too vague' },
+        answer_schema: FREE_TEXT,
+      }),
     ]
     const out = overlayStatuses(model, steps, true)
-    const node = model.nodes.find((n) => model.info.get(n.id)?.stepKey === 'ask')
+    const node = model.nodes.find((n) => model.info.get(n.id)?.stepKey === 'approve_draft')
     expect(node ? out[node.id]?.label : undefined).toBe('Rejected')
   })
 })
+
+const FREE_TEXT = {
+  type: 'object',
+  properties: { answer: { type: 'string' } },
+  required: ['answer'],
+}
 
 describe('a loop at the very start in By kind', () => {
   const FIRST = {
