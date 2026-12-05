@@ -16,3 +16,7 @@ Choose the **Agent panel** icon next to the agent's name in the conversation hea
 - If the agent was shared with you, you see its details and what it can reach, and nothing of the owner's schedules, notes or other people's activity.
 - If you only know the agent from a team channel, there is no panel: being in the channel does not give you the agent itself.
 - An admin sees what admins can already inspect, and nothing more.
+
+## Workflows that use the agent
+
+When an active workflow has a step that uses this agent, the About card says so before you edit: it names the workflows and says an edit stops them until they are activated again. After an edit it lists the workflows that stopped, each with a link to open it and activate it again. Workflows you cannot open are counted, not named.

@@ -33,6 +33,8 @@ import {
   designerFixText,
   type FailedStreak,
   failedRunAsk,
+  AGENT_CHANGED_TITLE,
+  agentChangedDetail,
   failedStreak,
   failedStreakTitle,
   PAUSED_CHECK,
@@ -165,7 +167,8 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     mayOperate(show, role, 'start_run') &&
     show?.active_version != null &&
     state.kind === 'active' &&
-    show?.needs_reactivation !== true
+    show?.needs_reactivation !== true &&
+    (show?.agent_changes?.length ?? 0) === 0
   const startForm = useStartForm(client, show, runNowAvailable)
   const startsFromForm = startForm.form !== undefined
   const startProblem = startCheckProblem(startForm)
@@ -410,6 +413,20 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                         href: `${workflowPage(id, workflow.instance)}?tab=settings&grant=change#workflow-job-grant`,
                       }
                     : undefined,
+                },
+              ]
+            : []),
+          ...((workflow.agent_changes?.length ?? 0) > 0 && !text
+            ? [
+                {
+                  id: 'agent-changed',
+                  tone: 'warn' as const,
+                  title: AGENT_CHANGED_TITLE,
+                  detail: agentChangedDetail(workflow.agent_changes ?? []),
+                  action:
+                    controls.canActivate && mayOperate(workflow, role, 'activate')
+                      ? { label: controls.activateLabel, onClick: () => controls.activate() }
+                      : undefined,
                 },
               ]
             : []),

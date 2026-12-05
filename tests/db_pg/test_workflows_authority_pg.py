@@ -2097,6 +2097,17 @@ def test_an_agent_edit_marks_the_workflows_that_use_it_stopped_until_they_are_ac
     assert listed["hidden_count"] == 0
     assert agent_changes(activation) == []
 
+    _sql(
+        world,
+        "INSERT INTO workflow_activations (id, artifact_id, version_number, definition_digest, owner_user_id, "
+        "activated_by, authority_epoch, state, pins, execution_snapshot, acknowledgements) "
+        "SELECT 'wfa-test-copy', artifact_id, version_number, definition_digest, owner_user_id, activated_by, "
+        "authority_epoch, 'test', pins, execution_snapshot, acknowledgements FROM workflow_activations "
+        "WHERE id = :id",
+        id=activation["id"],
+    )
+    assert len(workflows_using_agent(owner, "wfa-agent")["data"]) == 1
+
     assert workflows_using_agent({"id": STRANGER}, "wfa-agent") == {"data": [], "hidden_count": 1}
 
     agents_repo().update("wfa-agent", system_prompt="Answer in haiku.")
