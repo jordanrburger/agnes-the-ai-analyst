@@ -479,12 +479,12 @@ export function RunOverlayDiagram({
     )
   }, [openRow, drawing, folded])
   const showInDiagram = useCallback(
-    (nodeId: string) => {
-      const step = openRow?.to.nodeId === nodeId ? openRow.to.step : null
-      setOpened((step && drawing?.drawnOf.get(step.id)) || nodeId)
+    (nodeId: string, stepId?: string) => {
+      const target = (stepId && drawing?.drawnOf.get(stepId)) || nodeId
+      window.setTimeout(() => setOpened(target), 0)
       diagramRef.current?.scrollIntoView?.({ block: 'nearest' })
     },
-    [openRow, drawing],
+    [drawing],
   )
   const focused = useRef<number | null>(null)
   useEffect(() => {

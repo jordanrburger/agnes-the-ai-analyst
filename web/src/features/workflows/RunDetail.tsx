@@ -1059,7 +1059,10 @@ export function RunDetail({
           dataNames={dataNames}
           onSettle={onSettle}
           waits={
-            wait?.you && inDiagram && !viewerWait(step).approval?.approver_unavailable ? (
+            wait?.you &&
+            inDiagram &&
+            step.run_id === run.id &&
+            !viewerWait(step).approval?.approver_unavailable ? (
               <AnswerInDiagram
                 kind={wait.kind}
                 onOpen={() => setFocus((last) => ({ stepId: step.id, at: (last?.at ?? 0) + 1 }))}

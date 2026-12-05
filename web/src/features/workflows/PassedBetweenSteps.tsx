@@ -58,7 +58,7 @@ export function PassedBetweenSteps({
   titles: StepTitles
   picked: string | null | undefined
   onPick: (id: string | null) => void
-  onShow: (nodeId: string) => void
+  onShow: (nodeId: string, stepId?: string) => void
   laneOf?: (nodeId: string) => FlowLane | undefined
   finished?: boolean
 }) {
@@ -92,13 +92,13 @@ export function PassedBetweenSteps({
       actions.push({
         label: 'Approve or reject',
         tone: 'primary',
-        onClick: () => onShow(row.to.nodeId),
+        onClick: () => onShow(row.to.nodeId, step?.id),
       })
     }
     if (mine && wait?.kind === 'question') {
       actions.push(
         found.task || !waitId
-          ? { label: 'Answer', tone: 'primary', onClick: () => onShow(row.to.nodeId) }
+          ? { label: 'Answer', tone: 'primary', onClick: () => onShow(row.to.nodeId, step?.id) }
           : {
               label: 'Answer',
               tone: 'primary',
@@ -161,7 +161,7 @@ export function PassedBetweenSteps({
                 type="button"
                 variant="secondary"
                 size="small"
-                onClick={() => onShow(row.to.nodeId)}
+                onClick={() => onShow(row.to.nodeId, step?.id)}
               >
                 Show in diagram
               </Button>
