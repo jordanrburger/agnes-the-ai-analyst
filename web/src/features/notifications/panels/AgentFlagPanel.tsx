@@ -45,7 +45,8 @@ export interface AgentFlagPanelProps {
   onMarkRead: (item: NotificationItem) => void
 }
 
-const KIND_LABEL: Record<string, string> = { finding: 'Finding', action: 'Action for you' }
+// "Findings" are the app's close findings; anything without a blocker or decision tag is an agent flag.
+const AGENT_FLAG_WORD = 'Agent flag'
 
 /** Flags dismissed in this tab, so Undo survives the pane re-mounting while the row moves to Updates. */
 const dismissedHere = new Set<string>()
@@ -291,7 +292,7 @@ export function AgentFlagPanel({
         {handled ? null : severity ? (
           <FlagTag severity={severity} />
         ) : (
-          <span className="flag-detail__kind">{KIND_LABEL[flag.kind] ?? flag.kind}</span>
+          <span className="flag-detail__kind">{AGENT_FLAG_WORD}</span>
         )}
         <span className="flag-detail__by">
           {`${byline} · ${relativeAgo(flag.created_at, now)}`}
@@ -406,7 +407,9 @@ export function AgentFlagPanel({
           : flag.blocks_close
             ? 'It blocks the close, so it can’t be dismissed. It goes away once it’s fixed at the source.'
             : flagSeverity(flag) === 'decide'
-              ? 'You decide this where the button takes you. It goes away once the agent sees it decided.'
+              ? primary
+                ? 'You decide this where the button takes you. It goes away once the agent sees it decided.'
+                : 'It goes away once the agent sees it decided, or you dismiss it with a reason.'
               : 'It stays until the agent sees it’s fixed, or you dismiss it with a reason.'}
       </p>
     </div>

@@ -19,13 +19,17 @@ from src.session_sensitivity.events import SessionEvent, chat_events, checked_pr
 from src.session_sensitivity.policy import (
     ERASE,
     NORMAL,
+    RULE_CATEGORIES,
     SensitivityConfig,
+    category_entry,
     decide,
     erase_delay,
     missing_required,
     never_looser,
     provider_for,
     questions_version,
+    rule_categories,
+    stored_categories,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,20 +50,6 @@ ONE_WAITS = 20
 
 def actions_digest(actions: Mapping[str, str]) -> str:
     return hashlib.sha256(json.dumps(dict(actions), sort_keys=True).encode()).hexdigest()[:16]
-
-
-def _stored_categories(raw: object) -> dict[str, CategoryResult]:
-    parsed: dict[str, CategoryResult] = {}
-    if not isinstance(raw, dict):
-        return parsed
-    for name, entry in raw.items():
-        if not isinstance(entry, dict) or entry.get("decision") not in ("yes", "no"):
-            continue
-        score = entry.get("score")
-        parsed[name] = CategoryResult(
-            score=float(score) if isinstance(score, (int, float)) else 0.0, decision=entry["decision"]
-        )
-    return parsed
 
 
 def _window(payload: Mapping[str, Any]) -> tuple[datetime, datetime] | None:
@@ -167,14 +157,18 @@ class _Run:
             after = (rows[-1]["source"], rows[-1]["thread_id"])
 
     def redecide_row(self, row: Mapping[str, Any], now: datetime, erase_after: timedelta) -> None:
-        categories = _stored_categories(row["categories"])
+        categories, legacy = stored_categories(row["categories"])
         if not categories or missing_required(categories, self.config.actions):
             return
+        fresh = decide(categories, self.config.actions)
         decision = never_looser(
             row["decision"],
-            decide(categories, self.config.actions),
-            running=_running(row["last_event_at"], self.config, now) or row["content_seen_at"] is None,
+            fresh,
+            running=_running(row["last_event_at"], self.config, now) or row["content_seen_at"] is None or legacy,
         )
+        held_until_session_ends = decision != fresh and not legacy
+        if held_until_session_ends:
+            return
         if self.repo.redecide(
             row["source"],
             row["thread_id"],
@@ -199,8 +193,8 @@ class _Run:
         )
         self.result["errors"] += 1
 
-    def finalize(self, row: Mapping[str, Any], categories: dict[str, CategoryResult]) -> None:
-        final = decide(categories, self.config.actions)
+    def finalize(self, row: Mapping[str, Any], categories: dict[str, CategoryResult], legacy: bool) -> None:
+        final = never_looser(row["decision"], decide(categories, self.config.actions), running=legacy)
         if final != row["decision"]:
             self.repo.redecide(
                 row["source"],
@@ -236,9 +230,9 @@ class _Run:
         last_event_at = _last_event_at(events, row)
         running = _running(last_event_at, self.config, now) and (row["source"], row["thread_id"]) != self.now
         rated = row["rated_at"] is not None
-        stored_categories = _stored_categories(row["categories"]) if rated else {}
+        scored, legacy = stored_categories(row["categories"]) if rated else ({}, False)
         unrated = events[matched:]
-        stale = rated and missing_required(stored_categories, self.config.actions)
+        stale = rated and missing_required(scored, self.config.actions)
         if not (
             rewritten
             or stale
@@ -248,7 +242,7 @@ class _Run:
             or (bool(unrated) and (row["source"], row["thread_id"]) == self.now)
         ):
             if rated and not unrated and not running:
-                self.finalize(row, stored_categories)
+                self.finalize(row, scored, legacy)
             return None
         source, thread_id = row["source"], row["thread_id"]
         previous = [
@@ -293,12 +287,22 @@ class _Run:
         if covered < len(events) and covered <= self.stored_coverage(job, rating):
             self.error(row, _no_progress(job))
             return
+        provided = {name: value for name, value in rating.categories.items() if name not in RULE_CATEGORIES}
+        categories = {**provided, **rule_categories(events[:covered], self.config.actions)}
         previous_decision = row["decision"] if row["rated_at"] is not None else None
+        legacy = previous_decision is not None and stored_categories(row["categories"])[1]
         decision = never_looser(
             previous_decision,
-            decide(rating.categories, self.config.actions),
-            running=job.running or covered < len(events),
+            decide(categories, self.config.actions),
+            running=job.running or covered < len(events) or legacy,
         )
+        stored = {name: category_entry(name, value) for name, value in categories.items()}
+        if legacy:
+            stored |= {
+                name: entry
+                for name, entry in row["categories"].items()
+                if name in RULE_CATEGORIES and entry.get("by") != "rule" and entry.get("decision") == "yes"
+            }
         saved = self.repo.save_rating(
             source,
             thread_id,
@@ -306,9 +310,7 @@ class _Run:
             provider=self.provider.name,
             status="ok",
             error=None,
-            categories={
-                name: {"score": value.score, "decision": value.decision} for name, value in rating.categories.items()
-            },
+            categories=stored,
             extras=rating.extras,
             versions={**rating.versions, "actions": self.digest},
             checked=[[event.key, event.sha256] for event in events[:covered]],

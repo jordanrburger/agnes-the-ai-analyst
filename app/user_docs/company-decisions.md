@@ -93,25 +93,25 @@ When you record a decision, you can list memory notes it contradicts. Each one g
 
 ## Settling something in a conversation
 
-When your organization turns decision cards on, Agnes may ask you to settle
+When your organization turns decision cards on, {{ brand }} may ask you to settle
 something its knowledge has not settled, right under its answer, when your
-conversation is about it. For example, Agnes may know two ways to count ARR,
+conversation is about it. For example, {{ brand }} may know two ways to count ARR,
 or use a fact nobody has confirmed. The card shows each answer with a button,
 and **Not sure**, **Ask someone** and **Not me**.
 
 - When you decide questions in that area, your answer becomes a company
-  decision in your name, and Agnes follows it for everyone from then on. For a
+  decision in your name, and {{ brand }} follows it for everyone from then on. For a
   fact, the same holds when you curate that area's knowledge. The card tells
   you which.
 - Otherwise your answer goes to the people who decide: a decision request for
-  two answers, or a note to the curators for a fact. Agnes tells you what they
+  two answers, or a note to the curators for a fact. {{ brand }} tells you what they
   decide. If someone answers differently after a decision, they are asked to
   look at it again.
-- You are never asked about something you taught Agnes yourself.
-- **Ask someone** suggests up to three colleagues and says why. Agnes sends
+- You are never asked about something you taught {{ brand }} yourself.
+- **Ask someone** suggests up to three colleagues and says why. {{ brand }} sends
   your question only when you pick one. They see it under their next answer
-  in Agnes, before anything else Agnes would ask them, and in the chat app they
-  use with Agnes when they linked one. You get a notice when they answer, are
+  in {{ brand }}, before anything else {{ brand }} would ask them, and in the chat app they
+  use with {{ brand }} when they linked one. You get a notice when they answer, are
   not sure, or pass. A question nobody answers closes after two weeks.
 - A card starts small, with the question and an **Answer** button that opens it. It stays
   in its conversation until you answer it, unless you close it with **×**,
@@ -122,16 +122,16 @@ and **Not sure**, **Ask someone** and **Not me**.
 - With **Brain autopilot** on, cards are only about two versions of something,
   never about a fact nobody confirmed. A card goes to the people behind each
   version and to the owner of a metric the question names, under their answer
-  in Agnes when the conversation is about it. When a new statement contradicts
+  in {{ brand }} when the conversation is about it. When a new statement contradicts
   a stored fact and you are not talking about it, the Brain page comment on it
   tags you, and admins see it on Decision requests. A team rule that differs
   from a definition is asked about only in a conversation about it, as without
   autopilot. It is settled when both sides pick the same
   version, or when an admin or the metric's owner answers; other answers count
   as votes. The version that loses is removed from what
-  Agnes knows, and the Brain page that showed the disagreement is rewritten.
-- In Claude Code, an Agnes workspace shows the same question after Claude's
-  answer, with a link to settle it in Agnes. `agnes open-items` lists what you
+  {{ brand }} knows, and the Brain page that showed the disagreement is rewritten.
+- In Claude Code, an {{ brand }} workspace shows the same question after Claude's
+  answer, with a link to settle it in {{ brand }}. `agnes open-items` lists what you
   may settle; `agnes open-items off` turns it off.
 
 ## From the command line

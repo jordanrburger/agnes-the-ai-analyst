@@ -39,6 +39,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | Your personal notes file (`CLAUDE.local.md`) | Uploaded by `agnes push` | Your own workspace |
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
 | Your usage on a Claude Enterprise seat: counts per day and product, never the text | Anthropic's reports, only on instances that connect Claude Enterprise | [Activity center](/me/activity), when the data package is shared with you; admins, and anyone the table's row rule lets read your rows, who also see your name and your seat tokens on the leaderboard when the leaderboard is on |
+| Which pages you open, what you click and when something fails in the browser, as page names, the technical name of the control and timings, never what you type, a label, the text on the page or a query string | The web app, unless an admin turns it off | Admins, in the server's telemetry, and not shown to people |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
 | Actions that change things (grants, uploads, settings) | The audit log | Admins, or only people with Audit log access (see below) |
 | A shadow run of an agent run: its answer and how it compared with the real answer | Only when an admin turns on shadow runs, which repeat some read-only runs of agents on tools only on other models; see [Running an agent without a sandbox](/documentation/agents#running-an-agent-without-a-sandbox) | Not shown to people; admins |
@@ -143,16 +144,30 @@ What changes for you:
 - **Rating failures never open anything.** If rating fails, the conversation
   stays as closed as it was until a rating succeeds.
 - **Secrets are masked first.** Known kinds of keys and tokens are replaced
-  before a conversation is sent for rating.
+  before a conversation is sent for rating, AWS keys and private keys
+  included. Whether a key was found is recorded as the `secrets` category of
+  the rating.
 
 Collaborative channel threads are not rated and are shared as before. You can
 always mark a session private yourself, and it is never rated afterwards.
 
-You can see how each of your sessions was rated: the Sessions table of
+You can see how each of your sessions and chats was rated: the Ratings view of
+[your activity](/me/activity?view=ratings) lists them with each category's score
+and a Yes or No, the Sessions table of
 [your activity](/me/activity?view=sessions) shows the scores and when the session
 was rated, and `agnes sessions ratings` lists the same for all your rated sessions
 and chats. Other administrators see only whether a conversation is restricted, to
 be erased or not checked yet, never its scores.
+
+If a rating looks wrong, press "Report a wrong rating" on its row in the Ratings
+view, or run `agnes sessions report <id> -m "what is wrong"` (`chat/<id>` for a
+chat). The report is an issue, listed in [your issues](/me/issues), that
+administrators with transcript access read. It carries the decision, not the
+scores. You can restrict your own session at once yourself, without waiting for
+an answer.
+
+What each category means, and what happens after a rating, is in
+[How your sessions are classified](/documentation/session-classification).
 
 #### When your workspace's export policy is off
 
@@ -160,7 +175,7 @@ When your workspace policy sets `"session_content_export": false`, live
 telemetry marks a session private as it starts. The server erases its content
 and keeps what arrives later without it. Your usage still counts, which also
 keeps you within any telemetry requirement your group has. The session gets no
-analysis and no memory signals. Agnes servers support this policy; `agnes
+analysis and no memory signals. {{ brand }} servers support this policy; `agnes
 update` installs the workspace hook that applies it.
 
 What this does not do:
@@ -255,7 +270,7 @@ telemetry of it.
 
 ### Keep a session or a chat stored but readable only by the people in it
 
-When your administrator has turned on session sensitivity, Agnes scores each
+When your administrator has turned on session sensitivity, {{ brand }} scores each
 analysed session and restricts the ones that look confidential or personal.
 To restrict one of your own sessions yourself, use Restrict in the Sessions
 table of [your activity](/me/activity?view=sessions) (Remove restriction undoes it), or run:

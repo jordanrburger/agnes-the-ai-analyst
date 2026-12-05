@@ -1,7 +1,7 @@
 ---
 title: Connecting your AI tools
 summary: Use {{ brand }} from Claude Code, Cursor, VS Code and other MCP clients with one connector URL.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 10
 ---
 
@@ -154,8 +154,8 @@ Google account, connect yours once. See
   every token with that name, then set up Cowork again on your other
   computers, because their tokens have the same name.
 - **Removing a connector** from your AI tool disconnects that tool. When the
-  tool signed in through Agnes and revokes its sign-in as it disconnects,
-  every credential Agnes gave that tool for your account stops working at
+  tool signed in through {{ brand }} and revokes its sign-in as it disconnects,
+  every credential {{ brand }} gave that tool for your account stops working at
   once. To stop a token-based connection completely, also revoke its token.
 - **Signing out signs out your connectors.** When you sign out of {{ brand }},
   change or reset your password, or an admin ends your sessions, every tool

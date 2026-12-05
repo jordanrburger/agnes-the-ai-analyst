@@ -1,7 +1,7 @@
 ---
 title: Using {{ brand }} from Codex
 summary: Set up {{ brand }} for the Codex command-line tool, trust its hooks once, and run agnes commands and upload sessions from a Codex workspace.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 25
 ---
 
@@ -77,7 +77,7 @@ The review lasts across {{ brand }} upgrades.
   folders.
 - **The `agnes` tools.** Two Codex MCP servers offer the data tools. The hosted
   one, `agnes_server`, has catalog, schema, metrics, glossary, documentation and
-  the rest of the server-side tools; it signs in with your Agnes login through
+  the rest of the server-side tools; it signs in with your {{ brand }} login through
   `agnes mcp headers`, so no token is stored in Codex's settings. The local one,
   `agnes`, has query, snapshots and pull. Codex starts it for you.
 - **Skills and plugins.** The skills in your workspace, and the plugins in your
@@ -128,7 +128,7 @@ When your workspace policy sets `"session_content_export"` to `false`, a Codex
 session started there or in one of its subfolders is marked private as it
 starts. This needs the session start hook: until you have trusted it, nothing
 is marked and those sessions keep their content. Sessions in other folders are
-unaffected. Agnes servers support this policy; `agnes update` installs the
+unaffected. {{ brand }} servers support this policy; `agnes update` installs the
 workspace hook. See
 [Privacy and your data](/documentation/privacy-and-your-data).
 

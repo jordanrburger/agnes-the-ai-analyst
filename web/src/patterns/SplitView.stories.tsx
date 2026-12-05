@@ -27,7 +27,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'For working through records one by one (Inbox, Agents): the list on the left, the open record on the right, each scrolling on its own. The list is 448px wide from 1280px and 320px from 940px to 1279px; pages never set their own width, so every split list lines up. Below 940px, and on a touch screen under 480px tall (a phone in landscape), they take turns: the record replaces the list and its own Back returns. Pass no empty message when the list is empty, so the record side stays blank instead of asking to pick something that is not there.',
+          'For working through records one by one (Inbox, Agents): the list on the left, the open record on the right, each scrolling on its own. The list is 448px wide from 1280px and 320px from 940px to 1279px; pages never set their own width, so every split list lines up. Below 940px, and on a touch screen whose short side is under 480px (a phone in landscape), they take turns: the record replaces the list and its own Back returns. Pass no empty message when the list is empty, so the record side stays blank instead of asking to pick something that is not there.',
       },
     },
   },

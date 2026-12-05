@@ -1,7 +1,7 @@
 ---
 title: Guests on an artifact
 summary: Invite a person outside your organization to read or comment on one artifact, and what a guest can and cannot do.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 37
 requires: artifact_guests
 ---

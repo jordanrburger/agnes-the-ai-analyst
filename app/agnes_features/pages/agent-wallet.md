@@ -1,6 +1,6 @@
 # Agents that can pay
 
-**In Agnes:** Wallet, and the **Spending** section of an agent on Agents
+**In {{ brand }}:** Wallet, and the **Spending** section of an agent on Agents
 
 Give an agent a small budget for one task, and it can buy the paid data or service it needs to finish it, while finance sees every purchase and can stop spending at any moment.
 
@@ -132,7 +132,7 @@ its own budget.
 - **Turning it off stops new spending only.** Finance views, reconciliation
   and freezes keep working.
 - **Risk to know.** Whoever holds the wallet's key can move everything in it
-  outside Agnes; limits and freezes bind only what agents do through Agnes.
+  outside {{ brand }}; limits and freezes bind only what agents do through {{ brand }}.
   Keep in the wallet only what you are willing to lose.
 - **Creating a mandate** needs an interactive sign-in or your own
   full-surface token; the default terminal login and agent tokens are
@@ -147,15 +147,15 @@ its own budget.
 ```diagram
 title: A brokered purchase
 kind: sequence
-nodes: Agent (sandbox); Agnes wallet service; Merchant (x402 service); Blockchain (Base, USDC)
-edges: Agent (sandbox) -> Agnes wallet service: wallet_paid_fetch(url, max_amount_usd, purpose, expect, idempotency key); Agnes wallet service -> Merchant (x402 service): unpaid request; Merchant (x402 service) -> Agnes wallet service: 402 + price, payee, network; Agnes wallet service -> Agnes wallet service: manifest, intent check, reserve against mandate, allowance, merchant and instance limits; Agnes wallet service -> Merchant (x402 service): same request + signed payment authorization; Merchant (x402 service) -> Agent (sandbox): response (via Agnes); Merchant (x402 service) -> Blockchain (Base, USDC): settle transfer; Blockchain (Base, USDC) -> Agnes wallet service: reconciliation marks the purchase settled
-caption: The agent never holds a key, a signature or a credential; Agnes makes the request, checks every limit and signs.
+nodes: Agent (sandbox); {{ brand }} wallet service; Merchant (x402 service); Blockchain (Base, USDC)
+edges: Agent (sandbox) -> {{ brand }} wallet service: wallet_paid_fetch(url, max_amount_usd, purpose, expect, idempotency key); {{ brand }} wallet service -> Merchant (x402 service): unpaid request; Merchant (x402 service) -> {{ brand }} wallet service: 402 + price, payee, network; {{ brand }} wallet service -> {{ brand }} wallet service: manifest, intent check, reserve against mandate, allowance, merchant and instance limits; {{ brand }} wallet service -> Merchant (x402 service): same request + signed payment authorization; Merchant (x402 service) -> Agent (sandbox): response (via {{ brand }}); Merchant (x402 service) -> Blockchain (Base, USDC): settle transfer; Blockchain (Base, USDC) -> {{ brand }} wallet service: reconciliation marks the purchase settled
+caption: The agent never holds a key, a signature or a credential; {{ brand }} makes the request, checks every limit and signs.
 ```
 
 **The payment protocol.** Merchants speak x402: a web service answers
 `402 Payment Required` with a price, payee and network, and accepts a signed
 payment authorization in USDC (a dollar-pegged stablecoin) on the repeated
-request. Agnes pays on the Base network. A new wallet uses Base Sepolia (test
+request. {{ brand }} pays on the Base network. A new wallet uses Base Sepolia (test
 USDC with no value); Base mainnet (real USDC) is an explicit admin step.
 
 **Brokered, not handed over.** The sandbox cannot reach a merchant: plain
@@ -168,7 +168,7 @@ redirects are not followed.
 
 **One wallet, bounded loss.** Each instance has one operating wallet. Its key
 is stored encrypted in the server's vault and used only to sign validated USDC
-transfers. The treasury stays outside Agnes; finance tops the wallet up by
+transfers. The treasury stays outside {{ brand }}; finance tops the wallet up by
 hand, so the balance caps what can be lost.
 
 **A ledger that tolerates uncertainty.** A purchase moves through *reserved* →

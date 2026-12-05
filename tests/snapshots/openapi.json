@@ -7827,6 +7827,19 @@
             "title": "Tabs",
             "type": "array"
           },
+          "trust": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pages the app's data check covers (`tabs`), the parameter that carries the month on screen and the pages that explain a failure; null when the app declares no check.",
+            "title": "Trust"
+          },
           "ui_targets": {
             "items": {
               "additionalProperties": true,
@@ -13876,6 +13889,163 @@
           "name"
         ],
         "title": "AppProgressOwnerOut",
+        "type": "object"
+      },
+      "AppTrustEntityOut": {
+        "description": "A company whose data for the month hasn't arrived, by the app's code and its name.",
+        "properties": {
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "label"
+        ],
+        "title": "AppTrustEntityOut",
+        "type": "object"
+      },
+      "AppTrustOut": {
+        "description": "Whether the data behind a month's numbers can be trusted on one page, from the app's declared check.",
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "applies": {
+            "description": "False when the page isn't one the app's check covers; nothing else is set then.",
+            "title": "Applies",
+            "type": "boolean"
+          },
+          "details_tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details Tab"
+          },
+          "failed_count": {
+            "default": 0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "freshness_measured": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness Measured"
+          },
+          "missing": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AppTrustEntityOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "no_data": {
+            "default": false,
+            "title": "No Data",
+            "type": "boolean"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "reasons": {
+            "description": "Up to three failed checks as plain sentences.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "sources_tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources Tab"
+          },
+          "stale_tables": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AppTrustTableOut"
+            },
+            "title": "Stale Tables",
+            "type": "array"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "stale",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "app",
+          "period",
+          "applies"
+        ],
+        "title": "AppTrustOut",
+        "type": "object"
+      },
+      "AppTrustTableOut": {
+        "description": "A key table the app imported too long ago, by the app's own key and a readable name.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_import": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Import"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "AppTrustTableOut",
         "type": "object"
       },
       "AppliedPurchaseFilters": {
@@ -137995,6 +138165,118 @@
         "title": "RateRequest",
         "type": "object"
       },
+      "RatingHistoryPage": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/RatingHistoryRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "limit",
+          "rows"
+        ],
+        "title": "RatingHistoryPage",
+        "type": "object"
+      },
+      "RatingHistoryRow": {
+        "properties": {
+          "categories": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CategoryScore"
+            },
+            "default": {},
+            "title": "Categories",
+            "type": "object"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "rated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rated At"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "versions": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Versions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "status",
+          "decision",
+          "id"
+        ],
+        "title": "RatingHistoryRow",
+        "type": "object"
+      },
       "RatingOut": {
         "properties": {
           "categories": {
@@ -138068,6 +138350,49 @@
           "decision"
         ],
         "title": "RatingOut",
+        "type": "object"
+      },
+      "RatingReportBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RatingReportBody",
+        "type": "object"
+      },
+      "RatingReported": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "source",
+          "thread_id"
+        ],
+        "title": "RatingReported",
         "type": "object"
       },
       "RatingsPage": {
@@ -138258,6 +138583,18 @@
             ],
             "description": "Connections that run with the owner's login only: the sentence to show about it, whose account it uses, or that it fails on the owner's side.",
             "title": "Acts As Sentence"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Connections only: an admin deleted the connection, so the agent cannot use it until it is removed from the agent.",
+            "title": "Deleted"
           },
           "display_name": {
             "anyOf": [
@@ -191580,6 +191917,212 @@
         "title": "WatchUpdate",
         "type": "object"
       },
+      "WebEventIn": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "maximum": 3600000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "enum": [
+              "pageview",
+              "action",
+              "error",
+              "timing"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "path": {
+            "maxLength": 300,
+            "pattern": "^/",
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "maximum": 999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "visit": {
+            "maxLength": 40,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Visit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "visit"
+        ],
+        "title": "WebEventIn",
+        "type": "object"
+      },
+      "WebEventsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/WebEventIn"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "WebEventsIn",
+        "type": "object"
+      },
+      "WebEventsResponse": {
+        "properties": {
+          "actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "exits": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Exits",
+            "type": "array"
+          },
+          "load": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Load",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "pages": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "timeline": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Timeline",
+            "type": "array"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "pages",
+          "exits",
+          "errors",
+          "actions",
+          "load",
+          "timeline",
+          "user",
+          "notes"
+        ],
+        "title": "WebEventsResponse",
+        "type": "object"
+      },
       "WebJourneySampleIn": {
         "additionalProperties": false,
         "properties": {
@@ -196376,6 +196919,50 @@
         "title": "WorkflowTaskAnswerOut",
         "type": "object"
       },
+      "WorkflowTaskEscalation": {
+        "properties": {
+          "escalated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalated At"
+          },
+          "first_person": {
+            "description": "The name of the person the question went to first.",
+            "title": "First Person",
+            "type": "string"
+          },
+          "mode": {
+            "description": "add: both people may answer and the first answer counts. hand_over: only the second may.",
+            "title": "Mode",
+            "type": "string"
+          },
+          "second_person": {
+            "description": "The name of the person it was escalated to.",
+            "title": "Second Person",
+            "type": "string"
+          },
+          "yours": {
+            "description": "True when you are the second person.",
+            "title": "Yours",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "first_person",
+          "second_person",
+          "yours"
+        ],
+        "title": "WorkflowTaskEscalation",
+        "type": "object"
+      },
       "WorkflowTaskItem": {
         "properties": {
           "answer_schema": {
@@ -196395,10 +196982,27 @@
             ],
             "title": "Artifact Id"
           },
+          "can_answer": {
+            "default": true,
+            "description": "Whether you can answer it now. False for a message that asks for nothing, for a question that is answered, expired or cancelled, and once it was handed over to someone else.",
+            "title": "Can Answer",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "escalation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowTaskEscalation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once an unanswered question was escalated to a second person; null before that."
           },
           "expires_at": {
             "format": "date-time",
@@ -237046,6 +237650,129 @@
         ]
       }
     },
+    "/api/admin/session-analysis/sensitivity/history": {
+      "get": {
+        "description": "Earlier ratings of sessions, newest first. The current rating is in `/ratings`. Super admins only, in super admin mode.",
+        "operationId": "rating_history_api_admin_session_analysis_sensitivity_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "analyst",
+                    "chat"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "thread_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingHistoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rating History",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/sensitivity/provider-key": {
       "delete": {
         "description": "Remove the HTTP provider's bearer token. Ratings through the HTTP provider fail until a token is set\nagain. Only while the session_sensitivity switch is on.",
@@ -237233,6 +237960,25 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only thread ids that contain this text.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only thread ids that contain this text.",
+              "title": "Q"
             }
           },
           {
@@ -251157,6 +251903,104 @@
           }
         },
         "summary": "Usage Summary",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/web-events": {
+      "get": {
+        "description": "What people did in the browser: busiest pages, where visits ended, errors,\nactions and page load times, plus one person's timeline when ``user`` is given.\nPostgres-backed instances only (typed 501 otherwise).",
+        "operationId": "web_events_api_admin_telemetry_web_events_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Email or user id; adds that person's timeline",
+            "in": "query",
+            "name": "user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Email or user id; adds that person's timeline",
+              "title": "User"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebEventsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Web Events",
         "tags": [
           "admin-telemetry"
         ]
@@ -283225,6 +284069,107 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/trust": {
+      "get": {
+        "description": "Whether the data behind ``period``'s numbers can be trusted, from the app's own check.\n\nThe app declares which read action answers this in ``trust`` in ``agnes-config/views.json``;\nit runs as the person asking. The app page shows an Old data bar or a Not ready stop from it.",
+        "operationId": "read_data_app_trust_api_data_apps__slug__trust_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The month as YYYY-MM; the month being closed when omitted.",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The month as YYYY-MM; the month being closed when omitted.",
+              "title": "Period"
+            }
+          },
+          {
+            "description": "The page on screen; a page the check doesn't cover isn't asked about.",
+            "in": "query",
+            "name": "tab",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page on screen; a page the check doesn't cover isn't asked about.",
+              "title": "Tab"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTrustOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Data App Trust",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/ui-commands": {
       "get": {
         "operationId": "poll_data_app_ui_commands_api_data_apps__slug__ui_commands_get",
@@ -305808,6 +306753,25 @@
             }
           },
           {
+            "description": "Only thread ids that contain this text.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only thread ids that contain this text.",
+              "title": "Q"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -305853,6 +306817,217 @@
           }
         },
         "summary": "Own Ratings",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/sessions/ratings/history": {
+      "get": {
+        "description": "Earlier ratings of the caller's own sessions, newest first. The current rating is in `/ratings`.",
+        "operationId": "own_rating_history_api_me_sessions_ratings_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "analyst",
+                    "chat"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "thread_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingHistoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Rating History",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/sessions/ratings/{source}/{thread_id}/report": {
+      "post": {
+        "description": "File an issue that says one of the caller's own ratings is wrong. Administrators with transcript access read it.",
+        "operationId": "report_rating_api_me_sessions_ratings__source___thread_id__report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "enum": [
+                "analyst",
+                "chat"
+              ],
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingReportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingReported"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Rating",
         "tags": [
           "me"
         ]
@@ -321164,6 +322339,65 @@
         "summary": "Telegram Verify",
         "tags": [
           "telegram"
+        ]
+      }
+    },
+    "/api/telemetry/web-events": {
+      "post": {
+        "description": "Take the browser's pageviews, actions, errors and timings.\n\nEvery error also becomes an anonymous ``client_error`` log record. The\nevents themselves are stored with the caller's user id only on Postgres\nwith ``features.web_journey_metrics`` on; otherwise the answer carries\n``X-Agnes-Web-Events: errors-only`` so the page stops sending the rest.",
+        "operationId": "ingest_web_events_api_telemetry_web_events_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebEventsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Web Events",
+        "tags": [
+          "telemetry"
         ]
       }
     },
@@ -336482,7 +337716,7 @@
     },
     "/api/v1/chat-connections/{source_id}/agent": {
       "delete": {
-        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT.",
+        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT. Removes only that connection, also one an admin deleted or no longer shares with the\nowner, and leaves the agent's other access as it is. With `?agent=` it is plain agent management, like\n`PUT /api/v1/agents/{agent_id}`, so it works whether or not agent chat setup is available; with `?session=`\nit needs agent chat setup like the rest of this router.",
         "operationId": "detach_chat_connection_api_v1_chat_connections__source_id__agent_delete",
         "parameters": [
           {
@@ -352836,7 +354070,7 @@
     },
     "/api/workflow-tasks": {
       "get": {
-        "description": "Workflow steps waiting for your answer: the tasks given to you by name.",
+        "description": "Workflow steps waiting for your answer: the tasks given to you by name or escalated to you.",
         "operationId": "list_my_tasks_api_workflow_tasks_get",
         "parameters": [
           {
@@ -352942,7 +354176,7 @@
     },
     "/api/workflow-tasks/{task_id}": {
       "get": {
-        "description": "One workflow task, for the person it was given to. It needs no access to the workflow itself.",
+        "description": "One workflow task, for the person it was given to or escalated to. It needs no access to the workflow.",
         "operationId": "show_task_api_workflow_tasks__task_id__get",
         "parameters": [
           {

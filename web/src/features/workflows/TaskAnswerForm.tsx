@@ -238,6 +238,47 @@ function WaitLine({ task }: { task: WorkflowTask }) {
   )
 }
 
+function EscalationNote({ task }: { task: WorkflowTask }) {
+  const escalation = task.escalation
+  if (!escalation) return null
+  const handedOver = escalation.mode === 'hand_over'
+  const asked = <Timestamp value={task.created_at} focusable={false} />
+  if (escalation.yours) {
+    return (
+      <Note tone="neutral" heading="Escalated to you">
+        {escalation.first_person} was asked first ({asked}) and has not answered.{' '}
+        {handedOver
+          ? 'Only you can answer now.'
+          : 'Either of you can answer; the first answer counts.'}
+      </Note>
+    )
+  }
+  return (
+    <Note tone="neutral" heading={handedOver ? 'Handed over' : 'Escalated'}>
+      You were asked first ({asked}) and the question went on to {escalation.second_person}
+      {escalation.escalated_at ? (
+        <>
+          {' ('}
+          <Timestamp value={escalation.escalated_at} focusable={false} />)
+        </>
+      ) : null}
+      .{' '}
+      {handedOver
+        ? 'Only they can answer now; nothing more is needed from you.'
+        : 'Either of you can answer; the first answer counts.'}
+    </Note>
+  )
+}
+
+export function TaskHandedOver({ task }: { task: WorkflowTask }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <EscalationNote task={task} />
+      <TaskQuestion task={task} />
+    </div>
+  )
+}
+
 export function TaskMessage({ task }: { task: WorkflowTask }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
@@ -279,6 +320,7 @@ export function TaskAnswerForm({
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
+      <EscalationNote task={task} />
       <TaskQuestion task={task} />
       {decision ? (
         <DecisionForm decision={decision} onAnswer={onAnswer} busy={busy} />

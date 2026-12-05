@@ -2424,7 +2424,7 @@ async def lifespan(app):
         try:
             from src.marketplace import seed_builtin_marketplace
 
-            seed_builtin_marketplace()
+            await asyncio.to_thread(seed_builtin_marketplace)
         except Exception as e:
             logger.warning("Could not seed built-in marketplace: %s", e)
 

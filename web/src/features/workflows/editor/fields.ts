@@ -104,6 +104,12 @@ export interface Control {
   read: (source: Obj) => FormValues
   write?: (values: FormValues, source: Obj) => unknown
   also?: (values: FormValues, source: Obj) => FieldChange[]
+  shown?: (source: Obj) => ShownRow[] | null
+}
+
+export interface ShownRow {
+  label: string
+  value: string
 }
 
 export interface AppJobChoices {
@@ -660,21 +666,117 @@ function selectControl(
 }
 
 function answerControl(field: EditorField, body: Obj, ctx: ControlContext): Control {
-  const control = selectControl(
-    field.key,
-    field,
-    field.options ?? [],
-    valueAt(body, field.key),
-    ctx,
-  )
+  const options = field.options ?? []
+  const usual = options[0]?.value ?? ''
+  const control = selectControl(field.key, field, options, valueAt(body, field.key), ctx)
+  const name = fieldName(field.key)
+  const chosen = (values: FormValues) => textOf(values[name]) || usual
   return {
     ...control,
+    read: (source) => ({ [name]: textOf(valueAt(source, field.key)) || usual }),
+    write: (values) => (chosen(values) === usual ? null : chosen(values)),
     also: (values, from) =>
-      control.write?.(values, from) === 'none'
-        ? ['output_schema', 'checks']
+      chosen(values) === 'none'
+        ? ['output_schema', 'checks', 'escalate']
             .filter((key) => valueAt(from, key) !== undefined)
             .map((key) => ({ key, value: null }))
         : [],
+  }
+}
+
+const ESCALATE = 'escalate'
+const ESCALATE_HOURS = 'escalate.after_hours'
+const ESCALATE_TO = 'escalate.to'
+const ESCALATE_MODE = 'escalate.mode'
+const NEVER_ESCALATED = 'Never'
+
+function escalateControl(
+  hours: EditorField,
+  to: EditorField,
+  mode: EditorField,
+  body: Obj,
+  ctx: ControlContext,
+): Control {
+  const hoursName = fieldName(hours.key)
+  const toName = fieldName(to.key)
+  const modeName = fieldName(mode.key)
+  const kinds = to.binding_kinds ?? []
+  const fixed = to.options ?? []
+  const modes = mode.options ?? []
+  const usualTo = fixed[0]?.value ?? ''
+  const usualMode = modes[0]?.value ?? ''
+  const filled = (values: FormValues) => numberValue(values[hoursName]) !== null
+  const everyone = [...fixed, ...bindingOptions(ctx.definition, kinds)]
+  const savedTo = textOf(valueAt(body, to.key))
+  const people = everyone.filter(
+    (option) => option.value !== textOf(body.human) || option.value === savedTo,
+  )
+  const labelOf = (options: readonly SelectOption[], value: string) =>
+    options.find((option) => option.value === value)?.label ?? value
+  return {
+    key: ESCALATE,
+    shown: (source) => {
+      const after = valueAt(source, hours.key)
+      if (typeof after !== 'number') return [{ label: hours.label, value: NEVER_ESCALATED }]
+      return [
+        { label: hours.label, value: String(after) },
+        { label: to.label, value: labelOf(everyone, textOf(valueAt(source, to.key)) || usualTo) },
+        {
+          label: mode.label,
+          value: labelOf(modes, textOf(valueAt(source, mode.key)) || usualMode),
+        },
+      ]
+    },
+    fields: [
+      {
+        kind: 'number',
+        name: hoursName,
+        label: hours.label,
+        help: hours.help,
+        min: hours.limits?.minimum ?? undefined,
+        max: hours.limits?.maximum ?? undefined,
+        placeholder: NEVER_ESCALATED,
+        problems: ctx.problems(hours.key),
+      },
+      bindingField({
+        name: toName,
+        label: to.label,
+        help: to.help,
+        options: withCurrent(people, savedTo),
+        kinds,
+        tools: ctx.bindings,
+        problems: ctx.problems(to.key),
+        visibleWhen: filled,
+      }),
+      {
+        kind: 'select',
+        name: modeName,
+        label: mode.label,
+        help: mode.help,
+        options: withCurrent(modes, textOf(valueAt(body, mode.key))),
+        problems: ctx.problems(mode.key),
+        visibleWhen: filled,
+      },
+    ],
+    read: (source) => {
+      const after = valueAt(source, hours.key)
+      return {
+        [hoursName]: typeof after === 'number' ? after : null,
+        [toName]: textOf(valueAt(source, to.key)) || usualTo,
+        [modeName]: textOf(valueAt(source, mode.key)) || usualMode,
+      }
+    },
+    write: (values, source) => {
+      const after = numberValue(values[hoursName])
+      if (after === null) return null
+      const chosen = textOf(values[modeName]) || usualMode
+      const written = chosen !== usualMode || valueAt(source, mode.key) !== undefined
+      return {
+        after_hours: after,
+        to: textOf(values[toName]) || usualTo,
+        ...(written ? { mode: chosen } : {}),
+      }
+    },
   }
 }
 
@@ -1817,6 +1919,13 @@ export function stepControls(
       if (kind === 'human' && field.key === 'fallback') return []
       if (kind === 'human' && field.key === 'output_schema' && body.answer === 'none') return []
       if (kind === 'human' && field.key === 'answer') return [answerControl(field, body, ctx)]
+      if (kind === 'human' && field.key.startsWith(`${ESCALATE}.`)) {
+        const to = fields.find((other) => other.key === ESCALATE_TO)
+        const mode = fields.find((other) => other.key === ESCALATE_MODE)
+        if (!to || !mode) return fieldControls(field, body, ctx)
+        if (field.key !== ESCALATE_HOURS || body.answer === 'none') return []
+        return [escalateControl(field, to, mode, body, ctx)]
+      }
       return fieldControls(field, body, ctx)
     }),
     ...yamlOnlyControls(entry.yaml_only, body, ctx.definition),

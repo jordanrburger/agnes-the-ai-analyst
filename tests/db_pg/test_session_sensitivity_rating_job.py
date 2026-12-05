@@ -17,18 +17,21 @@ class FakeProvider:
 
     def __init__(self):
         self.calls = []
+        self.texts = []
         self.answer = {}
+        self.extra = {}
         self.covered = None
         self.fail = False
 
     def rate(self, *, content_id, source, events, raw_lines, previous, origin=None):
         self.calls.append([event.key for event in events])
+        self.texts.extend([event.text for event in events] + list(raw_lines))
         if self.fail:
             return error_rating("provider down")
         categories = {
             name: CategoryResult(score=90.0, decision="yes") if name in self.answer else CategoryResult(1.0, "no")
             for name in ("mnpi", "personal", "pii_high")
-        }
+        } | self.extra
         position = len(events) - 1 if self.covered is None else self.covered
         return Rating(
             status="ok",
@@ -150,6 +153,48 @@ def test_unrated_session_is_rated_and_checked_part_stored(job):
     assert len(job.provider.calls) == 1
 
 
+def test_a_session_with_a_token_stores_secrets_yes_and_the_provider_never_sees_it(job):
+    token = "ghp_" + "a" * 36
+    _append(job.engine, "s-secret", [f"use {token} please", "ok"], ENDED)
+    assert job.run()["rated"] == 1
+    row = job.row("s-secret")
+    assert (row["categories"]["secrets"]["decision"], row["decision"]) == ("yes", "normal")
+    assert job.provider.texts and not any(token in text for text in job.provider.texts)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "AKIA" + "ABCDEFGHIJKLMNOP",
+        "-----BEGIN " + "PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n-----END " + "PRIVATE KEY-----",
+    ],
+)
+def test_an_aws_or_private_key_stores_secrets_yes_and_the_provider_never_sees_it(job, key):
+    _append(job.engine, "s-key", [f"use {key} please", "ok"], ENDED)
+    assert job.run()["rated"] == 1
+    assert job.row("s-key")["categories"]["secrets"]["decision"] == "yes"
+    assert job.provider.texts and not any("ABCDEFGHIJKLMNOP" in t or "MIIBOg" in t for t in job.provider.texts)
+
+
+def test_a_completed_session_rated_before_the_upgrade_is_not_rated_again_and_its_coverage_still_verifies(job):
+    import hashlib
+
+    from src.session_sensitivity import events as ev
+
+    aws = "AKIA" + "ABCDEFGHIJKLMNOP"
+    _append(job.engine, "s-mask", ["the task-management-service is down", f"use {aws} please", "ok"], ENDED)
+    _received(job.engine, "s-mask", ENDED)
+    assert job.run()["rated"] == 1
+    before = [("k0", "user\nthe ta<secret> is down"), ("k1", f"assistant\nuse {aws} please"), ("k2", "user\nok")]
+    main_checked = [[key, hashlib.sha256(text.encode()).hexdigest()] for key, text in before]
+    assert job.row("s-mask")["checked"] == main_checked
+    calls = len(job.provider.calls)
+    assert job.run()["rated"] == 0 and len(job.provider.calls) == calls
+    events = ev.session_events("s-mask", "owner")[0]
+    assert ev.checked_prefix(events, job.row("s-mask")["checked"]) == len(events) == 3
+    assert [event.text for event in events] == ["the ta<secret> is down", "use <secret> please", "ok"]
+
+
 def test_partial_coverage_never_marks_more_than_covered(job):
     _append(job.engine, "s2", ["a", "b", "c", "d", "e"], ENDED)
     job.provider.covered = 2
@@ -259,6 +304,113 @@ def test_changed_actions_redecide_stored_ratings_without_the_provider(job):
     assert len(job.provider.calls) == 1
     assert job.run(actions={"personal": "erase", "pii_high": "erase", "mnpi": "restrict"})["redecided"] == 1
     assert job.row("s7")["decision"] == "erase"
+
+
+def test_a_providers_own_secrets_answer_is_never_stored_or_acted_on(job):
+    _append(job.engine, "s-prov", ["a", "b"], ENDED)
+    _received(job.engine, "s-prov", ENDED)
+    job.provider.extra = {"secrets": CategoryResult(score=95.0, decision="yes")}
+    off = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "off"}
+    job.run(actions=off)
+    row = job.row("s-prov")
+    assert ("secrets" not in row["categories"], row["decision"]) == (True, "normal")
+    job.run(actions={**off, "secrets": "erase"})
+    row = job.row("s-prov")
+    assert (row["decision"], row["erase_due_at"]) == ("normal", None)
+
+
+def test_an_upgrade_never_releases_a_session_a_providers_secrets_answer_restricted(job):
+    _append(job.engine, "s-old", ["a", "b"], ENDED)
+    _received(job.engine, "s-old", ENDED)
+    job.run()
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set decision = 'restrict', versions = versions - 'actions', "
+                """categories = categories || '{"secrets": {"score": 95, "decision": "yes"}}' where thread_id = 's-old'"""
+            )
+        )
+    job.run()
+    assert job.row("s-old")["decision"] == "restrict"
+
+
+def test_a_re_rating_never_releases_a_session_a_providers_secrets_answer_restricted(job):
+    _append(job.engine, "s-retry", ["a", "b"], ENDED)
+    _received(job.engine, "s-retry", ENDED)
+    job.run()
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set decision = 'restrict', status = 'error', "
+                """categories = categories || '{"secrets": {"score": 95, "decision": "yes"}}' """
+                "where thread_id = 's-retry'"
+            )
+        )
+    for _ in range(2):
+        job.run()
+        row = job.row("s-retry")
+        assert (row["status"], row["decision"]) == ("ok", "restrict")
+        assert row["categories"]["secrets"] == {"score": 95, "decision": "yes"}
+        with job.engine.begin() as conn:
+            conn.execute(sa.text("update session_classification set status = 'error' where thread_id = 's-retry'"))
+
+
+def test_a_rule_made_secrets_yes_follows_the_configured_action_on_redecide(job):
+    _append(job.engine, "s-rule", [f"use {'ghp_' + 'a' * 36} please", "ok"], ENDED)
+    _received(job.engine, "s-rule", ENDED)
+    strict = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "restrict"}
+    job.run(actions=strict)
+    assert job.row("s-rule")["decision"] == "restrict"
+    job.run()
+    assert job.row("s-rule")["decision"] == "normal"
+
+
+STRICT = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "restrict"}
+
+
+def _stale(job):
+    from app.worker.kinds_session_sensitivity import actions_digest
+
+    return job.repo.actions_stale_page(actions_digest(SensitivityConfig().actions), 10)
+
+
+def test_a_loosened_action_met_while_running_takes_effect_once_the_session_ends(job):
+    _append(job.engine, "s-loose", [f"use {'ghp_' + 'a' * 36} please", "ok"], RUNNING)
+    _received(job.engine, "s-loose", RUNNING)
+    job.run(actions=STRICT, quiet_minutes=1)
+    assert job.row("s-loose")["decision"] == "restrict"
+    job.run()
+    assert job.row("s-loose")["decision"] == "restrict"
+    assert [row["thread_id"] for row in _stale(job)] == ["s-loose"]
+    assert job.run(quiet_minutes=1)["redecided"] == 1
+    assert job.row("s-loose")["decision"] == "normal"
+    assert _stale(job) == []
+    assert len(job.provider.calls) == 1
+
+
+def test_a_providers_secrets_floor_holds_after_the_session_ends_and_is_not_redecided_each_run(job):
+    _append(job.engine, "s-floor", ["a", "b"], RUNNING)
+    _received(job.engine, "s-floor", RUNNING)
+    job.run(actions=STRICT, quiet_minutes=1)
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set decision = 'restrict', versions = versions - 'actions', "
+                """categories = categories || '{"secrets": {"score": 95, "decision": "yes"}}' where thread_id = 's-floor'"""
+            )
+        )
+    job.run()
+    assert (job.row("s-floor")["decision"], _stale(job)) == ("restrict", [])
+    assert job.run(quiet_minutes=1)["redecided"] == 0
+    assert (job.row("s-floor")["decision"], _stale(job)) == ("restrict", [])
+
+
+def test_an_action_switched_and_switched_back_between_runs_leaves_nothing_stale(job):
+    _append(job.engine, "s-flip", [f"use {'ghp_' + 'a' * 36} please", "ok"], ENDED)
+    _received(job.engine, "s-flip", ENDED)
+    job.run()
+    assert job.run()["redecided"] == 0
+    assert (job.row("s-flip")["decision"], _stale(job)) == ("normal", [])
 
 
 def test_session_without_events_is_not_due(job):
@@ -384,7 +536,7 @@ def test_owner_sees_own_scores_only(job, monkeypatch):
     _route_on(monkeypatch, me_session_ratings, job)
     _rated(job, "t-own", "owner")
     _rated(job, "t-other", "other")
-    page = me_session_ratings.own_ratings(limit=50, offset=0, user={"id": "owner"})
+    page = me_session_ratings.own_ratings(limit=50, offset=0, q=None, user={"id": "owner"})
     assert page.total == 1
     assert [row.thread_id for row in page.rows] == ["t-own"]
     assert page.rows[0].categories["mnpi"].score == 81.5

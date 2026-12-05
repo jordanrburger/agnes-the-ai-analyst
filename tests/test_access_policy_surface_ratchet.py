@@ -421,6 +421,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "granted, by comparing registry locations against the caller's grants; it returns names only and reads "
         "or returns no row, column or value"
     ),
+    "src/source_access/catalog_names.py::addable_catalog_names": (
+        "maps warehouse paths in a refused statement to registered tables the caller cannot read yet and the Data "
+        "Packages they can add to reach them, by comparing registry locations against grants; it returns names "
+        "only and reads or returns no row, column or value"
+    ),
     "src/source_access/catalog_names.py::_rewritten_paths": (
         "replaces warehouse paths in a statement with the catalog names of registered tables the caller is "
         "granted, before any check reads it; it returns statement text only, and the rewritten statement then "

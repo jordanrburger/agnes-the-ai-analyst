@@ -20,7 +20,8 @@ ROOTS = (
     REPO / "config" / "claude_md_template.txt",
     REPO / "docs" / "api-reference.md",
 )
-SUFFIXES = {".py", ".ts", ".tsx", ".js", ".html", ".jinja", ".md", ".txt"}
+SUFFIXES = {".py", ".ts", ".tsx", ".js", ".html", ".jinja", ".md", ".txt", ".json"}
+JSON_COPY_ROOT = REPO / "app" / "agnes_features"
 SKIP_DIRS = {"tests", "__tests__", "testing", "node_modules", "vendor", "spa", "__pycache__", "fonts"}
 GENERATED = {"routeTree.gen.ts", "schema.d.ts"}
 
@@ -36,6 +37,8 @@ def _skipped(path: Path) -> bool:
     if SKIP_DIRS.intersection(path.relative_to(REPO).parts):
         return True
     if path.suffix == ".md" and path.is_relative_to(REPO / "web" / "src"):
+        return True
+    if path.suffix == ".json" and not path.is_relative_to(JSON_COPY_ROOT):
         return True
     return path.name.startswith("test_") or path.name.endswith(
         (".test.ts", ".test.tsx", ".stories.tsx", ".min.js", "_test.py")

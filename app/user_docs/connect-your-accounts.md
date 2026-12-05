@@ -101,8 +101,8 @@ credits. Its availability depends on your Intercom workspace and permissions.
 Paste a Slack message link into chat and ask what the message says. You can
 also ask to find a message by keywords. A personal Slack connection uses your
 account and workspace permissions. If your administrator has enabled
-Slack replies, ask Agnes to reply in the thread. Check the destination and
-message on the approval card and confirm each reply before Agnes sends it.
+Slack replies, ask {{ brand }} to reply in the thread. Check the destination and
+message on the approval card and confirm each reply before {{ brand }} sends it.
 
 If Slack rejects your sign-in, open the Slack connection and reconnect or
 replace your token. If Slack says the connection lacks a permission, ask your

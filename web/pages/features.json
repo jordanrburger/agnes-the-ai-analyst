@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Agnes features",
+    "title": "{{ brand }} features",
     "chrome": "app",
     "admin": false,
     "guard": "agnes_features"

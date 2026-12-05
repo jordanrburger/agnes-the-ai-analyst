@@ -55,6 +55,8 @@ def _approval_wait(row: dict[str, Any], context: dict[str, Any] | None, caller: 
 
 def add_waits_for(steps: list[dict[str, Any]], caller: str | None) -> None:
     from src.repositories import workflow_approvals_repo, workflow_human_tasks_repo
+    from src.repositories.workflow_human_tasks_pg import may_answer
+    from src.workflows.human_tasks import handed_over
 
     refs = {str(step["id"]): found for step in steps if (found := waiting_on(step))}
     approvals = workflow_approvals_repo()
@@ -64,8 +66,13 @@ def add_waits_for(steps: list[dict[str, Any]], caller: str | None) -> None:
         if kind == "question":
             task = workflow_human_tasks_repo().get(ref)
             if task is not None and task["state"] == "open":
-                person = str(task["assignee_user_id"])
-                waits[step_id] = {"kind": kind, "who": "person", "user": person, "you": person == caller}
+                person = str(task["escalated_to_user_id"] if handed_over(task) else task["assignee_user_id"])
+                waits[step_id] = {
+                    "kind": kind,
+                    "who": "person",
+                    "user": person,
+                    "you": caller is not None and may_answer(task, caller),
+                }
             continue
         row = approvals.get(ref)
         if row is not None and row["state"] == "pending":

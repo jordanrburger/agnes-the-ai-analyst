@@ -70,9 +70,18 @@ A session counts as ended once it has been quiet for `quiet_minutes`.
 
 1. Agnes reads the session from where it is stored: the session store (live
    telemetry and uploads it has), the uploaded transcript files, or the chat
-   messages. It normalises them into events, replaces known secret shapes
-   with `<secret>` (in the events and in the raw transcript lines an HTTP
-   provider receives) and strips the client's injected reminders.
+   messages. It normalises them into events, strips the client's injected
+   reminders, replaces every known key shape with `<secret>` (in the events
+   and in the raw transcript lines an HTTP provider receives) and keeps only
+   whether it replaced one. The shapes are the built-in secret scan's (API
+   keys, GitHub and Slack tokens, AWS access keys, whole private key blocks)
+   plus JSON web tokens and shorter `sk-` and `ghp_` keys, so every key the
+   scan finds is masked and counts. That result becomes the `secrets` category
+   of the rating. The looser mask of earlier versions still runs first, so a
+   word such as `task-management-service` reads `ta<secret>` as before but does
+   not count. Each event's hash is taken over the text with only that earlier
+   mask, so hashes and stored checked parts are unchanged by the upgrade and no
+   session is rated again for it; the text sent and shown is masked more.
 2. It sends the whole session to the provider: the built-in provider cuts it
    into chunks of up to `seal_chars` characters and sends each chunk it has
    not rated before (same text, model and questions version) to the model
@@ -88,7 +97,7 @@ A session counts as ended once it has been quiet for `quiet_minutes`.
    `erase`; otherwise a `yes` on a category whose action is `restrict`, or on
    a category with no action at all, gives `restrict`; otherwise `normal`.
    Actions `record` and `off` never change the decision. Shipped actions:
-   `personal` and `pii_high` erase, `mnpi` restricts.
+   `personal` and `pii_high` erase, `mnpi` restricts, `secrets` records.
 5. While the session is running (not quiet), or when the rating covers only
    part of it, its decision never becomes less strict. Once it is quiet and
    its whole content is rated, the decision of the last rating stands.
@@ -247,7 +256,14 @@ still be shown, but it can no longer be re-derived.
 ## Changing the configuration
 
 - Changing an action re-decides every stored rating from its stored
-  categories on the next rating run, without asking the provider again.
+  categories on the next rating run, without asking the provider again. A
+  looser action reaches a running session on the first run after it ends.
+  The first run after the upgrade that adds `secrets` does this once for every
+  stored rating, because the shipped actions changed; ratings stored before
+  it carry no `secrets` until the session is rated again. A `secrets` Yes an
+  HTTP provider returned before that upgrade is not acted on, but it stays on
+  the session and no later re-decision or rating makes that session's
+  decision less strict, until an admin override.
 - Changing a built-in threshold or aggregation re-decides built-in ratings
   from their stored chunk scores on the next daily retention sweep.
 - Changing a built-in question needs `builtin.questions_version` raised;

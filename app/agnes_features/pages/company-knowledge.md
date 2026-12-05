@@ -1,8 +1,8 @@
 # Company knowledge
 
-**In Agnes:** Memory, Collections
+**In {{ brand }}:** Memory, Collections
 
-Agnes finds your company's documents, applies the rules your organization has written down, and remembers your own preferences, so nobody has to explain the same thing twice.
+{{ brand }} finds your company's documents, applies the rules your organization has written down, and remembers your own preferences, so nobody has to explain the same thing twice.
 
 > **Status:** Available
 
@@ -26,7 +26,7 @@ Data tells you what happened; knowledge tells you how to read it: "partner reven
 
 **Ask one question across everything** · Available — One search covers documents, knowledge items, metric definitions, the glossary and the table catalog. The agent uses it when a question calls for it.
 
-**See facts with the sentence they came from** · Admin turns on [extraction_facts] — Agnes can read documents and keep *claims*: statements about a client, person or engagement, each with its exact quote and date. A file's page shows them with a **Quote** on every row and flags when another document you can open says something different.
+**See facts with the sentence they came from** · Admin turns on [extraction_facts] — {{ brand }} can read documents and keep *claims*: statements about a client, person or engagement, each with its exact quote and date. A file's page shows them with a **Quote** on every row and flags when another document you can open says something different.
 
 **Bring in SharePoint** · Admin turns on [sharepoint] — An admin connects SharePoint sites or folders; they become collections that stay in sync. Per folder the admin decides whether names are pseudonymized and whether SharePoint's own permissions are mirrored. If you can read a collection, you can ask for one folder to be reindexed now, except in pseudonymized folders.
 
@@ -158,9 +158,9 @@ agnes admin memory signals list
 Designed, not available yet:
 
 - **Rebuilt corporate memory, next stages:** the improvement agent that groups signals and drafts proposals (M2b), delivery of approved items to agents and `knowledge_search` (M3), and automated memory checks (M4), the only path by which an automatic approval policy could apply. Until then every proposal waits for a person.
-- **Memory benchmarks:** running public long-term-memory benchmarks against Agnes, starting with personal chat memory, so each memory change can be measured. Design awaiting review.
+- **Memory benchmarks:** running public long-term-memory benchmarks against {{ brand }}, starting with personal chat memory, so each memory change can be measured. Design awaiting review.
 
 ## Learn more {#more}
 
 - User docs: *Knowledge and memory* (`/documentation/corporate-memory`), *What the chat remembers about you* (`/documentation/chat-memory`), *Privacy and your data* (`/documentation/privacy-and-your-data`), *Finding and adding data* (`/documentation/finding-data`).
-- Related pages: [Chat with Agnes](/features/ask-agnes), [Company data and access](/features/company-data), [Metrics and business definitions](/features/metrics), [Agents that work for you](/features/agents), [Governance, privacy and cost](/features/governance), [Technical deep dive](/features/technical).
+- Related pages: [Chat with {{ brand }}](/features/ask-agnes), [Company data and access](/features/company-data), [Metrics and business definitions](/features/metrics), [Agents that work for you](/features/agents), [Governance, privacy and cost](/features/governance), [Technical deep dive](/features/technical).

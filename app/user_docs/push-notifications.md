@@ -1,7 +1,7 @@
 ---
 title: Push notifications on your iPhone
 summary: Get a push notification on your iPhone when an answer is ready, an approval or question is waiting for you or something arrives in your Inbox, and manage the phones that receive them.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 30
 requires: push_notifications
 ---

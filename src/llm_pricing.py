@@ -407,6 +407,29 @@ def call_cost_usd(
     return cost * BATCH_PRICE_MULTIPLIER if batch else cost
 
 
+def aggregate_cost_at(
+    price: ModelPrice,
+    *,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    long_prompt_input_tokens: int = 0,
+    long_prompt_output_tokens: int = 0,
+    long_prompt_cache_read_tokens: int = 0,
+    long_prompt_cache_creation_tokens: int = 0,
+) -> float:
+    long_part = (
+        long_prompt_input_tokens,
+        long_prompt_output_tokens,
+        long_prompt_cache_read_tokens,
+        long_prompt_cache_creation_tokens,
+    )
+    total = (input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+    cost = _cost_at(price, *(t - lp for t, lp in zip(total, long_part, strict=True)))
+    return cost + _cost_at(price.long_prompt_price or price, *long_part)
+
+
 def aggregate_cost_usd(
     *,
     model: str | None,
@@ -421,16 +444,18 @@ def aggregate_cost_usd(
     batch: bool = False,
     external_rates: bool = False,
 ) -> float:
-    long_part = (
-        long_prompt_input_tokens,
-        long_prompt_output_tokens,
-        long_prompt_cache_read_tokens,
-        long_prompt_cache_creation_tokens,
-    )
-    total = (input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
     price = resolve_price(model, external_rates=external_rates)
-    cost = _cost_at(price, *(t - lp for t, lp in zip(total, long_part, strict=True)))
-    cost += _cost_at(price.long_prompt_price or price, *long_part)
+    cost = aggregate_cost_at(
+        price,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        long_prompt_input_tokens=long_prompt_input_tokens,
+        long_prompt_output_tokens=long_prompt_output_tokens,
+        long_prompt_cache_read_tokens=long_prompt_cache_read_tokens,
+        long_prompt_cache_creation_tokens=long_prompt_cache_creation_tokens,
+    )
     return cost * BATCH_PRICE_MULTIPLIER if batch else cost
 
 

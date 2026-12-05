@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
@@ -9,6 +9,7 @@ from src.session_sensitivity.contract import CategoryResult
 
 if TYPE_CHECKING:
     from src.session_sensitivity.contract import Provider
+    from src.session_sensitivity.events import SessionEvent
 
 PENDING = "pending"
 NORMAL = "normal"
@@ -20,6 +21,8 @@ DECISIONS = (PENDING, NORMAL, RESTRICT, ERASE)
 ACTIONS = (RESTRICT, ERASE, RECORD, OFF)
 PROVIDERS = ("builtin", "http")
 AGGREGATES = ("max", "share")
+SECRETS = "secrets"
+RULE_CATEGORIES = (SECRETS,)
 LLM_SCORER = "llm"
 DECISION_MODEL_SCORER = "decision_model"
 _STRICTNESS = {PENDING: 0, NORMAL: 1, RESTRICT: 2, ERASE: 3}
@@ -36,6 +39,7 @@ DEFAULT_ACTIONS: Mapping[str, Literal["restrict", "erase", "record", "off"]] = {
     "personal": ERASE,
     "pii_high": ERASE,
     "mnpi": RESTRICT,
+    SECRETS: RECORD,
 }
 
 DEFAULT_BUILTIN_CATEGORIES: Mapping[str, BuiltinCategory] = {
@@ -113,7 +117,41 @@ def decide(
 
 
 def missing_required(categories: Mapping[str, CategoryResult], actions: Mapping[str, str]) -> bool:
-    return any(name not in categories for name, action in actions.items() if action != OFF)
+    return any(
+        name not in categories for name, action in actions.items() if action != OFF and name not in RULE_CATEGORIES
+    )
+
+
+def rule_categories(events: Sequence[SessionEvent], actions: Mapping[str, str]) -> dict[str, CategoryResult]:
+    if actions.get(SECRETS) == OFF:
+        return {}
+    if any(event.has_secret for event in events):
+        return {SECRETS: CategoryResult(score=100.0, decision="yes")}
+    return {SECRETS: CategoryResult(score=0.0, decision="no")}
+
+
+def category_entry(name: str, value: CategoryResult) -> dict[str, object]:
+    entry: dict[str, object] = {"score": value.score, "decision": value.decision}
+    return {**entry, "by": "rule"} if name in RULE_CATEGORIES else entry
+
+
+def stored_categories(raw: object) -> tuple[dict[str, CategoryResult], bool]:
+    """Stored categories, and whether a rule category answered yes without the rule's mark (a provider's answer)."""
+    parsed: dict[str, CategoryResult] = {}
+    legacy = False
+    if not isinstance(raw, Mapping):
+        return parsed, legacy
+    for name, entry in raw.items():
+        if not isinstance(entry, Mapping) or entry.get("decision") not in ("yes", "no"):
+            continue
+        if name in RULE_CATEGORIES and entry.get("by") != "rule":
+            legacy = legacy or entry["decision"] == "yes"
+            continue
+        score = entry.get("score")
+        parsed[name] = CategoryResult(
+            score=float(score) if isinstance(score, (int, float)) else 0.0, decision=entry["decision"]
+        )
+    return parsed, legacy
 
 
 def never_looser(previous: str | None, new: str, *, running: bool) -> str:

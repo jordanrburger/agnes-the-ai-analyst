@@ -1,7 +1,7 @@
 ---
 title: Seeing who else is reading an artifact
 summary: See the cursors and names of colleagues reading the same document, choose whether yours is shown, and turn it off for an artifact.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 36
 requires: artifact_live_cursors
 ---
@@ -23,10 +23,10 @@ reader menu asks:
 > Show your cursor and name to others reading the same page? This applies to
 > every artifact you open.
 
-- **Show my cursor**: opens a short Agnes page in a new tab that asks the same
+- **Show my cursor**: opens a short {{ brand }} page in a new tab that asks the same
   question; choose **Show my cursor** there and your cursor and name appear to
   others reading the same page, on every artifact you open. Then close that
-  tab. The extra step is on purpose: only a page Agnes itself shows, never the
+  tab. The extra step is on purpose: only a page {{ brand }} itself shows, never the
   document you are reading, can make you visible.
 - **Hide my cursor**: you keep seeing others, and nobody sees you.
 

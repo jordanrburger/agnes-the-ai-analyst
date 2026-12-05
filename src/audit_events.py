@@ -207,6 +207,9 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
     "usage.summary": AuditEvent("usage.summary", "read", "A usage summary was read."),
+    "usage.web_events": AuditEvent(
+        "usage.web_events", "read", "An admin read browser activity telemetry, optionally one person's timeline."
+    ),
     "usage.web_journeys": AuditEvent(
         "usage.web_journeys", "read", "An admin read the aggregated web-chat journey timing telemetry."
     ),
@@ -292,6 +295,11 @@ CATALOG: dict[str, AuditEvent] = {
         "session_analysis.sensitivity_rating.list_view",
         "read",
         "A super admin listed every session's sensitivity rating with its scores.",
+    ),
+    "session_analysis.sensitivity_rating.history_view": AuditEvent(
+        "session_analysis.sensitivity_rating.history_view",
+        "read",
+        "A super admin listed the earlier sensitivity ratings of sessions.",
     ),
     "session.restricted_by_owner": AuditEvent(
         "session.restricted_by_owner",
@@ -4128,6 +4136,13 @@ CATALOG: dict[str, AuditEvent] = {
         "How far along a report is for a month was read from a hosted data app's declared progress action, "
         "as the person asking (Home's report card). Params carry the report, the month and the identity it ran "
         "as, never the answer.",
+    ),
+    "data_app.trust_read": AuditEvent(
+        "data_app.trust_read",
+        "read",
+        "Whether a month's data can be trusted was read from a hosted data app's declared data check, as the "
+        "person asking (the app page's Old data bar and Not ready stop). Params carry the month, the page, the "
+        "verdict and the identity it ran as, never the reasons.",
     ),
     "data_app.agent_action_call": AuditEvent(
         "data_app.agent_action_call",

@@ -11,13 +11,13 @@ import {
   askHref,
   firstSentence,
   flagSeverity,
-  flagPage,
+  flagPageOn,
   reportName,
   type AgentFlag,
 } from '../notifications/panels/agentFlagModel'
 import { useOpenAgentFlags } from '../notifications/panels/useAgentFlag'
 
-/** The open agent flags that point at this page of this app, the company on screen and blockers first. */
+/** The open agent flags that point at this page of this app: the company on screen first, then blockers, decisions, the rest. */
 export function flagsOnPage(
   flags: Iterable<AgentFlag>,
   slug: string,
@@ -25,12 +25,13 @@ export function flagsOnPage(
   entity: string | null,
   defaultTab: string | null = null,
 ): AgentFlag[] {
-  const here = [...flags].filter((flag) => {
-    const page = flagPage(flag)
-    return page !== null && page.slug === slug && (page.tab ?? defaultTab) === tab
-  })
+  const here = [...flags].filter((flag) => flagPageOn(flag, slug, tab, defaultTab) !== null)
+  const urgency = (flag: AgentFlag) => {
+    const severity = flagSeverity(flag)
+    return severity === 'blocks' ? 0 : severity === 'decide' ? 1 : 2
+  }
   const rank = (flag: AgentFlag) =>
-    (flag.blocks_close ? 0 : 2) + (entity && flagPage(flag)?.entity === entity ? 0 : 1)
+    (entity && flagPageOn(flag, slug, tab, defaultTab)?.entity !== entity ? 3 : 0) + urgency(flag)
   return here.sort((a, b) => rank(a) - rank(b))
 }
 
@@ -76,7 +77,8 @@ export function PageFlags({
   const here = flags.data ? flagsOnPage(flags.data.values(), slug, tab, entity, defaultTab) : []
   if (!here.length) return null
   // The chip counts the company on screen; flags for other companies on this page are counted apart.
-  const onThis = (flag: AgentFlag) => !entity || flagPage(flag)?.entity === entity
+  const onThis = (flag: AgentFlag) =>
+    !entity || flagPageOn(flag, slug, tab, defaultTab)?.entity === entity
   const mine = here.filter(onThis)
   const others = here.length - mine.length
   const blocking = mine.some((flag) => flag.blocks_close)
@@ -110,9 +112,9 @@ export function PageFlags({
       >
         <ul className="page-flags" aria-label={`Flags on ${tabLabel}`}>
           {here.map((flag) => {
-            const page = flagPage(flag)
+            const page = flagPageOn(flag, slug, tab, defaultTab)
             const onScreen = Boolean(entity && page?.entity === entity)
-            const ask = askHref(flag)
+            const ask = askHref(flag, page?.href)
             const severity = flagSeverity(flag)
             const company = flag.entity_label ?? flag.entity
             const where = [

@@ -1,0 +1,2 @@
+### Fixed
+- An OAuth MCP source whose host resolves to a private address can now sign in when that host is in the SSRF allowlist (`security.ssrf_allowed_hosts` / `AGNES_SSRF_ALLOWED_HOSTS`). The allowlist covers discovery, client registration, token exchange, refresh and the manual client form. It is checked per host on every redirect, so a redirect to an unlisted private host is still refused, and loopback, link-local and metadata addresses stay refused even for a listed host.

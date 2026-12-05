@@ -200,7 +200,7 @@ from urllib.parse import urlparse as _urlparse
 from urllib.parse import urlsplit as _urlsplit
 
 
-def _validate_url_not_private(url: str, field_name: str = "url") -> None:
+def _validate_url_not_private(url: str, field_name: str = "url", allowed_hosts: frozenset[str] | None = None) -> None:
     """Raise 400 if the URL host points to a private/reserved network.
 
     Uses DNS resolution + ipaddress checks instead of hostname regex,
@@ -215,18 +215,10 @@ def _validate_url_not_private(url: str, field_name: str = "url") -> None:
     if not host:
         raise HTTPException(status_code=400, detail=f"Invalid {field_name}: missing hostname")
 
-    # Deployer-trusted internal hosts (e.g. an on-prem GitHub Enterprise on a
-    # private network) opt out of the private/reserved-network rejection. This
-    # is the shared validator, so a listed host is exempt on EVERY SSRF-guarded
-    # admin URL that reaches here — clone URLs (marketplace + initial-workspace),
-    # the Keboola stack_url, and the _validate_urls_in_patch config fields — not
-    # just marketplace clones. The allowlist is operator-set and empty by
-    # default, so the OSS ships fail-closed. See
-    # app.instance_config.get_ssrf_allowed_hosts.
     from app.instance_config import get_ssrf_allowed_hosts
+    from src.net.ssrf_safe_client import is_private_network_address
 
-    if host.lower() in get_ssrf_allowed_hosts():
-        return
+    listed = host.lower() in (get_ssrf_allowed_hosts() if allowed_hosts is None else allowed_hosts)
 
     # Reject well-known dangerous hostnames before DNS resolution
     if host.lower() in ("localhost", "localhost.localdomain"):
@@ -249,6 +241,8 @@ def _validate_url_not_private(url: str, field_name: str = "url") -> None:
         try:
             ip = _ipaddress.ip_address(ip_str)
         except ValueError:
+            continue
+        if listed and is_private_network_address(ip):
             continue
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
             raise HTTPException(
@@ -431,6 +425,18 @@ _URL_BEARING_FIELDS: tuple[tuple[str, ...], ...] = (
 )
 
 
+def _static_ssrf_allowed_hosts() -> Any:
+    """The static instance.yaml's ``security.ssrf_allowed_hosts``, which a
+    save that removes the overlay value falls back to; ``None`` when the
+    static file is missing or unreadable."""
+    try:
+        from config.loader import load_instance_config as load_static_instance_config
+
+        return ((load_static_instance_config() or {}).get("security") or {}).get("ssrf_allowed_hosts")
+    except Exception:
+        return None
+
+
 def _validate_urls_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     """Apply SSRF protection to every URL-bearing field present in the patch.
 
@@ -439,6 +445,14 @@ def _validate_urls_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     Missing intermediate keys / non-dict nodes are silently skipped — the
     patch hasn't touched that field, no validation needed.
     """
+    from app.instance_config import get_ssrf_allowed_hosts, ssrf_allowed_hosts_with
+
+    security = sections.get("security")
+    if isinstance(security, dict) and "ssrf_allowed_hosts" in security:
+        setting = security["ssrf_allowed_hosts"]
+        allowed_hosts = ssrf_allowed_hosts_with(_static_ssrf_allowed_hosts() if setting is None else setting)
+    else:
+        allowed_hosts = get_ssrf_allowed_hosts()
     for path in _URL_BEARING_FIELDS:
         section = path[0]
         if section not in sections:
@@ -467,7 +481,7 @@ def _validate_urls_in_patch(sections: dict[str, dict[str, Any]]) -> None:
                     except ValueError as exc:
                         raise HTTPException(status_code=422, detail=f"Invalid {field_name}: {exc}") from exc
                     node[path[-1]] = value
-                _validate_url_not_private(value, field_name=field_name)
+                _validate_url_not_private(value, field_name=field_name, allowed_hosts=allowed_hosts)
 
 
 def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1610,6 +1624,35 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
             "message": " ".join([*sentences, "Confirm to save them." if new else "Confirm to save it."]),
         },
     )
+
+
+_SSRF_ALLOWED_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+
+
+def _validate_security_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("security")
+    if not isinstance(section, dict) or "ssrf_allowed_hosts" not in section:
+        return
+    raw = section["ssrf_allowed_hosts"]
+    if raw is None:
+        return
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise HTTPException(status_code=422, detail="security.ssrf_allowed_hosts must be a list of host names")
+    hosts: list[str] = []
+    for item in raw:
+        host = item.strip().lower()
+        if not host:
+            continue
+        if len(host) > 253 or not _SSRF_ALLOWED_HOST_RE.match(host):
+            raise HTTPException(
+                status_code=422,
+                detail=f"security.ssrf_allowed_hosts: {item!r} is not a host name (no scheme, port, path or wildcard)",
+            )
+        if host not in hosts:
+            hosts.append(host)
+    section["ssrf_allowed_hosts"] = hosts
 
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -6013,6 +6056,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "teams",
     "theme",
     "server",
+    "security",
     "auth",
     "ai",
     "materialize",
@@ -6329,7 +6373,7 @@ _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
 # dialog before submitting them. The API accepts them; this list exists so
 # the audit entry can flag the change as high-risk and the UI can surface
 # the right warning copy.
-_DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
+_DANGER_SECTIONS: tuple[str, ...] = ("auth", "server", "security")
 
 # Field-level danger: a section that is mostly harmless branding/config but
 # carries a few leaves that are raw markup BY DESIGN — trusted-operator HTML/JS
@@ -6494,6 +6538,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
+    "security": "live",
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
     "email": "live",
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
@@ -8987,6 +9032,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "security": {
+        "ssrf_allowed_hosts": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": "Host names the server may reach on a private network address (for example an internal git "
+            "server or MCP server): admin URLs, SSO issuers and MCP OAuth sign-in. Loopback, link-local and "
+            "cloud metadata addresses stay refused. Applies without a restart.",
+        },
+    },
     "ops_export": {
         "enabled": {
             "kind": "bool",
@@ -11060,6 +11115,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "options": ["restrict", "erase", "record", "off"],
                             "default": DEFAULT_SENSITIVITY_ACTIONS["pii_high"],
                             "hint": "High-risk personal data.",
+                        },
+                        "secrets": {
+                            "kind": "select",
+                            "options": ["restrict", "erase", "record", "off"],
+                            "default": DEFAULT_SENSITIVITY_ACTIONS["secrets"],
+                            "hint": "Keys and tokens the built-in secret scan finds. The server checks this itself; "
+                            "the rating service never receives the keys.",
                         },
                     },
                 },
@@ -17176,6 +17238,7 @@ def update_server_config(
     sections = _apply_search_model_choice(sections, _load_current_instance_yaml().get("search"))
     expanded = copy.deepcopy(sections)
     _validate_server_section(sections)
+    _validate_security_section(sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via

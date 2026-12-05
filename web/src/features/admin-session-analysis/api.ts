@@ -140,10 +140,10 @@ export function sessionAnalysisApi(api: ApiClient) {
       ),
     sensitivity: (days: number): Promise<SensitivityReport> =>
       unwrap(api.GET('/api/admin/session-analysis/sensitivity', { params: { query: { days } } })),
-    sensitivityRatings: (offset: number, limit: number): Promise<RatingsPage> =>
+    sensitivityRatings: (offset: number, limit: number, q?: string): Promise<RatingsPage> =>
       unwrap(
         api.GET('/api/admin/session-analysis/sensitivity/ratings', {
-          params: { query: { offset, limit } },
+          params: { query: { offset, limit, ...(q ? { q } : {}) } },
         }),
       ),
     sensitivityBackfillEstimate: (window: BackfillWindow): Promise<BackfillEstimate> =>

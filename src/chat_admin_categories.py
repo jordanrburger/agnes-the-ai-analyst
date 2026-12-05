@@ -538,6 +538,7 @@ _DELETES = frozenset(
 
 _OTHER_ADMIN = frozenset(
     {
+        "activity-prewarm",
         "admin-queue-notifications",
         "agent-job-deliveries",
         "agent-notify-sweep",
@@ -580,6 +581,10 @@ _OTHER_ADMIN = frozenset(
         "sharepoint-folder-reindex",
         "support-pull",
         "support-sync",
+        "usage-days-apply",
+        "usage-days-build",
+        "usage-days-check",
+        "usage-turn-days-check",
         "voice-call-post",
         "voice-call-sweep",
         "webhook-deliver",
