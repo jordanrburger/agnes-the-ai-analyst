@@ -217,6 +217,14 @@ A new value does not use any of these, whatever an existing neighbour does:
   for those readers until they migrate; a new secret is read from the vault
   directly.
 
+The same holds for an existing value that a fix needs changed on an
+instance. When the fix would otherwise ask an operator to set an environment
+variable or change infrastructure (Terraform, the startup script, `.env`),
+make the value an admin setting instead: declare it in `_KNOWN_FIELDS` and
+read it on every call. The old variable stays as a legacy source merged with
+the setting, so instances that set it keep working. Example:
+`security.ssrf_allowed_hosts`, which `AGNES_SSRF_ALLOWED_HOSTS` adds to.
+
 **Tier 0 is the one exception**: values needed before the store can be opened
 or its encrypted rows read. They are `DATA_DIR`, `STATE_DIR`, `CONFIG_DIR`,
 `DATABASE_URL`, `AGNES_VAULT_KEY`, `AGNES_OAUTH_ENC_KEY`, `AGNES_ROLE`,
