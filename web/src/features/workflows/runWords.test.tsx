@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { diagramModel } from './diagram'
+import { diagramModel, overlayFor } from './diagram'
 import { runOutcome, answeredNotOk, RunStatus, runSentence } from './RunStrip'
 import { StepAnswer } from './RunDetail'
 import { overlayStatuses } from './RunOverlay'
@@ -800,5 +800,37 @@ describe('a run that waits for you and for someone else', () => {
       'Waiting for you',
     )
     expect(runSentence(run, [wait('Bo Lindqvist', false)] as never)).toBe('Waiting for Bo Lindqvist')
+  })
+})
+
+describe('a step whose rounds wait for you and for someone else', () => {
+  const model = diagramModel({
+    goal: 'x',
+    bindings: { checker: { person: 'dana@example.com' } },
+    do: [{ ask: { human: '$bindings.checker', task: 'fine?' } }],
+  } as never)
+  const key = [...model.info.values()].find((meta) => meta.stepKey)?.stepKey ?? 'ask'
+  const round = (id: string, name: string, you: boolean) => ({
+    id,
+    run_id: 'r1',
+    step_path: key,
+    branch: '',
+    state: 'running',
+    decision: { waiting: 'human' },
+    waits_for: { kind: 'question', who: 'person', name, you },
+  })
+
+  it('needs you whichever round comes first', () => {
+    const mine = round('s1', 'Verify Admin', true)
+    const theirs = round('s2', 'Bo Lindqvist', false)
+    for (const steps of [
+      [mine, theirs],
+      [theirs, mine],
+    ]) {
+      const tones = Object.values(
+        overlayFor(model, steps as never),
+      ).map((status) => status.tone)
+      expect(tones).toContain('needs-you')
+    }
   })
 })

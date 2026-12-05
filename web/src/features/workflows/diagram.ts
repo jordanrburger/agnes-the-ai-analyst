@@ -647,7 +647,7 @@ function insertsOnEdges(
   })
 }
 
-const RANK: Record<string, number> = { failed: 4, 'needs-you': 3, waiting: 3, running: 2 }
+const RANK: Record<string, number> = { failed: 5, 'needs-you': 4, waiting: 3, running: 2 }
 const WAITING_FOR_PERSON = new Set(['waiting_for_approval'])
 const NOT_SENT = new Set(['waiting_for_approval', 'rejected'])
 
