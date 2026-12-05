@@ -58439,11 +58439,7 @@ export interface components {
             created_at: string;
             escalation?: components["schemas"]["WorkflowTaskEscalation"] | null;
             expires_at: string;
-            /**
-             * @description True when answering this step ends the run.
-             * @default false
-             */
-            final_step?: boolean;
+            final_step: boolean;
             id: string;
             run_id: string;
             run_url?: string | null;
