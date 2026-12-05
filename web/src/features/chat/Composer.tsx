@@ -43,6 +43,7 @@ export interface ComposerProps {
   onEscape: () => void
   textareaRef: RefObject<HTMLTextAreaElement | null>
   streaming: boolean
+  working?: boolean
   busy: boolean
   readOnly: boolean
   paused: boolean
@@ -111,6 +112,7 @@ export const Composer = ({
   onEscape,
   textareaRef,
   streaming,
+  working = streaming,
   busy,
   readOnly,
   paused,
@@ -253,8 +255,8 @@ export const Composer = ({
         </div>
       )}
       <AiBeam
-        active={streaming || (quietPreparation && preparationPending && !locked)}
-        quiet={quietPreparation && preparationPending && !streaming}
+        active={working || (quietPreparation && preparationPending && !locked)}
+        quiet={quietPreparation && preparationPending && !working}
         radius={26}
       >
         <PromptInput

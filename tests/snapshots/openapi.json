@@ -138502,6 +138502,18 @@
             "description": "Connections that run with the owner's login only: the sentence to show about it, whose account it uses, or that it fails on the owner's side.",
             "title": "Acts As Sentence"
           },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Connections only: an admin deleted the connection, so the agent cannot use it until it is removed from the agent.",
+            "title": "Deleted"
+          },
           "display_name": {
             "anyOf": [
               {
@@ -196597,6 +196609,50 @@
         "title": "WorkflowTaskAnswerOut",
         "type": "object"
       },
+      "WorkflowTaskEscalation": {
+        "properties": {
+          "escalated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalated At"
+          },
+          "first_person": {
+            "description": "The name of the person the question went to first.",
+            "title": "First Person",
+            "type": "string"
+          },
+          "mode": {
+            "description": "add: both people may answer and the first answer counts. hand_over: only the second may.",
+            "title": "Mode",
+            "type": "string"
+          },
+          "second_person": {
+            "description": "The name of the person it was escalated to.",
+            "title": "Second Person",
+            "type": "string"
+          },
+          "yours": {
+            "description": "True when you are the second person.",
+            "title": "Yours",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "first_person",
+          "second_person",
+          "yours"
+        ],
+        "title": "WorkflowTaskEscalation",
+        "type": "object"
+      },
       "WorkflowTaskItem": {
         "properties": {
           "answer_schema": {
@@ -196616,10 +196672,27 @@
             ],
             "title": "Artifact Id"
           },
+          "can_answer": {
+            "default": true,
+            "description": "Whether you can answer it now. False for a message that asks for nothing, for a question that is answered, expired or cancelled, and once it was handed over to someone else.",
+            "title": "Can Answer",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "escalation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowTaskEscalation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once an unanswered question was escalated to a second person; null before that."
           },
           "expires_at": {
             "format": "date-time",
@@ -337092,7 +337165,7 @@
     },
     "/api/v1/chat-connections/{source_id}/agent": {
       "delete": {
-        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT.",
+        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT. Removes only that connection, also one an admin deleted or no longer shares with the\nowner, and leaves the agent's other access as it is. With `?agent=` it is plain agent management, like\n`PUT /api/v1/agents/{agent_id}`, so it works whether or not agent chat setup is available; with `?session=`\nit needs agent chat setup like the rest of this router.",
         "operationId": "detach_chat_connection_api_v1_chat_connections__source_id__agent_delete",
         "parameters": [
           {
@@ -353446,7 +353519,7 @@
     },
     "/api/workflow-tasks": {
       "get": {
-        "description": "Workflow steps waiting for your answer: the tasks given to you by name.",
+        "description": "Workflow steps waiting for your answer: the tasks given to you by name or escalated to you.",
         "operationId": "list_my_tasks_api_workflow_tasks_get",
         "parameters": [
           {
@@ -353552,7 +353625,7 @@
     },
     "/api/workflow-tasks/{task_id}": {
       "get": {
-        "description": "One workflow task, for the person it was given to. It needs no access to the workflow itself.",
+        "description": "One workflow task, for the person it was given to or escalated to. It needs no access to the workflow.",
         "operationId": "show_task_api_workflow_tasks__task_id__get",
         "parameters": [
           {

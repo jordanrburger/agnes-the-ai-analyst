@@ -2,6 +2,18 @@ import { ButtonInline } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
+const READ_MORE_FADE_START = 0.55
+
+export function focusedBelowClip(
+  clip: HTMLElement,
+  target: Element,
+  clear: number = clip.clientHeight,
+): boolean {
+  const bottom =
+    target.getBoundingClientRect().bottom - clip.getBoundingClientRect().top + clip.scrollTop
+  return bottom > clear
+}
+
 export interface ReadMoreProps {
   lines?: number
   children: ReactNode
@@ -36,14 +48,16 @@ export function ReadMore({ lines = 4, children }: ReadMoreProps) {
         style={{ '--read-more-lines': lines } as CSSProperties}
         onFocus={(event) => {
           const el = body.current
-          if (!clamped || !el) return
-          const bottom =
-            event.target.getBoundingClientRect().bottom -
-            el.getBoundingClientRect().top +
-            el.scrollTop
-          if (bottom <= el.clientHeight) return
+          if (
+            !clamped ||
+            !el ||
+            !focusedBelowClip(el, event.target, el.clientHeight * READ_MORE_FADE_START)
+          )
+            return
           el.scrollTop = 0
           setOpen(true)
+          const target = event.target
+          requestAnimationFrame(() => target.scrollIntoView({ block: 'nearest' }))
         }}
       >
         {children}

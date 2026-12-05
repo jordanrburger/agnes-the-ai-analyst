@@ -79,6 +79,12 @@ RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input"
 RUN_STARTER = "$run.starter"
 ANSWER_NONE = "none"
 ANSWER_MODES = ("required", ANSWER_NONE)
+ESCALATE_TO_MANAGER = "manager"
+ESCALATE_ADD = "add"
+ESCALATE_HAND_OVER = "hand_over"
+ESCALATE_MODES = (ESCALATE_ADD, ESCALATE_HAND_OVER)
+MIN_ESCALATE_HOURS = 1
+MAX_ESCALATE_HOURS = 720
 
 STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
 CONTROL_KEYS = ("switch", "fork", "for", "rework", "do")
@@ -93,6 +99,7 @@ _STEP_BODY_KEYS = (
     "human",
     "fallback",
     "answer",
+    "escalate",
     "workflow",
     "by",
     "switch",
@@ -149,6 +156,32 @@ def workflow_json_schema() -> dict[str, Any]:
                 "in their inbox and the run goes on at once, without waiting; such a step has no output_schema and "
                 "later steps cannot read an answer from it. Use it to tell or remind someone. Left out or required: "
                 "the run waits for the person's answer",
+            },
+            "escalate": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["after_hours", "to"],
+                "description": "only on a human step that waits for an answer. When nobody answered after_hours "
+                "after the question was opened, it also goes to a second person, once. The question still expires "
+                "when it would have, and a test run never escalates",
+                "properties": {
+                    "after_hours": {
+                        "type": "integer",
+                        "minimum": MIN_ESCALATE_HOURS,
+                        "maximum": MAX_ESCALATE_HOURS,
+                        "description": "whole hours without an answer before the question is escalated",
+                    },
+                    "to": {
+                        **_string(200),
+                        "description": f"{ESCALATE_TO_MANAGER}: the manager, in the People directory, of whoever "
+                        "the question went to; or $bindings.<person or role>",
+                    },
+                    "mode": {
+                        "enum": list(ESCALATE_MODES),
+                        "description": f"{ESCALATE_ADD} (the default): the second person may answer too and the "
+                        f"first answer counts. {ESCALATE_HAND_OVER}: only the second person may answer from then on",
+                    },
+                },
             },
             "output_schema": {
                 "description": "the fields a step answers with. An agent step always declares them. A human step "
@@ -879,11 +912,42 @@ def editor_catalogue(
                     "answer",
                     "Answer",
                     "Whether the run waits for the person. With no answer the person gets the task as a message in "
-                    "their inbox and the run goes on at once.",
+                    "their inbox and the run goes on at once; such a step keeps no answer fields, checks or "
+                    "escalation.",
                     "select",
                     options=[
                         {"value": "required", "label": "The person answers"},
                         {"value": ANSWER_NONE, "label": "No answer, only a message"},
+                    ],
+                ),
+                _field(
+                    step,
+                    "escalate.after_hours",
+                    "Escalate after (hours)",
+                    "Whole hours without an answer after which the question also goes to a second person, once. "
+                    "Empty means it is never escalated. Escalating gives the question no more time: it still "
+                    "expires when it would have.",
+                    "number",
+                ),
+                _field(
+                    step,
+                    "escalate.to",
+                    "Escalate to",
+                    "Who gets the question then: the manager of whoever was asked, from the People directory, or a "
+                    "person or role this workflow uses.",
+                    "binding",
+                    binding_kinds=("person", "role"),
+                    options=[{"value": ESCALATE_TO_MANAGER, "label": "The manager of whoever was asked"}],
+                ),
+                _field(
+                    step,
+                    "escalate.mode",
+                    "Who can answer then",
+                    "Whether the person asked first can still answer once the question is escalated.",
+                    "select",
+                    options=[
+                        {"value": ESCALATE_ADD, "label": "Both people; the first answer counts"},
+                        {"value": ESCALATE_HAND_OVER, "label": "Only the second person"},
                     ],
                 ),
                 _field(

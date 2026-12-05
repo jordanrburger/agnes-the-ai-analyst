@@ -1229,6 +1229,26 @@ def test_a_human_step_with_no_answer_has_no_answer_fields_and_nothing_to_read_la
     assert _codes(read_later) == ["unknown_output_field"]
 
 
+def test_a_human_step_escalates_to_the_manager_or_a_person_and_never_without_an_answer():
+    asked = _ask_starter()
+    asked["do"][-1]["pick"]["escalate"] = {"after_hours": 24, "to": "manager"}
+    result = validate_definition(asked)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.normalized["do"][-1]["pick"]["escalate"] == {"after_hours": 24, "to": "manager", "mode": "add"}
+    named = _ask_starter()
+    named["do"][-1]["pick"]["escalate"] = {"after_hours": 1, "to": "$bindings.lead", "mode": "hand_over"}
+    assert validate_definition(named).valid
+    to_nobody = _ask_starter()
+    to_nobody["do"][-1]["pick"]["escalate"] = {"after_hours": 24, "to": "$bindings.missing"}
+    assert _codes(to_nobody) == ["invalid_escalate"]
+    told = _ask_starter()
+    told["do"][-1]["pick"].update(answer="none", escalate={"after_hours": 24, "to": "manager"})
+    assert _codes(told) == ["invalid_escalate"]
+    too_long = _ask_starter()
+    too_long["do"][-1]["pick"]["escalate"] = {"after_hours": 721, "to": "manager"}
+    assert _codes(too_long) == ["schema"]
+
+
 def test_an_approval_cannot_go_to_whoever_started_the_run():
     raw = _base()
     _notify(raw)["approval"] = "person($run.starter)"

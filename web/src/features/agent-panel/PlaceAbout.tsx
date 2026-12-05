@@ -91,7 +91,12 @@ export function PlaceAbout({
       {frame(
         'place',
         'Where it belongs',
-        <PlaceSection agentId={agentId} accountability={accountability} canEdit={canEdit} />,
+        <PlaceSection
+          agentId={agentId}
+          accountability={accountability}
+          canEdit={canEdit}
+          isAdmin={proposals.isAdmin}
+        />,
       )}
       {withResponsibilities ? (
         <ResponsibilitiesSection

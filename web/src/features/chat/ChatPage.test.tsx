@@ -105,6 +105,16 @@ describe('embedded agent conversation startup', () => {
     expect(onOpen).not.toHaveBeenCalled()
   })
 
+  it('looks the conversation up again after the server was briefly unavailable', async () => {
+    let calls = 0
+    const { onOpen, requests } = mount(() => {
+      calls += 1
+      return calls === 1 ? response({ detail: 'unavailable' }, 503) : listed('main-sales')
+    })
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith('main-sales'), { timeout: 3000 })
+    expect(requests.filter((r) => r.method === 'GET')).toHaveLength(2)
+  })
+
   it('shares a pending lookup with the agent switched to', async () => {
     const held = deferred()
     const { rerender, requests, onOpen } = mount(() => held.promise)

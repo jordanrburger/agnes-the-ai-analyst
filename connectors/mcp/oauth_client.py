@@ -101,18 +101,35 @@ class OAuthTransportError(OAuthTokenError):
 # ---------------------------------------------------------------------------
 
 
-def build_oauth_http_client(*, timeout: float = DEFAULT_TIMEOUT_SEC) -> httpx.AsyncClient:
+def build_oauth_http_client(
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SEC,
+    allowed_private_hosts: frozenset[str] = frozenset(),
+) -> httpx.AsyncClient:
     """SSRF-safe, https-only ``httpx.AsyncClient`` for all outbound OAuth
     traffic (discovery, DCR, token exchange, refresh, best-effort revoke).
 
     ``https_only=True`` — outbound MCP OAuth traffic must never downgrade to
     cleartext, even mid-redirect-chain (spec §6 SSRF checklist).
+
+    ``allowed_private_hosts`` admits a private address only for the listed
+    hosts, re-checked on every redirect hop. Empty by default; MCP source
+    callers pass :func:`mcp_oauth_allowed_private_hosts`.
     """
     return build_async_client(
         timeout=timeout,
         https_only=True,
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        allowed_private_hosts=allowed_private_hosts,
     )
+
+
+def mcp_oauth_allowed_private_hosts() -> frozenset[str]:
+    """The operator's SSRF allowlist (``security.ssrf_allowed_hosts``), read
+    on every call so a change applies without a restart."""
+    from app.instance_config import get_ssrf_allowed_hosts
+
+    return get_ssrf_allowed_hosts()
 
 
 # ---------------------------------------------------------------------------

@@ -166,7 +166,7 @@ describe('CodeWorkspace', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(new URL(String(input), 'http://localhost'), init)
       if (new URL(request.url).pathname.endsWith('/code/commit')) {
-        const form = await request.formData()
+        const form = init?.body as FormData
         commits.push({
           manifest: JSON.parse(String(form.get('manifest'))),
           part: await (form.get('p0') as File).text(),
@@ -216,11 +216,10 @@ describe('CodeWorkspace', () => {
     const opened: string[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
-      const request = input instanceof Request ? input : new Request(url, init)
       if (url.pathname.endsWith('/code/tree')) return json(tree)
       if (url.pathname.endsWith('/code/file')) opened.push(url.searchParams.get('ref') ?? '')
       if (url.pathname.endsWith('/code/commit')) {
-        const form = await request.formData()
+        const form = init?.body as FormData
         bases.push((JSON.parse(String(form.get('manifest'))) as { base: string }).base)
         return json({ detail: 'stale_base', paths: ['public/app.js'] }, 409)
       }
@@ -254,7 +253,6 @@ describe('CodeWorkspace', () => {
     let conflicted = false
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
-      const request = input instanceof Request ? input : new Request(url, init)
       if (url.pathname.endsWith('/code/tree'))
         return json(conflicted ? { ...tree, sha: head } : tree)
       if (url.pathname.endsWith('/code/file')) {
@@ -289,7 +287,7 @@ describe('CodeWorkspace', () => {
           behind: null,
         })
       if (url.pathname.endsWith('/code/commit')) {
-        const form = await request.formData()
+        const form = init?.body as FormData
         const manifest = JSON.parse(String(form.get('manifest'))) as {
           base: string
           ops: { path: string }[]
@@ -339,7 +337,7 @@ describe('CodeWorkspace', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(new URL(String(input), 'http://localhost'), init)
       if (new URL(request.url).pathname.endsWith('/code/commit')) {
-        const form = await request.formData()
+        const form = init?.body as FormData
         const parts: Record<string, string> = {}
         for (const [key, value] of form.entries())
           if (key !== 'manifest') parts[key] = await (value as File).text()

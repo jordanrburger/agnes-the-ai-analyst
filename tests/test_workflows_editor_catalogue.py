@@ -3,7 +3,7 @@ import json
 
 from app.api.workflows import DslOut
 from src.workflows import contracts as contract_registry
-from src.workflows import service
+from src.workflows import dsl, service
 from src.workflows.dsl import (
     _STEP_BODY_KEYS,
     EDITOR_CONTROLS,
@@ -53,6 +53,10 @@ def test_every_step_key_is_placed_for_its_kind():
         assert _placed(part) == allowed | {"title"}, kind
         unresolved = [e["key"] for e in _entries(part) if not _resolves(SCHEMA["$defs"]["step_body"], e["key"])]
         assert not unresolved, (kind, unresolved)
+    hours = _field("human", "escalate.after_hours")["limits"]
+    assert (hours["minimum"], hours["maximum"]) == (dsl.MIN_ESCALATE_HOURS, dsl.MAX_ESCALATE_HOURS)
+    assert [o["value"] for o in _field("human", "escalate.to")["options"]] == [dsl.ESCALATE_TO_MANAGER]
+    assert [o["value"] for o in _field("human", "escalate.mode")["options"]] == list(dsl.ESCALATE_MODES)
 
 
 def test_every_workflow_key_is_placed():

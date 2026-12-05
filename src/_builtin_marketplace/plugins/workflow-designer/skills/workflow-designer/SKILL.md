@@ -183,6 +183,15 @@ YAML or JSON. Keep it small.
   the person gets the `task` in their inbox and the run goes on at once. It
   has no `output_schema` and nothing to read later. Use a question, without
   `answer: none`, only when the run needs what the person says.
+- When a question must not wait on one person, add
+  `escalate: {after_hours: 24, to: manager, mode: add}` to the `human` step:
+  after that many hours (1 to 720) without an answer it also goes to the
+  manager of whoever was asked, or to a `$bindings.<person or role>` named in
+  `to`. `mode: add` lets both answer and the first answer counts;
+  `mode: hand_over` leaves only the second person. It escalates once, does
+  not extend the question's expiry, and is not allowed with `answer: none`.
+  Offer it when the person says someone else should step in if nobody
+  answers; do not add it unasked.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
 - `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
   international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or

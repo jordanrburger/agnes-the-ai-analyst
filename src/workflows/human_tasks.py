@@ -5,7 +5,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
@@ -19,7 +19,7 @@ from src.workflows.approvals import (
     person_user_id,
     replayed_decision,
 )
-from src.workflows.dsl import ANSWER_NONE, RUN_STARTER
+from src.workflows.dsl import ANSWER_NONE, ESCALATE_ADD, ESCALATE_HAND_OVER, ESCALATE_TO_MANAGER, RUN_STARTER
 from src.workflows.engine.evaluate import output_problems, reject_unstorable
 from src.workflows.engine.executors import (
     AuthorityVerdict,
@@ -40,6 +40,8 @@ logger = logging.getLogger(__name__)
 TASK_KIND = "workflow_task"
 TASK_TARGET = "workflow_task"
 MESSAGE_KIND = "workflow_message"
+ESCALATED_KIND = "workflow_task_escalated"
+NOT_ESCALATED_KIND = "workflow_task_not_escalated"
 MESSAGE_NOT_STORED = "the message could not be put in the person's Inbox"
 PERSON_INACTIVE = "the person this step is for is no longer active in Agnes"
 DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
@@ -91,6 +93,49 @@ def answer_schema_of(body: Mapping[str, Any]) -> dict[str, Any] | None:
     if declared is None:
         return dict(DEFAULT_ANSWER_SCHEMA)
     return dict(declared) if isinstance(declared, Mapping) else None
+
+
+def escalation_of(ctx: StepContext) -> Mapping[str, Any] | None:
+    escalate = ctx.body.get("escalate")
+    if ctx.mode == "test" or asks_no_answer(ctx.body) or not isinstance(escalate, Mapping):
+        return None
+    return escalate
+
+
+def escalation_target(
+    ctx: StepContext, task: Mapping[str, Any], escalate: Mapping[str, Any]
+) -> tuple[str | None, str | None]:
+    from src.people.switch import people_enabled
+    from src.repositories import users_repo
+    from src.workflows.role_bindings import role_holder_user_id
+
+    first = str(task["assignee_user_id"])
+    to = str(escalate.get("to") or "")
+    if to == ESCALATE_TO_MANAGER:
+        if not people_enabled():
+            return None, "a manager is looked up in the People section, which is switched off"
+        email = (users_repo().get_by_id(first) or {}).get("email")
+        second = role_holder_user_id(ctx, ESCALATE_TO_MANAGER, f"manager:{email}") if email else None
+        if second is None:
+            return None, f"the People directory names no active manager for {_person_name(first)}"
+    else:
+        match = _HUMAN_REF.match(to)
+        second = person_user_id(ctx, match.group(1)) if match else None
+        if second is None:
+            label = person_binding_label(ctx, match.group(1)) if match else repr(to)
+            return None, f"the binding {label} names nobody with an account here"
+    if not _person_is_active(second):
+        return None, f"{_person_name(second)} is no longer an active person"
+    if second == first:
+        return None, f"it would go back to {_person_name(first)}, who was asked first"
+    return second, None
+
+
+def _person_name(user_id: str) -> str:
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(user_id) or {}
+    return str(user.get("name") or user.get("email") or "someone")
 
 
 def assignee_for(ctx: StepContext) -> tuple[str | None, str | None]:
@@ -220,6 +265,8 @@ class HumanStepExecutor:
                 expires = limit
         parts = ctx.resolved.get("task_parts")
         whole = len(rendered_task(ctx)) <= MAX_TASK_CHARS
+        escalate = escalation_of(ctx)
+        escalate_at = _now() + timedelta(hours=int(escalate["after_hours"])) if escalate else None
         row, _ = repo.open(
             root_run_id=ctx.root_run_id,
             run_id=ctx.run_id,
@@ -232,8 +279,24 @@ class HumanStepExecutor:
             output_schema=schema,
             schema_digest=digest_of(schema),
             expires_at=expires,
+            escalate_at=escalate_at if escalate_at is not None and escalate_at < expires else None,
         )
         return row
+
+    def _escalated(self, repo: Any, task: dict[str, Any], ctx: StepContext) -> dict[str, Any]:
+        due = task.get("escalate_at")
+        if due is None or task.get("escalated_at") is not None or due > _now():
+            return task
+        escalate = escalation_of(ctx)
+        second, problem = (
+            escalation_target(ctx, task, escalate)
+            if escalate is not None
+            else (None, "the step no longer declares an escalation")
+        )
+        if second is None:
+            tell_owner_not_escalated(ctx, task, problem or "nobody could be found")
+        repo.escalate(task["id"], now=_now(), to_user_id=second, mode=str((escalate or {}).get("mode") or ESCALATE_ADD))
+        return repo.get(task["id"]) or task
 
     def _outcome(self, repo: Any, task: dict[str, Any], ctx: StepContext) -> StepOutcome:
         state = task["state"]
@@ -248,10 +311,16 @@ class HumanStepExecutor:
                     return self._outcome(repo, current, ctx)
             state = "expired"
         if state == "open":
-            notify_assignee(ctx, task)
+            task = self._escalated(repo, task, ctx)
+            if task["state"] != "open":
+                return self._outcome(repo, task, ctx)
+            notify_people(ctx, task)
+            wake = task["expires_at"]
+            if task.get("escalate_at") is not None and task.get("escalated_at") is None:
+                wake = min(wake, task["escalate_at"])
             return StepWaiting(
                 "human",
-                resume_at=task["expires_at"],
+                resume_at=wake,
                 detail={"task_id": task["id"], "expires_at": task["expires_at"].isoformat()},
             )
         return StepFailed(error=f"the task was {state} before anyone answered it")
@@ -298,13 +367,98 @@ def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
         logger.warning("the person could not be told about workflow task %s", task["id"])
 
 
+def handed_over(task: Mapping[str, Any]) -> bool:
+    return task.get("escalated_to_user_id") is not None and task.get("escalation_mode") == ESCALATE_HAND_OVER
+
+
+def notify_people(ctx: StepContext, task: Mapping[str, Any]) -> None:
+    from app.notifications import resolve_target_notifications
+    from src.workflows.notify import deliver
+
+    second = task.get("escalated_to_user_id")
+    first = str(task["assignee_user_id"])
+    if not handed_over(task):
+        notify_assignee(ctx, task)
+    if second is None:
+        return
+    if handed_over(task):
+        resolve_target_notifications(TASK_KIND, TASK_TARGET, str(task["id"]), "Handed over", user_id=first)
+    where = notice_text(ctx, task["step_name"])
+    shared = {
+        "url": f"/workflow-tasks/{task['id']}",
+        "target_type": TASK_TARGET,
+        "target_id": str(task["id"]),
+    }
+    asked = deliver(
+        str(second),
+        {
+            **shared,
+            "kind": TASK_KIND,
+            "title": "A workflow question was escalated to you",
+            "body": f"{where} \u00b7 {_person_name(first)} was asked first",
+            "event_key": f"workflow-task:{task['id']}:escalated",
+        },
+    )
+    what = (
+        f"{_person_name(str(second))} answers it now; nothing more is needed from you"
+        if handed_over(task)
+        else f"{_person_name(str(second))} can answer it too; the first answer counts"
+    )
+    told = deliver(
+        first,
+        {
+            **shared,
+            "kind": ESCALATED_KIND,
+            "title": "Your workflow question was escalated",
+            "body": f"{where} \u00b7 {what}",
+            "event_key": f"workflow-task:{task['id']}:escalated-told",
+        },
+    )
+    if not (asked and told):
+        logger.warning("the escalation of workflow task %s could not be told to everyone", task["id"])
+
+
+def tell_owner_not_escalated(ctx: StepContext, task: Mapping[str, Any], problem: str) -> None:
+    from src.workflows.notify import deliver, workflow_url
+
+    artifact_id = getattr(ctx, "artifact_id", None)
+    where = notice_text(ctx, task["step_name"])
+    payload = {
+        "kind": NOT_ESCALATED_KIND,
+        "title": "A workflow question could not be escalated",
+        "body": f"{where}: {problem}. The question stays with {_person_name(str(task['assignee_user_id']))}.",
+        "event_key": f"workflow-task:{task['id']}:not-escalated",
+    }
+    if artifact_id:
+        payload.update(url=workflow_url(str(artifact_id)), target_type="artifact", target_id=str(artifact_id))
+    if not deliver(ctx.owner_user_id, payload):
+        logger.warning("the owner could not be told that workflow task %s was not escalated", task["id"])
+
+
 def install_human_executor() -> None:
     current = registry()
     if not isinstance(current.step_executor("human"), HumanStepExecutor):
         current.register_step("human", HumanStepExecutor())
 
 
-def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict[str, Any]:
+def escalation_view(row: Mapping[str, Any], viewer_id: str | None) -> dict[str, Any] | None:
+    second = row.get("escalated_to_user_id")
+    if second is None:
+        return None
+    return {
+        "mode": row.get("escalation_mode") or ESCALATE_ADD,
+        "escalated_at": row.get("escalated_at"),
+        "first_person": _person_name(str(row["assignee_user_id"])),
+        "second_person": _person_name(str(second)),
+        "yours": viewer_id is not None and viewer_id == second,
+    }
+
+
+def item_view(
+    row: Mapping[str, Any], workflow_title: str | None = None, viewer_id: str | None = None
+) -> dict[str, Any]:
+    from src.repositories.workflow_human_tasks_pg import may_answer
+
     return {
         "id": row["id"],
         "artifact_id": row.get("artifact_id"),
@@ -320,6 +474,10 @@ def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict
         "test_run": row.get("run_mode") == "test",
         "expires_at": row["expires_at"],
         "created_at": row["created_at"],
+        "can_answer": row["state"] == "open"
+        and row["expires_at"] > _now()
+        and (viewer_id is None or may_answer(dict(row), viewer_id)),
+        "escalation": escalation_view(row, viewer_id),
     }
 
 
@@ -334,7 +492,7 @@ def list_pending(
         rows = [r for r in rows if all(t in fold(f"{humanise_step(r['step_name'])} {r['task']}") for t in terms)]
     rows = rows[:limit]
     artifacts = artifacts_repo().get_many(sorted({str(r["artifact_id"]) for r in rows if r.get("artifact_id")}))
-    return [item_view(r, (artifacts.get(str(r.get("artifact_id"))) or {}).get("title")) for r in rows]
+    return [item_view(r, (artifacts.get(str(r.get("artifact_id"))) or {}).get("title"), user_id) for r in rows]
 
 
 def fold(text: str) -> str:
@@ -348,14 +506,15 @@ def humanise_step(name: str) -> str:
 
 def view_task(task_id: str, user_id: str) -> dict[str, Any]:
     from src.repositories import artifacts_repo, workflow_human_tasks_repo
+    from src.repositories.workflow_human_tasks_pg import may_view
 
     repo = workflow_human_tasks_repo()
     row = repo.get(task_id)
-    if row is None or row["assignee_user_id"] != user_id:
+    if row is None or not may_view(row, user_id):
         raise NotEligible("no such task")
     context = repo.context_for(task_id) or {}
     artifact = artifacts_repo().get(context["artifact_id"]) if context.get("artifact_id") else None
-    return item_view({**row, **context}, (artifact or {}).get("title"))
+    return item_view({**row, **context}, (artifact or {}).get("title"), user_id)
 
 
 def answer_problems(task: Mapping[str, Any], answer: Any) -> list[str]:

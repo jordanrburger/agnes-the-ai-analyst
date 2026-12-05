@@ -53,7 +53,7 @@ import { useBoundNames } from '../boundNames'
 import { useReportWorkingCopy } from '../workingCopy'
 import { useWorkflowEditor, type EditorStart } from './useWorkflowEditor'
 import { useYamlHandover } from './YamlView'
-import { useDesignerBeside } from '../WorkflowDesigner'
+import { useDesignerBeside, useDesignerCover } from '../WorkflowDesigner'
 
 const FlowDiagram = lazy(() =>
   import('../../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -167,6 +167,7 @@ export function useDiagramEditor({
   const width = useElementWidth(frame)
   const fold = foldAt(width)
   const stacked = width > 0 && width < WIDE_MIN
+  useDesignerCover(!stacked && target !== null ? PANEL_COVER : 0)
   const panelBox = useRef<HTMLDivElement | null>(null)
   const [paneHost, setPaneHost] = useState<HTMLDivElement | null>(null)
   const host = useMemo(() => ({ element: paneHost }), [paneHost])

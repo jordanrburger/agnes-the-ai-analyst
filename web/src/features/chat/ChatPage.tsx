@@ -132,7 +132,7 @@ import {
   targetFrom,
 } from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
-import { chatErrorCopy, openEngineSetup } from './errorCopy'
+import { chatErrorCopy, conversationUnreachableCopy, openEngineSetup } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
@@ -181,7 +181,7 @@ import {
 import { conversationApi } from '../agent-conversation/api'
 import { startTopic } from '../agent-conversation/startTopic'
 import { copyTranscript } from './transcriptExport'
-import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
+import { answerStarted, askNotSentYet, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
@@ -292,6 +292,9 @@ export interface ChatPageProps {
   onNewChat: () => void
 }
 
+const LOOKUP_RETRY_FIRST_MS = 1_000
+const LOOKUP_RETRY_MAX_MS = 10_000
+
 const liveConversation = async (
   client: Pick<ReturnType<typeof chatApi>, 'agentConversations'>,
   agentRef: string,
@@ -312,6 +315,7 @@ export const usePaneMainConversation = ({
   profilePending,
   profile,
   onOpen,
+  onUnreachable,
 }: {
   client: Pick<
     ReturnType<typeof chatApi>,
@@ -324,14 +328,18 @@ export const usePaneMainConversation = ({
   profilePending: boolean
   profile: PickerAgent | undefined
   onOpen: (id: string) => void
+  onUnreachable?: (unreachable: boolean) => void
 }) => {
   const [looked, setLooked] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const queryClient = useQueryClient()
   const looking =
     agentRef !== null && (conversations || profiles) && chatId === null && looked !== agentRef
   const open = useRef(onOpen)
+  const unreachable = useRef(onUnreachable)
   useEffect(() => {
     open.current = onOpen
+    unreachable.current = onUnreachable
   })
   useEffect(() => {
     if (!looking || agentRef === null) return
@@ -356,20 +364,31 @@ export const usePaneMainConversation = ({
           return client.ensureMainConversation(agentRef)
         })
       : liveConversation(client, agentRef, profilePending, profile)
+    let retry: ReturnType<typeof setTimeout> | null = null
     found.then(
       (main) => {
         if (cancelled) return
+        unreachable.current?.(false)
         if (main || !profilePending) setLooked(agentRef)
         if (main) open.current(main.session_id)
       },
-      () => {
-        if (!cancelled) setLooked(agentRef)
+      (error: unknown) => {
+        if (cancelled) return
+        const status = errorStatus(error)
+        if (status === 0 || status >= 500) {
+          unreachable.current?.(true)
+          retry = setTimeout(
+            () => setAttempt((n) => n + 1),
+            Math.min(LOOKUP_RETRY_MAX_MS, LOOKUP_RETRY_FIRST_MS * 2 ** Math.min(attempt, 4)),
+          )
+        } else setLooked(agentRef)
       },
     )
     return () => {
       cancelled = true
+      if (retry !== null) clearTimeout(retry)
     }
-  }, [looking, conversations, agentRef, client, profilePending, profile, queryClient])
+  }, [looking, conversations, agentRef, client, profilePending, profile, queryClient, attempt])
   return looking
 }
 
@@ -929,7 +948,8 @@ export const ChatPage = ({
     (threadKnown && (runsAgent !== null || isTopic || chatId === null) && !session.loading)
   useHostRequest(host?.showRun, (request) => showRunHere(request.id), runsReady)
   const agentWorking =
-    session.state.turnInFlight || runCards.views.some((view) => view.entry.type === 'live')
+    (session.state.turnInFlight && !askNotSentYet(session.state)) ||
+    runCards.views.some((view) => view.entry.type === 'live')
   const headerAgent = pageAgent ? withLiveWork(pageAgent, agentWorking) : null
   const pageLine =
     headerAgent && !isTopic ? statusLine(headerAgent, pageSummary, new Date(), false) : null
@@ -1352,6 +1372,7 @@ export const ChatPage = ({
   const firstPromptsAgent =
     embeddedAgent !== null && !started && !handingOff && !showLanding ? embeddedProfile : null
 
+  const [mainUnreachable, setMainUnreachable] = useState(false)
   const lookingForMain = usePaneMainConversation({
     client,
     chatId,
@@ -1364,6 +1385,7 @@ export const ChatPage = ({
       draft.claim(id)
       onCreated(id)
     },
+    onUnreachable: setMainUnreachable,
   })
   const modelChoice = useModelChoice({
     client,
@@ -1974,6 +1996,7 @@ export const ChatPage = ({
       onEscape={shortcuts.arm}
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
+      working={session.state.turnInFlight && !askNotSentYet(session.state)}
       busy={false}
       sendWhileAnswering={sendWhileAnswering || proposeEdits}
       readOnly={readOnly}
@@ -2474,7 +2497,11 @@ export const ChatPage = ({
           }
           body={
             contentLoading && !handingOff ? (
-              <ChatLoading />
+              <ChatLoading
+                notice={
+                  lookingForMain && mainUnreachable ? conversationUnreachableCopy(brand) : null
+                }
+              />
             ) : mode === 'designer' ? (
               <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
                 <DesignerLanding

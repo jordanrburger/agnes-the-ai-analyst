@@ -24270,7 +24270,8 @@ def register_foundation_tools(
         """Check whether a workflow can be activated: local checks plus bounded live checks of its connections.
 
         Owner and active deputies. Costs no model tokens. Every red or unknown check blocks activation,
-        except a disclosure the owner still has to acknowledge, which the activation asks for.
+        except a disclosure the owner still has to acknowledge, which the activation asks for. A check
+        with the status warning is worth telling the owner about but blocks nothing.
 
         Args:
             artifact_id:  The workflow's artifact id, share id, or reader link.
