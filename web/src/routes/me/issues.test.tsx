@@ -143,11 +143,25 @@ function rowOf(text: string) {
   return screen.getByText(text).closest('tr') as HTMLElement
 }
 
+async function pickFilter(group: string, value: string) {
+  await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+  const menu = await screen.findByRole('menu', { name: 'Filter reports' })
+  const category = within(menu).getByRole('button', { name: new RegExp(`^${group}`) })
+  if (category.getAttribute('aria-expanded') !== 'true') await userEvent.click(category)
+  const name = new RegExp(`^${value}`)
+  const option = await waitFor(
+    () =>
+      within(menu).queryByRole('radio', { name }) ?? within(menu).getByRole('checkbox', { name }),
+  )
+  await userEvent.click(option)
+  await userEvent.keyboard('{Escape}')
+}
+
 describe('MyIssuesPage', () => {
-  it('loads the Open tab by default and renders one row per report', async () => {
+  it('loads the open reports by default and renders one row per report', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    expect(screen.getByRole('radio', { name: 'Open' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('button', { name: /^Edit filter — Status: Open/ })).toBeInTheDocument()
     expect(screen.getByText('#42')).toBeInTheDocument()
     expect(
       calls.some(
@@ -164,12 +178,12 @@ describe('MyIssuesPage', () => {
     expect(screen.queryByText('ada@example.com')).toBeNull()
   })
 
-  it('switches tabs and refetches by status', async () => {
+  it('filters by status and refetches', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
+    await pickFilter('Status', 'Resolved')
     await screen.findByText('Dashboard is slow')
-    expect(screen.getByRole('radio', { name: 'Resolved' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('button', { name: /^Edit filter — Status: Resolved/ })).toBeVisible()
     expect(
       calls.some(
         (c) =>
@@ -215,7 +229,7 @@ describe('MyIssuesPage', () => {
     mount()
     await screen.findByText('Export button does nothing')
     expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
+    await pickFilter('Status', 'Resolved')
     await screen.findByText('Dashboard is slow')
     expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
     expect(calls.some((c) => c.query.get('status') === 'all')).toBe(false)
@@ -1504,7 +1518,8 @@ describe('Shared with me', () => {
 })
 
 describe('MyIssuesPage list state and paging', () => {
-  it('reads the status from the address and keeps it across scopes and row links', async () => {
+  it('reads the status and filters from the address and keeps them across scopes and row links', async () => {
+    const filters = encodeURIComponent(JSON.stringify({ category: ['performance'] }))
     mount(
       {
         'GET /api/issues/shared': (req) =>
@@ -1512,26 +1527,51 @@ describe('MyIssuesPage list state and paging', () => {
             ? json({ data: [{ ...RESOLVED_ONE, id: 'i9', title: 'Shared and done' }], count: 1 })
             : json({ data: [], count: 0 }),
       },
-      PILOT + '?status=resolved',
+      PILOT + `?status=resolved&order=created&f=${filters}`,
     )
     await screen.findByText('Dashboard is slow')
-    expect(screen.getByRole('radio', { name: 'Resolved' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('button', { name: /^Edit filter — Status: Resolved/ })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: /^Edit filter — Category: performance/ }),
+    ).toBeVisible()
+    const mine = calls.filter((c) => c.path === '/api/issues/mine').at(-1)!.query
+    expect(mine.getAll('category')).toEqual(['performance'])
+    expect(mine.get('order')).toBe('created')
     expect(
       within(rowOf('Dashboard is slow')).getByRole('link', { name: 'Dashboard is slow' }),
-    ).toHaveAttribute('href', '/me/issues?status=resolved&report=i2')
+    ).toHaveAttribute('href', `/me/issues?status=resolved&f=${filters}&order=created&report=i2`)
 
     await userEvent.click(screen.getByRole('link', { name: 'Shared with me' }))
     await screen.findByText('Shared and done')
-    expect(screen.getByRole('radio', { name: 'Resolved' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('button', { name: /^Edit filter — Status: Resolved/ })).toBeVisible()
+    const shared = calls.filter((c) => c.path === '/api/issues/shared').at(-1)!.query
+    expect(shared.getAll('category')).toEqual(['performance'])
+    expect(shared.get('order')).toBe('created')
 
     await userEvent.click(screen.getByRole('link', { name: 'My reports' }))
-    await userEvent.click(await screen.findByRole('radio', { name: 'Open' }))
+    await screen.findByText('Dashboard is slow')
+    await userEvent.click(screen.getByRole('button', { name: 'Clear all' }))
     await screen.findByText('Export button does nothing')
+    expect(
+      calls
+        .filter((c) => c.path === '/api/issues/mine')
+        .at(-1)!
+        .query.get('status'),
+    ).toBe('all')
+    await pickFilter('Status', 'Open')
+    await waitFor(() =>
+      expect(
+        calls
+          .filter((c) => c.path === '/api/issues/mine')
+          .at(-1)!
+          .query.get('status'),
+      ).toBe('active'),
+    )
     expect(
       within(rowOf('Export button does nothing')).getByRole('link', {
         name: 'Export button does nothing',
       }),
-    ).toHaveAttribute('href', '/me/issues?report=i1')
+    ).toHaveAttribute('href', '/me/issues?order=created&report=i1')
   })
 
   it('counts every matching report, loads the rest and keeps them through a refresh', async () => {

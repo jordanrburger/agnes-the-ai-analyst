@@ -5,10 +5,12 @@ import { toast } from '../../patterns/toast'
 import { IndexPage } from '../../patterns'
 import { issuesApi } from '../../features/issues/api'
 import {
+  listStateOf,
   useIssuesList,
   validateIssuesSearch,
   type IssuesSearch,
 } from '../../features/issues/useIssuesList'
+import type { IssueFilterKey } from '../../features/issues/issueFacets'
 import type { IssueQueueRow } from '../../features/issues/types'
 import { humanError } from '../../api/errorMessages'
 import { stringifySearch } from '../../searchParams'
@@ -59,6 +61,12 @@ const EMPTY: Record<Scope, ReactNode> = {
 
 const QUERY_BASE = ['my-issues'] as const
 
+const FILTERS: Record<Scope, readonly IssueFilterKey[]> = {
+  mine: ['category', 'created'],
+  assigned: ['team', 'category', 'reporter', 'parked', 'created'],
+  shared: ['category', 'reporter', 'created'],
+}
+
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
 type MyIssuesSearch = IssuesSearch & { scope?: 'assigned' | 'shared' }
@@ -70,8 +78,14 @@ function validateSearch(raw: Record<string, unknown>): MyIssuesSearch {
   }
 }
 
-function scopeHref(scope: Scope, kept: Pick<MyIssuesSearch, 'q' | 'status'>): string {
-  return '/me/issues' + stringifySearch({ ...(scope === 'mine' ? {} : { scope }), ...kept })
+function scopeHref(scope: Scope, search: MyIssuesSearch): string {
+  return (
+    '/me/issues' +
+    stringifySearch({
+      ...(scope === 'mine' ? {} : { scope }),
+      ...listStateOf(search, FILTERS[scope]),
+    })
+  )
 }
 
 export const Route = createFileRoute('/me/issues')({
@@ -88,7 +102,6 @@ function MyIssuesRoute() {
   const navigate = Route.useNavigate()
   const current: Scope = search.scope ?? 'mine'
   const onAssigned = current === 'assigned'
-  const kept = { q: search.q, status: search.status }
 
   const update = (patch: Partial<MyIssuesSearch>) =>
     void navigate({
@@ -125,22 +138,26 @@ function MyIssuesRoute() {
     search,
     update,
     source: { key: current, load: client[current] },
+    filters: FILTERS[current],
     header: { eyebrow: 'Account', title: LABELS[current], subtitle: SUBJECTS[current] },
     views: ({ responderQueue }) => ({
       items: (['mine', 'assigned', 'shared'] as const)
         .filter((id) => id !== 'assigned' || responderQueue || onAssigned)
-        .map((id) => ({ id, label: LABELS[id], href: scopeHref(id, kept) })),
+        .map((id) => ({ id, label: LABELS[id], href: scopeHref(id, search) })),
       active: current,
-      onSelect: (id) =>
+      onSelect: (id) => {
+        const scope: Scope = id === 'assigned' || id === 'shared' ? id : 'mine'
         update({
-          scope: id === 'assigned' || id === 'shared' ? id : undefined,
+          scope: scope === 'mine' ? undefined : scope,
           report: undefined,
-        }),
+          f: listStateOf(search, FILTERS[scope]).f,
+        })
+      },
     }),
     primaryAction: { label: 'Report a problem', onClick: () => window.AgnesIssueReport?.open() },
     searchPlaceholder: 'Title, message or #number…',
     table: {
-      basePath: scopeHref(current, kept),
+      basePath: scopeHref(current, search),
       viewer: onAssigned ? 'admin' : 'reporter',
       showTeam: onAssigned,
     },

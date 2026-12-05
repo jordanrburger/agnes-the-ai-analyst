@@ -7,11 +7,13 @@ import { IndexPage, Note } from '../../patterns'
 import { issuesApi, type MirrorGap } from '../../features/issues/api'
 import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
 import {
+  listStateOf,
   useIssuesList,
   validateIssuesSearch,
   type IssuesSearch,
 } from '../../features/issues/useIssuesList'
 import type { IssueQueueRow } from '../../features/issues/types'
+import type { IssueFilterKey } from '../../features/issues/issueFacets'
 import { humanError } from '../../api/errorMessages'
 import { brandNames } from '../../brand'
 import { stringifySearch } from '../../searchParams'
@@ -20,6 +22,8 @@ import { useValidatedSearch } from '../../useValidatedSearch'
 const SUBJECT = 'Everything reported from inside the product, across every reporter.'
 
 const QUERY_BASE = ['admin-issues'] as const
+
+const FILTERS: readonly IssueFilterKey[] = ['team', 'category', 'reporter', 'parked', 'created']
 
 export const Route = createFileRoute('/admin/issues')({
   validateSearch: validateIssuesSearch,
@@ -120,6 +124,7 @@ function AdminIssuesRoute() {
         replace: true,
       }),
     source: { key: 'all', load: client.list },
+    filters: FILTERS,
     header: {
       eyebrow: `${brandNames(bootstrap.instance).full} Content`,
       title: 'Issue reports',
@@ -132,7 +137,7 @@ function AdminIssuesRoute() {
     notice: (page) => <MirrorGapNote gap={page?.mirrorGap ?? []} />,
     searchPlaceholder: 'Title, message, reporter or #number…',
     table: {
-      basePath: '/admin/issues' + stringifySearch({ q: search.q, status: search.status }),
+      basePath: '/admin/issues' + stringifySearch(listStateOf(search, FILTERS)),
     },
     messages: { loading: 'Loading reports…', empty: 'No reports.' },
     panel: {

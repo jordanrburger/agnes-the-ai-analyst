@@ -375,6 +375,53 @@ export const ServerSearchAndLoadMore: StoryObj<typeof ServerSearchHost> = {
   },
 }
 
+const DOMAIN_FACET = DATASET_FACETS[0]!
+
+function ServerFiltersHost() {
+  const [selection, setSelection] = useState<FacetSelection>({})
+  const [loadedCount, setLoadedCount] = useState(PAGE / 2)
+  const domains = selection.domain ?? []
+  const found = MANY.filter((d) => domains.length === 0 || domains.includes(d.domain))
+  const rows = found.slice(0, loadedCount)
+  const counts: Record<string, number> = {}
+  for (const d of MANY) counts[d.domain] = (counts[d.domain] ?? 0) + 1
+  return (
+    <IndexPage<Dataset>
+      header={{ title: 'Datasets', count: 'auto' }}
+      query={{
+        data: rows,
+        isPending: false,
+        isError: false,
+        total: found.length,
+        truncated: rows.length < found.length,
+        more: { busy: false, auto: false, onLoad: () => setLoadedCount((n) => n + PAGE / 2) },
+      }}
+      search={{ label: 'Search datasets', value: '', onChange: () => {}, server: true }}
+      facets={{
+        label: 'Filter datasets',
+        list: [{ ...DOMAIN_FACET, counts }],
+        selection,
+        onChange: setSelection,
+        noun: 'dataset',
+      }}
+      body={{ columns: COLUMNS, rowKey: (d) => d.id, messages: MESSAGES }}
+    />
+  )
+}
+
+export const ServerAppliedFilters: StoryObj<typeof ServerFiltersHost> = {
+  render: () => <ServerFiltersHost />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Filter' }))
+    await userEvent.click(within(document.body).getByRole('checkbox', { name: /^Sales/ }))
+    await userEvent.keyboard('{Escape}')
+    const sales = MANY.filter((d) => d.domain === 'Sales').length
+    await expect(await canvas.findByText(`${sales} datasets`)).toBeVisible()
+    await expect(canvas.getByText(new RegExp(`Loaded \\d+ of ${sales}`))).toBeVisible()
+  },
+}
+
 function DrawnSearchHost() {
   const [q, setQ] = useState('')
   const [salesOnly, setSalesOnly] = useState(true)

@@ -22,6 +22,33 @@ export interface MirrorGap {
 
 const ISSUES_PAGE_SIZE = 200
 
+export type IssueQueueOrder = 'activity' | 'created'
+
+export type IssueCreatedWindow = '7d' | '30d' | '90d' | '365d'
+
+export interface IssueQueueFilters {
+  team?: readonly string[]
+  category?: readonly string[]
+  reporter?: readonly string[]
+  parked?: boolean
+  created?: IssueCreatedWindow
+}
+
+export interface IssueQueueRequest {
+  status: IssueQueueStatus
+  q?: string
+  filters: IssueQueueFilters
+  order: IssueQueueOrder
+}
+
+export interface IssueFacetValue {
+  value: string
+  label?: string | null
+  count: number
+}
+
+export type IssueQueueFacets = Readonly<Record<string, readonly IssueFacetValue[]>>
+
 export interface IssueQueuePage {
   rows: IssueQueueRow[]
   total: number
@@ -29,6 +56,7 @@ export interface IssueQueuePage {
   categorizes?: boolean | null
   mirrorGap: MirrorGap[]
   responderQueue: boolean
+  facets?: IssueQueueFacets
 }
 
 export interface IssueMutationResult {
@@ -42,6 +70,7 @@ interface QueueEnvelope {
   categorizes?: boolean | null
   mirror_gap?: MirrorGap[] | null
   responder_queue?: boolean | null
+  facets?: IssueQueueFacets | null
 }
 
 const toPage =
@@ -56,16 +85,23 @@ const toPage =
       categorizes: envelope.categorizes,
       mirrorGap: envelope.mirror_gap ?? [],
       responderQueue: envelope.responder_queue === true,
+      facets: envelope.facets ?? undefined,
     }
   }
 
-const queueQuery = (status: IssueQueueStatus, q: string | undefined, offset: number) => ({
+const queueQuery = ({ status, q, filters, order }: IssueQueueRequest, offset: number) => ({
   params: {
     query: {
       status,
       limit: ISSUES_PAGE_SIZE,
-      ...(offset > 0 ? { offset } : {}),
+      ...(offset > 0 ? { offset } : { facets: true }),
       ...withSearch(q),
+      ...(filters.team?.length ? { team: [...filters.team] } : {}),
+      ...(filters.category?.length ? { category: [...filters.category] } : {}),
+      ...(filters.reporter?.length ? { reporter: [...filters.reporter] } : {}),
+      ...(filters.parked ? { parked: true } : {}),
+      ...(filters.created ? { created: filters.created } : {}),
+      ...(order === 'activity' ? {} : { order }),
     },
   },
 })
@@ -73,21 +109,20 @@ const queueQuery = (status: IssueQueueStatus, q: string | undefined, offset: num
 export type IssuesClient = ReturnType<typeof issuesApi>
 
 export type IssueQueueLoader = (
-  status: IssueQueueStatus,
-  q?: string,
+  request: IssueQueueRequest,
   offset?: number,
 ) => Promise<IssueQueuePage>
 
 export function issuesApi(api: ApiClient) {
   return {
-    list: (status: IssueQueueStatus, q?: string, offset = 0): Promise<IssueQueuePage> =>
-      unwrap(api.GET('/api/admin/issues', queueQuery(status, q, offset))).then(toPage(offset)),
-    mine: (status: IssueQueueStatus, q?: string, offset = 0): Promise<IssueQueuePage> =>
-      unwrap(api.GET('/api/issues/mine', queueQuery(status, q, offset))).then(toPage(offset)),
-    assigned: (status: IssueQueueStatus, q?: string, offset = 0): Promise<IssueQueuePage> =>
-      unwrap(api.GET('/api/issues/assigned', queueQuery(status, q, offset))).then(toPage(offset)),
-    shared: (status: IssueQueueStatus, q?: string, offset = 0): Promise<IssueQueuePage> =>
-      unwrap(api.GET('/api/issues/shared', queueQuery(status, q, offset))).then(toPage(offset)),
+    list: (request: IssueQueueRequest, offset = 0): Promise<IssueQueuePage> =>
+      unwrap(api.GET('/api/admin/issues', queueQuery(request, offset))).then(toPage(offset)),
+    mine: (request: IssueQueueRequest, offset = 0): Promise<IssueQueuePage> =>
+      unwrap(api.GET('/api/issues/mine', queueQuery(request, offset))).then(toPage(offset)),
+    assigned: (request: IssueQueueRequest, offset = 0): Promise<IssueQueuePage> =>
+      unwrap(api.GET('/api/issues/assigned', queueQuery(request, offset))).then(toPage(offset)),
+    shared: (request: IssueQueueRequest, offset = 0): Promise<IssueQueuePage> =>
+      unwrap(api.GET('/api/issues/shared', queueQuery(request, offset))).then(toPage(offset)),
     addParticipant: (id: string, email: string): Promise<IssueParticipantAdded> =>
       unwrap(
         api.POST('/api/issues/{issue_id}/participants', {

@@ -9,6 +9,7 @@ import { ORDERINGS as CHAT_ORDERINGS } from '../features/chats/filter'
 import { SORT_LABELS as APP_SORTS } from '../features/data-apps-index/state'
 import { FLAT_ORDERINGS as PACKAGE_ORDERINGS } from '../features/data-packages-index/columns'
 import { waitingDisplay } from '../features/improvement/review-display'
+import { ISSUE_ORDERINGS } from '../features/issues/issueFacets'
 import { DECISION_ORDERINGS } from '../features/knowledge/decisionGroups'
 import { DEFINITION_ORDERINGS } from '../features/knowledge/definitionGroups'
 import { MEMORY_ORDERINGS } from '../features/knowledge/memoryGroups'
@@ -42,6 +43,7 @@ const LISTS: Record<string, readonly string[]> = {
   Memory: labels(MEMORY_ORDERINGS),
   'Improvement review': labels(waitingDisplay({}, () => {}).ordering?.items ?? []),
   'Data packages': labels(PACKAGE_ORDERINGS),
+  'Issue reports': labels(ISSUE_ORDERINGS),
 }
 
 // Where every ordering menu is defined. A file that defines one and is in
@@ -54,6 +56,7 @@ const CHECKED_FILES = [
   'features/data-apps-index/state.ts',
   'features/data-packages-index/columns.tsx',
   'features/improvement/review-display.ts',
+  'features/issues/issueFacets.ts',
   'features/knowledge/decisionGroups.ts',
   'features/knowledge/definitionGroups.ts',
   'features/knowledge/memoryGroups.ts',
