@@ -2226,6 +2226,21 @@ def test_a_private_url_saves_together_with_the_allowlist_entry_that_admits_it(se
     )
     assert response.status_code == 200, response.text
     assert get_ssrf_allowed_hosts() == frozenset({"10.0.0.5", "git.internal"})
+    monkeypatch.setattr(
+        "config.loader.load_instance_config", lambda *a, **k: {"security": {"ssrf_allowed_hosts": ["10.0.0.6"]}}
+    )
+    reset = client.post(
+        "/api/admin/server-config",
+        json={
+            "sections": {
+                "marketplace": {"curators_url": "https://10.0.0.6/curators"},
+                "security": {"ssrf_allowed_hosts": None},
+            },
+            "confirm_danger": True,
+        },
+        headers=auth,
+    )
+    assert reset.status_code == 200, reset.text
 
 
 def test_saving_the_default_redirect_allowlist_keeps_inheriting_it(seeded_app):

@@ -425,6 +425,18 @@ _URL_BEARING_FIELDS: tuple[tuple[str, ...], ...] = (
 )
 
 
+def _static_ssrf_allowed_hosts() -> Any:
+    """The static instance.yaml's ``security.ssrf_allowed_hosts``, which a
+    save that removes the overlay value falls back to; ``None`` when the
+    static file is missing or unreadable."""
+    try:
+        from config.loader import load_instance_config as load_static_instance_config
+
+        return ((load_static_instance_config() or {}).get("security") or {}).get("ssrf_allowed_hosts")
+    except Exception:
+        return None
+
+
 def _validate_urls_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     """Apply SSRF protection to every URL-bearing field present in the patch.
 
@@ -437,7 +449,8 @@ def _validate_urls_in_patch(sections: dict[str, dict[str, Any]]) -> None:
 
     security = sections.get("security")
     if isinstance(security, dict) and "ssrf_allowed_hosts" in security:
-        allowed_hosts = ssrf_allowed_hosts_with(security["ssrf_allowed_hosts"])
+        setting = security["ssrf_allowed_hosts"]
+        allowed_hosts = ssrf_allowed_hosts_with(_static_ssrf_allowed_hosts() if setting is None else setting)
     else:
         allowed_hosts = get_ssrf_allowed_hosts()
     for path in _URL_BEARING_FIELDS:
