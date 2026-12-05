@@ -430,6 +430,9 @@ def test_the_baseline_must_not_run_the_candidate_and_its_tests_come_from_its_bui
     assert previous["with"]["ref"] == "${{ steps.prev.outputs.ref }}"
 
 
+FINISHED_SHARD = '{"pytest_exit": "1", "scan": "clean"}'
+
+
 def _rerun_junit(path: Path, outcomes: dict[str, str]) -> None:
     bodies = {"passed": "", "failed": '<failure message="boom">x</failure>'}
     cases = "".join(
@@ -485,6 +488,7 @@ def test_reruns_skip_the_nodes_whose_outcome_is_already_settled(tmp_path, job, i
     _rerun_junit(
         shard / "candidate" / "api" / "junit.xml", {"test_a": "failed", "test_b": "failed", "test_c": "failed"}
     )
+    (shard / "candidate" / "api" / "outcome.json").write_text(FINISHED_SHARD)
     _rerun_junit(shard / "baseline" / "api" / "junit.xml", {"test_a": "passed", "test_b": "failed", "test_c": "passed"})
     (shard / "baseline" / "api" / "outcome.json").write_text('{"pytest_exit": "1", "scan": "clean"}')
     listed = _run_step(job, "failed", tmp_path, instance)
@@ -504,6 +508,7 @@ def test_an_unfinished_baseline_shard_settles_nothing_and_every_candidate_failur
     (tmp_path / "scripts").symlink_to(ROOT / "scripts")
     shard = tmp_path / "shard-results" / "s3"
     _rerun_junit(shard / "candidate" / "api" / "junit.xml", {"test_a": "failed", "test_b": "failed"})
+    (shard / "candidate" / "api" / "outcome.json").write_text(FINISHED_SHARD)
     _rerun_junit(shard / "baseline" / "api" / "junit.xml", {"test_a": "failed"})
     if outcome is not None:
         (shard / "baseline" / "api" / "outcome.json").write_text(outcome)
@@ -515,8 +520,19 @@ def test_an_unfinished_baseline_shard_settles_nothing_and_every_candidate_failur
 def test_a_first_pass_that_settles_everything_skips_the_second_and_still_finishes(tmp_path, job, instance, settled):
     (tmp_path / "scripts").symlink_to(ROOT / "scripts")
     _rerun_junit(tmp_path / "shard-results" / "s3" / "candidate" / "api" / "junit.xml", {"test_a": "failed"})
+    (tmp_path / "shard-results" / "s3" / "candidate" / "api" / "outcome.json").write_text(FINISHED_SHARD)
     _run_step(job, "failed", tmp_path, instance)
     _rerun_junit(tmp_path / "passes" / "pass-1.xml", {"test_a": settled})
     assert "exit=0" in _run_step(job, "pass2", tmp_path, instance)
     assert not (tmp_path / "pytest-args.txt").exists()
     assert not (tmp_path / "passes" / "pass-2.xml").exists()
+
+
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+@pytest.mark.parametrize("instance", ["candidate", "baseline"])
+def test_an_unfinished_candidate_shard_reruns_nothing(tmp_path, job, instance):
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    shard = tmp_path / "shard-results" / "s3" / "candidate" / "api"
+    _rerun_junit(shard / "junit.xml", {"test_a": "failed"})
+    (shard / "outcome.json").write_text('{"pytest_exit": "2", "scan": "clean"}')
+    assert "count=0" in _run_step(job, "failed", tmp_path, instance)
