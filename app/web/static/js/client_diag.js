@@ -19,7 +19,10 @@
   var ERROR_CAP = 20;
   var EVENT_CAP = 300;
   var BATCH = 50;
-  var FLUSH_MS = 5000;
+  var FLUSH_MS = 15000;
+  var BACKOFF_START = 30000;
+  var BACKOFF_MAX = 300000;
+  var MAX_FAILS = 3;
   var CLICKABLE = "button,[role=button],[role=tab],[role=menuitem],a[href],input[type=submit]";
 
   var rawFetch = window.fetch;
@@ -30,6 +33,9 @@
   var timer = null;
   var errorsOnly = false;
   var stopped = false;
+  var backoff = 0;
+  var fails = 0;
+  var inflight = false;
 
   function trunc(s, n) {
     s = String(s == null ? "" : s);
@@ -81,7 +87,37 @@
     return trunc(location.pathname || "/", LIMIT);
   }
 
-  function flush() {
+  function requeue(batch) {
+    queue = batch.concat(queue);
+    if (queue.length > EVENT_CAP) queue = queue.slice(0, EVENT_CAP);
+  }
+
+  function retryDelay(res, failed) {
+    var next = backoff ? Math.min(backoff * 2, BACKOFF_MAX) : BACKOFF_START;
+    var secs = 0;
+    try {
+      secs = res && res.headers ? parseInt(res.headers.get("Retry-After"), 10) : 0;
+    } catch (e) {}
+    if (secs > 0 && secs <= BACKOFF_MAX / 1000) next = Math.max(next, secs * 1000);
+    backoff = next;
+    return next;
+  }
+
+  function later(batch, res, countFail) {
+    if (countFail) {
+      fails += 1;
+      if (fails >= MAX_FAILS) {
+        stopped = true;
+        queue = [];
+        return;
+      }
+    }
+    requeue(batch);
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(flush, retryDelay(res));
+  }
+
+  function flush(final) {
     if (timer) {
       clearTimeout(timer);
       timer = null;
@@ -90,30 +126,46 @@
       queue = [];
       return;
     }
-    while (queue.length) {
-      var batch = queue.splice(0, BATCH);
-      try {
-        rawFetch
-          .call(window, ENDPOINT, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ events: batch }),
-            credentials: "same-origin",
-            keepalive: true,
-          })
-          .then(function (res) {
-            if (!res || !res.ok) {
-              stopped = true;
-              queue = [];
-            } else if (res.headers && res.headers.get("X-Agnes-Web-Events") === "errors-only") {
+    if (inflight && !final) return;
+    var batch = queue.splice(0, BATCH);
+    if (!batch.length) return;
+    inflight = true;
+    try {
+      rawFetch
+        .call(window, ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ events: batch }),
+          credentials: "same-origin",
+          keepalive: true,
+        })
+        .then(function (res) {
+          inflight = false;
+          if (res && res.ok) {
+            fails = 0;
+            backoff = 0;
+            if (res.headers && res.headers.get("X-Agnes-Web-Events") === "errors-only") {
               errorsOnly = true;
               queue = queue.filter(function (e) {
                 return e.kind === "error";
               });
             }
-          })
-          .catch(function () {});
-      } catch (e) {}
+            if (queue.length) flush();
+          } else if (res && res.status === 429) {
+            later(batch, res, false);
+          } else if (res && res.status >= 500) {
+            later(batch, res, true);
+          } else {
+            stopped = true;
+            queue = [];
+          }
+        })
+        .catch(function () {
+          inflight = false;
+          later(batch, null, true);
+        });
+    } catch (e) {
+      inflight = false;
     }
   }
 
@@ -326,13 +378,13 @@
       "pagehide",
       guard(function () {
         pageTime();
-        flush();
+        flush(true);
       })
     );
     document.addEventListener(
       "visibilitychange",
       guard(function () {
-        if (document.visibilityState === "hidden") flush();
+        if (document.visibilityState === "hidden") flush(true);
       })
     );
     pathChanged();
