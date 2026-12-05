@@ -181,7 +181,7 @@ import {
 import { conversationApi } from '../agent-conversation/api'
 import { startTopic } from '../agent-conversation/startTopic'
 import { copyTranscript } from './transcriptExport'
-import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
+import { answerStarted, askNotSentYet, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
@@ -929,7 +929,8 @@ export const ChatPage = ({
     (threadKnown && (runsAgent !== null || isTopic || chatId === null) && !session.loading)
   useHostRequest(host?.showRun, (request) => showRunHere(request.id), runsReady)
   const agentWorking =
-    session.state.turnInFlight || runCards.views.some((view) => view.entry.type === 'live')
+    (session.state.turnInFlight && !askNotSentYet(session.state)) ||
+    runCards.views.some((view) => view.entry.type === 'live')
   const headerAgent = pageAgent ? withLiveWork(pageAgent, agentWorking) : null
   const pageLine =
     headerAgent && !isTopic ? statusLine(headerAgent, pageSummary, new Date(), false) : null
@@ -1974,6 +1975,7 @@ export const ChatPage = ({
       onEscape={shortcuts.arm}
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
+      working={session.state.turnInFlight && !askNotSentYet(session.state)}
       busy={false}
       sendWhileAnswering={sendWhileAnswering || proposeEdits}
       readOnly={readOnly}

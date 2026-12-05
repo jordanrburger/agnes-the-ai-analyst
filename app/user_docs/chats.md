@@ -376,7 +376,7 @@ Network outages, server restarts and an agent that is slow to come back are
 retried automatically. After a few quick tries the page keeps trying quietly in
 the background, and right away when you come back to the tab or your network
 returns, so you never need to reload. A message you send while the connection
-is down shows as Sending and goes out by itself once the connection is back, however
+is down shows only as Sending, with no Thinking line under it, and goes out by itself once the connection is back, however
 long the outage, a server restart or your computer's sleep lasts; you can keep
 typing meanwhile, and Stop takes the message back. Only if the server answers but
 the agent cannot be started for two minutes is it marked as not sent with Retry. If you
