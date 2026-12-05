@@ -49,6 +49,18 @@ export const TableWithParties: Story = {
         onToggle: () => {},
       },
       {
+        id: 'p3',
+        tone: 'waiting',
+        title: 'Review the large invoice',
+        context: 'Start → Review the large invoice',
+        parties: { from: { name: 'You' }, to: { name: 'Bo Lindqvist' } },
+        outcome: 'Waiting',
+        outcomeTone: 'waiting',
+        outcomeGlyph: true,
+        when: '4:29 PM',
+        onToggle: () => {},
+      },
+      {
         id: 'p2',
         tone: 'stopped',
         title: 'Starts when someone runs it',

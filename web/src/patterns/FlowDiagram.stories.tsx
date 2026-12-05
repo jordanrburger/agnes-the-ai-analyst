@@ -21,6 +21,13 @@ import {
   ROW_NODES,
   RUN,
 } from './fixtures/flow'
+import type { FlowStatus } from './flowLayout'
+
+const WAITING_RUN: Record<string, FlowStatus> = {
+  ...RUN,
+  ask: { tone: 'waiting', label: 'Waiting for Bo Lindqvist' },
+  gate: { tone: 'stopped', label: 'Finished', finished: true },
+}
 
 const meta = {
   title: 'Patterns/FlowDiagram',
@@ -80,6 +87,10 @@ export const LaneRows: Story = {
 
 export const CompactRun: Story = {
   args: { nodes: LANED_NODES, lanes: LANES, wrap: true, compact: true, statuses: RUN },
+}
+
+export const CompactRunWaitingForSomeoneElse: Story = {
+  args: { nodes: LANED_NODES, lanes: LANES, wrap: true, compact: true, statuses: WAITING_RUN },
 }
 
 export const LanesWithRun: Story = {
