@@ -332,7 +332,7 @@ export const RESTORE_COPY = {
   failedToast: 'That conversation could not be opened.',
 } as const
 
-export const unreachableCopy = (brand: string) =>
+export const conversationUnreachableCopy = (brand: string) =>
   `${brand} can't be reached right now. This conversation opens by itself as soon as ${brand} is back.`
 
 export const HISTORY_COPY = {

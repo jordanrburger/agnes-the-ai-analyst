@@ -132,7 +132,7 @@ import {
   targetFrom,
 } from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
-import { chatErrorCopy, openEngineSetup, unreachableCopy } from './errorCopy'
+import { chatErrorCopy, conversationUnreachableCopy, openEngineSetup } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
@@ -2498,7 +2498,9 @@ export const ChatPage = ({
           body={
             contentLoading && !handingOff ? (
               <ChatLoading
-                notice={lookingForMain && mainUnreachable ? unreachableCopy(brand) : null}
+                notice={
+                  lookingForMain && mainUnreachable ? conversationUnreachableCopy(brand) : null
+                }
               />
             ) : mode === 'designer' ? (
               <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
