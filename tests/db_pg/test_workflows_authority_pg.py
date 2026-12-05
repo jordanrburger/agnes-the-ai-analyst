@@ -2086,7 +2086,7 @@ def test_an_agent_step_reads_a_lent_connection_with_the_owners_own_access(world)
 
 def test_an_agent_edit_marks_the_workflows_that_use_it_stopped_until_they_are_activated_again(world):
     from src.repositories import agents_repo
-    from src.workflows.agent_use import agent_changes, workflows_using_agent
+    from src.workflows.agent_use import agent_changes, stopped_artifacts, workflows_using_agent
 
     aid = _save(world)
     activation = _activate(aid)
@@ -2113,8 +2113,10 @@ def test_an_agent_edit_marks_the_workflows_that_use_it_stopped_until_they_are_ac
     agents_repo().update("wfa-agent", system_prompt="Answer in haiku.")
     assert workflows_using_agent(owner, "wfa-agent")["data"][0]["stopped"] is True
     assert [c["step"] for c in agent_changes(activation)] == ["read", "assess"]
+    assert stopped_artifacts([aid]) == {aid}
 
     again = _activate(aid)
+    assert stopped_artifacts([aid]) == set()
     assert workflows_using_agent(owner, "wfa-agent")["data"][0]["stopped"] is False
     assert agent_changes(again) == []
 

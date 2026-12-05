@@ -195377,6 +195377,12 @@
             ],
             "title": "Active Version"
           },
+          "agent_stopped": {
+            "default": false,
+            "description": "True when an agent the active version pins was edited or deleted since activation, so its runs stop there until it is activated again.",
+            "title": "Agent Stopped",
+            "type": "boolean"
+          },
           "artifact_id": {
             "title": "Artifact Id",
             "type": "string"

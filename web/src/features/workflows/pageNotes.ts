@@ -1,6 +1,5 @@
 import type { NoteAction, NoteItem } from '../../patterns'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
-import { stepLabel } from './present'
 import { groupChecks, isDisclosureRow } from './readiness'
 import type { RunFailure } from './runs'
 import type { WorkflowCheck, WorkflowRun } from './types'
@@ -69,19 +68,7 @@ export function failedRunAsk(streak: FailedStreak, failure: RunFailure | null): 
   ].join(' ')
 }
 
-export const AGENT_CHANGED_TITLE = 'An agent was edited since this version was activated'
-
-export function agentChangedDetail(
-  changes: readonly { step: string; agent_name?: string | null; agent_gone?: boolean }[],
-): string {
-  const parts = changes.map((change) => {
-    const label = stepLabel(change.step, {})
-    return change.agent_gone
-      ? `${label} lost its agent.`
-      : `${label} uses agent ${change.agent_name ?? 'unnamed'}, which was edited.`
-  })
-  return `${parts.join(' ')} The active version stops there until it is activated again.`
-}
+export const AGENT_CHANGED_TITLE = 'Stopped by an edit to an agent'
 
 export function waitingTitle(count: number): string {
   return `${pluralize(count, 'approval or task', 'approvals or tasks')} ${pluralWord(count, 'waits', 'wait')} for you`

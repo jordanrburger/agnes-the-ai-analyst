@@ -253,6 +253,10 @@ class WorkflowListItem(BaseModel):
     needs_reactivation: bool = Field(
         default=False, description="True when its authority changed since activation, so the owner activates it again."
     )
+    agent_stopped: bool = Field(
+        default=False,
+        description="True when an agent the active version pins was edited or deleted since activation, so its runs stop there until it is activated again.",
+    )
     spaces: list[WorkflowSpaceRef] = Field(
         default_factory=list,
         description="The Spaces that hold this workflow and that the caller can open; membership grants no access.",
@@ -697,6 +701,9 @@ def list_workflows(
     people = people_info([row["owner_user_id"] for row in rows])
     summaries = console.list_summaries([row["artifact_id"] for row in rows])
     outlines = workflows.list_outlines([row for row in rows if row["definition_visible"]])
+    stopped = agent_use.stopped_artifacts(
+        [row["artifact_id"] for row in rows if row["definition_visible"] and row["active_version"] is not None]
+    )
     spaces_enabled = space_reader_enabled()
     member_of = (
         artifact_spaces.readable_memberships(user, [row["artifact_id"] for row in rows]) if spaces_enabled else {}
@@ -719,6 +726,7 @@ def list_workflows(
                 "owner_name": (people.get(row["owner_user_id"]) or {}).get("name"),
                 "owner_email": (people.get(row["owner_user_id"]) or {}).get("email"),
                 "instance": instance_owner is not None and row["owner_user_id"] == instance_owner,
+                "agent_stopped": row["artifact_id"] in stopped,
                 "spaces": member_of.get(row["artifact_id"], []),
                 **summaries[row["artifact_id"]],
                 **outlines.get(row["artifact_id"], {}),

@@ -162,6 +162,12 @@ export function useDiagramEditor({
   const wantsSettings = useRouterState({
     select: (state) => (state.location.search as Record<string, unknown>).panel === 'settings',
   })
+  const wantsStep = useRouterState({
+    select: (state) => {
+      const step = (state.location.search as Record<string, unknown>).step
+      return typeof step === 'string' && step !== '' ? step : null
+    },
+  })
   const viewport = useViewportHeight()
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const width = useElementWidth(frame)
@@ -426,6 +432,15 @@ export function useDiagramEditor({
     if (target?.kind === 'step' && definition && !steps.has(target.name)) setTarget(null)
   }, [target, definition, steps])
   const settled = model !== null
+  useEffect(() => {
+    if (!wantsStep || !settled) return
+    if (steps.has(wantsStep)) setTarget({ kind: 'step', name: wantsStep })
+    const { pathname, searchStr } = router.state.location
+    const params = new URLSearchParams(searchStr)
+    params.delete('step')
+    const rest = params.toString()
+    void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
+  }, [wantsStep, settled, steps, router])
   useEffect(() => {
     if (!wantsSettings || !settled) return
     setTarget({ kind: 'settings' })

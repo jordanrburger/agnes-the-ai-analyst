@@ -58233,6 +58233,7 @@ export interface components {
         };
         WorkflowListItem: {
             active_version?: number | null;
+            agent_stopped: boolean;
             artifact_id: string;
             created_at?: string | null;
             instance: boolean;

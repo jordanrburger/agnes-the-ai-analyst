@@ -251,6 +251,19 @@ class WorkflowActivationsPgRepository:
                 .first()
             )
 
+    def active_snapshots(self, artifact_ids: list[str]) -> list[dict[str, Any]]:
+        if not artifact_ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, artifact_id, execution_snapshot FROM workflow_activations "
+                    "WHERE state = 'active' AND artifact_id = ANY(:ids)"
+                ),
+                {"ids": list(artifact_ids)},
+            ).mappings()
+            return [dict(r) for r in rows]
+
     def active_using_agent(self, agent_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(

@@ -34,7 +34,6 @@ import {
   type FailedStreak,
   failedRunAsk,
   AGENT_CHANGED_TITLE,
-  agentChangedDetail,
   failedStreak,
   failedStreakTitle,
   PAUSED_CHECK,
@@ -47,6 +46,7 @@ import {
   SHOWN_CHECKS,
   waitingTitle,
 } from './pageNotes'
+import { AgentChangedDetail } from './AgentChangedDetail'
 import { useWorkingCopyChanged } from './workingCopy'
 import { useWaiting } from './useWaiting'
 import { RunsTab } from './RunsTab'
@@ -422,7 +422,13 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                   id: 'agent-changed',
                   tone: 'warn' as const,
                   title: AGENT_CHANGED_TITLE,
-                  detail: agentChangedDetail(workflow.agent_changes ?? []),
+                  detail: (
+                    <AgentChangedDetail
+                      id={id}
+                      instance={workflow.instance}
+                      changes={workflow.agent_changes ?? []}
+                    />
+                  ),
                   action:
                     controls.canActivate && mayOperate(workflow, role, 'activate')
                       ? { label: controls.activateLabel, onClick: () => controls.activate() }

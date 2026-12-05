@@ -7,7 +7,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
-def pinned_agent_matches(snapshot: Mapping[str, Any]) -> bool:
+def pinned_agent_matches(snapshot: Mapping[str, Any], agents: Mapping[str, Mapping[str, Any]] | None = None) -> bool:
     from src.repositories import agents_repo
     from src.workflows import rights
 
@@ -15,7 +15,11 @@ def pinned_agent_matches(snapshot: Mapping[str, Any]) -> bool:
     agent_id = snapshot.get("agent_id")
     if not pinned or not agent_id:
         return False
-    agent = agents_repo().get_by_id(str(agent_id), include_managed=True)
+    agent = (
+        agents.get(str(agent_id))
+        if agents is not None
+        else agents_repo().get_by_id(str(agent_id), include_managed=True)
+    )
     if agent is None or agent.get("deleted_at") is not None:
         return False
     try:
@@ -23,6 +27,19 @@ def pinned_agent_matches(snapshot: Mapping[str, Any]) -> bool:
     except Exception:
         logger.warning("the digest of agent %s could not be computed", agent_id, exc_info=True)
         return False
+
+
+def stopped_artifacts(artifact_ids: list[str]) -> set[str]:
+    from src.repositories import agents_repo, workflow_activations_repo
+
+    rows = workflow_activations_repo().active_snapshots(artifact_ids)
+    pins: dict[str, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        agents = ((row["execution_snapshot"] or {}).get("agents")) or {}
+        pins[row["artifact_id"]] = [s for s in agents.values() if isinstance(s, Mapping) and s.get("agent_id")]
+    wanted = {str(s["agent_id"]) for snaps in pins.values() for s in snaps}
+    found = agents_repo().get_by_ids(sorted(wanted), include_managed=True) if wanted else {}
+    return {aid for aid, snaps in pins.items() if any(not pinned_agent_matches(s, found) for s in snaps)}
 
 
 def agent_changes(activation: Mapping[str, Any] | None) -> list[dict[str, Any]]:

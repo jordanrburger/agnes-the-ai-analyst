@@ -8,7 +8,7 @@ import type { ArtifactRowData } from '../artifacts-filters/types'
 import { LastRun, NextRun, STARTS_WORDS, workflowTitle } from './columns'
 import { workflowPage } from './paths'
 import { WorkflowDiagramPreview } from './WorkflowDiagramPreview'
-import { canResume, humanize, scheduleText, workflowState } from './present'
+import { canResume, humanize, listState, scheduleText, workflowState } from './present'
 import type { Viewer, WorkflowListItem } from './types'
 
 type WorkflowStep = NonNullable<WorkflowListItem['steps']>[number]
@@ -195,7 +195,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function WorkflowPreview({ row }: { row: WorkflowListItem }) {
-  const state = workflowState(row)
+  const state = listState(row)
   const trigger = row.trigger_kind ?? (row.schedule ? 'schedule' : 'manual')
   const Icon = STARTS_ICONS[trigger]
   const starts = startsText(row)

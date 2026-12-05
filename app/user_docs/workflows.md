@@ -501,7 +501,7 @@ On the workflow page, when checks block activation, **Activate version N** is tu
 
 ### When an agent of the active version was edited
 
-Activation pins each agent step's agent as it was: its instructions, model, role, tone, greeting, knowledge, plugins and connections. Edit that agent afterwards and every run of the workflow stops at that step until the version is activated again. The agent's panel lists the active workflows that use it before you edit, and lists those an edit stopped with a link to each; workflows you cannot open are only counted. The workflow page shows a note naming the step and the agent, with **Activate version N again**. Activating again pins the agent as it is now and clears both notes.
+Activation pins each agent step's agent as it was: its instructions, model, role, tone, greeting, knowledge, plugins and connections. Edit that agent afterwards and every run of the workflow stops at that step until the version is activated again. The agent's panel lists the active workflows that use it before you edit, and lists those an edit stopped with a link to each; workflows you cannot open are only counted. The workflow page shows a note naming the step and the agent, with **Activate version N again**. In the note, the step's name opens that step in the diagram and the agent's name opens the agent, and the Workflows list marks the stopped workflow. Activating again pins the agent as it is now and clears all of them.
 
 ### Return to an earlier version
 

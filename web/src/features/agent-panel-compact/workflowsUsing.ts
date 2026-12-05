@@ -77,7 +77,7 @@ export function workflowsUsingNotes(using: WorkflowsUsing): WorkflowsUsingNote[]
       id: 'in-use',
       tone: 'neutral',
       heading: `Used by ${pluralize(total, 'active workflow')}`,
-      body: `${parts.join(' and ')}. Changing this agent’s instructions, model, tone, knowledge, plugins or connections stops ${pluralWord(total, 'it', 'them')} until activated again.`,
+      body: `${parts.join(' and ')} ${pluralWord(total, 'uses', 'use')} this agent. Changing this agent’s instructions, model, tone, knowledge, plugins or connections stops ${pluralWord(total, 'it', 'them')} until activated again.`,
       actions: running.map(open),
     })
   }
