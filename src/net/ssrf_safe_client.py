@@ -133,6 +133,14 @@ def resolve_safe(
     return True, "", chosen_ip
 
 
+def is_private_network_address(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """True for an RFC 1918 or ``fc00::/7`` address that is not an
+    instance-service (metadata) range: what ``allow`` admits."""
+    if any(addr in net for net in INSTANCE_SERVICE_NETWORKS):
+        return False
+    return any(addr in net for net in PRIVATE_NETWORKS)
+
+
 def private_networks_for(
     url: str,
     private_networks: PrivateNetworks,

@@ -55,3 +55,29 @@ def test_the_reader_list_indents_nested_pages_and_the_breadcrumb_shows_the_trail
         page_trail=[{"title": "A", "url": "/p/s/pages/a"}, {"title": "B", "url": "/p/s/pages/b"}],
     )
     assert tag.index(">Doc</a>") < tag.index(">A</a>") < tag.index(">B</a>") < tag.index('aria-current="page">C')
+
+
+def _nodes():
+    return [
+        {"id": "home", "title": "Home", "url": "/p/s", "parent": None},
+        {"id": "a", "title": "A", "url": "/p/s/pages/a", "parent": "home"},
+        {"id": "b", "title": "B", "url": "/p/s/pages/b", "parent": "a"},
+        {"id": "c", "title": "C", "url": "/p/s/pages/c", "parent": "b"},
+        {"id": "d", "title": "D", "url": "/p/s/pages/d", "parent": "home"},
+        {"id": "e", "title": "E", "url": "/p/s/pages/e", "parent": "d"},
+    ]
+
+
+def test_the_sidebar_marks_the_current_page_and_opens_its_ancestors():
+    html = pages.page_tree_sidebar(_nodes(), "b")
+    assert '<a href="/p/s/pages/b" aria-current="page">B</a>' in html
+    assert '<details open><summary><a href="/p/s/pages/a">' in html
+    assert '<details><summary><a href="/p/s/pages/d">' in html
+    assert ">C</a>" in html and ">E</a>" in html
+
+
+def test_a_large_tree_renders_only_the_open_path_and_links_to_the_list():
+    html = pages.page_tree_sidebar(_nodes(), "a", more_url="/p/s/pages")
+    assert ">B</a>" in html
+    assert ">C</a>" not in html and ">E</a>" not in html
+    assert 'href="/p/s/pages">More pages</a>' in html

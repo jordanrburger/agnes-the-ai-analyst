@@ -58,6 +58,49 @@ class TestWebJourneysRoundTrip:
 
         assert _journeys(client, admin_token).get("chat_load", {}).get("n", 0) == 0
 
+    def test_posted_events_are_stored_per_user_and_an_admin_reads_them(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        events = [
+            {"kind": "pageview", "path": "/chat?q=secret", "visit": "visitabc12345678"},
+            {"kind": "action", "path": "/chat", "visit": "visitabc12345678", "name": "click", "detail": "send"},
+            {
+                "kind": "error",
+                "path": "/chat",
+                "visit": "visitabc12345678",
+                "name": "fetch",
+                "detail": "GET /x",
+                "status": 500,
+            },
+        ]
+        r = client.post("/api/telemetry/web-events", json={"events": events}, headers=_auth(admin_token))
+        assert r.status_code == 204, r.text
+        assert "X-Agnes-Web-Events" not in r.headers
+
+        r = client.get("/api/admin/telemetry/web-events", params={"window": "1d"}, headers=_auth(admin_token))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["pages"][0]["route"] == "/chat" and body["pages"][0]["views"] == 1
+        assert body["errors"][0]["message"] == "GET /x"
+        assert body["timeline"] == [] and body["user"] is None
+
+        r = client.get(
+            "/api/admin/telemetry/web-events",
+            params={"window": "1d", "user": "ADMIN@test.com"},
+            headers=_auth(admin_token),
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["user"]["id"] == "admin1"
+        assert [e["kind"] for e in body["timeline"]] == ["error", "action", "pageview"]
+        assert all("q=secret" not in e["path"] for e in body["timeline"])
+
+        r = client.get(
+            "/api/admin/telemetry/web-events",
+            params={"user": "nobody@test.com"},
+            headers=_auth(admin_token),
+        )
+        assert r.status_code == 404
+
     def test_the_admin_read_rejects_an_unknown_window(self, tmp_path, monkeypatch, pg_engine):
         client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
         r = client.get("/api/admin/telemetry/web-journeys", params={"window": "2w"}, headers=_auth(admin_token))

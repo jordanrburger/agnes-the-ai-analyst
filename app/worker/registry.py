@@ -152,6 +152,8 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
     "sp-directory-delta": 5,
     "private-session-batch-purge": 10,
     "workflow-run": 25,
+    "knowledge-import-inventory": 25,
+    "knowledge-import-run": 25,
     "route-compare": 1,
     "memory-use-judge": 1,
     "brain-score-run": 5,

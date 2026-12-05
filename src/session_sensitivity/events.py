@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from src.session_telemetry.clients import STORED_CLIENTS
+from src.store_guardrails.static_scan import KEY_CHAR, SECRET_PATTERNS, key_start
 
 STORE_CLIENTS = STORED_CLIENTS
 CHAT_SURFACE_ORIGINS = {
@@ -22,12 +23,53 @@ CHAT_SURFACE_ORIGINS = {
 }
 SUMMARY_PREFIX = "This session is being continued"
 SECRET_PLACEHOLDER = "<secret>"
-_SECRET = re.compile(
+_HASH_MASK = re.compile(
     r"sk-[A-Za-z0-9_\-]{12,}"
     r"|eyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]+"
     r"|ghp_[A-Za-z0-9]{20,}"
     r"|xox[abprs]-[A-Za-z0-9\-]{10,}"
 )
+_SECRET = re.compile(
+    "(?:"
+    + "|".join(
+        [
+            r"sk-" + key_start(3) + KEY_CHAR + r"{12,}",
+            r"eyJ" + key_start(3) + KEY_CHAR + r"{5,}\.eyJ" + KEY_CHAR + r"{5,}\." + KEY_CHAR + "+",
+            r"ghp_" + key_start(4) + r"[A-Za-z0-9]{20,}",
+            r"xox[abprs]-" + key_start(5) + KEY_CHAR + r"{10,}",
+            *(regex.pattern for regex in SECRET_PATTERNS),
+        ]
+    )
+    + ")"
+    + KEY_CHAR
+    + "*"
+)
+_PEM = next(regex.pattern for regex in SECRET_PATTERNS if regex.pattern.startswith("-----BEGIN "))
+
+
+def _sent_mask(marker: str) -> re.Pattern[str]:
+    return re.compile(
+        _SECRET.pattern
+        + "|"
+        + re.escape(marker)
+        + KEY_CHAR
+        + r"*\.eyJ"
+        + KEY_CHAR
+        + r"{5,}\."
+        + KEY_CHAR
+        + "+|"
+        + re.escape(marker)
+        + KEY_CHAR
+        + "+|"
+        + re.escape(marker)
+        + _PEM.removeprefix("-----BEGIN")
+    )
+
+
+_MARKERS = tuple(chr(code) for code in range(0xE000, 0xE008))
+_SENT_MASKS = {marker: _sent_mask(marker) for marker in _MARKERS}
+
+
 _INJECTED = re.compile(
     r"<(system-reminder|user-prompt-submit-hook|local-command-caveat)>.*?</\1>",
     re.DOTALL,
@@ -48,10 +90,24 @@ class SessionEvent:
     text: str
     at: datetime | None
     sha256: str
+    has_secret: bool = False
+
+
+def _masked(text: str) -> tuple[str, str]:
+    """Return the text main's mask hashes and the text sent to the provider."""
+    marker = next((marker for marker in _MARKERS if marker not in text), None)
+    hashed = None
+    if marker is None:
+        marker = _MARKERS[0]
+        hashed = _HASH_MASK.sub(SECRET_PLACEHOLDER, text)
+        text = text.replace(marker, " ")
+    cut = _HASH_MASK.sub(marker, text)
+    sent = _SENT_MASKS[marker].sub(SECRET_PLACEHOLDER, cut).replace(marker, SECRET_PLACEHOLDER)
+    return (cut.replace(marker, SECRET_PLACEHOLDER) if hashed is None else hashed), sent
 
 
 def mask_secrets(text: str) -> str:
-    return _SECRET.sub(SECRET_PLACEHOLDER, text)
+    return _masked(text)[1]
 
 
 def _event(key: str, role: str, text: str, at: datetime | None) -> SessionEvent | None:
@@ -61,8 +117,9 @@ def _event(key: str, role: str, text: str, at: datetime | None) -> SessionEvent 
         return None
     if role == "user" and text.startswith(SUMMARY_PREFIX):
         role = "summary"
-    text = mask_secrets(text)
-    return SessionEvent(key, role, text, at, hashlib.sha256(f"{role}\n{text}".encode()).hexdigest())
+    hashed, sent = _masked(text)
+    sha256 = hashlib.sha256(f"{role}\n{hashed}".encode()).hexdigest()
+    return SessionEvent(key, role, sent, at, sha256, _SECRET.search(text) is not None)
 
 
 def _tool_call_text(tool_name: str | None, content: str | None, attrs: dict) -> str:
@@ -159,11 +216,33 @@ def _uploaded_files(thread_id: str, user_id: str | None) -> list[Path]:
     return paths
 
 
+def _is_json(line: str) -> bool:
+    try:
+        return isinstance(json.loads(line), (dict, list))
+    except (ValueError, RecursionError):
+        return False
+
+
+def _masked_lines(lines: list[str]) -> list[str]:
+    masked: list[str] = []
+    run: list[str] = []
+    for line in [*lines, None]:
+        if line is not None and not _is_json(line):
+            run.append(line)
+            continue
+        if run:
+            masked.extend(part for part in mask_secrets("\n".join(run)).split("\n") if part.strip())
+            run = []
+        if line is not None:
+            masked.append(mask_secrets(line))
+    return masked
+
+
 def _raw_lines(paths: list[Path]) -> list[str]:
     lines: list[str] = []
     for path in paths:
         with path.open(encoding="utf-8", errors="replace") as handle:
-            lines.extend(mask_secrets(line.rstrip("\n")) for line in handle if line.strip())
+            lines.extend(_masked_lines([line.rstrip("\n") for line in handle if line.strip()]))
     return lines
 
 

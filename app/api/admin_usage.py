@@ -1655,6 +1655,71 @@ def web_journeys(
     return {"window": window, "journeys": journeys, "notes": notes}
 
 
+class WebEventsResponse(BaseModel):
+    window: str
+    pages: list[dict[str, Any]]
+    exits: list[dict[str, Any]]
+    errors: list[dict[str, Any]]
+    actions: list[dict[str, Any]]
+    load: list[dict[str, Any]]
+    timeline: list[dict[str, Any]]
+    user: dict[str, Any] | None
+    notes: list[str]
+
+
+def _iso_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in row.items()} for row in rows]
+
+
+@router.get("/web-events", response_model=WebEventsResponse)
+def web_events(
+    window: str = Query("7d", description="1d|7d|30d"),
+    user: str | None = Query(None, description="Email or user id; adds that person's timeline"),
+    limit: int = Query(20, ge=1, le=200),
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_web_journeys_repo),
+):
+    """What people did in the browser: busiest pages, where visits ended, errors,
+    actions and page load times, plus one person's timeline when ``user`` is given.
+    Postgres-backed instances only (typed 501 otherwise).
+    """
+    from src.repositories import users_repo
+
+    if window not in _WEB_JOURNEY_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {list(_WEB_JOURNEY_WINDOWS)}")
+    since = window_since(window)
+    target: dict[str, Any] | None = None
+    if user:
+        users = users_repo()
+        found = users.get_by_id(user) or users.get_by_email_ci(user)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"No user matches {user!r}.")
+        target = {"id": str(found["id"]), "email": found.get("email")}
+
+    summary = repo.events_summary(since, limit)
+    timeline = repo.user_timeline(target["id"], since, 200) if target else []
+    payload = {key: _iso_rows(rows) for key, rows in summary.items()}
+    timeline = _iso_rows(timeline)
+
+    notes = []
+    if not any(payload.values()):
+        notes.append("No browser events recorded in this window.")
+
+    log_safe(
+        user_id=admin.get("id"),
+        action="usage.web_events",
+        params={
+            "window": window,
+            "user_id": target["id"] if target else None,
+            "counts": {**{k: len(v) for k, v in payload.items()}, "timeline": len(timeline)},
+        },
+        result="success",
+        client_kind="web",
+    )
+
+    return {"window": window, **payload, "timeline": timeline, "user": target, "notes": notes}
+
+
 @router.get("/feedback")
 def feedback(
     window: str = Query("7d", description="1d|7d|30d|all"),
