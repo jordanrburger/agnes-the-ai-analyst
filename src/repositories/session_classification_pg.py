@@ -573,6 +573,8 @@ class SessionClassificationPgRepository:
                 sa.select(
                     _TABLE.c.source,
                     _TABLE.c.thread_id,
+                    _TABLE.c.user_id,
+                    _TABLE.c.checked,
                     _TABLE.c.categories,
                     _TABLE.c.versions,
                     _TABLE.c.decision,

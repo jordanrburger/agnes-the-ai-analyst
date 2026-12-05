@@ -306,7 +306,7 @@ def test_changed_actions_redecide_stored_ratings_without_the_provider(job):
     assert job.row("s7")["decision"] == "erase"
 
 
-def test_a_providers_own_secrets_answer_is_never_stored_or_acted_on(job):
+def test_a_providers_secrets_answer_is_ignored_while_the_action_is_off(job):
     _append(job.engine, "s-prov", ["a", "b"], ENDED)
     _received(job.engine, "s-prov", ENDED)
     job.provider.extra = {"secrets": CategoryResult(score=95.0, decision="yes")}
@@ -366,6 +366,33 @@ def test_a_rule_made_secrets_yes_follows_the_configured_action_on_redecide(job):
 
 
 STRICT = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "restrict"}
+OFF_SECRETS = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "off"}
+
+
+def test_a_providers_secrets_yes_restricts_when_the_scan_finds_nothing(job):
+    _append(job.engine, "s-pyes", ["a", "b"], ENDED)
+    _received(job.engine, "s-pyes", ENDED)
+    job.provider.extra = {"secrets": CategoryResult(score=95.0, decision="yes")}
+    job.run(actions=STRICT)
+    row = job.row("s-pyes")
+    assert (row["decision"], row["categories"]["secrets"]) == (
+        "restrict",
+        {"score": 95.0, "decision": "yes", "by": "provider"},
+    )
+
+
+def test_a_tightened_secrets_action_rescans_sessions_without_a_verdict_once(job):
+    _append(job.engine, "s-late", [f"use {'ghp_' + 'a' * 36} please", "ok"], ENDED)
+    _received(job.engine, "s-late", ENDED)
+    job.run(actions=OFF_SECRETS)
+    assert ("secrets" in job.row("s-late")["categories"], job.row("s-late")["decision"]) == (False, "normal")
+    job.run(actions={**OFF_SECRETS, "secrets": "record"})
+    assert "secrets" not in job.row("s-late")["categories"]
+    assert job.run(actions=STRICT)["redecided"] == 1
+    row = job.row("s-late")
+    assert (row["decision"], row["categories"]["secrets"]["by"]) == ("restrict", "rule")
+    assert job.run(actions=STRICT)["redecided"] == 0
+    assert len(job.provider.calls) == 1
 
 
 def _stale(job):

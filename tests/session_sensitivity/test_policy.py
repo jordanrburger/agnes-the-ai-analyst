@@ -10,9 +10,11 @@ from src.session_sensitivity.policy import (
     RESTRICT,
     decide,
     missing_required,
+    missing_rule,
     never_looser,
     rule_categories,
     stored_categories,
+    with_provided,
 )
 
 ACTIONS = {"personal": ERASE, "pii_high": ERASE, "mnpi": RESTRICT}
@@ -85,3 +87,22 @@ def test_stored_categories_set_an_unmarked_secrets_answer_aside():
 def test_stored_categories_keep_a_rule_made_secrets_entry():
     raw = {"mnpi": {"score": 1.0, "decision": "no"}, "secrets": {"score": 100.0, "decision": "yes", "by": "rule"}}
     assert stored_categories(raw) == ({"mnpi": _no(), "secrets": _yes(100.0)}, False)
+
+
+def test_a_providers_secrets_yes_counts_and_its_no_never_loosens_the_scan():
+    assert with_provided({"secrets": _no(0.0)}, {"secrets": _yes(95.0)}) == {"secrets": (_yes(95.0), "provider")}
+    assert with_provided({"secrets": _yes(100.0)}, {"secrets": _no()}) == {"secrets": (_yes(100.0), "rule")}
+    assert with_provided({"secrets": _yes(100.0)}, {"secrets": _yes(95.0)}) == {"secrets": (_yes(100.0), "both")}
+    assert with_provided({"secrets": _no(0.0)}, {}) == {"secrets": (_no(0.0), "rule")}
+    assert with_provided({}, {"secrets": _yes()}) == {}
+    raw = {"secrets": {"score": 95.0, "decision": "yes", "by": "provider"}}
+    assert stored_categories(raw) == ({"secrets": _yes(95.0)}, False)
+
+
+def test_a_missing_secrets_verdict_is_stale_only_when_its_action_acts():
+    full = {"mnpi": _no(), "personal": _no(), "pii_high": _no()}
+    assert missing_rule(full, {**ACTIONS, "secrets": RESTRICT}) is True
+    assert missing_rule(full, {**ACTIONS, "secrets": ERASE}) is True
+    assert missing_rule(full, {**ACTIONS, "secrets": RECORD}) is False
+    assert missing_rule(full, {**ACTIONS, "secrets": OFF}) is False
+    assert missing_rule({**full, "secrets": _no()}, {**ACTIONS, "secrets": RESTRICT}) is False
