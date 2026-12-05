@@ -406,6 +406,32 @@ it('shows and sends a stored waiting message when only the check against the ser
   }
 })
 
+it('does not send a stored message that was stopped while it was being checked', async () => {
+  const held = {
+    id: 'held',
+    text: 'Sent during a restart',
+    afterMessageId: null,
+    unsent: false,
+    at: Date.now(),
+    plain: true,
+  }
+  writePending('c1', [held])
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1', deferHistory: true })
+  try {
+    await waitFor(() => expect(t.finishHistory).toHaveLength(1))
+    writePending('c1', [{ ...held, unsent: true }])
+    await act(async () => t.finishHistory.shift()?.())
+    await waitFor(() => expect(t.sockets.length).toBeGreaterThan(0))
+    t.frame(t.sockets.length - 1, { type: 'admission_ready', protocol: 1 })
+    await act(async () => undefined)
+    expect(t.sockets.flatMap((socket) => socket.sent).some((f) => f.type === 'user_msg')).toBe(
+      false,
+    )
+  } finally {
+    t.cleanup()
+  }
+})
+
 it('keeps waiting messages a tab stored before the upgrade, and forgets them on log out', () => {
   sessionStorage.setItem(
     'agnes-chat-pending:c1',

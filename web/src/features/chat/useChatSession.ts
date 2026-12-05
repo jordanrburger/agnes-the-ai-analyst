@@ -754,7 +754,7 @@ export const useChatSession = ({
       try {
         const rows = await live.current.client.after(id, first.afterMessageId)
         if (live.current.chatId !== id) return
-        const rest = settleAgainstRows(stored, rows, live.current.viewerEmail)
+        const rest = settleAgainstRows(readPending(id), rows, live.current.viewerEmail)
         const now = Date.now()
         const resume = new Set(rest.filter((s) => resumable(s, now)).map((s) => s.id))
         writePending(
