@@ -338,9 +338,9 @@ class HumanStepExecutor:
 
 
 def notice_text(ctx: StepContext, step_name: str) -> str:
-    from src.workflows.approvals import notice_context
+    from src.workflows.approvals import notice_context, step_title
 
-    context = notice_context(getattr(ctx, "artifact_id", None), step_name)
+    context = notice_context(getattr(ctx, "artifact_id", None), step_name, step_title(getattr(ctx, "body", None)))
     return context or f"Step {humanise_step(str(step_name))}"
 
 

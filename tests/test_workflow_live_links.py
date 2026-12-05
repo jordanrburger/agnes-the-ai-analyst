@@ -39,6 +39,21 @@ def test_a_person_step_notice_is_titled_by_the_step(monkeypatch):
     assert (sent[0]["title"], sent[0]["body"]) == ("Check the page (test run)", "Weekly status · waits for your answer")
 
 
+def test_an_escalation_notice_names_the_step_by_its_title(monkeypatch):
+    sent = []
+    monkeypatch.setattr("src.workflows.notify.deliver", lambda user, payload: sent.append(payload) or True)
+    monkeypatch.setattr("src.workflows.notify.workflow_title", lambda _id: "Weekly status")
+    monkeypatch.setattr(H, "_person_name", lambda user_id: {"u1": "Dana", "u2": "Bo"}[user_id])
+    ctx = SimpleNamespace(mode="live", artifact_id="a1", body={"title": "Check the page"})
+    task = {"id": "t1", "assignee_user_id": "u1", "escalated_to_user_id": "u2", "step_name": "review", "state": "open"}
+    H.notify_people(ctx, task)
+    escalated = [payload["body"] for payload in sent if "escalated" in payload["title"]]
+    assert escalated == [
+        "Weekly status · Check the page · Dana was asked first",
+        "Weekly status · Check the page · Bo can answer it too; the first answer counts",
+    ]
+
+
 @pytest.mark.parametrize(("owner", "page"), [(False, "/workflows"), (True, "/admin/service-workflows")])
 def test_a_task_links_to_its_root_run_for_who_may_open_it(monkeypatch, owner, page):
     from src.workflows.engine import runs as E
