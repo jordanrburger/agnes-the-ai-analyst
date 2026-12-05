@@ -9021,7 +9021,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "array",
             "item_kind": "string",
             "default": None,
-            "hint": "Host names Agnes may reach on a private network address (for example an internal git "
+            "hint": "Host names the server may reach on a private network address (for example an internal git "
             "server or MCP server): admin URLs, SSO issuers and MCP OAuth sign-in. Loopback, link-local and "
             "cloud metadata addresses stay refused. Applies without a restart.",
         },
