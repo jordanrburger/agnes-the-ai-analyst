@@ -694,7 +694,7 @@ def list_workflows(
         user, limit, query=q, active=active, owner_user_id=human_id(user) if mine else None
     )
     people = people_info([row["owner_user_id"] for row in rows])
-    summaries = console.list_summaries([row["artifact_id"] for row in rows])
+    summaries = console.list_summaries([row["artifact_id"] for row in rows], user)
     outlines = workflows.list_outlines([row for row in rows if row["definition_visible"]])
     spaces_enabled = space_reader_enabled()
     member_of = (

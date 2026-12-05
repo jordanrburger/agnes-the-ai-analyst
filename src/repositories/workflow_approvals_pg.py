@@ -527,9 +527,11 @@ class WorkflowApprovalsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT i.step_run_id, a.state, a.decided_via, a.decided_at, a.decision_reason, a.decision_code, "
-                    "COALESCE(NULLIF(u.name, ''), u.email) AS decided_by_name, ag.slug AS agent_slug "
+                    "COALESCE(NULLIF(u.name, ''), u.email) AS decided_by_name, ag.slug AS agent_slug, "
+                    "r.artifact_id AS run_artifact_id "
                     "FROM workflow_approvals a "
                     "JOIN workflow_invocations i ON i.id = a.invocation_id "
+                    "JOIN workflow_runs r ON r.id = i.run_id "
                     "LEFT JOIN users u ON u.id = a.decided_by_user_id "
                     "LEFT JOIN agent_runs ar ON ar.id = a.approver_agent_run_id "
                     "LEFT JOIN agents ag ON ag.id = ar.agent_id "
