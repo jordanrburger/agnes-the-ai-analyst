@@ -338,6 +338,21 @@ describe('Workflow detail', () => {
     expect(asked().some((url) => url.searchParams.get('probe') === 'true')).toBe(true)
   })
 
+  it('says the open runs could not be checked and keeps the rest of the dialog', async () => {
+    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}/runs`]: () => json({ detail: 'down' }, 500) })
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    fireEvent.click(activateButton)
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      await within(dialog).findByText(/Could not check which runs are still open/),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('What changes compared with the active version 1'),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/Open runs of version/)).not.toBeInTheDocument()
+  })
+
   it('activates the latest version only after every disclosure is acknowledged', async () => {
     renderAt(PAGE, {
       [`POST /api/workflows/${WF_ID}/activation`]: () =>
@@ -365,7 +380,9 @@ describe('Workflow detail', () => {
       within(dialog).getByText('What changes compared with the active version 1'),
     ).toBeInTheDocument()
     expect(within(dialog).getByText('Changed step: Notify')).toBeInTheDocument()
-    expect(await within(dialog).findByText(/Still open: 2 runs of version 1/)).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText(/Open runs of version 1 will end: 2 runs/),
+    ).toBeInTheDocument()
     expect(
       within(dialog).getByText(
         'This version will run with your rights: 4 steps, every 3 hours (counted from activation) and when you press Run now. A later version has to be activated again.',
@@ -649,7 +666,7 @@ describe('Workflow detail', () => {
       const listsChanges = async () => {
         const dialog = await screen.findByRole('dialog')
         expect(
-          await within(dialog).findByText(/Still open: 2 runs of version 2/),
+          await within(dialog).findByText(/Open runs of version 2 will end: 2 runs/),
         ).toBeInTheDocument()
         expect(within(dialog).queryByText(/Could not load version/)).not.toBeInTheDocument()
         fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))

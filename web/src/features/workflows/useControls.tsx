@@ -523,15 +523,16 @@ export function useWorkflowControls(
             items={openWarning.items.map((item) => ({
               id: item.id,
               tone: item.id === 'rest' ? ('neutral' as const) : ('warn' as const),
-              title: item.text,
+              title: item.title,
+              detail: item.detail,
               action: {
-                label: item.id === 'rest' ? 'Show all runs' : 'Open run',
+                label: item.label,
                 onClick: () => {
                   close()
                   void router.navigate({
                     href:
                       item.id === 'rest'
-                        ? `${workflowPage(id, show?.instance)}?tab=runs`
+                        ? `${workflowPage(id, show?.instance)}?tab=runs&mode=live&status=running,needs_you`
                         : workflowRunHref(id, item.id, show?.instance),
                   })
                 },
@@ -555,7 +556,9 @@ export function useWorkflowControls(
           )
         )}
         {openRuns.isError && (
-          <p className="tw:m-0 tw:text-sm">Could not check which runs are still open.</p>
+          <p className="tw:m-0 tw:text-sm">
+            Could not check which runs are still open. Activating still ends every open run.
+          </p>
         )}
         {required.length > 0 && (
           <ActivationDataReach

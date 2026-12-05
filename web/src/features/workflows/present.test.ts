@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { clockWords } from '../../patterns/cadence'
 import { SETTLED_TONES } from '../../patterns/statusWords'
-import type { WorkflowConsent } from './types'
+import type { WorkflowConsent, WorkflowRun } from './types'
 import {
   activationConsequences,
   activationHeadline,
+  openRunsWarning,
   otherChangesText,
   stepChangeText,
 } from './activationCopy'
@@ -572,5 +573,46 @@ describe('consentStatus', () => {
     expect(SETTLED_TONES.has(consentStatus(consent({})).tone)).toBe(true)
     expect(SETTLED_TONES.has(consentStatus(consent({ revoked_at: '2026-11-01' })).tone)).toBe(false)
     expect(SETTLED_TONES.has(consentStatus(consent({ live: false })).tone)).toBe(false)
+  })
+})
+
+describe('openRunsWarning', () => {
+  const run = (id: string, patch: Partial<WorkflowRun>) =>
+    ({
+      id,
+      state: 'running',
+      trigger_kind: 'manual',
+      initiator_name: 'Dana',
+      initiator_user_id: 'u1',
+      created_at: '2026-12-05T09:00:00Z',
+      cancel_requested_at: null,
+      waits_for: null,
+      ...patch,
+    }) as WorkflowRun
+  it('says nothing without open runs and names each wait with the run words', () => {
+    expect(openRunsWarning(1, [], 50)).toBeNull()
+    expect(openRunsWarning(null, [run('a', {})], 50)).toBeNull()
+    const warning = openRunsWarning(
+      3,
+      [
+        run('a', { waits_for: [{ kind: 'question', who: 'person', name: 'Ana', you: false }] }),
+        run('b', { waits_for: [{ kind: 'question', who: 'person', name: 'Dana', you: true }] }),
+        run('c', { waits_for: [{ kind: 'approval', who: 'agent', name: null, you: false }] }),
+        run('d', {}),
+        run('e', { state: 'queued' }),
+      ],
+      50,
+    )
+    expect(warning?.heading).toBe('Open runs of version 3 will end: 5 runs')
+    expect(warning?.items.map((item) => item.label)).toEqual([
+      'Open run 1',
+      'Open run 2',
+      'Open run 3',
+      'Show open runs',
+    ])
+    expect(warning?.items[0]?.detail).toBe("Running, waiting for Ana's answer")
+    expect(warning?.items[1]?.detail).toBe('Running, waiting for your answer')
+    expect(warning?.items[2]?.detail).toBe("Running, waiting for an agent's approval")
+    expect(warning?.items[3]?.title).toBe('and 2 more')
   })
 })

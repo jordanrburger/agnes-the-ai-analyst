@@ -2,8 +2,11 @@ import { allStepNames, humanize, isObj, scheduleText, type StepTitles } from './
 import { pluralize } from '../../patterns/pluralize'
 import type { Definition } from './types'
 import { currentBrand } from '../../brand'
-import { momentText } from '../../patterns/moment'
+import { dateTime } from '../../patterns/moment'
+import { runMark, startedBy } from './runs'
 import type { WorkflowRun } from './types'
+
+const PERSON_WAIT_MINUTES = 15
 
 const STEP_VERBS: Record<string, string> = {
   added: 'New step',
@@ -102,20 +105,21 @@ export function activationConsequences(
 const OPEN_RUNS_SHOWN = 3
 
 function waitText(run: WorkflowRun): string {
+  const status = runMark(run).label
   const wait = run.waits_for?.[0]
-  if (!wait) return run.state === 'queued' ? 'not started yet' : 'still running'
-  if (wait.who === 'agent') return "waiting for an agent's approval"
+  if (!wait) return status
+  if (wait.who === 'agent') return `${status}, waiting for an agent's approval`
   const noun = wait.kind === 'question' ? 'answer' : 'approval'
-  if (wait.you) return `waiting for your ${noun}`
-  if (wait.name) return `waiting for ${wait.name}'s ${noun}`
+  if (wait.you) return `${status}, waiting for your ${noun}`
+  if (wait.name) return `${status}, waiting for ${wait.name}'s ${noun}`
   return wait.who === 'owner'
-    ? `waiting for the ${noun} of the workflow owner`
-    : `waiting for the ${noun} of a person`
+    ? `${status}, waiting for the ${noun} of the workflow owner`
+    : `${status}, waiting for the ${noun} of a person`
 }
 
 export interface OpenRunsWarning {
   heading: string
-  items: { id: string; text: string }[]
+  items: { id: string; title: string; detail?: string; label: string }[]
   footer: string
 }
 
@@ -126,16 +130,25 @@ export function openRunsWarning(
 ): OpenRunsWarning | null {
   if (activeVersion == null || runs.length === 0) return null
   const capped = runs.length >= pageSize
-  const shown = runs.slice(0, OPEN_RUNS_SHOWN).map((run) => {
+  const shown = runs.slice(0, OPEN_RUNS_SHOWN).map((run, index) => {
     const more = (run.waits_for?.length ?? 0) > 1 ? ' and more' : ''
-    return { id: run.id, text: `Started ${momentText(run.created_at)}, ${waitText(run)}${more}` }
+    return {
+      id: run.id,
+      title: `Run ${index + 1}: ${startedBy(run)}, ${dateTime(run.created_at)}`,
+      detail: `${waitText(run)}${more}`,
+      label: `Open run ${index + 1}`,
+    }
   })
   const rest = runs.length - shown.length
   return {
-    heading: `Still open: ${capped ? 'at least ' : ''}${pluralize(runs.length, 'run')} of version ${activeVersion}`,
+    heading: `Open runs of version ${activeVersion} will end: ${capped ? 'at least ' : ''}${pluralize(runs.length, 'run')}`,
     items:
-      rest > 0 ? [...shown, { id: 'rest', text: `and ${rest}${capped ? '+' : ''} more` }] : shown,
-    footer:
-      'Activating ends each open run: it stops at its next step (a run that waits, once it is answered) and is marked Failed because the activation was replaced. That failure does not pause the workflow. What a run already did stays, and test runs are not affected.',
+      rest > 0
+        ? [
+            ...shown,
+            { id: 'rest', title: `and ${rest}${capped ? '+' : ''} more`, label: 'Show open runs' },
+          ]
+        : shown,
+    footer: `Activating marks every open run Failed (another version was activated). That does not pause the workflow, and what a run already did stays. A run that waits ends at its next check (every ${PERSON_WAIT_MINUTES} minutes by default, at most every hour) or when someone answers; that answer is not used. Test runs are not affected.`,
   }
 }
