@@ -137,6 +137,13 @@ def test_words_the_old_mask_took_stay_mangled_as_on_main_and_are_not_counted(sto
         (f"{AWS} at the start", "<secret> at the start"),
         (f"at the end {AWS}", "at the end <secret>"),
         (f"two {AWS} and ghp_{'b' * 36} here", "two <secret> and <secret> here"),
+        ("use ASIA" + "ABCDEFGHIJKLMNOP", "use <secret>"),
+        (f"glued x{AWS} y", "glued x<secret> y"),
+        ("glued 9ghp_" + "b" * 36, "glued 9<secret>"),
+        ("use ghs_" + "b" * 36 + " and gho_" + "c" * 36, "use <secret> and <secret>"),
+        ("use github_pat_" + "1A" * 11 + "_" + "b" * 59, "use <secret>"),
+        (f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n...\nKUpRKfFLfRYC9AIKjbJT\nuser: bye", "<secret>\nuser: bye"),
+        (f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n...\nassistant: thanks", "<secret>\n...\nassistant: thanks"),
     ],
 )
 def test_mask_boundaries(store, text, masked):
@@ -365,6 +372,7 @@ ORDINARY = [
     "the <secret> word typed by hand",
     "<secret>false</secret>",
     "<secret>_tail, <secret>.eyJ" + "a" * 6 + ".b and <secret> RSA PRIVATE KEY-----",
+    "xASIA" + "ABCDEFGHIJKLMNOPQ and 9ghs_" + "a" * 35 + " and github_pat_" + "token_for_the_service_account_names",
 ]
 KEYS = [
     f"key {SK}",
@@ -398,6 +406,9 @@ KEYS = [
     f"<secret>{SK}",
     f"<secret>{GHP}_tail",
     f"\x00{GHP}_tail\x01\x00\x01<secret>x",
+    f"x{AWS}",
+    "9" + GHP.replace("ghp_", "ghs_"),
+    f"{PEM_HEAD}\n{PEM_BODY}\n...\n[...]\n{PEM_BODY}\nthanks",
 ]
 KEY_PARTS = ("Ab1Ab1", "Qw2Qw2", "Zq7Zq7", "Rt5Rt5", "aaaaaaaa", "bbbbbbbb", "cccccccc", "EFGHIJKLMNOP", PEM_BODY[:12])
 

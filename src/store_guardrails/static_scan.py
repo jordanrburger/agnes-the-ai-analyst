@@ -122,6 +122,7 @@ def key_start(prefix_width: int) -> str:
 
 
 KEY_CHAR = r"(?:[A-Za-z0-9_]|-(?!----))"
+_PUNCT = r"[!#$%&'()*,.:;?@\[\]^_`{|}~\u2026-]"
 
 # Each rule: (severity, category, regex, human-readable reason).
 # Severities: "high" — always a blocker; "medium" — currently treated as
@@ -152,11 +153,14 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
      re.compile(r"sk-" + key_start(3) + KEY_CHAR + r"{32,}"),
      "Anthropic / OpenAI-style API key literal"),
     ("high", "secret_leak",
-     re.compile(r"AKIA" + key_start(4) + r"[0-9A-Z]{16}(?![0-9A-Z])"),
+     re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])"),
      "AWS access key ID literal"),
     ("high", "secret_leak",
-     re.compile(r"ghp_" + key_start(4) + r"[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
+     re.compile(r"gh[pso]_[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
      "GitHub personal access token literal"),
+    ("high", "secret_leak",
+     re.compile(r"github_pat_[A-Za-z0-9]{20,}+_[A-Za-z0-9]{40,}+"),
+     "GitHub fine-grained personal access token literal"),
     ("high", "secret_leak",
      re.compile(r"xox[baprs]-" + key_start(5) + KEY_CHAR + r"{10,}"),
      "Slack token literal"),
@@ -166,7 +170,8 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
          r"(?:[^-]*+(?:-(?!----)[^-]*+)*+-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
          r"|(?:(?:\r?\n|\\n)[ \t>]*+(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID|Cipher|Key-ID): [^\\\r\n\"]*+"
          r"|(?:[ \t>\r\n]|\\[nrt]?+)*+(?:[A-Za-z0-9+/=]{16,}+|[A-Za-z0-9+/=]{1,15}+(?=[ \t]*+(?:\r?\n|\\n|\Z|\")))"
-         r"|\"[\s,:\[\]{}\\]*+(?:\"[\w-]{0,64}\\*+\"[\s:\\]*+)?\")*+)"
+         r"|\"[\s,:\[\]{}\\]*+(?:\"[\w-]{0,64}\\*+\"[\s:\\]*+)?\""
+         r"|(?:[ \t>\r\n]|\\[nrt]?+)*+" + _PUNCT + r"{1,16}+(?=(?:[ \t>\r\n]|\\[nrt]?+|" + _PUNCT + r"){0,64}+[A-Za-z0-9+/=]{16}))*+)"
      ),
      "embedded private key"),
 
