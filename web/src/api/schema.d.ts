@@ -58454,6 +58454,7 @@ export interface components {
             task_parts?: components["schemas"]["WorkflowTaskPart"][] | null;
             test_run: boolean;
             workflow_title?: string | null;
+            workflow_url?: string | null;
         };
         WorkflowTaskList: {
             data: components["schemas"]["WorkflowTaskItem"][];

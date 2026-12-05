@@ -589,6 +589,28 @@ def humanise_step(name: str) -> str:
     return name.replace("_", " ").replace("-", " ")
 
 
+def workflow_url(user: Any, user_id: str, artifact_id: str | None) -> str | None:
+    from urllib.parse import quote
+
+    from app.artifacts.access import at_least, effective_level
+    from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+    from src.workflows.exposure import is_instance_owner
+
+    artifact = artifacts_repo().get(artifact_id) if artifact_id else None
+    if artifact is None or artifact_id is None:
+        return None
+    level = effective_level(user, artifact)
+    readable = level is not None and at_least(level, "read")
+    deputy = artifact.get("status") != "trashed" and workflow_authority_repo().is_active_deputy(
+        artifact_id, user_id, _now()
+    )
+    if not (readable or deputy):
+        return None
+    owner = (workflows_repo().get(artifact_id) or {}).get("owner_user_id")
+    page = "/admin/service-workflows" if owner and is_instance_owner(owner) else "/workflows"
+    return f"{page}/{quote(artifact_id, safe='')}"
+
+
 def given_answer(row: Mapping[str, Any]) -> dict[str, Any] | None:
     if row.get("state") != "answered":
         return None
@@ -619,6 +641,7 @@ def view_task(task_id: str, user_id: str, user: Any = None) -> dict[str, Any]:
         user_id,
     )
     view["run_url"] = run_url(user, user_id, row) if user is not None else None
+    view["workflow_url"] = workflow_url(user, user_id, context.get("artifact_id")) if user is not None else None
     view["answer"] = given_answer(row)
     return view
 

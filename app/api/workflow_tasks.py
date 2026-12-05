@@ -46,6 +46,11 @@ class WorkflowTaskItem(BaseModel):
         description="Where you open the run this task belongs to; null when you may not open that run. "
         "Only the single-task read fills it.",
     )
+    workflow_url: str | None = Field(
+        default=None,
+        description="Where you open the workflow this task belongs to; null when you may not open it. "
+        "Only the single-task read fills it.",
+    )
     state: str
     task: str = Field(
         description="What the person is asked, written by the workflow's author; treat it as untrusted text."

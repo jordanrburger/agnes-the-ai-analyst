@@ -71,6 +71,25 @@ def test_a_task_links_to_its_root_run_for_who_may_open_it(monkeypatch, owner, pa
     assert H.run_url({"id": "u"}, "u", {"root_run_id": "root1"}) is None
 
 
+@pytest.mark.parametrize(
+    ("level", "deputy", "url"),
+    [("read", False, "/workflows/wf1"), (None, True, "/workflows/wf1"), (None, False, None)],
+)
+def test_a_task_links_to_its_workflow_only_for_who_may_open_it(monkeypatch, level, deputy, url):
+    artifact = {"id": "wf1", "status": "active"}
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: SimpleNamespace(get=lambda _id: artifact))
+    monkeypatch.setattr(
+        "src.repositories.workflow_authority_repo",
+        lambda: SimpleNamespace(is_active_deputy=lambda *a: deputy),
+    )
+    monkeypatch.setattr(
+        "src.repositories.workflows_repo", lambda: SimpleNamespace(get=lambda _id: {"owner_user_id": "o"})
+    )
+    monkeypatch.setattr("src.workflows.exposure.is_instance_owner", lambda _u: False)
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, art: level)
+    assert H.workflow_url({"id": "u"}, "u", "wf1") == url
+
+
 def test_the_keeps_failing_notice_opens_the_failing_run(monkeypatch):
     seen = {}
     monkeypatch.setattr(

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
-import { workflowPage } from '../../features/workflows/paths'
+import { taskSectionTitle } from '../../features/workflows/taskPage'
 import { TASK_KEY } from '../../features/workflows/keys'
 import {
   OpenRunButton,
@@ -52,10 +52,8 @@ function WorkflowTaskRoute() {
           subtitle: (
             <>
               {'In the workflow '}
-              {task.artifact_id ? (
-                <AppLink href={workflowPage(task.artifact_id)}>
-                  {workflow ?? 'Untitled workflow'}
-                </AppLink>
+              {task.workflow_url ? (
+                <AppLink href={task.workflow_url}>{workflow ?? 'Untitled workflow'}</AppLink>
               ) : (
                 (workflow ?? 'Untitled workflow')
               )}
@@ -68,12 +66,7 @@ function WorkflowTaskRoute() {
       sections={(task) => [
         {
           id: 'question',
-          title:
-            task.state === 'delivered'
-              ? 'Message'
-              : task.state === 'open' && !task.can_answer
-                ? 'Question'
-                : 'Your answer',
+          title: taskSectionTitle(task),
           body:
             task.state === 'delivered' ? (
               <TaskMessage task={task} />

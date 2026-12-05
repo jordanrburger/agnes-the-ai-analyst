@@ -196942,6 +196942,18 @@
               }
             ],
             "title": "Workflow Title"
+          },
+          "workflow_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where you open the workflow this task belongs to; null when you may not open it. Only the single-task read fills it.",
+            "title": "Workflow Url"
           }
         },
         "required": [
