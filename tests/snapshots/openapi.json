@@ -191674,6 +191674,20 @@
             ],
             "title": "Duration Ms"
           },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
           "kind": {
             "enum": [
               "pageview",

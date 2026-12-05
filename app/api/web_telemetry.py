@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
@@ -105,6 +106,7 @@ class WebEventIn(BaseModel):
     kind: EventKind
     path: str = Field(max_length=300, pattern=r"^/")
     visit: str = Field(min_length=8, max_length=40, pattern=_VISIT_PATTERN)
+    id: str | None = Field(default=None, min_length=8, max_length=40, pattern=_VISIT_PATTERN)
     name: str | None = Field(default=None, max_length=120)
     detail: str | None = Field(default=None, max_length=300)
     status: int | None = Field(default=None, ge=0, le=999)
@@ -115,6 +117,18 @@ class WebEventsIn(BaseModel):
     model_config = {"extra": "forbid"}
 
     events: list[WebEventIn] = Field(min_length=1, max_length=_MAX_EVENTS_PER_REQUEST)
+
+
+def _routed_fetch_detail(detail: str | None) -> str | None:
+    if not detail:
+        return detail
+    head, sep, rest = detail.partition(" ")
+    if not sep:
+        return detail
+    target, failed, tail = rest.partition(" failed:")
+    parsed = urlsplit(target)
+    routed = _route_for(_bare_path(parsed.path or target))
+    return f"{head} {routed}{failed}{tail}"[:300]
 
 
 def _bare_path(path: str) -> str:
@@ -150,9 +164,12 @@ def ingest_web_events(
     events = [{**e.model_dump(), "path": _bare_path(e.path)} for e in body.events]
     for e in events:
         e["route"] = _route_for(e["path"])
+        if e["kind"] == "error" and e["name"] == "fetch":
+            e["detail"] = _routed_fetch_detail(e["detail"])
     for e in events:
         if e["kind"] == "error":
-            logger.warning(
+            quiet = e["name"] == "fetch" and e["status"] is not None and 400 <= e["status"] < 500
+            (logger.info if quiet else logger.warning)(
                 "client_error",
                 extra={
                     "event": "client_error",
@@ -160,7 +177,7 @@ def ingest_web_events(
                     "client_error_message": e["detail"],
                     "client_error_source": None,
                     "client_error_status": e["status"],
-                    "client_error_path": e["path"],
+                    "client_error_path": e["route"],
                 },
             )
     if use_pg() and switch_value("web_journey_metrics"):

@@ -57728,6 +57728,7 @@ export interface components {
         WebEventIn: {
             detail?: string | null;
             duration_ms?: number | null;
+            id?: string | null;
             kind: "pageview" | "action" | "error" | "timing";
             name?: string | null;
             path: string;

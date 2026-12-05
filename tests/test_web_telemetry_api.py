@@ -269,6 +269,29 @@ def test_a_named_page_is_one_route_whatever_its_slug():
     assert _route_for("/library/finance") == _route_for("/library/marketing")
 
 
+def test_failed_request_details_carry_the_routed_path_and_client_errors_log_at_info(caplog):
+    import logging
+
+    slug = "0123456789abcdef0123"
+    events = [
+        _event(detail=f"GET https://agnes.example/api/catalog/profile/{slug}", path=f"/catalog/{slug}"),
+        _event(detail=f"POST https://agnes.example/api/catalog/profile/{slug} failed: boom", status=None),
+        _event(detail="GET /api/x", status=404, id="evt-abcdefgh1234"),
+        _event(kind="pageview", name=None),
+    ]
+    with caplog.at_level(logging.INFO, logger="app.api.web_telemetry"):
+        r = _client().post(EVENTS, json={"events": events})
+    assert r.status_code == 204
+    recs = [x for x in caplog.records if getattr(x, "event", "") == "client_error"]
+    assert [x.client_error_message for x in recs] == [
+        "GET /api/catalog/profile/:id",
+        "POST /api/catalog/profile/:id failed: boom",
+        "GET /api/x",
+    ]
+    assert [x.levelno for x in recs] == [logging.WARNING, logging.WARNING, logging.INFO]
+    assert slug not in caplog.text
+
+
 def _request(headers: dict, ip: str = "9.9.9.9"):
     from starlette.requests import Request
 
