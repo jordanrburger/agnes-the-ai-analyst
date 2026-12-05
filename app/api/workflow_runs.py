@@ -531,12 +531,11 @@ def list_runs(
         definition_version=definition_version if versioned else None,
     )
     titles = _failed_step_titles(rows)
+    reasons = console.rejection_reasons(
+        {str(row["id"]): pub["id"] for row in rows if row.get("state") == "rejected"}, user
+    )
     rows = [
-        row
-        | {
-            "failure_reason": failure_reason(row, titles.get(str(row["id"])))
-            or (console.rejection_reason(row["id"], pub["id"], user) if row.get("state") == "rejected" else None)
-        }
+        row | {"failure_reason": failure_reason(row, titles.get(str(row["id"]))) or reasons.get(str(row["id"]))}
         for row in rows
     ]
     return {

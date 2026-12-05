@@ -24,23 +24,33 @@ SUMMARY_WINDOW_MAX = timedelta(days=366)
 NESTED_REJECTION = "An approval in a nested workflow was refused."
 
 
-def rejection_reason(run_id: str, artifact_id: str, user: Any) -> str | None:
+def rejection_reasons(rejected: dict[str, str], user: Any) -> dict[str, str]:
     from app.artifacts.access import at_least
     from src.repositories import workflow_approvals_repo
     from src.workflows.engine.runs import _level
 
-    denied = [
-        row
-        for row in workflow_approvals_repo().decisions_for_root(run_id)
-        if row["state"] == "denied" and (row.get("decision_reason") or "").strip()
-    ]
-    if not denied:
-        return None
-    row = denied[-1]
-    child = row.get("run_artifact_id")
-    if child and child != artifact_id and not at_least(_level(user, child), "manage"):
-        return NESTED_REJECTION
-    return str(row["decision_reason"]).strip()
+    if not rejected:
+        return {}
+    editor: dict[str, bool] = {}
+    reasons: dict[str, str] = {}
+    for run_id, rows in workflow_approvals_repo().decisions_for_roots(list(rejected)).items():
+        denied = [r for r in rows if r["state"] == "denied" and (r.get("decision_reason") or "").strip()]
+        if not denied:
+            continue
+        row = denied[-1]
+        child = row.get("run_artifact_id")
+        if child and child != rejected.get(run_id):
+            if child not in editor:
+                editor[child] = at_least(_level(user, child), "manage")
+            if not editor[child]:
+                reasons[run_id] = NESTED_REJECTION
+                continue
+        reasons[run_id] = str(row["decision_reason"]).strip()
+    return reasons
+
+
+def rejection_reason(run_id: str, artifact_id: str, user: Any) -> str | None:
+    return rejection_reasons({run_id: artifact_id}, user).get(run_id)
 
 
 def initiator_names(user_ids: list[str | None]) -> dict[str, str]:
@@ -148,6 +158,7 @@ def list_summaries(artifact_ids: list[str], user: Any, now: datetime | None = No
     runs = workflow_runs_repo()
     latest = runs.latest_live_runs(artifact_ids)
     overview = runs.live_overview(artifact_ids)
+    reasons = rejection_reasons({run["id"]: aid for aid, run in latest.items() if run["state"] == "rejected"}, user)
     out: dict[str, dict[str, Any]] = {
         aid: {
             "last_run": (
@@ -156,7 +167,7 @@ def list_summaries(artifact_ids: list[str], user: Any, now: datetime | None = No
                     "status": run["state"],
                     "started_at": run["started_at"],
                     "finished_at": run["finished_at"],
-                    "reason": rejection_reason(run["id"], aid, user) if run["state"] == "rejected" else None,
+                    "reason": reasons.get(run["id"]),
                 }
                 if (run := latest.get(aid))
                 else None
