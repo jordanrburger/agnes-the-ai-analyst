@@ -134,14 +134,14 @@ export function PassedBetweenSteps({
               { label: 'To', value: sideLine(row.to) },
             ]}
           />
-          {wait && step && mine && (
+          {wait && step && mine && actions.length > 0 && (
             <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
               {wait.kind === 'question'
                 ? "The question is in this step's card in the diagram. Answer it there."
                 : "What it sends is in this step's card in the diagram. Approve or reject it there."}
             </p>
           )}
-          {wait && step && !mine && (
+          {wait && step && !(mine && actions.length > 0) && (
             <StepWaits
               wait={wait}
               waitId={waitId}
