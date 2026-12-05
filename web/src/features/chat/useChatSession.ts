@@ -787,6 +787,7 @@ export const useChatSession = ({
           clearWait()
           setTopNotice(null)
           applyHistory(id, page)
+          void restoreRef.current(id)
         },
         (error: unknown) => {
           if (live.current.chatId !== id || handleAccess(error)) return

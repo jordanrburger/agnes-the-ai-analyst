@@ -31,6 +31,7 @@ const preparationSetup = ({
   backgroundRuns = false,
   deferHistory = false,
   deferAllHistory = false,
+  failFirstHistory = false,
   initialChatId = null as string | null,
   initialNewestFirst = false as boolean | null,
   history = [] as HistoryMessage[],
@@ -53,6 +54,8 @@ const preparationSetup = ({
     if (path === '/api/chat/status/ticket') return response({ ws_url: '/status-stream' })
     if (path.endsWith('/messages')) {
       historyReads.push(path)
+      if (failFirstHistory && historyReads.length === 1)
+        return new Response('unavailable', { status: 503 })
       if (deferAllHistory || (deferHistory && historyReads.length > 1)) {
         const snapshot = structuredClone(messages)
         await new Promise<void>((resolve) => finishHistory.push(resolve))
@@ -325,6 +328,35 @@ it('sends a message that was still waiting when the page reloaded, by itself', a
       }),
     )
     expect(t.result.current.state.items.filter((item) => item.kind === 'notice')).toEqual([])
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('sends a stored waiting message once the history loads on a retry', async () => {
+  writePending('c1', [
+    {
+      id: 'held',
+      text: 'Sent during a restart',
+      afterMessageId: null,
+      unsent: false,
+      at: Date.now(),
+      plain: true,
+    },
+  ])
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1', failFirstHistory: true })
+  try {
+    await waitFor(() => expect(t.result.current.topNotice?.id).toBe('history-failed'))
+    act(() => t.result.current.topNotice?.action?.run())
+    await waitFor(() => expect(t.result.current.topNotice).toBeNull())
+    await waitFor(() => expect(t.sockets.length).toBeGreaterThan(0))
+    t.frame(t.sockets.length - 1, { type: 'admission_ready', protocol: 1 })
+    await waitFor(() =>
+      expect(t.sockets.at(-1)!.sent.find((f) => f.type === 'user_msg')).toMatchObject({
+        client_msg_id: 'held',
+        text: 'Sent during a restart',
+      }),
+    )
   } finally {
     t.cleanup()
   }
