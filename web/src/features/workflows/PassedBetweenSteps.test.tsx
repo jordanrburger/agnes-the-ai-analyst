@@ -62,7 +62,7 @@ describe('PassedBetweenSteps', () => {
     const onShow = vi.fn()
     show(true, onShow)
     ;(await screen.findByRole('button', { name: 'Approve or reject' })).click()
-    expect(onShow).toHaveBeenCalledWith('b')
+    expect(onShow).toHaveBeenCalledWith('b', 'sr-notify')
     expect(screen.getAllByRole('button', { name: 'Approve or reject' })).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Show in diagram' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()

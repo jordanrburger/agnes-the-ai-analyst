@@ -85,6 +85,26 @@ describe('A run that waits for the viewer', () => {
     expect(screen.queryByRole('region', { name: 'Step card' })).not.toBeInTheDocument()
   })
 
+  it('keeps the direct way to decide for a waiting step of a nested workflow', async () => {
+    renderAt(RUN_PAGE, {
+      'GET /api/workflow-runs/run-live': runWith({
+        id: 'sr-child-notify',
+        run_id: 'run-child',
+        step_path: 'notify',
+        state: 'waiting_for_approval',
+        decision: { waiting: 'approval', detail: { approval_id: 'ap-child' } },
+        waits_for: { kind: 'approval', who: 'person', name: 'Tester', you: true },
+      }),
+    })
+    const steps = await screen.findByRole('list', { name: 'Steps of this run' })
+    expect(
+      await within(steps).findByRole('link', { name: 'Decide on its own page' }),
+    ).toHaveAttribute('href', '/workflow-approvals/ap-child')
+    expect(
+      within(steps).queryByRole('button', { name: 'Approve or reject' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('opens a person step card on load with one answer form', async () => {
     renderAt(RUN_PAGE, {
       'GET /api/workflow-runs/run-live': runWith({

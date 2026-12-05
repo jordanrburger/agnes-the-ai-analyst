@@ -2016,10 +2016,17 @@ function SelectedCardView({
       void setViewport({ ...view, x: view.x + dx, y: view.y + dy }, { duration: calm ? 0 : 200 })
     }
     const frame = requestAnimationFrame(reveal)
+    const again = [SETTLE_MS / 2, SETTLE_MS].map((wait) =>
+      window.setTimeout(() => {
+        done = false
+        reveal()
+      }, wait),
+    )
     const watch = new ResizeObserver(() => requestAnimationFrame(reveal))
     watch.observe(el)
     return () => {
       cancelAnimationFrame(frame)
+      again.forEach((timer) => window.clearTimeout(timer))
       watch.disconnect()
     }
   }, [nodeId, coveredRight, getViewport, setViewport, onRoom, still, cardEl])
