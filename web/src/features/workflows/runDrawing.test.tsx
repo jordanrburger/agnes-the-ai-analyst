@@ -604,6 +604,17 @@ describe('a rejected person step on the diagram', () => {
     expect(status?.label).toBe('Rejected')
     expect(notOkAnswer({ approved: true })).toBeNull()
   })
+
+  it('reads Rejected when the stored answer is Rejected with a note', () => {
+    const model = diagramModel(ASKING)
+    const steps = [
+      stepIn('read', 'succeeded'),
+      stepIn('ask', 'succeeded', { output: { answer: 'Rejected: Too vague' } }),
+    ]
+    const out = overlayStatuses(model, steps, true)
+    const node = model.nodes.find((n) => model.info.get(n.id)?.stepKey === 'ask')
+    expect(node ? out[node.id]?.label : undefined).toBe('Rejected')
+  })
 })
 
 describe('a loop at the very start in By kind', () => {
