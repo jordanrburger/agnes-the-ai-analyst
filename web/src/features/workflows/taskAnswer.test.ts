@@ -4,6 +4,7 @@ import {
   decisionAnswer,
   choiceLabels,
   decisionOf,
+  personAnswer,
   taskFields,
   taskPartsOf,
   withLineBreaks,
