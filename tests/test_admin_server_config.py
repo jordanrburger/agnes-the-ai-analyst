@@ -2207,6 +2207,27 @@ def test_ssrf_allowlist_is_a_confirmed_live_setting_merged_with_the_legacy_env(s
     assert get_ssrf_allowed_hosts() == frozenset({"git.internal", "mcp.corp.example"})
 
 
+def test_a_private_url_saves_together_with_the_allowlist_entry_that_admits_it(seeded_app, monkeypatch):
+    from app.instance_config import get_ssrf_allowed_hosts
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    monkeypatch.delenv("AGNES_SSRF_ALLOWED_HOSTS", raising=False)
+    url_patch = {"marketplace": {"curators_url": "https://10.0.0.5/curators"}}
+    refused = client.post("/api/admin/server-config", json={"sections": url_patch}, headers=auth)
+    assert refused.status_code == 400, refused.text
+    response = client.post(
+        "/api/admin/server-config",
+        json={
+            "sections": {**url_patch, "security": {"ssrf_allowed_hosts": "10.0.0.5, git.internal"}},
+            "confirm_danger": True,
+        },
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    assert get_ssrf_allowed_hosts() == frozenset({"10.0.0.5", "git.internal"})
+
+
 def test_saving_the_default_redirect_allowlist_keeps_inheriting_it(seeded_app):
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
 

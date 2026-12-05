@@ -2365,13 +2365,19 @@ def get_ssrf_allowed_hosts() -> frozenset[str]:
     stripped and lowercased; the setting also accepts a comma-separated
     string.
     """
+    return ssrf_allowed_hosts_with(get_value("security", "ssrf_allowed_hosts", default=""))
+
+
+def ssrf_allowed_hosts_with(setting: Any) -> frozenset[str]:
+    """The allowlist :func:`get_ssrf_allowed_hosts` returns when the
+    ``security.ssrf_allowed_hosts`` setting holds ``setting``: its hosts plus
+    those of ``AGNES_SSRF_ALLOWED_HOSTS``."""
     tokens: list[str] = str(os.environ.get("AGNES_SSRF_ALLOWED_HOSTS") or "").split(",")
-    raw = get_value("security", "ssrf_allowed_hosts", default="")
-    if isinstance(raw, (list, tuple)):
-        for item in raw:
+    if isinstance(setting, (list, tuple)):
+        for item in setting:
             tokens.extend(str(item).split(","))
     else:
-        tokens.extend(str(raw or "").split(","))
+        tokens.extend(str(setting or "").split(","))
     return frozenset(token.strip().lower() for token in tokens if token.strip())
 
 
