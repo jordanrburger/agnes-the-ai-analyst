@@ -1174,7 +1174,7 @@ the label headers on every request. Aliases and other indirection are left to re
 
 ## Browser activity
 
-The browser reports what people do in the web app to the instance, and nothing leaves the instance. `app/web/static/js/client_diag.js` is loaded on every page and posts batches to `POST /api/telemetry/web-events` (at most 50 events per call, 300 per page load, flushed every 5 seconds and when the page is hidden):
+The browser reports what people do in the web app to the instance, and nothing leaves the instance. `app/web/static/js/client_diag.js` is loaded on every page and posts batches to `POST /api/telemetry/web-events` (at most 50 events per call, 300 per page load, flushed every 15 seconds and when the page is hidden). Each signed-in user may send 30 calls a minute (the limit is per credential, not per IP, so people behind one proxy do not share it); on a `429` or a server error the page keeps the batch and retries after the `Retry-After` delay (30 seconds, doubling up to 5 minutes), gives up after three consecutive failures other than `429`, and stops for the page on `401`/`403`:
 
 - `pageview` when a page loads and whenever the path changes (a query string alone does not count);
 - `action`: `click` on buttons, tabs, menu items and links, `rage_click` for three or more clicks on one element within a second, and `submit` for a form, each named by its test id, name, id or link path, and otherwise by the kind of element;
@@ -1207,7 +1207,7 @@ nothing else. No message content, no user id, no session id.
 
 `POST /api/telemetry/web-journeys` accepts 1-20 samples per call, same auth
 as the chat API (a restricted/agent principal is refused), rate limited
-60/minute, `extra="forbid"` so an unknown key is a `422` rather than a
+30/minute per signed-in user, `extra="forbid"` so an unknown key is a `422` rather than a
 silently-accepted smuggling channel. It returns `204` and stores nothing
 when `features.web_journey_metrics` is off, and a typed `501
 requires_postgres_backend` on the frozen DuckDB app-state backend — resolved

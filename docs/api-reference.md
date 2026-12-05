@@ -14913,7 +14913,7 @@ fanned out into group members' installs and cannot be uninstalled
 
 - /api/telemetry/web-events
 
-  `POST /api/telemetry/web-events` takes 1-50 browser events per call (`kind` `pageview`, `action`, `error` or `timing`, the page `path`, a random per-page-load `visit` id, and optional `name`, `detail`, `status`, `duration_ms`). Any signed-in user may call it (restricted principals are refused), it is rate limited (60/minute), `extra="forbid"`, and always answers `204`. Every `error` event is written to the log as an anonymous `client_error` record. On Postgres with `features.web_journey_metrics` on, all events are stored with the caller's user id (table `web_events`, retention `retention.web_journeys_days`); otherwise the response carries `X-Agnes-Web-Events: errors-only` and nothing is stored. See [`observability.md`](observability.md) → *Browser activity*.
+  `POST /api/telemetry/web-events` takes 1-50 browser events per call (`kind` `pageview`, `action`, `error` or `timing`, the page `path`, a random per-page-load `visit` id, and optional `name`, `detail`, `status`, `duration_ms`). Any signed-in user may call it (restricted principals are refused), it is rate limited (30/minute per signed-in user, not per IP), `extra="forbid"`, and always answers `204`. Every `error` event is written to the log as an anonymous `client_error` record. On Postgres with `features.web_journey_metrics` on, all events are stored with the caller's user id (table `web_events`, retention `retention.web_journeys_days`); otherwise the response carries `X-Agnes-Web-Events: errors-only` and nothing is stored. See [`observability.md`](observability.md) → *Browser activity*.
 - /api/telemetry/web-journeys
 
   `POST /api/telemetry/web-journeys` is the client-side half of #2951 phase
@@ -14922,7 +14922,7 @@ fanned out into group members' installs and cannot be uninstalled
   `chat_open`, `chat_first_token` — duration, long-task count/time, summed
   layout shift; no content, no user id) and posts 1-20 samples per call.
   Same auth as the chat API (restricted/agent principals refused), rate
-  limited (60/minute), `extra="forbid"` so no extra key can smuggle content,
+  limited (30/minute per signed-in user, not per IP), `extra="forbid"` so no extra key can smuggle content,
   `204` on success. Returns `204` and stores nothing when
   `features.web_journey_metrics` is off, and typed `501` on the frozen
   DuckDB app-state backend (storage is Postgres-only, A3) — resolved before
