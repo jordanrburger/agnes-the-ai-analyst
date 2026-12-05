@@ -333,7 +333,7 @@ it('sends a message that was still waiting when the page reloaded, by itself', a
   }
 })
 
-it('sends a stored waiting message once the history loads on a retry', async () => {
+it('shows and sends a stored waiting message once while the history cannot load', async () => {
   writePending('c1', [
     {
       id: 'held',
@@ -347,8 +347,11 @@ it('sends a stored waiting message once the history loads on a retry', async () 
   const t = preparationSetup({ enabled: false, initialChatId: 'c1', failFirstHistory: true })
   try {
     await waitFor(() => expect(t.result.current.topNotice?.id).toBe('history-failed'))
-    act(() => t.result.current.topNotice?.action?.run())
-    await waitFor(() => expect(t.result.current.topNotice).toBeNull())
+    expect(
+      t.result.current.state.items.some(
+        (item) => item.kind === 'message' && item.message.clientMsgId === 'held',
+      ),
+    ).toBe(true)
     await waitFor(() => expect(t.sockets.length).toBeGreaterThan(0))
     t.frame(t.sockets.length - 1, { type: 'admission_ready', protocol: 1 })
     await waitFor(() =>
@@ -357,6 +360,11 @@ it('sends a stored waiting message once the history loads on a retry', async () 
         text: 'Sent during a restart',
       }),
     )
+    await act(async () => undefined)
+    const sent = t.sockets.flatMap((socket) =>
+      socket.sent.filter((f) => f.type === 'user_msg' && f.client_msg_id === 'held'),
+    )
+    expect(sent).toHaveLength(1)
   } finally {
     t.cleanup()
   }

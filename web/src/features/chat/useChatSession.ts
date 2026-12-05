@@ -750,12 +750,13 @@ export const useChatSession = ({
           id,
           rest.map((s) => (resume.has(s.id) ? s : { ...s, unsent: true })),
         )
-        if (rest.length === 0) return
+        const shown = rest.filter((s) => !streamRef.current?.isQueued(s.id))
+        if (shown.length === 0) return
         dispatch({
           type: 'restoreUnsent',
-          submits: rest.map((s) => ({ clientMsgId: s.id, text: s.text })),
+          submits: shown.map((s) => ({ clientMsgId: s.id, text: s.text })),
         })
-        for (const clientMsgId of resume) resumeQueue.current.add(clientMsgId)
+        for (const s of shown) if (resume.has(s.id)) resumeQueue.current.add(s.id)
         if (rest.some((s) => !s.unsent && !resume.has(s.id))) {
           notice({ tone: 'warn', text: undeliveredCopy(live.current.brand) })
         }
@@ -1279,6 +1280,15 @@ export const useChatSession = ({
       }
       if (isTransient(error)) {
         historyFailed.current = id
+        const held = readPending(id)
+        if (held.length > 0) {
+          const now = Date.now()
+          dispatch({
+            type: 'restoreUnsent',
+            submits: held.map((s) => ({ clientMsgId: s.id, text: s.text })),
+          })
+          for (const s of held) if (!s.unsent && resumable(s, now)) resumeQueue.current.add(s.id)
+        }
         setTopNotice({
           id: 'history-failed',
           tone: 'warn',

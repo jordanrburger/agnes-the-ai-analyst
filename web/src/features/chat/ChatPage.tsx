@@ -292,6 +292,9 @@ export interface ChatPageProps {
   onNewChat: () => void
 }
 
+const LOOKUP_RETRY_FIRST_MS = 1_000
+const LOOKUP_RETRY_MAX_MS = 10_000
+
 const liveConversation = async (
   client: Pick<ReturnType<typeof chatApi>, 'agentConversations'>,
   agentRef: string,
@@ -326,6 +329,7 @@ export const usePaneMainConversation = ({
   onOpen: (id: string) => void
 }) => {
   const [looked, setLooked] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const queryClient = useQueryClient()
   const looking =
     agentRef !== null && (conversations || profiles) && chatId === null && looked !== agentRef
@@ -356,20 +360,29 @@ export const usePaneMainConversation = ({
           return client.ensureMainConversation(agentRef)
         })
       : liveConversation(client, agentRef, profilePending, profile)
+    let retry: ReturnType<typeof setTimeout> | null = null
     found.then(
       (main) => {
         if (cancelled) return
         if (main || !profilePending) setLooked(agentRef)
         if (main) open.current(main.session_id)
       },
-      () => {
-        if (!cancelled) setLooked(agentRef)
+      (error: unknown) => {
+        if (cancelled) return
+        const status = errorStatus(error)
+        if (status === 0 || status >= 500)
+          retry = setTimeout(
+            () => setAttempt((n) => n + 1),
+            Math.min(LOOKUP_RETRY_MAX_MS, LOOKUP_RETRY_FIRST_MS * 2 ** Math.min(attempt, 4)),
+          )
+        else setLooked(agentRef)
       },
     )
     return () => {
       cancelled = true
+      if (retry !== null) clearTimeout(retry)
     }
-  }, [looking, conversations, agentRef, client, profilePending, profile, queryClient])
+  }, [looking, conversations, agentRef, client, profilePending, profile, queryClient, attempt])
   return looking
 }
 
