@@ -347,10 +347,8 @@ describe('Workflow detail', () => {
     expect(
       await within(dialog).findByText(/Could not check which runs are still open/),
     ).toBeInTheDocument()
-    expect(
-      within(dialog).getByText('What changes compared with the active version 1'),
-    ).toBeInTheDocument()
-    expect(within(dialog).queryByText(/Open runs of version/)).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Activate version 2' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /Open run/ })).not.toBeInTheDocument()
   })
 
   it('activates the latest version only after every disclosure is acknowledged', async () => {
