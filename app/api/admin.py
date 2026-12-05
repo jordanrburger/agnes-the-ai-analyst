@@ -2670,6 +2670,8 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         rules[("company_decisions", key)] = (int, lo, hi)
     for key in ("max_open_topics_per_agent", "max_posts_per_run"):
         rules[("agent_conversations", key)] = (int, 1, None)
+    rules[("knowledge_import", "concurrency")] = (int, 1, 16)
+    rules[("worker", "light_concurrency")] = (int, 1, 16)
     for key in (
         "task_max_attempts",
         "task_retry_after_minutes",
@@ -6100,6 +6102,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # switch stays locked.
     "artifacts",
     "wallet",
+    "knowledge_import",
+    "worker",
     "voice",
     "push",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
@@ -6490,6 +6494,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
     "wallet": "live",
+    "knowledge_import": "live",
+    "worker": "live",
     "voice": "live",
     "teams": "live",
     "google_chat": "live",
@@ -11692,6 +11698,85 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Memory use judge: let a super admin run a capped, paid check of whether loaded or missed items "
                 "applied to a conversation and were used in its answer."
             ),
+        },
+    },
+    "knowledge_import": {
+        "confluence": {
+            "kind": "object",
+            "hint": (
+                "Connecting Confluence Cloud to a knowledge import. The OAuth client secret is not a setting: "
+                "an admin stores it write-only in the vault from the import panel. Read on every call."
+            ),
+            "fields": {
+                "client_id": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Client id of the Atlassian OAuth 2.0 (3LO) app. Its callback URL is the public URL plus /api/knowledge-imports/confluence/callback. Without it only the API token path connects.",
+                },
+                "allowed_site": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "The one Confluence Cloud site this instance may connect to, as a hostname such as name.atlassian.net. Empty refuses every connection, OAuth and API token alike.",
+                },
+            },
+        },
+        "credential_max_age_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Days after connecting at which an import is closed and its Confluence credentials wiped, whatever its activity. A whole number above 0.",
+        },
+        "retention_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": "Days a closed import is kept before it is deleted. A whole number above 0.",
+        },
+        "max_items": {
+            "kind": "int",
+            "default": 250000,
+            "hint": "The most items one Confluence inventory stores (spaces, pages, attachments and the rest). At the limit the inventory stops and its report says it is incomplete. A whole number above 0.",
+        },
+        "inventory_budget_hours": {
+            "kind": "int",
+            "default": 12,
+            "hint": "Hours an inventory may run in total, counted from the moment it is started, rate-limit waits included. After that it stops, keeps what it found and can be resumed. A whole number above 0.",
+        },
+        "run_budget_hours": {
+            "kind": "int",
+            "default": 24,
+            "hint": "Hours one Confluence Space import may run in total, counted from the moment it is started, rate-limit waits included. After that it stops and a new run continues with the artifacts not yet imported. A whole number above 0.",
+        },
+        "concurrency": {
+            "kind": "int",
+            "default": 4,
+            "hint": "How many artifacts one Confluence Space import reads and hands over at the same time, and how many page checks and page-tree children reads the plan of a Space runs at once, 1 to 16, never more than artifacts.limits.max_concurrent_imports. When Confluence answers with a long rate-limit wait, the next part of the import runs with half as many and climbs back by one per part without one. Read at the start of every part of the import.",
+        },
+        "page_tree_max_nodes": {
+            "kind": "int",
+            "default": 150,
+            "hint": "The most pages the reader's page tree sidebar lists at once. A larger tree keeps the open page, its ancestors and its children, and links to the full page list for the rest. A whole number above 0.",
+        },
+        "artifact_max_pages": {
+            "kind": "int",
+            "default": 100,
+            "hint": "The most pages one imported Confluence artifact holds. A page with more pages under it becomes a nested Space whose own page is its artifact, and its children are placed by the same rule. A whole number above 0. Read on every plan.",
+        },
+        "space_max_depth": {
+            "kind": "int",
+            "default": 3,
+            "hint": "How deep imported Spaces nest, the top Space counting as 1. At the limit a large subtree stays one artifact, split only by the transfer limits. A whole number above 0. Read on every plan.",
+        },
+        "review_group_patterns": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": "Words that flag a Confluence group for review in the inventory report, matched anywhere in the group name and ignoring case. Empty flags nothing. Read on every report.",
+        },
+    },
+    "worker": {
+        "light_concurrency": {
+            "kind": "int",
+            "default": 2,
+            "hint": "How many light background jobs, such as artifact imports and Confluence Space imports, the worker runs at the same time, 1 to 16. Read each time a light job is claimed.",
         },
     },
     "wallet": {

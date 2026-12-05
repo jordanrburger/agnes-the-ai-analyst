@@ -64,10 +64,12 @@ function ArtifactsFiltersRoute() {
     params.has('live') ||
     params.has('keyword') ||
     params.has('new') ||
+    params.has('knowledge_import') ||
     params.get('status') === 'final' ||
     params.get('status') === 'draft'
   const wantsNew = params.get('new') === '1'
   const [newRequest, setNewRequest] = useState(0)
+  const [importOutcome] = useState(() => params.get('knowledge_import'))
   useEffect(() => {
     if (wantsNew) setNewRequest((n) => n + 1)
   }, [wantsNew])
@@ -104,6 +106,7 @@ function ArtifactsFiltersRoute() {
       instanceSettings={bootstrap.artifacts}
       appTrash={bootstrap.switches?.data_app_trash === true}
       newArtifactRequest={newRequest}
+      importOutcome={importOutcome}
       canChat={bootstrap.user.can_chat !== false}
       agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
       recentlyOpened={recentlyOpened}

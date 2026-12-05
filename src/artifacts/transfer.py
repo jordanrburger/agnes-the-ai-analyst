@@ -42,7 +42,7 @@ COMMENTS_NAME = "Comments.md"
 DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
 KNOWN_CAPABILITIES: frozenset[str] = frozenset(
-    {"properties", "assets", "page_tree", "original_dates", "origin", "next_version", "open_as"}
+    {"properties", "assets", "asset_names", "page_tree", "original_dates", "origin", "next_version", "open_as"}
 )
 ASSET_ROOT = "assets"
 ASSET_EXTENSIONS = {
@@ -345,6 +345,11 @@ class AssetEntry(_Model):
     size: int = Field(ge=0)
     path: str
     referenced_by: list[RevisionTarget] = Field(default_factory=list)
+    filename: str | None = Field(default=None, max_length=255)
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_filename(self, handler: Any) -> Any:
+        return _drop_none(handler(self), ("filename",))
 
 
 class ProjectionEntry(FileRef):
@@ -1047,6 +1052,8 @@ def check_consistency(manifest: Manifest) -> None:
     _unique("asset id", [a.id for a in manifest.assets])
     if manifest.assets and "assets" not in manifest.required_capabilities:
         raise _inconsistent("the archive carries assets but does not declare the assets capability")
+    if any(a.filename is not None for a in manifest.assets) != ("asset_names" in manifest.required_capabilities):
+        raise _inconsistent("the archive's asset names do not match its declared asset_names capability")
     for asset in manifest.assets:
         found = _ASSET_PATH.fullmatch(asset.path)
         if found is None or found.group(1) != asset.id:

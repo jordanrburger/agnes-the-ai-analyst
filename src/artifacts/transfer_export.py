@@ -349,7 +349,7 @@ def _assets(conn: Any, budget: _Budget, artifact_id: str, snap: dict[str, Any]) 
     selected |= {(str(v["page_id"]), int(v["number"])) for v in snap["page_versions"]}
     result = conn.execute(
         sa.text(
-            "SELECT r.sha256, r.holder_id, r.revision, a.size, a.media_type, a.object_key, a.state "
+            "SELECT r.sha256, r.holder_id, r.revision, a.size, a.media_type, a.object_key, a.state, a.filename "
             "FROM artifact_asset_refs r JOIN artifact_assets a ON a.artifact_id = r.artifact_id AND a.sha256 = r.sha256 "
             "WHERE r.artifact_id = :id AND r.holder_kind = 'revision' ORDER BY r.sha256, r.holder_id, r.revision"
         ),
@@ -370,6 +370,7 @@ def _assets(conn: Any, budget: _Budget, artifact_id: str, snap: dict[str, Any]) 
                     "media_type": str(mapping["media_type"]),
                     "object_key": str(mapping["object_key"]),
                     "state": str(mapping["state"]),
+                    "filename": mapping["filename"],
                     "targets": [],
                 }
                 found[sha] = entry
@@ -875,6 +876,7 @@ def _build_manifest(
                     RevisionTarget(page_id=HOME_PAGE_ID if holder == own_home_id else holder, revision=number)
                     for holder, number in sorted(set(row["targets"]))
                 ],
+                filename=row.get("filename"),
             )
         )
 
@@ -1022,6 +1024,7 @@ def _build_manifest(
         required_capabilities=[
             *(["properties"] if any(r.properties for r in revisions) else []),
             *(["assets"] if asset_entries else []),
+            *(["asset_names"] if any(a.filename is not None for a in asset_entries) else []),
             *(["page_tree"] if tree_parents else []),
             *(["original_dates"] if has_dates else []),
             *(["origin"] if art.get("origin", "person") != "person" else []),

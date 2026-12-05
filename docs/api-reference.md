@@ -7958,8 +7958,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/working-copy/publish — `POST {expected_revision, overwrite?, note?, working_copy_id?}` (manage access) publishes the copy's current revision as the next version and deletes the copy, `200 {artifact_id, published_version, from_revision, overwrote, working_copy_discarded, replayed}`. `409 working_copy_revision_mismatch` when the copy is at another revision, `409 working_copy_stale` (with `head_version`, `base_version`) when a newer version was published after the copy started and `overwrite` is not true. Send `working_copy_id` (the copy's `id`) to make a retry safe: a retry after a successful publish of that copy returns the same result with `replayed: true`, while without it a retry answers `404 working_copy_not_found`. Without a `note` the version's note is a plain summary such as `Edited with Agnes: 7% → 8%`. Audited as `artifact.version.submit` with `operation: working_copy_publish`. CLI `agnes artifact working-copy publish`; MCP `artifact_working_copy_publish`.
 - /api/artifacts/{artifact_id}/working-copy/restore — `POST {revision, expected_revision, only?, working_copy_id?}` (manage access) makes the copy equal to a kept earlier revision as a new revision, `200` with the shape of an edit with `to: "working_copy"` (including `working_copy_id`). With `only`, just the change that made that revision is undone and later changes stay (`409 working_copy_undo_overlaps` when a later change edits the same text). With `working_copy_id`, a copy that was discarded and replaced since answers `404 working_copy_not_found`. `409 working_copy_revision_mismatch` when the copy has moved on, `409 working_copy_changed_since` when a Markdown draft was edited by hand after that revision (restoring would erase the typing), `404 working_copy_revision_not_found` for a revision that is not kept. Audited as `artifact.working_copy.restore`. CLI `agnes artifact working-copy restore`; MCP `artifact_working_copy_restore`.
 - /api/artifacts/{artifact_id}/pages/{page_id}/convert-media — `POST {base_version, idempotency_key, note?}` (Editor or an agent with a content grant) moves the inline base64 media of one page into assets and publishes one new revision, `200 {artifact_id, page_id, canonical_id, kind, published_version, converted, uploaded, skipped, inline_bytes_removed, head_version, head_pinned, replayed}`. `converted` counts replaced occurrences, `uploaded` distinct payloads, `skipped` maps a reason to a count, `inline_bytes_removed` is the UTF-8 size removed from the stored Markdown source (Markdown page) or HTML plus Markdown companion (HTML page). Only `data:` base64 payloads that classify as PNG, JPEG, GIF, WebP, MP4, WebM, MP3 or Ogg in a Markdown image destination or the `img/src`, `video/src`, `video/poster`, `audio/src`, `source/src` attributes are converted; script, style, textarea and comment text (`comment`, `raw_text`), code (`code`), `a/href` (`link_target`), reference definitions, duplicate attributes and other types stay inline and are counted by reason in `skipped`. Markup the scanner cannot classify with certainty (a malformed or unclosed tag, attributes without a space between them, `plaintext`, `noscript`, a script that escapes another script, HTML inside svg or math, an unclosed raw-text element in Markdown) refuses the whole conversion before any upload with `422 document_not_convertible` naming the construct. An HTML page keeps its `source_type` and every byte outside the replaced values; companion occurrences convert only when their hash is referenced by the resulting HTML. `base_version` must equal the newest live revision (`409 base_not_head`; `409 publish_in_progress`). The plan is checked before anything is uploaded: `413 too_many_media` past `artifacts.limits.max_media_conversions_per_call` or past 200 distinct assets on the page, `413 asset_quota_exceeded` / `asset_count_exceeded`; an upload or quota failure publishes nothing, and assets already uploaded stay stored. Nothing to convert answers `published_version: null`, publishes nothing and is remembered like a published conversion. A `base_version` ahead of the newest revision is also `409 base_not_head`. The same `idempotency_key` returns the original counts (`replayed: true`), stored with the revision. `429 too_many_media_conversions` past `artifacts.limits.max_concurrent_media_conversions`. CLI `agnes artifact page convert-media`; MCP `artifact_page_convert_media`.
-- /api/artifacts/{artifact_id}/pages/{page_id}/move — `POST {parent_page_id, position?}` (Editor or an agent with a content grant) moves a live page under another page of the same artifact, or to the top level when `parent_page_id` is `null` or `home`; omitting `parent_page_id` is `422`. `position` is the 0-based place among the new siblings, last when omitted; the siblings of the old and the new parent are renumbered. Refused with `422 page_tree_cycle` (under itself or a descendant), `422 page_tree_too_deep` (the tree holds 11 levels) or `422 invalid_content` (the homepage, a trashed or unpublished page, a trashed or unpublished parent); `404` for a parent of another artifact. Returns the page item. Repeating the same call gives the same result. Behind the rollout switch `confluence_import` (and `artifact_knowledge_spaces`): `404 confluence_import_disabled` while it is off. CLI `agnes artifact page move`, MCP `artifact_page_move`. Audited as `artifact.page.move`.
-- /api/artifacts/{artifact_id}/pages/{page_id}/restore — `POST` (Editor) restores a trashed page, `204`; it returns under the parent it had when it was trashed if that page is live and the tree stays within 11 levels, otherwise to the top level. All page routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. MCP: `artifact_page_list`, `artifact_page_get`, `artifact_page_read`, `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`, `artifact_page_restore`, `artifact_page_versions`, `artifact_page_links`, hidden while the switch is off. Pages have no separate sharing or live-data execution.
+- /api/artifacts/{artifact_id}/pages/{page_id}/move — `POST {parent_page_id, position?}` (Editor or an agent with a content grant) moves a live page under another page of the same artifact, or to the top level when `parent_page_id` is `null` or `home`; omitting `parent_page_id` is `422`. `position` is the 0-based place among the new siblings, last when omitted; the siblings of the old and the new parent are renumbered. Refused with `422 page_tree_cycle` (under itself or a descendant), `422 page_tree_too_deep` (the tree holds 30 levels) or `422 invalid_content` (the homepage, a trashed or unpublished page, a trashed or unpublished parent); `404` for a parent of another artifact. Returns the page item. Repeating the same call gives the same result. Behind the rollout switch `confluence_import` (and `artifact_knowledge_spaces`): `404 confluence_import_disabled` while it is off. CLI `agnes artifact page move`, MCP `artifact_page_move`. Audited as `artifact.page.move`.
+- /api/artifacts/{artifact_id}/pages/{page_id}/restore — `POST` (Editor) restores a trashed page, `204`; it returns under the parent it had when it was trashed if that page is live and the tree stays within 30 levels, otherwise to the top level. All page routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. MCP: `artifact_page_list`, `artifact_page_get`, `artifact_page_read`, `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`, `artifact_page_restore`, `artifact_page_versions`, `artifact_page_links`, hidden while the switch is off. Pages have no separate sharing or live-data execution.
 - /api/artifacts/{artifact_id}/assets — `PUT` (Editor or agent content grant) stores the raw request body (`artifacts.limits.max_asset_bytes`, default 200 MiB, streamed to a spool file and hashed on the fly) as an immutable asset named by its SHA-256, `201` for new bytes and `200` for bytes already stored; `X-Filename` (percent-encoded UTF-8; the CLI encodes it) is only a label. The server sniffs the type from the first bytes against a closed allowlist (PNG, JPEG, GIF, WebP, MP4, WebM, MP3, Ogg); everything else, SVG, HTML and PDF included, is an opaque `file`. Quotas are reserved before the upload under the artifact row lock: `artifacts.limits.max_asset_bytes_per_artifact` and `max_assets_per_artifact` (`413 asset_quota_exceeded`, `413 asset_count_exceeded`); `409 upload_in_progress` and `409 asset_deleting` are retried with the same body; `429 too_many_uploads` past `max_concurrent_asset_uploads`. `GET` lists the stored assets with `usage` and `next_after`. CLI `agnes artifact asset upload|list`; MCP `artifact_asset_list` (upload is CLI only: a file is streamed, never a tool argument).
 - GET /_embed/play (reader host, not under `/api`) — the player page for an embed card, behind the rollout switch `artifact_embeds` (off: `404`). Public and credential-free: no session, no share id, no artifact binding. Query: `p` (`youtube`, `vimeo`, `loom` or `figma`; a Google provider is a `404`) and that provider's typed fields (`id`; Vimeo `h`; Figma `k` = `design`/`proto`/`board` and optional `n` = `12-34`), each checked against a bounded pattern; an unknown, duplicate, missing or oversized parameter is a `404`. Answers one Agnes page: the provider name, an "Open on" link and a full-size player frame, with `Content-Security-Policy` naming only that provider's player origin plus `frame-ancestors 'self' <main origin>`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` delegating fullscreen and autoplay to that origin only, `Cache-Control: private, no-store` and `X-Robots-Tag: noindex`. Not an `/api` route, so it has no CLI command or MCP tool.
 - GET|HEAD /p/{share}/assets/{sha256} (reader host, not under `/api`) — serves one stored asset to a reader, behind `artifact_knowledge_spaces`. Authorization is `?t=<token>`, a 12-hour signed address the reader document carries for each asset of the revision it shows (bound to artifact, hash, page, revision, share generation, password epoch and the opening credential, for an invited guest their invitation and sign-in session; a bearer capability), or, without `t`, the reader's own session for a document navigation only (`Sec-Fetch-Dest: document` or no header); a subresource request with only a cookie is refused. Every request rechecks the bin, sharing, account, password epoch, view-as and that a live revision references the hash (an Editor or an agent with a content grant also reads a ready unreferenced asset); every refusal, pending and deleting assets, a missing object and a switch that is off included, is the same empty `404`, answered before `HEAD`, ranges and `416`. One `Range` (`a-b`, `a-`, `-n`) answers `206`; several ranges, an unparsable header or an `If-Range` other than the strong `ETag` `"<sha256>"` answer `200`; an unsatisfiable one `416 Content-Range: bytes */size`; `HEAD` ignores both and returns the full headers. Images, video and audio of an allowlisted type are inline, every other file is `application/octet-stream` with `Content-Disposition: attachment`; a document navigation (`Sec-Fetch-Dest: document`) to video or audio also answers `Content-Disposition: attachment` on `GET` and `HEAD`, because the sandboxed policy cannot show a native media document, and a player subrequest stays inline; all responses carry `nosniff`, `no-referrer`, `private, no-store` and `Content-Security-Policy: sandbox; default-src 'none'`, never a presigned redirect. A full per-process stream limit answers `503` with `Retry-After`.
@@ -14532,6 +14532,120 @@ No authentication required; a signed-out caller gets `script: null`.
 - /api/slack/commands
 - /api/slack/events
 - /api/slack/interactivity
+
+### `/api/knowledge-imports` — Connect Confluence for a knowledge import
+
+Admin-only, behind the `confluence_import` switch: with it off every route except
+`POST /api/knowledge-imports/{import_id}/close` answers `404 confluence_import_disabled`,
+and close still works so credentials can always be wiped. Postgres app-state only
+(`501 requires_postgres_backend` on DuckDB). One import is open per instance. Starting
+a connection and the API token path need an interactive admin session: a PAT, an agent
+credential or a Storage API token gets 403. Never MCP-exposed. No response carries a
+token, and an error names a fixed code, never text Atlassian sent.
+
+Settings (`/admin/server-config`): `knowledge_import.confluence.client_id`,
+`knowledge_import.confluence.allowed_site` (a hostname such as `name.atlassian.net`;
+empty refuses every connection), `knowledge_import.credential_max_age_days` (default 14:
+the import is closed and its credentials wiped that long after connecting, whatever its
+activity, by the `knowledge-import-sweep` job) and `knowledge_import.retention_days`
+(default 90). The OAuth client secret is the vault row `confluence_import/client_secret`,
+set write-only through `PUT /api/knowledge-imports/confluence/client-secret`.
+
+- `GET /api/knowledge-imports` — `{"setup": {allowed_site, allowed_site_set,
+  client_id_set, client_secret_set, public_url_set}, "imports": [...]}`, newest first.
+- `GET /api/knowledge-imports/{import_id}` — one import: `state` (`connecting`,
+  `connected`, `inventory_queued`, `inventory_running`, `needs_reconnect`,
+  `inventory_done`, `inventory_failed`, `closed`), `auth_kind` (`oauth`, `token`),
+  `site_url`, `connected_account`, `error` (a fixed code), timestamps.
+- `POST /api/knowledge-imports` — starts OAuth 3LO: `{"authorize_url"}` for Atlassian's
+  consent screen. The state is signed, bound to your session and the import, valid ten
+  minutes and single use. `409` with a code (`allowed_site_missing`,
+  `client_id_missing`, `client_secret_missing`, `public_url_unset`,
+  `inventory_running`, `import_open`) and a message.
+- `GET /api/knowledge-imports/confluence/callback` — Atlassian's redirect target
+  (`<public URL>/api/knowledge-imports/confluence/callback` is the callback URL of the
+  Atlassian app). Validates the state and its single-use flow before reading any error
+  parameter, exchanges the code, requires the allowed site, and answers a 303 to
+  `/artifacts?knowledge_import=connected` or `?knowledge_import=<code>`
+  (`denied`, `state_invalid`, `flow_consumed`, `session_mismatch`, `site_not_allowed`,
+  `forbidden`, ...). Nothing is stored on a refusal.
+- `POST /api/knowledge-imports/token` — the fallback: `{"site", "email", "api_token"}`.
+  The site must be `https://name.atlassian.net` and equal the allowed site; one read call
+  verifies the credentials before they are stored. An unscoped token, Basic auth only.
+- `POST /api/knowledge-imports/{import_id}/close` — wipes both token columns and closes
+  the import for good; idempotent; works with the switch off.
+- `POST /api/knowledge-imports/{import_id}/inventory` — starts or resumes the read-only
+  inventory: one transaction moves the import to `inventory_queued` and enqueues the job
+  `knowledge-import-inventory` (idempotency key `knowledge-import-inventory:<id>:<generation>`).
+  After `inventory_done` it starts fresh. `409` with `inventory_running`, `import_closed`,
+  `reconnect_required` or `not_connected`; `404` for an unknown import.
+- `POST /api/knowledge-imports/{import_id}/cancel` — asks a queued or running inventory to
+  stop before its next request; it ends as `inventory_failed` with `error: "cancelled"` and
+  keeps its checkpoint. `409 not_running` when nothing runs.
+- `GET /api/knowledge-imports/{import_id}/report` — `{"id", "state", "error", "progress",
+  "report"}`. `report` is built from the stored items at the end of each stage and is
+  "visible to the connected account": `complete` (`null` while running), `incomplete_reasons`,
+  `stages` (done, running, pending or not covered, with the reason and the count of refused
+  requests), `totals`, `spaces` (capped at 2,000, with page, attachment and restriction counts
+  and who has read access), `depth`, `age`, `files`, `authors` (counts only), `restrictions`
+  (direct only), `review_groups`, `reconciliation`, `requests` and `notes`. `progress` carries
+  `stage`, `done`, `not_covered`, `forbidden`, `requests`, `wait_until`, `capped` and
+  `counts` (items stored so far, by kind). `GET /api/knowledge-imports/{import_id}` and the
+  list carry the same `progress`.
+- `POST /api/knowledge-imports/{import_id}/plans` — body `{"space_id", "fresh"?}`; reads the Space and returns
+  `202` with a run of `mode` `preview` that writes no artifact. When it is `done`, `result.summary` has `spaces`,
+  `artifacts`, `pages`, `skipped` and `tree` (each Space with `depth`, `pages`, `artifacts`, `spaces`);
+  `result.refused` and the error `too_many_members` or `nothing_to_import` say why a plan was refused. `409
+  already_imported` for a Space that already has rows unless `fresh` is set (then as for `runs`).
+  `GET /api/knowledge-imports/{import_id}/plans/{plan_id}` reads one preview.
+- `POST /api/knowledge-imports/{import_id}/runs` — body `{"space_id", "plan_id"?}` (`plan_id` is a `done` preview of the same Space; the run is bound to that plan and takes `fresh` from it, which needs every previous artifact trashed, else `409 artifacts_not_trashed`; without `plan_id` only a Space that already has rows is continued, else `409 plan_required`; `409 plan_unknown` for a preview that does not qualify, `409 already_imported`); a run that finds the Space changed since the preview ends `failed` with `source_changed`; imports one Space of a finished
+  inventory into owner-only artifacts: one transaction locks the import, checks the Space is in the inventory
+  and not personal, inserts the run and enqueues the job `knowledge-import-run`. `202` with the run.
+  `409` with `inventory_required`, `inventory_running`, `reconnect_required`, `import_closed`, `run_active`,
+  `space_unknown`, `space_personal`, `artifact_knowledge_spaces_disabled` or `artifact_space_reader_disabled`;
+  `404` for an unknown import.
+- `GET /api/knowledge-imports/{import_id}/runs` and `GET /api/knowledge-imports/{import_id}/runs/{run_id}` — the
+  runs (latest first, ten) or one: `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `phase`
+  (`planning`, `importing`), `error`, `progress` (`total`, `completed`, `failed`, `current`, `detail`, `requests` of the
+  current slice, `request_total` of the whole run, and `timings` with totals over the whole run: `build_seconds`,
+  `handover_seconds`, `importer_wait_seconds` summed over parallel builders, `request_seconds`, `download_seconds`,
+  `retry_wait_seconds`, `download_bytes`, `artifacts_built`),
+  `artifacts` (`title`, `state`, `artifact_id`, `error`, `notes`) and `result` (`space`, `summary`, `refused`, `top_space` with the artifact id of the imported top Space, `skipped` with `reason` and
+  `descendants`, `skipped_total`, `strip_macros`, `incomplete`), `mode` (`import`, `preview`) and `bound_plan_id`; `phase` is also `reconcile`
+  while the Spaces are built, and each artifact has `role` (`artifact`, `space`), `parent_key`, `position` and `synthetic`.
+- `POST /api/knowledge-imports/{import_id}/runs/{run_id}/cancel` — asks a queued or running run to stop before its
+  next request; `409 run_not_running` when it is not running.
+- `POST /api/knowledge-imports/{import_id}/verifications` — body `{"space_id"}`; starts a run with `mode` `verify`
+  that checks the imported Space against Confluence and writes no artifact. The run records the latest finished
+  import run of the Space (`verified_import_run_id`), its plan digest and the artifacts and pages it produced, then
+  compares both sides. `202` with the run; `409 verify_needs_import` when the Space has no finished import run,
+  `409 run_active` while another run of the import is queued or running, and the other `409` codes of starting a
+  run. The finished run carries `result`: `verdict` (`ready` only with every source category read completely and
+  no blocking item, else `not_ready`), `coverage`, `complete` per source category, `incomplete_reasons`, `totals`
+  per check category (`space_links` holds links to pages in Spaces not imported yet) and status (`ok`, `missing`, `different`, `unverified`, `excluded`), `blocking`,
+  `changed_since_import`, `differences` (up to 200 per category) with `truncated` counts, `notes`, `baseline`,
+  `importer_counters`, `allowed_transformations` and `evidence` (`sha256`, `bytes`, `items`).
+- `GET /api/knowledge-imports/{import_id}/runs/{run_id}/evidence` — the full check results of a finished
+  verification as a JSON Lines download (`application/x-ndjson`): a `header` line with the coverage and the allowed
+  transformations, one `item` line per checked item with its status, and a `summary` line with the verdict, totals
+  and importer counters. The file is written once, streamed, and checked against its recorded `sha256` before it
+  is sent; `404` when the run has no check results, `409 evidence_unavailable` when the stored file is missing or
+  changed.
+- `GET|PUT|DELETE /api/knowledge-imports/confluence/client-secret` — presence only (`{"is_set"}`),
+  set (write-only, `204`) and clear the OAuth client secret.
+
+- /api/knowledge-imports
+- /api/knowledge-imports/token
+- /api/knowledge-imports/confluence/callback
+- /api/knowledge-imports/confluence/client-secret
+- /api/knowledge-imports/{import_id}
+- /api/knowledge-imports/{import_id}/close
+- /api/knowledge-imports/{import_id}/inventory
+- /api/knowledge-imports/{import_id}/cancel
+- /api/knowledge-imports/{import_id}/runs
+- /api/knowledge-imports/{import_id}/runs/{run_id}
+- /api/knowledge-imports/{import_id}/runs/{run_id}/cancel
+- /api/knowledge-imports/{import_id}/report
 
 ### `/api/teams` — Microsoft Teams bot
 

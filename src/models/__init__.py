@@ -88,6 +88,14 @@ from src.models.artifacts import (
     PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
+from src.models.knowledge_imports import (
+    KnowledgeImport,
+    KnowledgeImportArtifact,
+    KnowledgeImportFlow,
+    KnowledgeImportItem,
+    KnowledgeImportPage,
+    KnowledgeImportRun,
+)
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_admin_changes import ChatAdminChange, ChatOutsideContent, ChatOutsideValue
 from src.models.chat_channels import (
@@ -613,6 +621,12 @@ __all__ = [
     "ArtifactThumb",
     "ArtifactSheetDraft",
     "ArtifactSheetDraftChange",
+    "KnowledgeImport",
+    "KnowledgeImportFlow",
+    "KnowledgeImportItem",
+    "KnowledgeImportArtifact",
+    "KnowledgeImportRun",
+    "KnowledgeImportPage",
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
