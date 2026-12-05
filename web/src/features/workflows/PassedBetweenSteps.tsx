@@ -9,6 +9,7 @@ import { ApprovalConfirm } from './ApprovalDecision'
 import { RUN_KEY } from './keys'
 import { momentWhen } from './RunStrip'
 import { PartyMark } from './PartyMark'
+import { heldBy } from './questionHolder'
 import {
   openPass,
   resultLine,
@@ -67,7 +68,7 @@ export function PassedBetweenSteps({
   finished?: boolean
 }) {
   const party = (side: PassSide) => {
-    const lane = laneOf?.(side.nodeId)
+    const lane = heldBy(laneOf?.(side.nodeId), side.step)
     return lane ? { name: lane.label, mark: <PartyMark lane={lane} /> } : { name: side.who }
   }
   const now = useNow()

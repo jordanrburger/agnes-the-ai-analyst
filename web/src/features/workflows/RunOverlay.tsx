@@ -30,6 +30,7 @@ import { isForbidden } from './errors'
 import { notOkAnswer } from './taskAnswer'
 import { RUN_KEY } from './keys'
 import { computePasses, openPass, withRunStart } from './passes'
+import { heldBy } from './questionHolder'
 import { PassedBetweenSteps } from './PassedBetweenSteps'
 import { stepTitles, summarizeSteps } from './present'
 import { LaneSwitch } from './LaneSwitch'
@@ -625,7 +626,7 @@ export function RunOverlayDiagram({
               agent={last ? pinned?.agent_runs?.[last.id] : undefined}
               from={edgeParties('from', opened)}
               to={edgeParties('to', opened)}
-              lane={laneOf(opened)}
+              lane={heldBy(laneOf(opened), last)}
               onClose={closeCard}
               does={does}
               origins={origins}
