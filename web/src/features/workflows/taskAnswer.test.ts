@@ -61,8 +61,12 @@ describe('a person step that asks for a decision', () => {
     expect(decision).toMatchObject({ field: 'answer', kind: 'named', choices: [], note: undefined })
     expect(decisionOf(free, 'approveReply')?.kind).toBe('named')
     expect(decisionOf(free, 'book_flight')).toBeUndefined()
-    expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'OK' })
-    expect(decisionAnswer(decision!, false, 'Wrong car')).toEqual({ answer: 'Not OK: Wrong car' })
+    expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'Approved' })
+    expect(decisionAnswer(decision!, false, 'Wrong car')).toEqual({ answer: 'Rejected: Wrong car' })
+    expect(personAnswer({ answer: 'Rejected: Wrong car' })).toEqual({
+      verdict: 'Rejected',
+      note: 'Wrong car',
+    })
   })
 
   it('answers in the shape its schema asks for', () => {

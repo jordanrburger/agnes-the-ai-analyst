@@ -194,8 +194,7 @@ export function decisionAnswer(
 ): Record<string, unknown> {
   const text = note.trim()
   if (decision.kind === 'named') {
-    const approve = decision.words === 'approve'
-    const word = value === true ? (approve ? 'Approve' : 'OK') : approve ? 'Reject' : 'Not OK'
+    const word = value === true ? 'Approved' : 'Rejected'
     return { [decision.field]: text ? `${word}: ${text}` : word }
   }
   return decision.note && text
@@ -318,7 +317,7 @@ export function verdictWord(text: string): string | null {
   )
 }
 
-const VERDICT_HEAD = /^(OK|Not OK|Approve|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
+const VERDICT_HEAD = /^(OK|Not OK|Approved|Approve|Rejected|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
 
 export function personAnswer(output: unknown): PersonAnswer | null {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
