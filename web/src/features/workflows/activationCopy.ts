@@ -2,7 +2,7 @@ import { allStepNames, humanize, isObj, scheduleText, type StepTitles } from './
 import { pluralize } from '../../patterns/pluralize'
 import type { Definition } from './types'
 import { currentBrand } from '../../brand'
-import { relativeAgo } from '../../patterns/moment'
+import { momentText } from '../../patterns/moment'
 import type { WorkflowRun } from './types'
 
 const STEP_VERBS: Record<string, string> = {
@@ -128,7 +128,7 @@ export function openRunsWarning(
   const capped = runs.length >= pageSize
   const shown = runs.slice(0, OPEN_RUNS_SHOWN).map((run) => {
     const more = (run.waits_for?.length ?? 0) > 1 ? ' and more' : ''
-    return { id: run.id, text: `Started ${relativeAgo(run.created_at)}, ${waitText(run)}${more}` }
+    return { id: run.id, text: `Started ${momentText(run.created_at)}, ${waitText(run)}${more}` }
   })
   const rest = runs.length - shown.length
   return {
@@ -136,6 +136,6 @@ export function openRunsWarning(
     items:
       rest > 0 ? [...shown, { id: 'rest', text: `and ${rest}${capped ? '+' : ''} more` }] : shown,
     footer:
-      'Activating stops each open run at its next step and marks it Failed (the activation was replaced). A run ended this way is not counted toward pausing the workflow. What it already did stays.',
+      'Activating ends each open run: it stops at its next step (a run that waits, once it is answered) and is marked Failed because the activation was replaced. That failure does not pause the workflow. What a run already did stays, and test runs are not affected.',
   }
 }

@@ -1,10 +1,12 @@
 import { Button, ButtonInline, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note, pluralize } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
+import { workflowPage, workflowRunHref } from './paths'
 import { usePauseResume } from './usePauseResume'
 import { isActiveChanged, isNotReady, notReadyBlockers, workflowError } from './errors'
 import {
@@ -137,6 +139,7 @@ export function useWorkflowControls(
   role: Role,
 ): WorkflowControls {
   const client = useMemo(() => workflowsApi(api), [api])
+  const router = useRouter()
   const queryClient = useQueryClient()
   const id = show?.artifact_id ?? ''
   const [activating, setActivating] = useState(false)
@@ -519,8 +522,20 @@ export function useWorkflowControls(
             heading={openWarning.heading}
             items={openWarning.items.map((item) => ({
               id: item.id,
-              tone: 'warn' as const,
+              tone: item.id === 'rest' ? ('neutral' as const) : ('warn' as const),
               title: item.text,
+              action: {
+                label: item.id === 'rest' ? 'Show all runs' : 'Open run',
+                onClick: () => {
+                  close()
+                  void router.navigate({
+                    href:
+                      item.id === 'rest'
+                        ? `${workflowPage(id, show?.instance)}?tab=runs`
+                        : workflowRunHref(id, item.id, show?.instance),
+                  })
+                },
+              },
             }))}
           >
             {openWarning.footer}
