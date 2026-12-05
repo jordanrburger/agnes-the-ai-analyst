@@ -888,7 +888,7 @@ jobs:
           baseline_report="shard-results/s3/baseline/${SHARD}/junit.xml"
           : > failed-nodes.txt
           : > settled-nodes.txt
-          if [ -f "${report}" ]; then
+          if [ -f "${report}" ] && python3 scripts/rc/semaphore.py shard-finished "$(dirname "${report}")"; then
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
           if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ] \
@@ -1166,7 +1166,7 @@ jobs:
           baseline_report="shard-results/s3/baseline/${SHARD}/junit.xml"
           : > failed-nodes.txt
           : > settled-nodes.txt
-          if [ -f "${report}" ]; then
+          if [ -f "${report}" ] && python3 scripts/rc/semaphore.py shard-finished "$(dirname "${report}")"; then
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
           if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ] \

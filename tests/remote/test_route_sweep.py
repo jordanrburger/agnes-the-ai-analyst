@@ -61,6 +61,8 @@ def discover_get_routes() -> tuple[list[str], str | None, str | None]:
                 if isinstance(operations, dict)
                 and "get" in operations
                 and "{" not in path
+                and path.startswith("/")
+                and not path.startswith("//")
                 and excluded_reason(path) is None
             )
             if routes:

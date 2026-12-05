@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import http.client
+import json
 import os
 import sys
 import time
@@ -28,10 +30,15 @@ def warm(base_url: str, token: str, *, attempts: int, timeout_s: float) -> str |
         started = time.monotonic()
         try:
             with opener.open(request, timeout=timeout_s) as response:
-                size = len(response.read())
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                body = response.read()
+            spec = json.loads(body)
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError) as exc:
             failure = f"attempt {attempt}: {type(exc).__name__}"
             continue
+        if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
+            failure = f"attempt {attempt}: the answer is not an OpenAPI schema"
+            continue
+        size = len(body)
         print(f"{OPENAPI_PATH}: {size} bytes in {time.monotonic() - started:.1f}s (attempt {attempt})")
         return None
     return failure

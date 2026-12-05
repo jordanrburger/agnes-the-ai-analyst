@@ -184,7 +184,7 @@ def load_config() -> RemoteConfig:
         http_timeout_s=_number("AGNES_RC_HTTP_TIMEOUT_S"),
         stream_timeout_s=_number("AGNES_RC_STREAM_TIMEOUT_S"),
         openapi_timeout_s=_number("AGNES_RC_OPENAPI_TIMEOUT_S"),
-        openapi_attempts=int(_number("AGNES_RC_OPENAPI_ATTEMPTS")),
+        openapi_attempts=_count("AGNES_RC_OPENAPI_ATTEMPTS"),
         upload_poll_s=_number("AGNES_RC_UPLOAD_POLL_S"),
         poll_interval_s=_number("AGNES_RC_POLL_INTERVAL_S"),
         catalog_wait_s=_number("AGNES_RC_CATALOG_WAIT_S"),
