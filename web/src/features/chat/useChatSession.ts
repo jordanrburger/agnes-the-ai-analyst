@@ -773,7 +773,9 @@ export const useChatSession = ({
       if (live.current.chatId !== id || historyFailed.current !== id) return
       const current = live.current.state
       if (current.turnInFlight || hasSending(current)) {
-        if (!quiet) {
+        if (current.turnInFlight && !hasSending(current))
+          setTopNotice({ id: 'history-failed', tone: 'info', text: HISTORY_RETRY_WAIT })
+        else if (!quiet) {
           ownLine.current = HISTORY_RETRY_WAIT
           setLine({ text: HISTORY_RETRY_WAIT, tone: 'info' })
         }
