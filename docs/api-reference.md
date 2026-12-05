@@ -2345,6 +2345,7 @@ window, use `GET /export`.
 - /api/admin/telemetry/route-compare/{job_id}
 - /api/admin/telemetry/shadow-runs
 - /api/admin/telemetry/summary
+- /api/admin/telemetry/web-events
 - /api/admin/telemetry/web-journeys
 
   `llm-cost`, `llm-calls` and `feedback` are the LLM observability read
@@ -2445,6 +2446,8 @@ window, use `GET /export`.
   `notes` rather than shown on a handful of points. Admin-only,
   Postgres-backed only (typed `501` on the frozen DuckDB backend), mirrored
   by `agnes admin telemetry web-journeys`.
+
+  `GET /api/admin/telemetry/web-events?window=1d|7d|30d&user=&limit=` (defaults `7d`, `20`; `limit` 1-200) reads the browser activity the pages report (see [`observability.md`](observability.md) → *Browser activity*): `pages`, `exits`, `errors`, `actions`, `load`, and `timeline` (that person's events, newest first, 200 at most) when `user` is an email or user id; an unknown user is `404`. Admin-only, Postgres-backed only (typed `501` otherwise), audited as `usage.web_events`, mirrored by `agnes admin telemetry web-events`.
 ### `/api/admin/conversations/corpus` — Conversation corpus export (evaluation, design 2026-09-08 §3.12)
 
 One COMPLETE record per chat session (every surface), for an evaluation pipeline —
@@ -2858,12 +2861,18 @@ conversation. A dry run, the default, stores nothing; `dry_run=false` stores the
 [`session-analysis.md`](session-analysis.md#correct-refusals).
 
 Session sensitivity ratings and backfill (all `404 session_sensitivity_disabled` while the
-`session_sensitivity` switch is off). `GET /api/admin/session-analysis/sensitivity/ratings?limit=&offset=`
-lists every stored rating, newest first: `{total, offset, limit, rows}` with one `{source, thread_id,
+`session_sensitivity` switch is off). `GET /api/admin/session-analysis/sensitivity/ratings?limit=&offset=&q=`
+lists every stored rating, newest first (`q` keeps thread ids that contain it, any case): `{total, offset, limit, rows}` with one `{source, thread_id,
 user_id, rated_at, provider, status, decision, categories: {name: {score, decision}}, versions}` per
 session, never chunk details or provider extras. It needs a super admin while super admin mode is on
 (an ordinary admin gets `403`) and is audited as `session_analysis.sensitivity_rating.list_view`. CLI:
-`agnes sessions ratings --all`; no MCP tool. `POST .../sensitivity/backfill/estimate` with `{"from", "to"}`
+`agnes sessions ratings --all`; no MCP tool. `GET .../sensitivity/history?source=&thread_id=&limit=&cursor=` lists
+the earlier ratings of sessions, newest rating first, as `{limit, rows, next_cursor}` with each row in the same shape plus the row `id`,
+`user_id` being the owner when rated (empty for ratings archived before this version);
+`next_cursor` (null on the last page) is the `cursor` of the next page, and a malformed one gives `400 invalid_cursor`; `thread_id` needs `source`
+(`422` otherwise). Same access as `/ratings`, audited as `session_analysis.sensitivity_rating.history_view`. CLI:
+`agnes sessions ratings --history --all` (`--csv` for a spreadsheet); no MCP tool. A person reads their own earlier
+ratings at `/api/me/sessions/ratings/history`: the ratings made while they owned the session, never those made for an earlier owner. `POST .../sensitivity/backfill/estimate` with `{"from", "to"}`
 (both required, `from` before `to`, at most 366 days apart, otherwise `422`) returns `{sessions,
 chunks_estimate, estimated_usd, provider}`: the sessions whose conversation ended in the window that a run
 would rate, chunks from the average of stored ratings, and the cost for the built-in provider (`null` for
@@ -2919,6 +2928,7 @@ session-analysis snapshots list|take|show|compare|export`. MCP:
 - /api/admin/session-analysis/status
 - /api/admin/session-analysis/sensitivity
 - /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override
+- /api/admin/session-analysis/sensitivity/history
 - /api/admin/session-analysis/sensitivity/ratings
 - /api/admin/session-analysis/sensitivity/backfill/estimate
 - /api/admin/session-analysis/sensitivity/backfill
@@ -7851,9 +7861,9 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/workflow-approvals — `GET` the workflow actions waiting for the caller: `{data: [{id, artifact_id, run_id, step, contract, stage, policy, owner_routed, payload_hash, evidence_digest, policy_digest, reason_required, expires_at, created_at, content, origins, destination_titles, markdown_fields, approver_unavailable}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit). The caller is the named approver, or the owner or an active deputy for an owner-routed approval or for an agent stage whose approving agent could not answer (`approver_unavailable`: `{agent_name, reason}`, otherwise null). `content` (destination, payload, evidence digests) is untrusted text and is null when it cannot be verified against `payload_hash`. `destination_titles` maps each destination in `content.destination` that is an artifact the caller can open to its title (null when none is), and `markdown_fields` names the fields of `content.payload.input` the action's contract declares as Markdown (`artifact.update`'s `markdown`), which the web shows as a rendered preview beside the exact text. Behind the `agent_workflows` switch. CLI `agnes workflow approvals`, MCP `workflow_approvals`.
 - /api/workflow-approvals/{approval_id} — `GET` one approval for the person it was asked of: the same fields as the list plus `state` (`pending`, `approved`, `consumed`, `denied`, `expired`, `cancelled` or `escalated`, an agent stage handed to a person; a pending approval past its deadline reads `expired`), `workflow_title` and `workflow_url` (the workflow's approvals tab, or null when the reader cannot open the workflow). `content` is returned only while the state is `pending`. It needs no access to the workflow itself. Visible to the named approver, or for an owner-routed approval to the owner or an active deputy; anyone else, and a missing id, get the same `404`. The Inbox item links to the web page that uses it, `/workflow-approvals/<id>`. Behind the `agent_workflows` switch. No CLI or MCP equivalent by design (`agnes workflow approvals` and `workflow_approvals` list what is waiting).
 - /api/workflow-approvals/{approval_id}/decision — `POST {decision: approve|reject|retry|hand_to_person, payload_hash, reason?}` decides one approval; on an agent stage whose approving agent could not answer, the owner or an active deputy answers `retry` (ask the agent again) or `hand_to_person` (a person decides instead: the next stage when it is a person's, else the escalation person or the owner) (`reason`, up to 2,000 characters, is stored; rejecting an item with `reason_required: true`, one inside a rework block, without a reason is `400 reason_required`). Interactive web session only (a PAT, agent or chat credential gets `403`); `409` when the approval is closed, expired or the `payload_hash` no longer matches what was reviewed; `403 not_eligible` for anyone but the named approver, the owner or an active deputy. An optional `Idempotency-Key` header: the same person resending the same decision with the same key gets the first decision back instead of `409`, and the same key with a different decision is `409 idempotency_key_reused`. A deputy's answer is recorded and the owner notified. No CLI or MCP equivalent by design.
-- /api/workflow-tasks — `GET` the workflow steps waiting for the caller's answer: `{data: [{id, artifact_id, run_id, step, task, answer_schema, test_run, expires_at, created_at}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit; `?q=` keeps the tasks whose step name or question holds every word, any case, also before the limit). A task belongs to the person a `human` step names in its bindings, and to nobody else: not the owner, not a deputy. `answer_schema` is the JSON Schema the answer must fit (always an object); `task` is untrusted text written by the workflow's author. `task_parts` is the same task split into passages (`{text}`) and labelled values (`{label, value}`), in order, when the step's task has lines written `Label: $ref` (a label of at most 40 characters, then a value that uses an earlier step's output); the web page shows each labelled value as a row and shortens long ones. It is null for a task without such lines and for a task opened before it was recorded. A test run gives the task to the person who started the test (`test_run` is true). Needs the `agent_workflows` switch. CLI `agnes workflow tasks`, MCP `workflow_tasks`.
-- /api/workflow-tasks/{task_id} — `GET` one task for the person it was given to, with the workflow's title: the same fields as the list plus `workflow_title` and `state` (`open`, `answered`, `expired`, `cancelled`, or `delivered` for a message a step with `answer: none` sent, which asks for nothing and is not in the list). It needs no access to the workflow itself; anyone else gets `404`. The Inbox item links to the web page that uses it, `/workflow-tasks/<id>`.
-- /api/workflow-tasks/{task_id}/answer — `POST {answer: {...}}` answers one task. Interactive web session only (a PAT, agent or chat credential gets `403`); `403 not_eligible` for anyone but the named person; `409 task_closed` when the task was already answered, expired or cancelled; `422 invalid_answer` when the answer does not fit `answer_schema` (the task stays open). An optional `Idempotency-Key` header: the same person resending the same answer with the same key gets the first answer back instead of `409 task_closed`, and the same key with a different answer is `409 idempotency_key_reused`. The run continues within a moment. Audited as `workflow.task.answer`; the answer itself is not recorded in the audit log. No CLI command or MCP tool answers.
+- /api/workflow-tasks — `GET` the workflow steps waiting for the caller's answer: `{data: [{id, artifact_id, run_id, step, task, answer_schema, test_run, expires_at, created_at, can_answer, escalation}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit; `?q=` keeps the tasks whose step name or question holds every word, any case, also before the limit). A task belongs to the person a `human` step names in its bindings, and to nobody else: not the owner, not a deputy. The one exception is a step with `escalate`: once its hours pass without an answer the task is also listed for the second person, and with `mode: hand_over` no longer for the first; `escalation` is then `{mode, escalated_at, first_person, second_person, yours}` (null before) and `can_answer` says whether the caller can answer now: false after a hand-over to someone else, for a closed question, and for a `delivered` message. `answer_schema` is the JSON Schema the answer must fit (always an object); `task` is untrusted text written by the workflow's author. `task_parts` is the same task split into passages (`{text}`) and labelled values (`{label, value}`), in order, when the step's task has lines written `Label: $ref` (a label of at most 40 characters, then a value that uses an earlier step's output); the web page shows each labelled value as a row and shortens long ones. It is null for a task without such lines and for a task opened before it was recorded. A test run gives the task to the person who started the test (`test_run` is true). Needs the `agent_workflows` switch. CLI `agnes workflow tasks`, MCP `workflow_tasks`.
+- /api/workflow-tasks/{task_id} — `GET` one task for the person it was given to or escalated to, with the workflow's title: the same fields as the list plus `workflow_title` and `state` (`open`, `answered`, `expired`, `cancelled`, or `delivered` for a message a step with `answer: none` sent, which asks for nothing and is not in the list). It needs no access to the workflow itself; anyone else gets `404`. The Inbox item links to the web page that uses it, `/workflow-tasks/<id>`.
+- /api/workflow-tasks/{task_id}/answer — `POST {answer: {...}}` answers one task. Interactive web session only (a PAT, agent or chat credential gets `403`); `403 not_eligible` for anyone but the named person, or after an escalation the people who may then answer (both with `mode: add`, only the second with `mode: hand_over`); `409 task_closed` when the task was already answered, expired or cancelled; `422 invalid_answer` when the answer does not fit `answer_schema` (the task stays open). An optional `Idempotency-Key` header: the same person resending the same answer with the same key gets the first answer back instead of `409 task_closed`, and the same key with a different answer is `409 idempotency_key_reused`. The run continues within a moment. Audited as `workflow.task.answer`; the answer itself is not recorded in the audit log. No CLI command or MCP tool answers.
 - /api/workflows/{artifact_id}/readiness — `GET ?version=&probe=&acknowledged=` (owner or an active deputy; anyone else who cannot open the workflow gets `404 artifact_not_found`, the same answer as for an id that does not exist, on every authority route): the readiness check, `{ready, readiness_state (needs_attention, ready_to_activate or active_ok; summarise with it, not ready), version_number, digest, authority_epoch, current_activation_id, changes: {against_version, against_activation_id, steps: [{name, change}], other} (null in a deputy's reduced view), checks: [{code, status, kind, message, path, subject}], disclosure: {acknowledgements_required, blocked, acknowledgements}, reusable_acknowledgements, duration_ms, probed_connections}`. `disclosure.acknowledgements` has one entry per destination: `{acknowledgement_id, destination: {kind, value}, sources: [{kind, value, label}], pair_ids, text}`, where `label` is the source's readable name; for an artifact destination the caller may open it also carries `destination_title` and `destination_sharing` (`{level: private|groups|everyone|public, groups?, people?}`, the artifact's sharing in the words the artifact page uses, `people` only for a caller who manages the artifact), and neither key is present for an artifact the caller cannot open. `reusable_acknowledgements` lists the `acknowledgement_id`s the active activation already recorded with the same sources, destination and wording. `status` is `ok`, `red` or `unknown`; only an all-`ok` report is ready. `tool_changed_since_activation` is an `ok` check with a fix: a connected tool changed since the active version was activated, so that version's runs stop before calling it; it does not block activating, which pins the tool as it is now, and while it shows `readiness_state` is `ready_to_activate`, not `active_ok`. Local checks (definition valid, bindings resolve, agents ready, contracts current, dollar cap present, step profiles enforceable, consents given, disclosures acknowledged, nested workflows active) plus a bounded live check of each connection (a recent healthy observation is reused). Costs no model tokens. CLI `agnes workflow readiness`, MCP `workflow_readiness`.
 - /api/workflows/{artifact_id}/activation — `POST {version?, acknowledged?, note?, expected_active_activation_id?}` (owner only, a person, never an agent): `200` with the activation `{id, version_number, definition_digest, authority_epoch, state, acknowledgements, note}`, or `422 not_ready` carrying the readiness report. `acknowledged` lists the `acknowledgement_id` of every destination the owner accepts (a `pair_id` still acknowledges its one pair); the web dialog sends every destination's id with its one confirmation. `note` is trimmed (blank becomes null), at most 500 characters, no control characters other than newline and tab (`422` otherwise), and is visible to everyone who can open the workflow. `expected_active_activation_id` is the `current_activation_id` the readiness check showed: omitted skips the check, an explicit `null` means nothing was active, and any other mismatch is `409 active_changed`. `409` also when the digest or the authority epoch moved since the check, or the workflow is paused. Returning to an earlier version is activating it. CLI `agnes workflow activate`, MCP `workflow_activate`.
   `DELETE` (owner only) retires the active activation, `204`; a saved version is kept as evidence. CLI `agnes workflow deactivate`, MCP `workflow_deactivate`.
@@ -12330,12 +12340,28 @@ with a `Retry-After` header. `409` with `feature_disabled` (SharePoint off),
 view-as. Audit `sharepoint.membership_refresh_self`. CLI: `agnes auth
 sharepoint-refresh`.
 
-`GET /api/me/sessions/ratings?limit=&offset=` → the caller's own rated sessions, newest first:
+`GET /api/me/sessions/ratings?limit=&offset=&q=` → the caller's own rated sessions, newest first (`q` keeps thread
+ids that contain it, any case):
 `{total, offset, limit, rows}` with one `{source, thread_id, user_id, rated_at, provider, status,
 decision, categories: {name: {score, decision}}, versions}` per session; never chunk details or provider
 extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switch is off. `GET
 /api/me/stats/sessions` carries the same `scores` and `rated_at` on each of the caller's rated rows. CLI:
 `agnes sessions ratings`. MCP: `session_ratings`.
+
+`GET /api/me/sessions/ratings/history?source=&thread_id=&limit=&cursor=` → the earlier ratings of the caller's
+own sessions only, newest rating first, in the shape of the admin history (`{limit, rows, next_cursor}`, the row `id` too); the current rating is
+in `/ratings`. `thread_id` needs `source` (`422` otherwise); a `thread_id` that is not the caller's own rated
+session, or does not exist, gives `404 rating_not_found`. `404 session_sensitivity_disabled` while the switch
+is off, `403` in view-as. CLI: `agnes sessions ratings --history`. MCP: `session_ratings` with
+`history: true`.
+
+`POST /api/me/sessions/ratings/{source}/{thread_id}/report` with `{reason}` (1 to 8000 characters;
+`source` is `analyst` or `chat`) → `201 {id, number, source, thread_id}`. Files an issue of kind
+`wrong_answer` about one of the caller's own ratings, for administrators with transcript access to read;
+the issue carries the decision and rating date, never scores or conversation text. `404
+session_sensitivity_disabled` while the switch is off, `404 rating_not_found` for a missing, unrated or
+someone else's rating, `403` in view-as. Audit `issue.report`. CLI: `agnes sessions report`. MCP:
+`session_rating_report`.
 
 - /api/me
 - /api/me/connections
@@ -12350,6 +12376,8 @@ extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switc
 - /api/me/profile
 - /api/me/setup-code
 - /api/me/sessions/ratings
+- /api/me/sessions/ratings/history
+- /api/me/sessions/ratings/{source}/{thread_id}/report
 - /api/me/sharepoint-access/membership-refresh
 - /api/me/stats/claude-enterprise
 - /api/me/stats/queries
@@ -14372,7 +14400,11 @@ applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
 A statement whose every path is the location of exactly one registered table
 the caller may read is not refused: each path is replaced with the catalog
 name and the statement runs. Every `passthrough_path_unsupported` detail carries
-`variant`, a code for the rule that fired.
+`variant`, a code for the rule that fired. When a refused path is the location
+of a table that is not in the caller's stack but sits in a Data Package they can
+add, the detail also carries `addable_packages` (`{path: {catalog_name,
+packages: [{id, name}]}}`) and the hint names the `agnes stack add data_package`
+command.
 BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 `/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
 materialized table built from tables that now read as passthrough, or with no
@@ -15022,6 +15054,9 @@ fanned out into group members' installs and cannot be uninstalled
 
 ### `/api/telemetry` — Client-side telemetry ingest
 
+- /api/telemetry/web-events
+
+  `POST /api/telemetry/web-events` takes 1-50 browser events per call (`kind` `pageview`, `action`, `error` or `timing`, the page `path`, a random per-browser-tab `visit` id (kept in the tab's session storage), an optional client `id` (8-40 characters of `A-Za-z0-9_-`; an event resent with the same `id` is stored once), and optional `name`, `detail`, `status`, `duration_ms`). Any signed-in user may call it (restricted principals are refused), it is rate limited (30/minute per signed-in session or credential, not per IP), `extra="forbid"`, and always answers `204`. Every `error` event is written to the log as an anonymous `client_error` record. On Postgres with `features.web_journey_metrics` on, all events are stored with the caller's user id (table `web_events`, retention `retention.web_journeys_days`); otherwise the response carries `X-Agnes-Web-Events: errors-only` and nothing is stored. See [`observability.md`](observability.md) → *Browser activity*.
 - /api/telemetry/web-journeys
 
   `POST /api/telemetry/web-journeys` is the client-side half of #2951 phase
@@ -15030,7 +15065,7 @@ fanned out into group members' installs and cannot be uninstalled
   `chat_open`, `chat_first_token` — duration, long-task count/time, summed
   layout shift; no content, no user id) and posts 1-20 samples per call.
   Same auth as the chat API (restricted/agent principals refused), rate
-  limited (60/minute), `extra="forbid"` so no extra key can smuggle content,
+  limited (30/minute per signed-in session or credential, not per IP), `extra="forbid"` so no extra key can smuggle content,
   `204` on success. Returns `204` and stores nothing when
   `features.web_journey_metrics` is off, and typed `501` on the frozen
   DuckDB app-state backend (storage is Postgres-only, A3) — resolved before

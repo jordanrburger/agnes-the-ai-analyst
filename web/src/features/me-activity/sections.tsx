@@ -1,4 +1,4 @@
-import { Badge, Button, Select } from '@keboola/design'
+import { Badge, Button, Select, Textarea } from '@keboola/design'
 import {
   useInfiniteQuery,
   useMutation,
@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { loadFailureReason } from '../../api/errorMessages'
+import { humanError, loadFailureReason } from '../../api/errorMessages'
 import {
   AppLink,
   Chart,
@@ -35,6 +35,7 @@ import {
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
 import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
+import { RatingsTable, ratingColumns } from '../admin-session-analysis/ratings'
 import { LeaderboardPerson } from './leaderboardPerson'
 
 import {
@@ -45,6 +46,7 @@ import {
   sessionsQuery,
   syncPagesQuery,
   tokensQuery,
+  type Rating,
   type ActivityLeaderboard,
   type ActivitySkills,
   type ActivityStrip,
@@ -59,7 +61,7 @@ import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
 import { useUrlSearchTerm } from '../../patterns/listState'
 
-export const RECORD_VIEWS = ['sessions', 'tokens', 'queries', 'sync'] as const
+export const RECORD_VIEWS = ['sessions', 'ratings', 'tokens', 'queries', 'sync'] as const
 export type RecordView = (typeof RECORD_VIEWS)[number]
 export const RHYTHM_METRICS = ['sessions', 'tokens', 'prompts'] as const
 export const DEFAULT_RHYTHM = 'tokens' satisfies (typeof RHYTHM_METRICS)[number]
@@ -82,6 +84,7 @@ export interface ActivityContext {
 
 const RECORD_LABELS: Record<RecordView, string> = {
   sessions: 'Sessions',
+  ratings: 'Ratings',
   tokens: 'Tokens & cost',
   queries: 'Data you read',
   sync: 'Workspace syncs',
@@ -1181,6 +1184,83 @@ function QueriesRecord({ api, days }: { api: ApiClient; days: number }) {
   )
 }
 
+function RatingsRecord({ api }: { api: ApiClient }) {
+  const [reporting, setReporting] = useState<Rating | null>(null)
+  const [reason, setReason] = useState('')
+  const [reported, setReported] = useState<ReadonlySet<string>>(new Set())
+  const report = useMutation({
+    mutationFn: (row: Rating) =>
+      meActivityApi(api).reportRating(row.source, row.thread_id, reason.trim()),
+    onSuccess: (_, row) => {
+      setReported((prev) => new Set(prev).add(`${row.source}/${row.thread_id}`))
+      setReporting(null)
+      setReason('')
+      toast.success('Report sent.', {
+        description: <AppLink href="/me/issues">Follow it in your issues</AppLink>,
+      })
+    },
+    onError: (error) => toast.error(`Could not send the report: ${humanError(error)}`),
+  })
+  return (
+    <>
+      <Lead>
+        How each of your Claude Code sessions and chats was rated, newest first. This list covers
+        every period.
+      </Lead>
+      <RatingsTable
+        queryKey={['me-activity', 'ratings']}
+        load={meActivityApi(api).ratings}
+        columns={ratingColumns({
+          owner: false,
+          action: (row) =>
+            reported.has(`${row.source}/${row.thread_id}`) ? (
+              'Reported'
+            ) : (
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                onClick={() => setReporting(row)}
+              >
+                Report a wrong rating
+              </Button>
+            ),
+        })}
+        empty="None of your sessions or chats has been rated yet."
+        searchParam="ratings_q"
+        disabledNote={
+          <Note tone="neutral" role="status">
+            This instance does not rate sessions.
+          </Note>
+        }
+      />
+      <ConfirmAction
+        open={reporting !== null}
+        title="Report a wrong rating"
+        body="Administrators with transcript access read the report. It carries the decision, not the scores or the conversation."
+        confirmLabel="Send report"
+        busyLabel="Sending…"
+        busy={report.isPending}
+        tone="primary"
+        confirmDisabled={reason.trim() === ''}
+        onCancel={() => {
+          setReporting(null)
+          setReason('')
+        }}
+        onConfirm={() => reporting && report.mutate(reporting)}
+      >
+        <Textarea
+          aria-label="What is wrong"
+          value={reason}
+          onValueChange={setReason}
+          minRows={3}
+          maxLength={8000}
+        />
+      </ConfirmAction>
+    </>
+  )
+}
+
 function SyncRecord({ api, days }: { api: ApiClient; days: number }) {
   const [now] = useState(() => new Date())
   const pages = useInfiniteQuery(syncPagesQuery(api, days))
@@ -1219,6 +1299,7 @@ function RecordBody({ ctx }: { ctx: ActivityContext }) {
       {view === 'sessions' ? (
         <SessionsRecord api={api} days={days} offset={ctx.offset} setOffset={ctx.onOffsetChange} />
       ) : null}
+      {view === 'ratings' ? <RatingsRecord api={api} /> : null}
       {view === 'tokens' ? <TokensRecord api={api} days={days} /> : null}
       {view === 'queries' ? <QueriesRecord api={api} days={days} /> : null}
       {view === 'sync' ? <SyncRecord api={api} days={days} /> : null}

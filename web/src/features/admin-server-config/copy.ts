@@ -230,6 +230,7 @@ export const EMPTY_LABELS: Record<string, string> = {
   'graph.document_status_routes': 'the built-in list',
   'graph.provisional_document_statuses': 'the built-in list',
   'mcp_edge_identity.tool_allowlist': 'no tools listed',
+  'security.ssrf_allowed_hosts': 'none, every private address is refused',
 }
 
 export const SYNONYMS: Record<string, string[]> = {

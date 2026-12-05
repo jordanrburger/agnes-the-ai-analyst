@@ -13,17 +13,25 @@ see, only the aggregate the read endpoint already answers.
 
 from __future__ import annotations
 
+import logging
+from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.chat import _reject_restricted_principal, require_chat_access
+from app.auth.dependencies import get_current_user
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.rate_limit import principal_or_ip_key
 from app.switches import switch_value
 from src.repositories import RequiresPostgresBackend, use_pg, web_journeys_repo
+from src.repositories.web_journeys_pg import route_of
 
 router = APIRouter(prefix="/api/telemetry", tags=["telemetry"])
+
+logger = logging.getLogger(__name__)
 
 #: The four journeys the client is allowed to report — anything else is a
 #: 422 (pydantic ``Literal``), never silently stored under a new label.
@@ -61,8 +69,8 @@ def _web_journeys_pg_gate() -> None:
 
 
 @router.post("/web-journeys", status_code=204)
-@_rate_limiter.limit("60/minute")
-async def ingest_web_journeys(
+@_rate_limiter.limit("30/minute", key_func=principal_or_ip_key)
+def ingest_web_journeys(
     request: Request,
     body: WebJourneySamplesIn,
     user: dict = Depends(require_chat_access),
@@ -84,3 +92,103 @@ async def ingest_web_journeys(
         return
     web_journeys_repo().record([s.model_dump() for s in body.samples])
     return
+
+
+_MAX_EVENTS_PER_REQUEST = 50
+_VISIT_PATTERN = r"^[A-Za-z0-9_-]+$"
+
+EventKind = Literal["pageview", "action", "error", "timing"]
+
+
+class WebEventIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    kind: EventKind
+    path: str = Field(max_length=300, pattern=r"^/")
+    visit: str = Field(min_length=8, max_length=40, pattern=_VISIT_PATTERN)
+    id: str | None = Field(default=None, min_length=8, max_length=40, pattern=_VISIT_PATTERN)
+    name: str | None = Field(default=None, max_length=120)
+    detail: str | None = Field(default=None, max_length=300)
+    status: int | None = Field(default=None, ge=0, le=999)
+    duration_ms: float | None = Field(default=None, ge=0, le=3_600_000)
+
+
+class WebEventsIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    events: list[WebEventIn] = Field(min_length=1, max_length=_MAX_EVENTS_PER_REQUEST)
+
+
+def _routed_fetch_detail(detail: str | None) -> str | None:
+    if not detail:
+        return detail
+    head, sep, rest = detail.partition(" ")
+    if not sep:
+        return detail
+    target, failed, tail = rest.partition(" failed:")
+    try:
+        path = urlsplit(target).path or target
+    except ValueError:
+        path = target if target.startswith("/") else "/"
+    routed = _route_for(_bare_path(path))
+    return f"{head} {routed}{failed}{tail}"[:300]
+
+
+def _bare_path(path: str) -> str:
+    return path.split("?", 1)[0].split("#", 1)[0] or "/"
+
+
+@lru_cache(maxsize=4096)
+def _route_for(path: str) -> str:
+    from app.web.spa import match_spa_route
+
+    try:
+        matched = match_spa_route(path)
+    except Exception:
+        matched = None
+    if matched:
+        return matched[0].path
+    try:
+        return route_of(path)
+    except Exception:
+        return "/"
+
+
+@router.post("/web-events", status_code=204)
+@_rate_limiter.limit("30/minute", key_func=principal_or_ip_key)
+def ingest_web_events(
+    request: Request,
+    body: WebEventsIn,
+    user: dict = Depends(get_current_user),
+) -> Response:
+    """Take the browser's pageviews, actions, errors and timings.
+
+    Every error also becomes an anonymous ``client_error`` log record. The
+    events themselves are stored with the caller's user id only on Postgres
+    with ``features.web_journey_metrics`` on; otherwise the answer carries
+    ``X-Agnes-Web-Events: errors-only`` so the page stops sending the rest.
+    """
+    _reject_restricted_principal(user, "record browser activity")
+    events = [{**e.model_dump(), "path": _bare_path(e.path)} for e in body.events]
+    for e in events:
+        e["route"] = _route_for(e["path"])
+        if e["kind"] == "error" and e["name"] == "fetch":
+            e["detail"] = _routed_fetch_detail(e["detail"])
+    for e in events:
+        if e["kind"] == "error":
+            quiet = e["name"] == "fetch" and e["status"] is not None and 400 <= e["status"] < 500
+            (logger.info if quiet else logger.warning)(
+                "client_error",
+                extra={
+                    "event": "client_error",
+                    "client_error_kind": e["name"],
+                    "client_error_message": e["detail"],
+                    "client_error_source": None,
+                    "client_error_status": e["status"],
+                    "client_error_path": e["route"],
+                },
+            )
+    if use_pg() and switch_value("web_journey_metrics"):
+        web_journeys_repo().record_events(str(user["id"]), events)
+        return Response(status_code=204)
+    return Response(status_code=204, headers={"X-Agnes-Web-Events": "errors-only"})

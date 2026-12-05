@@ -914,6 +914,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
+    "/api/me/sessions/ratings/history": ("sessions ratings", "session_ratings"),
+    "/api/me/sessions/ratings/{source}/{thread_id}/report": ("sessions report", "session_rating_report"),
     "/api/admin/session-analysis/sensitivity/backfill/estimate": (
         "admin sensitivity-backfill",
         "admin_session_sensitivity_backfill_estimate",
@@ -2438,6 +2440,11 @@ _EXEMPT: dict[str, str] = {
         "every session's sensitivity scores for a super admin; reachable from the CLI as `agnes sessions ratings "
         "--all`, but no MCP tool, because an agent must not be able to list which sessions hold restricted content "
         "and how they scored (the `session_ratings` tool covers the caller's own)"
+    ),
+    "/api/admin/session-analysis/sensitivity/history": (
+        "earlier ratings of sessions for a super admin; reachable from the CLI as `agnes sessions ratings "
+        "--history --all`, but no MCP tool, because an agent must not be able to list how every session scored over "
+        "time (the `session_ratings` tool with `history` covers the caller's own)"
     ),
     "/api/admin/session-analysis/sensitivity/backfill": (
         "queues paid sensitivity rating over a date range; reachable from the web page and `agnes admin "
@@ -4564,6 +4571,12 @@ _EXEMPT: dict[str, str] = {
         "telemetry web-journeys`. No MCP tool: an agent has no business "
         "reading every caller's page-load/first-token timings."
     ),
+    "/api/admin/telemetry/web-events": (
+        "admin-only read of browser activity telemetry (pages, errors, actions, "
+        "load times, one person's timeline), same reasoning as web-journeys above. "
+        "CLI surface `agnes admin telemetry web-events`. No MCP tool: an agent has "
+        "no business reading what a person did in the browser."
+    ),
     "/api/admin/processes/restart": (
         "admin-only request to restart Agnes's own processes (spec 2026-09-29). "
         "CLI surface `agnes admin process restart`. No MCP tool: an operator "
@@ -4592,6 +4605,13 @@ _EXEMPT: dict[str, str] = {
         "measure long tasks or layout shift on) and no MCP tool for the same "
         "reason an agent has no browser to instrument. The admin-facing "
         "aggregate read is the triple-surface-classified sibling right above."
+    ),
+    "/api/telemetry/web-events": (
+        "the browser's automatic report of pageviews, actions, errors and timings "
+        "— browser instrumentation fired by client_diag.js, never a user- or "
+        "agent-invoked action. No CLI surface (a terminal has no page) and no MCP "
+        "tool (an agent has no browser). The admin read is the classified sibling "
+        "`/api/admin/telemetry/web-events`."
     ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/source": _PROMPTS_REASON,

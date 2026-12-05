@@ -1840,10 +1840,10 @@ on a category whose action (`session_analysis.sensitivity.actions.<category>`)
 is `erase` gives `erase`; otherwise a `yes` on a `restrict` category, or on a
 category with no action, gives `restrict`; otherwise `normal`. `record` stores
 the answer without effect, `off` also stops requiring the category. Shipped
-actions: `personal` and `pii_high` erase, `mnpi` restricts. A rating that lacks a
-category whose action is not `off` is an error. A running session, and a rating that covers only
+actions: `personal` and `pii_high` erase, `mnpi` restricts, `secrets` records. A rating that lacks a
+category whose action is not `off` is an error, except `secrets`, which Agnes sets from its own secret scan. A running session, and a rating that covers only
 part of a session, never move to a less strict decision; once it is quiet and
-fully rated, the last rating's decision stands. A changed action re-decides stored ratings on the next run; a
+fully rated, the last rating's decision stands. A provider's own `secrets` yes stored before the built-in scan existed stays on the session and keeps every later decision at least as strict, until an admin override. A changed action re-decides stored ratings on the next run, and a looser action reaches a running session on the first run after it ends; a
 changed built-in threshold or aggregate re-decides built-in ratings from their
 stored chunk scores on the next daily retention sweep (trail
 `session_not_saved`), or at once with `POST /api/admin/run-retention-prune`.
@@ -1942,9 +1942,17 @@ refused while viewing as someone), and `/me/activity` shows the scores and ratin
 date in its Sessions table (`GET /api/me/stats/sessions` adds `scores` and
 `rated_at`). A super admin lists every rating with
 `GET /api/admin/session-analysis/sensitivity/ratings` (the Ratings table of the
-Sensitivity view, `agnes sessions ratings --all`), audited as
+Sensitivity view, searchable by thread id, `agnes sessions ratings --all`), audited as
 `session_analysis.sensitivity_rating.list_view`. Chunk details and provider extras
-are never returned; ordinary admins see only the decision label.
+are never returned; ordinary admins see only the decision label. A super admin reads the earlier
+ratings of sessions (the current one is in the Ratings table) with
+`GET /api/admin/session-analysis/sensitivity/history` or `agnes sessions ratings --history --all`
+(`--csv` for a spreadsheet), audited as `session_analysis.sensitivity_rating.history_view`. A person reads
+only the earlier ratings of their own sessions, with `GET /api/me/sessions/ratings/history`, `agnes sessions
+ratings --history` or the `session_ratings` tool with `history`: each earlier rating keeps the owner it was
+made for, so a session's new owner never reads the ratings made for the previous one. An earlier rating
+archived before that owner was kept, or one replaced after a failed rating, has no owner and is listed only
+to a super admin. A failed rating never hands the current rating to a new owner: the new owner sees the session once a rating made for them is stored.
 
 **Owner restriction.** A person can restrict one of their own analyst sessions with
 the Restrict button in the Sessions table of `/me/activity` or with

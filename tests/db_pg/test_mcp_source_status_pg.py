@@ -472,7 +472,7 @@ def test_registering_an_oauth_client_resets_observations(pg, monkeypatch):
     _source(auth_method="oauth", scope="per_user")
     _observed()
     monkeypatch.setattr(admin_mcp, "_oauth_redirect_uri", lambda: "https://agnes.example.com/cb")
-    monkeypatch.setattr("src.net.ssrf_safe_client.resolve_safe", lambda url, https_only=True: (True, "", "203.0.113.5"))
+    monkeypatch.setattr("src.net.ssrf_safe_client.resolve_safe", lambda url, **_kwargs: (True, "", "203.0.113.5"))
     r = pg["client"].put(
         "/api/admin/mcp-sources/src_a/oauth/client",
         headers=_h(pg["admin_token"]),

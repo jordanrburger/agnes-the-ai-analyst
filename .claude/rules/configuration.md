@@ -32,7 +32,12 @@ pattern to copy.
    `app.secrets.persist_overlay_token`. Only the tier-0 list in the doc below
    is exempt. Check: review.
 6. Leave an existing value's sources as they are: touching it obliges no
-   migration, but it gains no second source. Check: review.
+   migration, but it gains no second source. The exception is a fix that
+   would have an operator set the value's environment variable or change
+   infrastructure (Terraform, startup script, `.env`) for an instance: make
+   the value an admin setting instead, declared in `_KNOWN_FIELDS` and read
+   on every call, and keep the variable as a legacy source merged with it.
+   Check: review.
 
 Full detail: `docs/CONFIGURATION.md` → *Adding a configuration value or
 secret*, and `docs/feature-flags.md`.

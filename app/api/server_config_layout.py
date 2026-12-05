@@ -2490,6 +2490,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
         "hidden": "tuning",
     },
+    "session_analysis.sensitivity.actions.secrets": {
+        "label": "What happens to keys and tokens",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
     "session_analysis.sensitivity.erase_hold_days": {
         "label": "Days before an erased session's content is removed",
         "area": "knowledge",
@@ -6633,6 +6641,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The address the server binds to. Nothing reads it live, so changing it currently has no effect.",
         "hidden": "unused",
+    },
+    "security.ssrf_allowed_hosts": {
+        "label": "Hosts allowed on a private network",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Host names {brand} may reach on a private network address, such as an internal git server "
+        "or MCP server. Covers admin URLs, SSO issuers and MCP sign-in. Loopback and cloud metadata "
+        "addresses stay refused. Applies without a restart.",
     },
     "theme.*": {
         "label": "Custom brand colors and fonts",

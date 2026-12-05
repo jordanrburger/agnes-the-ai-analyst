@@ -1,0 +1,2 @@
+### Changed
+- The SSRF allowlist (`security.ssrf_allowed_hosts`), the host names Agnes may reach on a private network address, is now an admin setting in the server-config editor (Server & operations), applied without a restart and saved only after a confirmation. Each entry must be a plain host name. `AGNES_SSRF_ALLOWED_HOSTS`, set by older deployments, now adds its hosts to the setting instead of replacing it.

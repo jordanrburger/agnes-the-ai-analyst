@@ -1172,6 +1172,25 @@ and the Gemini runtime (`connectors/llm/runtime.py`) constructs
 `create_vertex_client` or `create_async_vertex_client`, whose HTTP client sets
 the label headers on every request. Aliases and other indirection are left to review.
 
+## Browser activity
+
+The browser reports what people do in the web app to the instance, and nothing leaves the instance. `app/web/static/js/client_diag.js` is loaded on every page and posts batches to `POST /api/telemetry/web-events` (at most 50 events per call, flushed every 15 seconds and when the page is hidden). Clicks and form submits share a budget of 120 per rolling minute, pageviews and timings one of 30; what is over the budget is dropped and the page keeps running, so a tab open for hours keeps reporting. Errors never count against the budget: each distinct one is sent once, at most 20 per page load. Each signed-in session or credential may send 30 calls a minute (the limit is per credential, not per IP, so people behind one proxy do not share it, and one account with several sessions has one bucket per session). Every event has its own random `id`, kept across retries, and the server stores an event with a given `id` once, so a batch resent after a dropped connection is not counted twice (an event without an `id`, from a page loaded before this existed, is accepted and stored as it is). On a `429` the page keeps the batch and retries after the `Retry-After` delay (30 seconds, doubling up to 5 minutes). On a network error or a server error it retries the same way; after three consecutive failures it drops each failed batch but keeps running, with the delay capped at 5 minutes, so a restart of a couple of minutes does not silence a tab. On `401`/`403` it stops for the page, and on any other `4xx` it drops only that batch and carries on:
+
+- `pageview` when a page loads and whenever the path changes (a query string alone does not count);
+- `action`: `click` on buttons, tabs, menu items and links, `rage_click` for three or more clicks on one element within a second, and `submit` for a form, each named by its test id, name, id or link path, and otherwise by the kind of element;
+- `error`: a script error, a rejected promise or a failed request, each distinct one once per page and at most 20 per page load. A failed request's detail is stored as the method and the routed path (`GET /api/catalog/profile/:id`), without origin, query string or the id, so one endpoint groups as one error;
+- `timing`: `page_load` once per hard load and `page_time`, the time the tab was visible on the previous path (time in the background does not count).
+
+Each event carries a random id for the browser tab (`visit`, kept in the tab's session storage), the path without query string or fragment, and a few small fields (`name`, `detail`, `status`, `duration_ms`).
+
+**What is stored.** When the app-state backend is Postgres and the `web_journey_metrics` switch (Instance settings, on by default) is on, every event is stored in the table `web_events` with the id of the signed-in user, so an admin can follow one person's visit. Retention is shared with the journey timings: `retention.web_journeys_days`, default 90 days. On a DuckDB instance, or with the switch off, nothing is stored and the endpoint answers `X-Agnes-Web-Events: errors-only` so the page stops sending the rest.
+
+**What goes to the log.** Every `error` event, whatever the switch, becomes one `event: client_error` record (level `WARNING` for script errors, rejections and failed requests with a `5xx` or no answer, `INFO` for a failed request with a `4xx`) with `client_error_kind` (`error`, `rejection`, `fetch`), `client_error_message`, `client_error_status` and `client_error_path` (the page's route, not its raw path), and no user or visit id. Find them in Cloud Logging with `jsonPayload.event="client_error"`, or in Datadog on `@event:client_error`.
+
+**How an admin reads it.** `GET /api/admin/telemetry/web-events?window=1d|7d|30d&user=<email or id>&limit=20` returns the busiest pages, where visits ended, errors, actions (rage clicks first), page load p50/p95 and, with `user`, that person's timeline, newest first. The CLI is `agnes admin telemetry web-events [--window] [--user] [--limit] [--json]`. Each read is audited as `usage.web_events`. Postgres only (typed `501` otherwise).
+
+**What is not recorded.** Session replay, anything typed into a field, the text on a page, query strings and fragments. A click never records a label or a visible text, because a label can be a chat title. One visit is one browser tab, so moving between pages with a full reload stays one visit. A request the page cancelled itself is not an error. Deleting an account erases its browser events. An element inside `[data-no-track]`, the "Report a problem" dialog, a text area or an editable field is skipped.
+
 ## Web journey metrics — client-measured, no content, no user id
 
 Phase 1 of #2951: the browser measures four web-chat journeys and posts
@@ -1188,7 +1207,7 @@ nothing else. No message content, no user id, no session id.
 
 `POST /api/telemetry/web-journeys` accepts 1-20 samples per call, same auth
 as the chat API (a restricted/agent principal is refused), rate limited
-60/minute, `extra="forbid"` so an unknown key is a `422` rather than a
+30/minute per signed-in user, `extra="forbid"` so an unknown key is a `422` rather than a
 silently-accepted smuggling channel. It returns `204` and stores nothing
 when `features.web_journey_metrics` is off, and a typed `501
 requires_postgres_backend` on the frozen DuckDB app-state backend — resolved

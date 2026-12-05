@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../../api/client'
 import { unwrap } from '../../../api/errors'
+import { guardOn } from '../../../bootstrap'
 
 export const AGENT_FLAG_QUERY_KEY = (flagId: string) => ['agent-flag', flagId] as const
 export const OPEN_AGENT_FLAGS_QUERY_KEY = ['agent-flags', 'open'] as const
@@ -37,7 +38,7 @@ export function useOpenAgentFlags(api: ApiClient, enabled = true) {
     queryKey: OPEN_AGENT_FLAGS_QUERY_KEY,
     queryFn: () =>
       unwrap(api.GET('/api/v1/agent-flags', { params: { query: { state: 'open', limit: 200 } } })),
-    enabled,
+    enabled: enabled && guardOn('agent_flags'),
     retry: false,
     staleTime: 30_000,
     select: (body) => new Map(body.data.map((flag) => [flag.id, flag])),

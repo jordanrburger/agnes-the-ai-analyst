@@ -32,7 +32,7 @@ from pydantic import BaseModel
 
 from app.api.activity import _should_audit
 from app.auth.access import require_admin
-from app.services import usage_stats
+from app.services import adoption_reads, usage_stats
 from app.switches import switch_value
 from src import connector_activity
 from src.product_events import emit
@@ -226,7 +226,7 @@ def _norm_window(window: str) -> str:
 
 def _usage(user_ids: list[str] | None, since: datetime) -> dict[str, dict] | None:
     try:
-        return usage_stats.usage_by_user(user_ids, since)
+        return usage_stats.usage_totals_by_user(user_ids, since)
     except Exception:
         logger.exception("token and cost read failed; adoption falls back to session-start tokens, no cost")
         return None
@@ -234,7 +234,12 @@ def _usage(user_ids: list[str] | None, since: datetime) -> dict[str, dict] | Non
 
 def _turn_days(user_id: str | None, start: date) -> dict[date, dict] | None:
     try:
-        days = usage_repo().summary_activity_by_day(user_id, datetime.combine(start, datetime.min.time(), UTC))
+        since = datetime.combine(start, datetime.min.time(), UTC)
+        days = (
+            adoption_reads.activity_by_day(since)
+            if user_id is None
+            else usage_repo().summary_activity_by_day(user_id, since)
+        )
     except Exception:
         logger.exception("turn read failed; the adoption trend falls back to session-start prompts and tokens")
         return None
@@ -461,9 +466,9 @@ class _Active:
 
 
 def _active(cutoff: datetime) -> _Active:
-    k = usage_repo().adoption_kpis(cutoff)
+    k = adoption_reads.kpis(cutoff)
     by_user = _connector_by_user(_connector_calls(cutoff))
-    session_rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    session_rows = _enrich_with_users(adoption_reads.top_users(cutoff, limit=_ALL_ROWS))
     consumed = _attribute_connector_calls(session_rows, by_user)
     connector_only = [uid for uid in by_user if uid not in consumed]
     return _Active(k, by_user, session_rows, k["active_users"] + len(connector_only))
@@ -478,7 +483,7 @@ def _unattributed(session_rows: list[dict]) -> list[dict]:
 
 
 def unattributed_prompts(cutoff: datetime) -> int:
-    return sum(r["prompts"] for r in _unattributed(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS)))
+    return sum(r["prompts"] for r in _unattributed(adoption_reads.top_users(cutoff, limit=_ALL_ROWS)))
 
 
 @router.get("/kpis", response_model=AdoptionKpisResponse)
@@ -526,10 +531,9 @@ def adoption_kpis(
 def adoption_series(_user: dict = Depends(require_admin)):
     """Daily trend over the last 30 days (independent of the KPI window)."""
     start = _trend_start()
-    repo = usage_repo()
     days = _build_series(
-        repo.adoption_sessions_series(start),
-        repo.adoption_events_series(start),
+        adoption_reads.sessions_series(start),
+        adoption_reads.events_series(start),
         start,
         _connector_by_day(_connector_calls(datetime.combine(start, datetime.min.time(), UTC))),
         _turn_days(None, start),
@@ -559,7 +563,7 @@ def adoption_top_users(
     cutoff = _cutoff(window)
     connector_rows = _connector_calls(cutoff)
     by_user = _connector_by_user(connector_rows)
-    rows, legacy = _fold_username_only(_enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS)))
+    rows, legacy = _fold_username_only(_enrich_with_users(adoption_reads.top_users(cutoff, limit=_ALL_ROWS)))
     consumed = _attribute_connector_calls(rows, by_user)
     for extra in _connector_only_users(by_user, consumed, _connector_last_seen(connector_rows)):
         rows.append(
@@ -615,9 +619,13 @@ _USAGE_COUNTS = (*_USAGE_TOKENS.values(), "tokens", "prompts", "sessions")
 def _usage_report(start: datetime, until: date, by_day: bool) -> list[dict]:
     usage: dict[tuple, dict]
     if by_day:
-        usage = usage_stats.usage_by_user_day(start, until)
+        usage = usage_stats.usage_totals_by_user_day(start, until)
     else:
-        usage = {(uid, None): totals for uid, totals in usage_stats.usage_by_user(None, start, until).items()}
+        usage = {(uid, None): totals for uid, totals in usage_stats.usage_totals_by_user(None, start, until).items()}
+    return _usage_rows(usage, adoption_reads.session_days(start, until), by_day, users_repo().list_all())
+
+
+def _usage_rows(usage: dict[tuple, dict], session_days: list[dict], by_day: bool, users: list[dict]) -> list[dict]:
     rows: dict[tuple, dict] = {}
     legacy: set[tuple] = set()
 
@@ -629,8 +637,7 @@ def _usage_report(start: datetime, until: date, by_day: bool) -> list[dict]:
         )
         return key, row
 
-    users = users_repo().list_all()
-    for s in _enrich_with_users(usage_repo().adoption_session_days(start, until), users):
+    for s in _enrich_with_users(session_days, users):
         key, row = entry(s["user_id"] or s["resolved_user_id"], s["username"], s["day"])
         row["username"] = row["username"] or s["username"]
         row["sessions"] += s["sessions"]
@@ -662,6 +669,35 @@ def _usage_report(start: datetime, until: date, by_day: bool) -> list[dict]:
             row["username"] = _local_part(row["email"])
     out.sort(key=_usage_key)
     return out
+
+
+def _usage_day_page(start: datetime, until: date, after_key: list[str] | None, limit: int) -> list[dict] | None:
+    sums = adoption_reads.day_token_sums(start, until)
+    if sums is None:
+        return None
+    sums_by_day: dict[str, list[tuple]] = {}
+    for row in sums:
+        sums_by_day.setdefault(row[1].isoformat(), []).append(row)
+    first = start.date()
+    if after_key is not None:
+        try:
+            first = max(first, date.fromisoformat(after_key[0]))
+        except ValueError:
+            pass
+    users = users_repo().list_all()
+    rows: list[dict] = []
+    span = 1
+    while first <= until and len(rows) <= limit:
+        last = min(until, first + timedelta(days=span - 1))
+        days = [(first + timedelta(days=n)).isoformat() for n in range((last - first).days + 1)]
+        usage = usage_stats.price_token_sums([row for day in days for row in sums_by_day.get(day, ())], by_day=True)
+        chunk = _usage_rows(
+            usage, adoption_reads.session_days(datetime.combine(first, time.min, UTC), last), True, users
+        )
+        rows += chunk if after_key is None else [row for row in chunk if _usage_key(row) > after_key]
+        first = last + timedelta(days=1)
+        span *= 2
+    return rows
 
 
 def _usage_key(row: dict) -> list[str]:
@@ -754,11 +790,14 @@ def adoption_usage(
             detail={"error": "busy", "message": "Two usage reports are being built. Try again shortly."},
         )
     try:
-        rows = _usage_report(datetime.combine(since, time.min, UTC), until, by == "day")
+        start = datetime.combine(since, time.min, UTC)
+        rows = _usage_day_page(start, until, after_key, limit) if by == "day" else None
+        if rows is None:
+            rows = _usage_report(start, until, by == "day")
+            if after_key is not None:
+                rows = [row for row in rows if _usage_key(row) > after_key]
     finally:
         _USAGE_BUILDS.release()
-    if after_key is not None:
-        rows = [row for row in rows if _usage_key(row) > after_key]
     page = rows[:limit]
     head = {
         "since": since.isoformat(),

@@ -221,7 +221,10 @@ def _oauth_client():
     cfg, secret = _config_state()
     if cfg is None or secret is None:
         return None
-    fingerprint = (cfg["provider_type"], cfg["tenant_id"], cfg["issuer"], cfg["client_id"], secret)
+    private_networks = (
+        sso_presets.private_networks_mode(cfg["issuer"]) if sso_presets.uses_issuer(cfg["preset"]) else None
+    )
+    fingerprint = (cfg["provider_type"], cfg["tenant_id"], cfg["issuer"], cfg["client_id"], secret, private_networks)
     client = oauth.create_client("sso")
     if client is not None and fingerprint == _client_fingerprint:
         return client
@@ -230,9 +233,7 @@ def _oauth_client():
     if sso_presets.uses_issuer(cfg["preset"]):
         from src.net.ssrf_safe_client import SSRFGuardHttpx2AsyncTransport
 
-        client_kwargs["transport"] = SSRFGuardHttpx2AsyncTransport(
-            https_only=True, private_networks=sso_presets.private_networks_mode(cfg["issuer"])
-        )
+        client_kwargs["transport"] = SSRFGuardHttpx2AsyncTransport(https_only=True, private_networks=private_networks)
     oauth.register(
         name="sso",
         client_id=cfg["client_id"],

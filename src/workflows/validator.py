@@ -24,6 +24,10 @@ from src.workflows.dsl import (
     BINDING_KINDS,
     CONTROL_KEYS,
     DSL_VERSION,
+    ESCALATE_ADD,
+    ESCALATE_TO_MANAGER,
+    MAX_ESCALATE_HOURS,
+    MIN_ESCALATE_HOURS,
     JIRA_PROJECT_PATTERN,
     MAX_CONTROL_DEPTH,
     MAX_DEFINITION_BYTES,
@@ -93,7 +97,7 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
         {"agent", "task", "tools", "data", "input", "output_schema", "checks", "sandbox", "budget", "profile", "retry"}
     ),
     "call": frozenset({"call", "action", "input", "output_schema", "approval", "dedupe_by", "as", "retry"}),
-    "human": frozenset({"human", "fallback", "task", "answer", "output_schema", "checks"}),
+    "human": frozenset({"human", "fallback", "task", "answer", "escalate", "output_schema", "checks"}),
     "workflow": frozenset({"workflow", "digest", "input", "output_schema", "checks"}),
     "by": frozenset({"by", "scope", "source"}),
     "switch": frozenset({"switch"}),
@@ -1641,8 +1645,32 @@ class _Walk:
             )
         if "answer" in body:
             self.no_answer(body, out, path)
+        if "escalate" in body:
+            self.escalation(body, out, path)
         self.common(name, body, out, path, scope)
         return out
+
+    def escalation(self, body: dict[str, Any], out: dict[str, Any], path: str) -> None:
+        raw = body["escalate"]
+        if body.get("answer") == ANSWER_NONE:
+            self.error(
+                "invalid_escalate",
+                f"{path}.escalate",
+                f"a step with answer: {ANSWER_NONE} waits for no answer, so there is nothing to escalate",
+            )
+            return
+        to = raw["to"]
+        if to != ESCALATE_TO_MANAGER:
+            match = _BINDING_REF.match(to)
+            if match is None or not self.binding_is(match.group(1), "person"):
+                self.error(
+                    "invalid_escalate",
+                    f"{path}.escalate.to",
+                    f"an escalation goes to {ESCALATE_TO_MANAGER} or to a $bindings.<person or role>",
+                )
+                return
+            self.used_bindings.add(match.group(1))
+        out["escalate"] = {"after_hours": int(raw["after_hours"]), "to": to, "mode": raw.get("mode", ESCALATE_ADD)}
 
     def no_answer(self, body: dict[str, Any], out: dict[str, Any], path: str) -> None:
         if body["answer"] not in ANSWER_MODES:
@@ -2015,6 +2043,8 @@ def _schema_issues(definition: Any) -> list[Issue]:
         elif error.validator == "minLength" and error.instance == "":
             key = error.absolute_path[-1] if error.absolute_path else None
             message = _EMPTY_FIELD.get(key, "Fill this in") if isinstance(key, str) else "Fill this in"
+        elif list(error.absolute_path)[-2:] == ["escalate", "after_hours"]:
+            message = f"Set whole hours from {MIN_ESCALATE_HOURS} to {MAX_ESCALATE_HOURS}"
         elif error.validator in ("oneOf", "anyOf") and list(error.absolute_path) == ["trigger"]:
             where, message = _trigger_issue(error.instance)
             parts = [where]

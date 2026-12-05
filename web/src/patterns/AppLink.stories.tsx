@@ -16,3 +16,23 @@ export const Default: Story = {
     await expect(within(canvasElement).getByRole('link')).toHaveAttribute('href', '/settings/chat')
   },
 }
+
+export const ExternalInText: Story = {
+  args: {
+    href: 'https://example.com/orders',
+    external: true,
+    inText: true,
+    children: 'the order export',
+  },
+  render: (args) => (
+    <p style={{ width: 160 }}>
+      Read it in <AppLink {...args} />.
+    </p>
+  ),
+  play: async ({ canvasElement }) => {
+    const link = within(canvasElement).getByRole('link')
+    await expect(link).toHaveAttribute('target', '_blank')
+    const mark = link.querySelector('.app-link__mark')
+    await expect(mark?.querySelector('svg')).toBeTruthy()
+  },
+}

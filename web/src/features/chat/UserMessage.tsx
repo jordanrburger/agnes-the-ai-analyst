@@ -90,6 +90,7 @@ export const UserMessage = ({
           {message.waiting &&
             !message.stopConfirmed &&
             !failed &&
+            message.status !== 'sending' &&
             (next ? (
               <ChatInlineNotice tone="waiting">Waiting</ChatInlineNotice>
             ) : (

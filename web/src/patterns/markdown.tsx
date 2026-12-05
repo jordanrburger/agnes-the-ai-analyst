@@ -80,7 +80,7 @@ const isAbsoluteHttp = (href: string | undefined): href is string =>
 function MarkdownLink({ node: _node, href, target: _target, children, ...rest }: LinkProps) {
   if (isAbsoluteHttp(href)) {
     return (
-      <AppLink href={href} external {...rest}>
+      <AppLink href={href} external inText {...rest}>
         {children}
       </AppLink>
     )

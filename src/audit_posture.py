@@ -1365,6 +1365,7 @@ POSTURE: dict[str, str] = {
     # of numbers per sample; there's nothing an admin needs to see PER
     # request beyond what the aggregate read below already answers.
     "POST /api/telemetry/web-journeys": "exempt:noise",
+    "POST /api/telemetry/web-events": "exempt:noise",
     "POST /api/otlp/v1/{signal}": "exempt:noise",
     "PUT /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.assign",
     "DELETE /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.unassign",
@@ -1406,6 +1407,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/view-as": "view_as.start",
     # -- app.api.issues (issue reporting, step 1) -------------------------
     "POST /api/issues": "issue.report",
+    "POST /api/me/sessions/ratings/{source}/{thread_id}/report": "issue.report",
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
     "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
@@ -1960,6 +1962,7 @@ READ_POSTURE: dict[str, str] = {
     # conversation, not just its summary fields.
     "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
     "GET /api/admin/session-analysis/sensitivity": "exempt:ui_support",
+    "GET /api/admin/session-analysis/sensitivity/history": "session_analysis.sensitivity_rating.history_view",
     "GET /api/admin/session-analysis/sensitivity/ratings": "session_analysis.sensitivity_rating.list_view",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
@@ -2239,6 +2242,7 @@ READ_POSTURE: dict[str, str] = {
     # Web-chat journey timings (#2951 phase 1) — a cross-user aggregate like
     # chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/web-journeys": "usage.web_journeys",
+    "GET /api/admin/telemetry/web-events": "usage.web_events",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "usage.facets",
     "GET /api/admin/telemetry/kpis": "usage.kpis",
@@ -2692,6 +2696,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
     "GET /api/me/sessions/ratings": "exempt:self",
+    "GET /api/me/sessions/ratings/history": "exempt:self",
     "GET /api/me/stats/summary": "usage.leaderboard_view",
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",
@@ -3704,6 +3709,9 @@ JOB_POSTURE: dict[str, str] = {
     "product-events-prune": "job.run",
     "jobs-prune": "job.run",
     "usage-turn-days-check": "job.run",
+    "usage-days-apply": "job.run",
+    "usage-days-build": "job.run",
+    "usage-days-check": "job.run",
     "extraction-runs-prune": "job.run",
     "session-sensitivity-rate": "job.run",
     "product-events-unfinished-turns": "job.run",
@@ -4215,6 +4223,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # reporting-step1-design.md) -- same actions as the REST routes each
     # tool self-calls (app/api/issues.py, catalog entries added by Task 2).
     "report_issue": "issue.report",
+    "session_rating_report": "issue.report",
     "list_my_issues": "exempt:ui_support",
     "get_issue": "issue.read",
     "issue_comment": "issue.comment",

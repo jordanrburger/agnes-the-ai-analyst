@@ -965,7 +965,9 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   margin: 32px 40px;
 }
 
-@media (max-width: 939px), (max-width: 1023px) and (max-height: 479px) and (pointer: coarse) {
+@media (max-width: 939px),
+  (max-width: 1023px) and (pointer: coarse) and (max-device-width: 479px),
+  (max-width: 1023px) and (pointer: coarse) and (max-device-height: 479px) {
   :where(#agnes-spa) .agent-detail > .state-panel {
     margin: 20px;
   }
@@ -12776,6 +12778,13 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   flex-shrink: 0;
 }
 
+.app-link__mark {
+  white-space: nowrap;
+}
+
+a[data-in-text] {
+  position: relative;
+}
 @media (hover: hover) {
   .share-row .share-row__remove {
     opacity: 0;
@@ -12957,7 +12966,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   left: var(--chat-gutter-start, 0px);
   z-index: 2;
   margin-inline: 0;
-  max-height: calc(100% - 8rem);
+  max-height: calc(100% - min(8rem, 25%));
   padding-top: var(--space-4);
   background: linear-gradient(to bottom, transparent, var(--ds-surface) var(--space-4));
   pointer-events: none;
@@ -12976,7 +12985,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .chat-stage[data-overlay] .chat-transcript {
   scrollbar-gutter: stable both-edges;
   padding-bottom: calc(var(--chat-foot-h, 0px) + var(--space-6));
-  scroll-padding-bottom: var(--chat-foot-h, 0px);
+  scroll-padding-bottom: calc(var(--chat-foot-h, 0px) + var(--space-6) * 2);
 }
 
 .chat-stage[data-overlay] .chat-jump-latest {

@@ -56,12 +56,12 @@ from app.auth.super_admin import require_audit_log_access, require_super_admin, 
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_admin_apps_status_marks_enabled,
+    get_agent_data_app_access_enabled,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
     get_artifact_viewer_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
-    get_agent_data_app_access_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -252,6 +252,18 @@ def _chat_channels_available() -> bool:
     return channels_enabled() and use_pg()
 
 
+def _voice_calls_available() -> bool:
+    from src.voice.config import voice_config
+
+    return voice_config().enabled
+
+
+def _agent_flags_available() -> bool:
+    from src import agent_flags
+
+    return agent_flags.enabled()
+
+
 def _personal_agent_available(_request: Request, user: dict[str, Any] | None) -> bool:
     from src.personal_agent.audience import personal_agent_eligible
 
@@ -426,6 +438,8 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_apps": data_apps_nav_enabled,
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
+    "voice_calls": _voice_calls_available,
+    "agent_flags": _agent_flags_available,
     "collaborative_sessions": _collaborative_sessions_available,
     "chat_admin_writes": _chat_admin_writes_available,
     "agent_workflows_authoring": workflow_authoring_available,
@@ -1365,14 +1379,15 @@ def _workflow_form_submittable(artifact_id: str, user: dict[str, Any]) -> bool:
     return True
 
 
-def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
+def _workflow_task_visible(task_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, workflow_human_tasks_repo
+    from src.repositories.workflow_human_tasks_pg import may_view
 
     try:
         task = workflow_human_tasks_repo().get(task_id)
     except RequiresPostgresBackend:
         return False
-    return task is not None and task["assignee_user_id"] == str(user["id"])
+    return task is not None and may_view(task, str(user["id"]))
 
 
 def _workflow_consent_asked(artifact_id: str, user: dict[str, Any]) -> bool:
@@ -1771,7 +1786,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),
-    "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
+    "workflow_task": EntityLookup(exists=_workflow_task_visible, not_found="task_not_found"),
     "workflow_consent_request": EntityLookup(exists=_workflow_consent_asked, not_found="consent_request_not_found"),
     "workflow_approval": EntityLookup(exists=_workflow_approval_visible, not_found="approval_not_found"),
     "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),

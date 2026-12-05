@@ -3164,6 +3164,24 @@ def _run_usage_turn_days_check(payload: dict) -> dict:
     return run_usage_turn_days_check(payload)
 
 
+def _run_usage_days_apply(payload: dict) -> dict:
+    from app.worker.kinds_usage_days import run_usage_days_apply
+
+    return run_usage_days_apply(payload)
+
+
+def _run_usage_days_build(payload: dict) -> dict:
+    from app.worker.kinds_usage_days import run_usage_days_build
+
+    return run_usage_days_build(payload)
+
+
+def _run_usage_days_check(payload: dict) -> dict:
+    from app.worker.kinds_usage_days import run_usage_days_check
+
+    return run_usage_days_check(payload)
+
+
 def _run_jobs_prune(payload: dict) -> dict:
     from app.worker.kinds_jobs_prune import run_jobs_prune
 
@@ -4269,6 +4287,33 @@ def register_all_kinds() -> None:
         JobKind(
             name="usage-turn-days-check",
             handler=_run_usage_turn_days_check,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="usage-days-apply",
+            handler=_run_usage_days_apply,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="usage-days-build",
+            handler=_run_usage_days_build,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="usage-days-check",
+            handler=_run_usage_days_check,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

@@ -1237,7 +1237,11 @@ SWITCHES: tuple[Switch, ...] = (
             "p95 at GET /api/admin/telemetry/web-journeys "
             "(`agnes admin telemetry web-journeys`). A flip reaches every "
             "chat opened after the save without a restart; a tab already open "
-            "keeps the value it loaded with until it reloads."
+            "keeps the value it loaded with until it reloads. The same "
+            "switch governs storing browser activity (pageviews, actions, "
+            "errors and timings, WITH the user id) sent to POST "
+            "/api/telemetry/web-events; with it off nothing is stored, and "
+            "browser errors are still written to the log without any user id."
         ),
     ),
     Switch(

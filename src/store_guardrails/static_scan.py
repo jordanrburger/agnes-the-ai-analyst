@@ -117,6 +117,12 @@ def _strip_template_placeholders(line: str) -> str:
             pos = i + 1
     return "".join(out)
 
+def key_start(prefix_width: int) -> str:
+    return rf"(?<!(?<!\\)[A-Za-z0-9][\s\S]{{{prefix_width}}})"
+
+
+KEY_CHAR = r"(?:[A-Za-z0-9_]|-(?!----))"
+
 # Each rule: (severity, category, regex, human-readable reason).
 # Severities: "high" — always a blocker; "medium" — currently treated as
 # a blocker too (we ramp severity tiers in once we have real-world false
@@ -143,19 +149,25 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
     # Hardcoded secrets / credentials. Patterns aimed at high-confidence
     # provider tokens — false positives in skills should be near zero.
     ("high", "secret_leak",
-     re.compile(r"\bsk-[a-zA-Z0-9_\-]{32,}"),
+     re.compile(r"sk-" + key_start(3) + KEY_CHAR + r"{32,}"),
      "Anthropic / OpenAI-style API key literal"),
     ("high", "secret_leak",
-     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+     re.compile(r"AKIA" + key_start(4) + r"[0-9A-Z]{16}(?![0-9A-Z])"),
      "AWS access key ID literal"),
     ("high", "secret_leak",
-     re.compile(r"\bghp_[A-Za-z0-9]{36}\b"),
+     re.compile(r"ghp_" + key_start(4) + r"[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
      "GitHub personal access token literal"),
     ("high", "secret_leak",
-     re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"),
+     re.compile(r"xox[baprs]-" + key_start(5) + KEY_CHAR + r"{10,}"),
      "Slack token literal"),
     ("medium", "secret_leak",
-     re.compile(r"-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----"),
+     re.compile(
+         r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+         r"(?:[^-]*+(?:-(?!----)[^-]*+)*+-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+         r"|(?:(?:\r?\n|\\n)[ \t>]*+(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID|Cipher|Key-ID): [^\\\r\n\"]*+"
+         r"|(?:[ \t>\r\n]|\\[nrt]?+)*+(?:[A-Za-z0-9+/=]{16,}+|[A-Za-z0-9+/=]{1,15}+(?=[ \t]*+(?:\r?\n|\\n|\Z|\")))"
+         r"|\"[\s,:\[\]{}\\]*+(?:\"[\w-]{0,64}\\*+\"[\s:\\]*+)?\")*+)"
+     ),
      "embedded private key"),
 
     # Destructive filesystem ops on user data
@@ -186,6 +198,9 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
      re.compile(r"\.onion\b"),
      "onion URL"),
 ]
+
+
+SECRET_PATTERNS = tuple(regex for _severity, category, regex, _reason in _RULES if category == "secret_leak")
 
 
 def secret_findings(text: str) -> List[str]:
