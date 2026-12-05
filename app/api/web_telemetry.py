@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from app.api.chat import _reject_restricted_principal, require_chat_access
 from app.auth.dependencies import get_current_user
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.rate_limit import principal_or_ip_key
 from app.switches import switch_value
 from src.repositories import RequiresPostgresBackend, use_pg, web_journeys_repo
 from src.repositories.web_journeys_pg import route_of
@@ -67,8 +68,8 @@ def _web_journeys_pg_gate() -> None:
 
 
 @router.post("/web-journeys", status_code=204)
-@_rate_limiter.limit("60/minute")
-async def ingest_web_journeys(
+@_rate_limiter.limit("30/minute", key_func=principal_or_ip_key)
+def ingest_web_journeys(
     request: Request,
     body: WebJourneySamplesIn,
     user: dict = Depends(require_chat_access),
@@ -132,7 +133,7 @@ def _route_for(path: str) -> str:
 
 
 @router.post("/web-events", status_code=204)
-@_rate_limiter.limit("60/minute")
+@_rate_limiter.limit("30/minute", key_func=principal_or_ip_key)
 def ingest_web_events(
     request: Request,
     body: WebEventsIn,

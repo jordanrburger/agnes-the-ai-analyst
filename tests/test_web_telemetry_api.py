@@ -267,3 +267,44 @@ def test_a_named_page_is_one_route_whatever_its_slug():
     from app.api.web_telemetry import _route_for
 
     assert _route_for("/library/finance") == _route_for("/library/marketing")
+
+
+def _request(headers: dict, ip: str = "9.9.9.9"):
+    from starlette.requests import Request
+
+    raw = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+    return Request({"type": "http", "headers": raw, "client": (ip, 1), "method": "POST", "path": "/"})
+
+
+def test_web_events_limit_is_per_credential_not_per_ip():
+    from slowapi.errors import RateLimitExceeded
+
+    from app.auth.rate_limit import _rate_limit_exceeded_handler, limiter
+
+    limiter.enabled = True
+    limiter.reset()
+    try:
+        client = _client()
+        client.app.state.limiter = limiter
+        client.app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+        alice = {"Authorization": "Bearer token-of-alice"}
+        bob = {"Authorization": "Bearer token-of-bob"}
+        body = {"events": [_event()]}
+        codes = [client.post(EVENTS, json=body, headers=alice).status_code for _ in range(31)]
+        assert codes[:30] == [204] * 30
+        assert codes[30] == 429
+        assert client.post(EVENTS, json=body, headers=bob).status_code == 204
+        assert client.post(EVENTS, json=body, headers=alice).status_code == 429
+    finally:
+        limiter.enabled = False
+        limiter.reset()
+
+
+def test_principal_key_hashes_the_credential_and_falls_back_to_ip():
+    from app.auth.rate_limit import principal_or_ip_key
+
+    key = principal_or_ip_key(_request({"Authorization": "Bearer token-of-alice"}))
+    assert key.startswith("principal:")
+    assert "token-of-alice" not in key
+    assert principal_or_ip_key(_request({"Cookie": "access_token=token-of-alice"})) == key
+    assert principal_or_ip_key(_request({})) == "9.9.9.9"

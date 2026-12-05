@@ -44,6 +44,7 @@ request simply starts a fresh bucket.
 
 from __future__ import annotations
 
+import hashlib
 import os
 
 from slowapi import Limiter
@@ -71,6 +72,17 @@ def _client_ip_key(request: Request) -> str:
     if ip:
         return ip
     return get_remote_address(request)
+
+
+def principal_or_ip_key(request: Request) -> str:
+    """Bucket key for per-caller telemetry limits: hashed credential, else the IP key."""
+    header = request.headers.get("authorization", "")
+    token = header[7:].strip() if header[:7].lower() == "bearer " else ""
+    if not token:
+        token = request.cookies.get("access_token") or ""
+    if token:
+        return "principal:" + hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return _client_ip_key(request)
 
 
 def _enabled_default() -> bool:
@@ -127,6 +139,7 @@ async def _rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded)
 
 __all__ = [
     "limiter",
+    "principal_or_ip_key",
     "RateLimitExceeded",
     "_rate_limit_exceeded_handler",
 ]
