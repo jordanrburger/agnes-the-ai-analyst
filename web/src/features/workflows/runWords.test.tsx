@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { diagramModel } from './diagram'
-import { runOutcome, answeredNotOk, RunStatus } from './RunStrip'
+import { runOutcome, answeredNotOk, RunStatus, runSentence } from './RunStrip'
 import { StepAnswer } from './RunDetail'
 import { overlayStatuses } from './RunOverlay'
 import {
@@ -787,5 +787,18 @@ describe('the waiting mark', () => {
       waits_for: { kind: 'question', who: 'person', name: 'Bo Lindqvist', you: false },
     }
     expect(handoffState(step as never)).toEqual({ tone: 'waiting', label: 'Waiting' })
+  })
+})
+
+describe('a run that waits for you and for someone else', () => {
+  it('says it waits for you, whichever step comes last', () => {
+    const wait = (name: string, you: boolean) => ({
+      waits_for: { kind: 'question', who: 'person', name, you },
+    })
+    const run = { ...RUN_LIVE, state: 'running' } as never
+    expect(runSentence(run, [wait('Verify Admin', true), wait('Bo Lindqvist', false)] as never)).toBe(
+      'Waiting for you',
+    )
+    expect(runSentence(run, [wait('Bo Lindqvist', false)] as never)).toBe('Waiting for Bo Lindqvist')
   })
 })

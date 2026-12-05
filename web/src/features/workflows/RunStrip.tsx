@@ -118,7 +118,10 @@ export function runSentence(
   steps: readonly Pick<RunStep, 'waits_for'>[] | undefined,
 ): string | null {
   if (!isOpen(run)) return null
-  const wait = [...(steps ?? [])].reverse().find((step) => step.waits_for)?.waits_for
+  const waits = [...(steps ?? [])]
+    .reverse()
+    .flatMap((step) => (step.waits_for ? [step.waits_for] : []))
+  const wait = waits.find((each) => each.you) ?? waits[0]
   if (wait?.you) return 'Waiting for you'
   if (wait?.name) return `Waiting for ${wait.name}`
   return runNote(run)
