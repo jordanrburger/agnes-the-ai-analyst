@@ -211,13 +211,15 @@ export function RunStatus({
       <div
         className={`tw:flex tw:min-h-8 tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm`}
       >
-        <StatusMark
-          size="md"
-          className="tw:shrink-0"
-          tone={waiting ? 'needs-you' : mark.tone}
-          label={waiting && sentence ? sentence : mark.label}
-          glyph={!waiting && mark.tone === 'stopped'}
-        />
+        <span className="tw:contents" title={waiting && sentence ? sentence : undefined}>
+          <StatusMark
+            size="md"
+            className="tw:shrink-0"
+            tone={waiting ? 'needs-you' : mark.tone}
+            label={waiting && sentence ? sentence : mark.label}
+            glyph={!waiting && mark.tone === 'stopped'}
+          />
+        </span>
         {!waiting && sentence && <span>{sentence}</span>}
         {outcome && (
           <span className="tw:max-w-prose tw:min-w-0 tw:font-medium tw:wrap-anywhere">

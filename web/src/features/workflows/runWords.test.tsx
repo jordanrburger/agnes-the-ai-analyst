@@ -640,3 +640,27 @@ describe('queued for a session', () => {
     expect(screen.queryByText('Running')).toBeNull()
   })
 })
+
+describe('a run that waits for someone with a long name', () => {
+  it('keeps the whole status readable when the line is cut', () => {
+    const sentence = 'Waiting for Bo Lindqvist (handed over from Dana Novak)'
+    const step = {
+      ...RUN_LIVE_DETAIL.steps[0],
+      state: 'running',
+      waits_for: {
+        kind: 'question',
+        who: 'person',
+        name: 'Bo Lindqvist (handed over from Dana Novak)',
+        you: false,
+      },
+    }
+    render(
+      <RunStatus
+        run={{ ...RUN_LIVE, state: 'running' } as never}
+        steps={[step] as never}
+        onReadAsText={() => undefined}
+      />,
+    )
+    expect(screen.getByText(sentence).closest('[title]')?.getAttribute('title')).toBe(sentence)
+  })
+})

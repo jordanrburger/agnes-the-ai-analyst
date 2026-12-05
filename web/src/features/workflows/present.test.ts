@@ -105,6 +105,23 @@ describe('step explanations', () => {
   const steps = summarizeSteps(definition as never)
   const find = (path: string) => steps.find((s) => s.path === path)!
 
+  it('says when and to whom a person step escalates', () => {
+    const escalating = (escalate: Record<string, unknown>) =>
+      summarizeSteps({
+        ...definition,
+        bindings: { ...definition.bindings, boss: { person: 'bo@example.com' } },
+        do: [{ ask: { human: '$bindings.reviewer', task: 'fine?', escalate } }],
+      } as never)[0]!.details.find((detail) => detail.label === 'Escalates')
+    const added = escalating({ after_hours: 24, to: 'manager' })
+    expect(added?.text).toContain('24 hours')
+    expect(added?.text).toContain('manager')
+    const passed = escalating({ after_hours: 48, to: '$bindings.boss', mode: 'hand_over' })
+    expect(passed?.text).toContain('48 hours')
+    expect(passed?.text).toContain('bo@example.com')
+    expect(passed?.text).not.toBe(added?.text)
+    expect(escalating({})).toBeUndefined()
+  })
+
   it('says what a person step asks, who answers, where and what the answer holds', () => {
     const ask = find('Ask')
     expect(ask.details.map((d) => d.label)).toEqual(['Asks', 'Who answers', 'Where', 'Answer'])

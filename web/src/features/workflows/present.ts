@@ -500,6 +500,18 @@ function inputText(definition: Definition, input: Obj, loops: ReadonlySet<string
   return parts.join('; ')
 }
 
+function escalationText(definition: Definition, body: Obj): string | null {
+  const escalate = body.escalate
+  if (body.answer === 'none' || !isObj(escalate) || typeof escalate.after_hours !== 'number')
+    return null
+  const to = str(escalate.to)
+  const who = to === 'manager' ? 'the manager of whoever was asked' : resolve(definition, to) || to
+  const after = `After ${pluralize(escalate.after_hours, 'hour')} without an answer`
+  return escalate.mode === 'hand_over'
+    ? `${after} it goes to ${who}, and only they can answer then`
+    : `${after} it also goes to ${who}; the first answer counts`
+}
+
 function details(
   definition: Definition,
   kind: StepKind,
@@ -517,6 +529,8 @@ function details(
     })
     const fields = answerFields(body.output_schema)
     if (fields) out.push({ label: 'Answer', text: fields })
+    const escalates = escalationText(definition, body)
+    if (escalates) out.push({ label: 'Escalates', text: escalates })
   } else if (kind === 'call') {
     const call = str(body.call) || str(body.action)
     const input = isObj(body.input) ? body.input : {}
