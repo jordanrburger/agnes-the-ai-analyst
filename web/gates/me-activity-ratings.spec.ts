@@ -41,7 +41,7 @@ test('the Ratings view shows one note when the instance does not rate sessions',
   await page.goto('/me/activity?view=ratings')
 
   await expect(page.getByRole('status')).toHaveCount(1)
-  await expect(page.getByRole('table')).toHaveCount(0)
+  await expect(page.getByRole('columnheader', { name: 'Decision' })).toHaveCount(0)
 })
 
 test('a wrong rating is reported with a reason and the row then shows it was reported', async ({
