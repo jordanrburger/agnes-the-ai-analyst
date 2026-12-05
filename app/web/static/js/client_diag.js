@@ -17,7 +17,10 @@
 
   var ENDPOINT = "/api/telemetry/web-events";
   var ERROR_CAP = 20;
-  var EVENT_CAP = 300;
+  var QUEUE_CAP = 300;
+  var BUDGET = 120;
+  var NAV_BUDGET = 30;
+  var BUDGET_WINDOW = 60000;
   var BATCH = 50;
   var FLUSH_MS = 15000;
   var BACKOFF_START = 30000;
@@ -29,7 +32,8 @@
   var queue = [];
   var seen = {};
   var errorsSent = 0;
-  var total = 0;
+  var stamps = [];
+  var navStamps = [];
   var timer = null;
   var errorsOnly = false;
   var stopped = false;
@@ -89,7 +93,7 @@
 
   function requeue(batch) {
     queue = batch.concat(queue);
-    if (queue.length > EVENT_CAP) queue = queue.slice(0, EVENT_CAP);
+    if (queue.length > QUEUE_CAP) queue = queue.slice(0, QUEUE_CAP);
   }
 
   function retryDelay(res, failed) {
@@ -104,17 +108,16 @@
   }
 
   function later(batch, res, countFail) {
+    var drop = false;
     if (countFail) {
       fails += 1;
-      if (fails >= MAX_FAILS) {
-        stopped = true;
-        queue = [];
-        return;
-      }
+      drop = fails >= MAX_FAILS;
     }
-    requeue(batch);
+    if (!drop) requeue(batch);
+    var delay = retryDelay(res);
     if (timer) clearTimeout(timer);
-    timer = setTimeout(flush, retryDelay(res));
+    timer = null;
+    if (queue.length) timer = setTimeout(flush, delay);
   }
 
   function flush(final) {
@@ -155,9 +158,11 @@
             later(batch, res, false);
           } else if (res && res.status >= 500) {
             later(batch, res, true);
-          } else {
+          } else if (res && (res.status === 401 || res.status === 403)) {
             stopped = true;
             queue = [];
+          } else {
+            if (queue.length) flush();
           }
         })
         .catch(function () {
@@ -174,11 +179,19 @@
   }
 
   function emit(ev) {
-    if (stopped || total >= EVENT_CAP) return;
-    if (errorsOnly && ev.kind !== "error") return;
+    if (stopped) return;
+    if (ev.kind !== "error") {
+      if (errorsOnly) return;
+      var lane = ev.kind === "action" ? stamps : navStamps;
+      var cap = ev.kind === "action" ? BUDGET : NAV_BUDGET;
+      var t = Date.now();
+      while (lane.length && t - lane[0] > BUDGET_WINDOW) lane.shift();
+      if (lane.length >= cap) return;
+      lane.push(t);
+    }
+    ev.id = makeVisit();
     ev.visit = visit;
     if (!ev.path) ev.path = currentPath();
-    total += 1;
     queue.push(ev);
     schedule();
   }
@@ -255,14 +268,20 @@
     return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
   }
 
-  var pathSince = now();
+  var visibleSince = document.visibilityState === "hidden" ? null : now();
+  var visibleMs = 0;
   var lastPath = null;
+
+  function restartClock() {
+    visibleMs = 0;
+    visibleSince = document.visibilityState === "hidden" ? null : now();
+  }
 
   function pageTime() {
     if (lastPath === null) return;
-    var ms = Math.round(now() - pathSince);
+    var ms = Math.round(visibleMs + (visibleSince === null ? 0 : now() - visibleSince));
     if (ms >= 0 && ms <= 3600000) emit({ kind: "timing", name: "page_time", path: lastPath, duration_ms: ms });
-    pathSince = now();
+    restartClock();
   }
 
   function pathChanged() {
@@ -270,7 +289,7 @@
     if (p === lastPath) return;
     pageTime();
     lastPath = p;
-    pathSince = now();
+    restartClock();
     emit({ kind: "pageview", path: p });
   }
 
@@ -384,7 +403,13 @@
     document.addEventListener(
       "visibilitychange",
       guard(function () {
-        if (document.visibilityState === "hidden") flush(true);
+        if (document.visibilityState === "hidden") {
+          if (visibleSince !== null) visibleMs += now() - visibleSince;
+          visibleSince = null;
+          flush(true);
+        } else if (visibleSince === null) {
+          visibleSince = now();
+        }
       })
     );
     pathChanged();
