@@ -523,10 +523,16 @@ class WorkflowApprovalsPgRepository:
             return [dict(r) for r in rows]
 
     def decisions_for_root(self, root_run_id: str) -> list[dict[str, Any]]:
+        return self.decisions_for_roots([root_run_id]).get(root_run_id, [])
+
+    def decisions_for_roots(self, root_run_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        if not root_run_ids:
+            return {}
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT i.step_run_id, a.state, a.decided_via, a.decided_at, a.decision_reason, a.decision_code, "
+                    "SELECT a.root_run_id, i.step_run_id, a.state, a.decided_via, a.decided_at, a.decision_reason, "
+                    "a.decision_code, "
                     "COALESCE(NULLIF(u.name, ''), u.email) AS decided_by_name, ag.slug AS agent_slug, "
                     "r.artifact_id AS run_artifact_id "
                     "FROM workflow_approvals a "
@@ -535,13 +541,16 @@ class WorkflowApprovalsPgRepository:
                     "LEFT JOIN users u ON u.id = a.decided_by_user_id "
                     "LEFT JOIN agent_runs ar ON ar.id = a.approver_agent_run_id "
                     "LEFT JOIN agents ag ON ag.id = ar.agent_id "
-                    "WHERE a.root_run_id = :root AND i.step_run_id IS NOT NULL "
+                    "WHERE a.root_run_id = ANY(:roots) AND i.step_run_id IS NOT NULL "
                     "AND a.state IN ('approved', 'denied', 'expired', 'consumed') "
                     "ORDER BY COALESCE(a.decided_at, a.expires_at), a.stage, a.created_at"
                 ),
-                {"root": root_run_id},
+                {"roots": list(root_run_ids)},
             ).mappings()
-            return [dict(r) for r in rows]
+            found: dict[str, list[dict[str, Any]]] = {}
+            for row in rows:
+                found.setdefault(row["root_run_id"], []).append(dict(row))
+            return found
 
     def context_for(self, approval_ids: list[str]) -> dict[str, dict[str, Any]]:
         if not approval_ids:

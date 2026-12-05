@@ -501,11 +501,9 @@ export function runFailure(
   const answeredNo = handled
     ? [...steps]
         .reverse()
-        .find(
-          (step) => step.state === 'succeeded' && notOkAnswer(step.output, step.step_path) !== null,
-        )
+        .find((step) => step.state === 'succeeded' && notOkAnswer(step.output, step) !== null)
     : undefined
-  const saidNo = answeredNo ? notOkAnswer(answeredNo.output, answeredNo.step_path) : null
+  const saidNo = answeredNo ? notOkAnswer(answeredNo.output, answeredNo) : null
   const failed =
     (refusal && ended ? refused : undefined) ??
     steps.find((step) => stepState(step) === 'failed' && !sentBack.has(step.id))
@@ -525,7 +523,7 @@ export function runFailure(
     refusal && refused && (ended || handled)
       ? `${approvalReason(refusal)}${handledRefusal ? wentOn : ''}`
       : answeredNo
-        ? `${withStop(personDecisionAnswer(answeredNo.output)?.note ?? 'No reason was given.')}${wentOn}`
+        ? `${withStop(personDecisionAnswer(answeredNo.output, answeredNo)?.note ?? 'No reason was given.')}${wentOn}`
         : budgetStep
           ? `${stepName(budgetStep, titles)} stopped at its budget: ${BUDGET_REASON}`
           : issue

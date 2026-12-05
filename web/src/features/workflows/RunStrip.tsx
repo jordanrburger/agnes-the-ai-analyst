@@ -61,7 +61,7 @@ export function shortRunId(id: string): string {
 }
 
 type OutcomeStep = Partial<
-  Pick<RunStep, 'state' | 'output' | 'step_path' | 'branch' | 'iteration'>
+  Pick<RunStep, 'state' | 'output' | 'step_path' | 'branch' | 'iteration' | 'answer_schema'>
 > & {
   approval?: { outcome: string; reason: string | null } | null
 }
@@ -102,7 +102,7 @@ export function answeredNotOk(
 ): string | null {
   for (const step of [...(steps ?? [])].reverse()) {
     if (step.state !== 'succeeded') continue
-    const answer = personDecisionAnswer(step.output, step.step_path)
+    const answer = personDecisionAnswer(step.output, step)
     if (!answer) continue
     if (!NOT_OK.has(answer.verdict.toLowerCase())) return null
     const said = answer.verdict.toLowerCase() === 'reject' ? 'Rejected' : answer.verdict

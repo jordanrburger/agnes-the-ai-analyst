@@ -306,7 +306,7 @@ export function resultLine(step: RunStep | null): string {
   const output = step.output
   if (typeof output === 'string' && output.trim()) return clip(plain(output), LINE_MAX)
   if (isObj(output)) {
-    const said = okWordsAnswer(output, step.step_path)
+    const said = okWordsAnswer(output, step)
     if (said !== null) return clip(said, LINE_MAX)
     const text = Object.values(output).find(
       (value): value is string =>
@@ -318,7 +318,7 @@ export function resultLine(step: RunStep | null): string {
     }
     if (output.simulated === true) {
       const rest = Object.fromEntries(Object.entries(output).filter(([key]) => key !== 'simulated'))
-      const verdict = personDecisionAnswer(rest, step.step_path)?.verdict
+      const verdict = personDecisionAnswer(rest, step)?.verdict
       return verdict ? `Simulated: ${verdict}` : 'Simulated: nothing was changed'
     }
     const scalar = Object.entries(output).find(

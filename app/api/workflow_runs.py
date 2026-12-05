@@ -266,7 +266,8 @@ class RunDetailOut(BaseModel):
         "expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data "
         "carries `data_reads`, every query, search and read its agent ran in order "
         "(`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and "
-        "`data_limits` `{queries, rows, queries_used, rows_used}`."
+        "`data_limits` `{queries, rows, queries_used, rows_used}`. A person step carries `answer_schema`, the "
+        "JSON Schema its answer had to satisfy; it is null for every other step."
     )
     invocations: list[dict[str, Any]]
     paths: dict[str, Any]
@@ -530,12 +531,11 @@ def list_runs(
         definition_version=definition_version if versioned else None,
     )
     titles = _failed_step_titles(rows)
+    reasons = console.rejection_reasons(
+        {str(row["id"]): pub["id"] for row in rows if row.get("state") == "rejected"}, user
+    )
     rows = [
-        row
-        | {
-            "failure_reason": failure_reason(row, titles.get(str(row["id"])))
-            or (console.rejection_reason(row["id"], pub["id"], user) if row.get("state") == "rejected" else None)
-        }
+        row | {"failure_reason": failure_reason(row, titles.get(str(row["id"]))) or reasons.get(str(row["id"]))}
         for row in rows
     ]
     return {
@@ -629,7 +629,8 @@ _BUDGET_SENTENCE = "{step} stopped at its budget: the next answer would have cos
 def _app_job_title(body: Any) -> str | None:
     if not isinstance(body, dict) or str(body.get("call") or body.get("action") or "") != "app.run_job":
         return None
-    values = body.get("input") if isinstance(body.get("input"), dict) else {}
+    given = body.get("input")
+    values = given if isinstance(given, dict) else {}
     job, app = values.get("job"), values.get("app")
     if not isinstance(job, str) or not isinstance(app, str) or not job or not app:
         return None

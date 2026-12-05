@@ -317,36 +317,51 @@ export function verdictWord(text: string): string | null {
   )
 }
 
-const VERDICT_HEAD = /^(OK|Not OK|Approved|Approve|Rejected|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
+const VERDICT_HEAD = /^(OK|Not OK|Approve|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
 
-const OK_WORDS: Record<string, string> = {
-  approved: 'OK',
-  rejected: 'Not OK',
+export interface AnswerStep {
+  step_path?: string
+  answer_schema?: Record<string, unknown> | null
 }
 
-function asOkStep(output: unknown, step: string | undefined): boolean {
-  return (
-    namesADecision(step) &&
-    decisionWords(step) === 'ok' &&
-    isOutputObject(output) &&
-    Object.keys(output).join() === 'answer'
-  )
+const BUTTON_ANSWER = /^(Approved|Rejected)(?::\s*([\s\S]*))?$/
+
+function buttonDecision(step: AnswerStep | undefined): TaskDecision | undefined {
+  if (!step?.answer_schema) return undefined
+  const decision = decisionOf(taskFields(step.answer_schema), step.step_path)
+  return decision?.kind === 'named' ? decision : undefined
 }
 
-function isOutputObject(output: unknown): output is Record<string, unknown> {
-  return output !== null && typeof output === 'object' && !Array.isArray(output)
+function buttonAnswer(output: unknown, step: AnswerStep | undefined): PersonAnswer | null {
+  const decision = buttonDecision(step)
+  if (!decision || output === null || typeof output !== 'object' || Array.isArray(output)) {
+    return null
+  }
+  const entries = Object.entries(output as Record<string, unknown>)
+  const raw = entries.length === 1 && entries[0]![0] === decision.field ? entries[0]![1] : null
+  const stored = typeof raw === 'string' ? BUTTON_ANSWER.exec(raw.trim()) : null
+  if (!stored) return null
+  const yes = stored[1] === 'Approved'
+  const ok = decision.words === 'ok'
+  return {
+    verdict: ok ? (yes ? 'OK' : 'Not OK') : yes ? 'Approved' : 'Rejected',
+    note: stored[2]?.trim() || null,
+  }
 }
 
-export function personAnswer(output: unknown, step?: string): PersonAnswer | null {
-  const answer = namedAnswer(output)
-  if (!answer || !asOkStep(output, step)) return answer
-  return { ...answer, verdict: OK_WORDS[answer.verdict.toLowerCase()] ?? answer.verdict }
+function notAPerson(step: AnswerStep | undefined): boolean {
+  return step !== undefined && step.answer_schema === null
 }
 
-export function okWordsAnswer(output: unknown, step: string | undefined): string | null {
-  const named = personAnswer(output, step)
-  if (!named || named.verdict === namedAnswer(output)?.verdict) return null
-  return named.note ? `${named.verdict}: ${named.note}` : named.verdict
+export function personAnswer(output: unknown, step?: AnswerStep): PersonAnswer | null {
+  if (notAPerson(step)) return null
+  return buttonAnswer(output, step) ?? namedAnswer(output)
+}
+
+export function okWordsAnswer(output: unknown, step: AnswerStep | undefined): string | null {
+  const said = buttonAnswer(output, step)
+  if (!said) return null
+  return said.note ? `${said.verdict}: ${said.note}` : said.verdict
 }
 
 function namedAnswer(output: unknown): PersonAnswer | null {
@@ -377,7 +392,8 @@ function choiceWord(text: string): string {
   return CHOICE_TOKEN.test(text) ? choiceLabel(text) : text
 }
 
-export function personDecisionAnswer(output: unknown, step?: string): PersonAnswer | null {
+export function personDecisionAnswer(output: unknown, step?: AnswerStep): PersonAnswer | null {
+  if (notAPerson(step)) return null
   const named = personAnswer(output, step)
   if (named) return named
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
@@ -405,7 +421,7 @@ export function personDecisionAnswer(output: unknown, step?: string): PersonAnsw
 
 const NOT_OK_WORDS = new Set(['reject', 'rejected', 'not ok', 'no'])
 
-export function notOkAnswer(output: unknown, step?: string): string | null {
+export function notOkAnswer(output: unknown, step?: AnswerStep): string | null {
   const answer = personDecisionAnswer(output, step)
   return answer && NOT_OK_WORDS.has(answer.verdict.toLowerCase()) ? answer.verdict : null
 }
@@ -413,7 +429,7 @@ export function notOkAnswer(output: unknown, step?: string): string | null {
 export function answerRows(
   output: unknown,
   agentText?: ReadonlySet<string>,
-  step?: string,
+  step?: AnswerStep,
 ): AnswerRow[] | null {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
   const said = okWordsAnswer(output, step)

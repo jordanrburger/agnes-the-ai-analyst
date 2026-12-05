@@ -64,10 +64,13 @@ describe('a person step that asks for a decision', () => {
     expect(decisionOf(free, 'book_flight')).toBeUndefined()
     expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'Approved' })
     expect(decisionAnswer(decision!, false, 'Wrong car')).toEqual({ answer: 'Rejected: Wrong car' })
-    expect(personAnswer({ answer: 'Rejected: Wrong car' })).toEqual({
-      verdict: 'Rejected',
-      note: 'Wrong car',
-    })
+    const schema = { type: 'object', properties: { answer: { type: 'string' } } }
+    expect(
+      personAnswer(
+        { answer: 'Rejected: Wrong car' },
+        { step_path: 'approveReply', answer_schema: schema },
+      ),
+    ).toEqual({ verdict: 'Rejected', note: 'Wrong car' })
   })
 
   it('answers in the shape its schema asks for', () => {

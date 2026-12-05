@@ -685,7 +685,12 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
         "runs": [_summary(r) | {"parent_run_id": r["parent_run_id"], "depth": r["depth"]} for r in tree],
         "steps": [
             _step_view(s)
-            | {"agent_text_fields": agent_text_fields(bodies.get(s["run_id"], {}).get(s["step_path"]), s.get("output"))}
+            | {
+                "agent_text_fields": agent_text_fields(
+                    bodies.get(s["run_id"], {}).get(s["step_path"]), s.get("output")
+                ),
+                "answer_schema": person_answer_schema(bodies.get(s["run_id"], {}).get(s["step_path"])),
+            }
             for s in shown
         ],
         "invocations": invocations,
@@ -753,6 +758,21 @@ def agent_text_fields(body: Any, output: Any) -> list[str] | None:
         if isinstance(key, str) and isinstance(kind, str) and kind.strip() == "string"
     ]
     return [name for name in names if isinstance(output.get(name), str)]
+
+
+def person_answer_schema(body: Any) -> dict[str, Any] | None:
+    from src.workflows.human_tasks import answer_schema_of
+    from src.workflows.shorthand import ShorthandError, compile_shorthand
+
+    if not isinstance(body, dict) or "human" not in body:
+        return None
+    schema = answer_schema_of(body)
+    if not schema:
+        return None
+    try:
+        return compile_shorthand(schema)
+    except ShorthandError:
+        return None
 
 
 def _step_view(step: dict[str, Any]) -> dict[str, Any]:
