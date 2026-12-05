@@ -1,12 +1,9 @@
 import { Button } from '@keboola/design'
-import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { FlowLane } from '../../patterns/flowLayout'
 import { ActivityList, FactList, StateView, type ActivityItem } from '../../patterns'
 import type { RowAction } from '../../patterns/RowActions'
 import { SectionCard } from '../../patterns/SectionCard'
-import { ApprovalConfirm } from './ApprovalDecision'
-import { RUN_KEY } from './keys'
 import { momentWhen } from './RunStrip'
 import { PartyMark } from './PartyMark'
 import { heldBy } from './questionHolder'
@@ -22,9 +19,9 @@ import {
 import type { StepTitles } from './present'
 import { StepWaits, useViewerWaits, waitHeading, waitRef } from './StepWaits'
 import type { RunStep } from './types'
-import { useAnswerTask } from './useAnswerTask'
-import { useApprovalDecision } from './useApprovalDecision'
 import { useNow } from './useNow'
+
+const NOTHING = () => undefined
 
 export const PASSED_TITLE = 'Handoffs'
 export const PASSED_META = 'Who passed what to whom, newest first'
@@ -43,7 +40,6 @@ function sideLine(side: PassSide): string {
 export function PassedBetweenSteps({
   api,
   workflowId,
-  runId,
   rootId,
   rows,
   steps,
@@ -56,7 +52,6 @@ export function PassedBetweenSteps({
 }: {
   api: ApiClient
   workflowId: string
-  runId: string
   rootId: string | undefined
   rows: readonly Pass[]
   steps: readonly RunStep[]
@@ -73,11 +68,6 @@ export function PassedBetweenSteps({
   }
   const now = useNow()
   const viewerWait = useViewerWaits(api, workflowId, rootId, steps)
-  const answers = useAnswerTask(api, [RUN_KEY(workflowId, runId)])
-  const [decided, setDecided] = useState<ReadonlySet<string>>(() => new Set())
-  const decision = useApprovalDecision(api, [RUN_KEY(workflowId, runId)], (choice) =>
-    setDecided((current) => new Set(current).add(choice.approval.id)),
-  )
   const open = openPass(rows, picked)
   const sameHands = (row: Pass) => {
     if (row.from.step || waitsForViewer(row)) return false
@@ -99,18 +89,11 @@ export function PassedBetweenSteps({
       found.approval &&
       !found.approval.approver_unavailable
     ) {
-      const approval = found.approval
       actions.push({
-        label: 'Reject',
-        onClick: () => decision.choose({ approval, decision: 'reject' }),
+        label: 'Approve or reject',
+        tone: 'primary',
+        onClick: () => onShow(row.to.nodeId),
       })
-      if (approval.content) {
-        actions.push({
-          label: 'Approve',
-          tone: 'primary',
-          onClick: () => decision.choose({ approval, decision: 'approve' }),
-        })
-      }
     }
     if (mine && wait?.kind === 'question') {
       actions.push(
@@ -151,23 +134,25 @@ export function PassedBetweenSteps({
               { label: 'To', value: sideLine(row.to) },
             ]}
           />
-          {wait && step && mine && wait.kind === 'question' && (
+          {wait && step && mine && (
             <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-              The question is in this step's card in the diagram. Answer it there.
+              {wait.kind === 'question'
+                ? "The question is in this step's card in the diagram. Answer it there."
+                : "What it sends is in this step's card in the diagram. Approve or reject it there."}
             </p>
           )}
-          {wait && step && !(mine && wait.kind === 'question') && (
+          {wait && step && !mine && (
             <StepWaits
               wait={wait}
               waitId={waitId}
               found={found}
-              sent={waitId !== null && (answers.problems[waitId] === '' || decided.has(waitId))}
-              answering={waitId !== null && answers.busyTaskId === waitId}
-              problem={(waitId && answers.problems[waitId]) || undefined}
+              sent={false}
+              answering={false}
+              problem={undefined}
               titles={titles}
               showButtons={false}
-              onAnswer={answers.answer}
-              onDecide={decision.choose}
+              onAnswer={NOTHING}
+              onDecide={NOTHING}
             />
           )}
           <div>
@@ -192,7 +177,6 @@ export function PassedBetweenSteps({
       ) : (
         <ActivityList label={PASSED_TITLE} layout="table" columns={PASSED_COLUMNS} items={items} />
       )}
-      <ApprovalConfirm decision={decision} open />
     </SectionCard>
   )
 }

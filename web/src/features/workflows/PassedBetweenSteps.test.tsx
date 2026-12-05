@@ -37,7 +37,7 @@ function waiting(you: boolean): { rows: Pass[]; steps: RunStep[] } {
   return { rows: [row], steps: [step] }
 }
 
-function show(you: boolean) {
+function show(you: boolean, onShow: (nodeId: string) => void = () => {}) {
   vi.stubGlobal('fetch', async () => Response.json({ data: [APPROVAL] }))
   const { rows, steps } = waiting(you)
   render(
@@ -45,24 +45,26 @@ function show(you: boolean) {
       <PassedBetweenSteps
         api={createApiClient('csrf', 'http://localhost')}
         workflowId={WF_ID}
-        runId="run-live"
         rootId="run-live"
         rows={rows}
         steps={steps}
         titles={new Map()}
         picked={undefined}
         onPick={() => {}}
-        onShow={() => {}}
+        onShow={onShow}
       />
     </QueryClientProvider>,
   )
 }
 
 describe('PassedBetweenSteps', () => {
-  it('gives the viewer a waiting approval to reject or approve', async () => {
-    show(true)
-    expect(await screen.findByRole('button', { name: 'Reject' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+  it('opens the waiting step card instead of deciding in the row', async () => {
+    const onShow = vi.fn()
+    show(true, onShow)
+    ;(await screen.findByRole('button', { name: 'Approve or reject' })).click()
+    expect(onShow).toHaveBeenCalledWith('b')
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
   })
 
   it('shows someone else the row read-only with whom it waits for', async () => {
