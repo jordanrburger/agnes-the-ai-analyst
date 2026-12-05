@@ -102,7 +102,7 @@ export function answeredNotOk(
 ): string | null {
   for (const step of [...(steps ?? [])].reverse()) {
     if (step.state !== 'succeeded') continue
-    const answer = personDecisionAnswer(step.output)
+    const answer = personDecisionAnswer(step.output, step.step_path)
     if (!answer) continue
     if (!NOT_OK.has(answer.verdict.toLowerCase())) return null
     const said = answer.verdict.toLowerCase() === 'reject' ? 'Rejected' : answer.verdict

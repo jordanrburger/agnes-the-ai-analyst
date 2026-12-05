@@ -306,20 +306,43 @@ const VERDICT_WORDS: Record<string, string> = {
   no: 'No',
 }
 
-export function verdictWord(text: string): string | null {
-  return (
+export function verdictWord(text: string, step?: string): string | null {
+  const word =
     VERDICT_WORDS[
       text
         .trim()
         .toLowerCase()
         .replace(/[\s-]+/g, '_')
-    ] ?? null
-  )
+    ]
+  return word ? shownVerdict(word, step) : null
 }
 
 const VERDICT_HEAD = /^(OK|Not OK|Approved|Approve|Rejected|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
 
-export function personAnswer(output: unknown): PersonAnswer | null {
+const OK_WORDS: Record<string, string> = {
+  approve: 'OK',
+  approved: 'OK',
+  reject: 'Not OK',
+  rejected: 'Not OK',
+}
+
+function shownVerdict(verdict: string, step: string | undefined): string {
+  if (!namesADecision(step) || decisionWords(step) !== 'ok') return verdict
+  return OK_WORDS[verdict.toLowerCase()] ?? verdict
+}
+
+export function personAnswer(output: unknown, step?: string): PersonAnswer | null {
+  const answer = namedAnswer(output)
+  return answer && { ...answer, verdict: shownVerdict(answer.verdict, step) }
+}
+
+export function okWordsAnswer(output: unknown, step: string | undefined): string | null {
+  const named = personAnswer(output, step)
+  if (!named || named.verdict === namedAnswer(output)?.verdict) return null
+  return named.note ? `${named.verdict}: ${named.note}` : named.verdict
+}
+
+function namedAnswer(output: unknown): PersonAnswer | null {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
   const entries = Object.entries(output as Record<string, unknown>)
   const [name, raw] = entries[0] ?? []
@@ -347,8 +370,8 @@ function choiceWord(text: string): string {
   return CHOICE_TOKEN.test(text) ? choiceLabel(text) : text
 }
 
-export function personDecisionAnswer(output: unknown): PersonAnswer | null {
-  const named = personAnswer(output)
+export function personDecisionAnswer(output: unknown, step?: string): PersonAnswer | null {
+  const named = personAnswer(output, step)
   if (named) return named
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
   const entries = Object.entries(output as Record<string, unknown>)
@@ -375,14 +398,20 @@ export function personDecisionAnswer(output: unknown): PersonAnswer | null {
 
 const NOT_OK_WORDS = new Set(['reject', 'rejected', 'not ok', 'no'])
 
-export function notOkAnswer(output: unknown): string | null {
-  const answer = personDecisionAnswer(output)
+export function notOkAnswer(output: unknown, step?: string): string | null {
+  const answer = personDecisionAnswer(output, step)
   return answer && NOT_OK_WORDS.has(answer.verdict.toLowerCase()) ? answer.verdict : null
 }
 
-export function answerRows(output: unknown, agentText?: ReadonlySet<string>): AnswerRow[] | null {
+export function answerRows(
+  output: unknown,
+  agentText?: ReadonlySet<string>,
+  step?: string,
+): AnswerRow[] | null {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
-  const entries = Object.entries(output as Record<string, unknown>)
+  const said = okWordsAnswer(output, step)
+  const raw = Object.entries(output as Record<string, unknown>)
+  const entries: [string, unknown][] = said !== null ? [[raw[0]![0], said]] : raw
   if (entries.length === 0 || entries.length > MAX_ANSWER_ROWS) return null
   const rows: AnswerRow[] = []
   for (const [name, value] of entries) {

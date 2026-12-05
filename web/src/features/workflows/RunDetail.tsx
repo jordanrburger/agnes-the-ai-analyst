@@ -394,7 +394,7 @@ function StepDetail({
   const planned = simulated ? plannedAction(step) : null
   const preview = previewOf(step.output)
   const query = simulated ? null : queryResultOf(step.output)
-  const answer = query ? null : answerRows(step.output, agentTextOf(step))
+  const answer = query ? null : answerRows(step.output, agentTextOf(step), step.step_path)
   const approval = approvalOf(step)
   const refusal = approval && approval.outcome !== 'approved' ? approval : null
   const raw = typeof step.decision?.error === 'string' ? step.decision.error : null

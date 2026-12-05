@@ -19,9 +19,9 @@ export const Route = createFileRoute('/workflow-tasks/$task_id')({
   component: WorkflowTaskRoute,
 })
 
-function givenAnswer(answer: WorkflowTask['answer']): string | null {
+function givenAnswer(answer: WorkflowTask['answer'], step?: string): string | null {
   if (!answer) return null
-  const decision = personDecisionAnswer(answer)
+  const decision = personDecisionAnswer(answer, step)
   if (decision) return decision.note ? `${decision.verdict}: ${decision.note}` : decision.verdict
   const rows = answerRows(answer)
   return rows ? rows.map((row) => `${row.label}: ${row.value}`).join(' · ') : null
@@ -82,8 +82,8 @@ function WorkflowTaskRoute() {
               />
             ) : task.state === 'answered' ? (
               <Note tone="neutral" heading="Answered">
-                {givenAnswer(task.answer)
-                  ? `${task.escalation ? 'The answer was' : 'You answered'}: ${givenAnswer(task.answer)}. `
+                {givenAnswer(task.answer, task.step)
+                  ? `${task.escalation ? 'The answer was' : 'You answered'}: ${givenAnswer(task.answer, task.step)}. `
                   : ''}
                 {task.escalation
                   ? task.final_step

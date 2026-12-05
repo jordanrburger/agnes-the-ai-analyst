@@ -83,7 +83,7 @@ export function instanceLine(step: RunStep, now: Date): string {
 function Output({ step, title }: { step: RunStep; title: string }) {
   const [view, setView] = useState<MarkdownView>('preview')
   const query = queryResultOf(step.output)
-  const answer = query ? null : answerRows(step.output, agentTextOf(step))
+  const answer = query ? null : answerRows(step.output, agentTextOf(step), step.step_path)
   const preview = query || answer ? null : previewOf(step.output)
   if (!query && !answer && preview === null) return null
   const markdown = answer?.some((row) => row.kind === 'markdown') === true
@@ -220,7 +220,7 @@ function InThisRun({
   const now = useNow()
   const last = steps[steps.length - 1]
   const goesOn = last !== undefined && stepState(last) === 'succeeded'
-  const answered = person && goesOn ? personDecisionAnswer(last.output) : null
+  const answered = person && goesOn ? personDecisionAnswer(last.output, last.step_path) : null
   const simulated =
     goesOn &&
     (simulatedReceipt(last) !== null ||

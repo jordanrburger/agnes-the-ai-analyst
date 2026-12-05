@@ -501,8 +501,11 @@ export function runFailure(
   const answeredNo = handled
     ? [...steps]
         .reverse()
-        .find((step) => step.state === 'succeeded' && notOkAnswer(step.output) !== null)
+        .find(
+          (step) => step.state === 'succeeded' && notOkAnswer(step.output, step.step_path) !== null,
+        )
     : undefined
+  const saidNo = answeredNo ? notOkAnswer(answeredNo.output, answeredNo.step_path) : null
   const failed =
     (refusal && ended ? refused : undefined) ??
     steps.find((step) => stepState(step) === 'failed' && !sentBack.has(step.id))
@@ -516,7 +519,7 @@ export function runFailure(
     refusal && refused && (ended || handled)
       ? approvalHeading(refusal, stepName(refused, titles))
       : answeredNo
-        ? `'${stepName(answeredNo, titles)}' was rejected`
+        ? `'${stepName(answeredNo, titles)}' was ${saidNo === 'Not OK' ? 'answered Not OK' : 'rejected'}`
         : null
   const reason =
     refusal && refused && (ended || handled)

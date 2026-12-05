@@ -3,7 +3,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import type { DiagramModel } from './diagram'
 import { clip, humanize, isObj, items, list, resolve, stepKind, str, type Obj } from './present'
-import { personDecisionAnswer, verdictWord } from './taskAnswer'
+import { okWordsAnswer, personDecisionAnswer, verdictWord } from './taskAnswer'
 import { approvalOf, stepMark, stepState, triggerLabel } from './runs'
 import type { AgentRunRef, Definition, RunStep } from './types'
 
@@ -306,17 +306,19 @@ export function resultLine(step: RunStep | null): string {
   const output = step.output
   if (typeof output === 'string' && output.trim()) return clip(plain(output), LINE_MAX)
   if (isObj(output)) {
+    const said = okWordsAnswer(output, step.step_path)
+    if (said !== null) return clip(said, LINE_MAX)
     const text = Object.values(output).find(
       (value): value is string =>
         typeof value === 'string' && value.trim() !== '' && !MACHINE_REF.test(value),
     )
     if (text) {
-      const word = verdictWord(text)
+      const word = verdictWord(text, step.step_path)
       return clip(word ?? plain(text), LINE_MAX)
     }
     if (output.simulated === true) {
       const rest = Object.fromEntries(Object.entries(output).filter(([key]) => key !== 'simulated'))
-      const verdict = personDecisionAnswer(rest)?.verdict
+      const verdict = personDecisionAnswer(rest, step.step_path)?.verdict
       return verdict ? `Simulated: ${verdict}` : 'Simulated: nothing was changed'
     }
     const scalar = Object.entries(output).find(

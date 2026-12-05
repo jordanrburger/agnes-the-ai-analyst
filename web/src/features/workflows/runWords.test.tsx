@@ -382,6 +382,22 @@ describe('a rejected final approval', () => {
     expect(answeredNotOk(step('Reject: no match'))).toBe('Rejected at Ask, the run went on')
     expect(answeredNotOk(step('Not OK: no match'))).toBe('Not OK at Ask, the run went on')
   })
+
+  it('reads a stored Rejected by the step buttons OK and Not OK', () => {
+    const answered = (step_path: string) => [
+      {
+        state: 'succeeded',
+        step_path,
+        branch: '',
+        iteration: 0,
+        output: { answer: 'Rejected: no' },
+      },
+    ]
+    expect(answeredNotOk(answered('ok_intake'))).toMatch(/^Not OK at /)
+    expect(answeredNotOk(answered('approve_reply'))).toMatch(/^Rejected at /)
+    expect(personDecisionAnswer({ answer: 'Approved' }, 'ok_intake')?.verdict).toBe('OK')
+    expect(personDecisionAnswer({ answer: 'Approved' }, 'approve_reply')?.verdict).toBe('Approved')
+  })
 })
 
 describe('an answered person step', () => {
