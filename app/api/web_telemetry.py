@@ -126,8 +126,11 @@ def _routed_fetch_detail(detail: str | None) -> str | None:
     if not sep:
         return detail
     target, failed, tail = rest.partition(" failed:")
-    parsed = urlsplit(target)
-    routed = _route_for(_bare_path(parsed.path or target))
+    try:
+        path = urlsplit(target).path or target
+    except ValueError:
+        path = target if target.startswith("/") else "/"
+    routed = _route_for(_bare_path(path))
     return f"{head} {routed}{failed}{tail}"[:300]
 
 
@@ -143,7 +146,12 @@ def _route_for(path: str) -> str:
         matched = match_spa_route(path)
     except Exception:
         matched = None
-    return matched[0].path if matched else route_of(path)
+    if matched:
+        return matched[0].path
+    try:
+        return route_of(path)
+    except Exception:
+        return "/"
 
 
 @router.post("/web-events", status_code=204)
