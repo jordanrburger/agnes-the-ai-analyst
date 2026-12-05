@@ -306,34 +306,41 @@ const VERDICT_WORDS: Record<string, string> = {
   no: 'No',
 }
 
-export function verdictWord(text: string, step?: string): string | null {
-  const word =
+export function verdictWord(text: string): string | null {
+  return (
     VERDICT_WORDS[
       text
         .trim()
         .toLowerCase()
         .replace(/[\s-]+/g, '_')
-    ]
-  return word ? shownVerdict(word, step) : null
+    ] ?? null
+  )
 }
 
 const VERDICT_HEAD = /^(OK|Not OK|Approved|Approve|Rejected|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
 
 const OK_WORDS: Record<string, string> = {
-  approve: 'OK',
   approved: 'OK',
-  reject: 'Not OK',
   rejected: 'Not OK',
 }
 
-function shownVerdict(verdict: string, step: string | undefined): string {
-  if (!namesADecision(step) || decisionWords(step) !== 'ok') return verdict
-  return OK_WORDS[verdict.toLowerCase()] ?? verdict
+function asOkStep(output: unknown, step: string | undefined): boolean {
+  return (
+    namesADecision(step) &&
+    decisionWords(step) === 'ok' &&
+    isOutputObject(output) &&
+    Object.keys(output).join() === 'answer'
+  )
+}
+
+function isOutputObject(output: unknown): output is Record<string, unknown> {
+  return output !== null && typeof output === 'object' && !Array.isArray(output)
 }
 
 export function personAnswer(output: unknown, step?: string): PersonAnswer | null {
   const answer = namedAnswer(output)
-  return answer && { ...answer, verdict: shownVerdict(answer.verdict, step) }
+  if (!answer || !asOkStep(output, step)) return answer
+  return { ...answer, verdict: OK_WORDS[answer.verdict.toLowerCase()] ?? answer.verdict }
 }
 
 export function okWordsAnswer(output: unknown, step: string | undefined): string | null {

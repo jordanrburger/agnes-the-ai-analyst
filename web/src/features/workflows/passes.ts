@@ -313,7 +313,7 @@ export function resultLine(step: RunStep | null): string {
         typeof value === 'string' && value.trim() !== '' && !MACHINE_REF.test(value),
     )
     if (text) {
-      const word = verdictWord(text, step.step_path)
+      const word = verdictWord(text)
       return clip(word ?? plain(text), LINE_MAX)
     }
     if (output.simulated === true) {

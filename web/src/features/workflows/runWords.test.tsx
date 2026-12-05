@@ -397,6 +397,7 @@ describe('a rejected final approval', () => {
     expect(answeredNotOk(answered('approve_reply'))).toMatch(/^Rejected at /)
     expect(personDecisionAnswer({ answer: 'Approved' }, 'ok_intake')?.verdict).toBe('OK')
     expect(personDecisionAnswer({ answer: 'Approved' }, 'approve_reply')?.verdict).toBe('Approved')
+    expect(personDecisionAnswer({ decision: 'reject' }, 'ok_intake')?.verdict).toBe('Reject')
   })
 })
 
