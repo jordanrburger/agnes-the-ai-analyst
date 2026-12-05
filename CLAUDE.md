@@ -48,8 +48,7 @@ structure (a type, a guard in CI) before it becomes another rule —
    registry and schema ratchets, `tests/test_backend_split_guard.py` · [`docs/migrations.md`](docs/migrations.md).
 5. **Configuration is changed live.** A new setting is an `instance.yaml` key
    and a new secret a vault row, both read on every call, so an admin changes
-   them without a restart; no new environment variable, and no fix that has an
-   operator set one or apply infrastructure for an app value —
+   them without a restart; no new environment variable —
    `scripts/verify_syncmap.py` warning + review ·
    [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret).
 6. **Untrusted input** (HTTP, uploads, `extract.duckdb`, marketplace repos,
