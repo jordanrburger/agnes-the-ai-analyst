@@ -647,15 +647,15 @@ function insertsOnEdges(
   })
 }
 
-const RANK: Record<string, number> = { failed: 4, 'needs-you': 3, running: 2 }
+const RANK: Record<string, number> = { failed: 4, 'needs-you': 3, waiting: 3, running: 2 }
 const WAITING_FOR_PERSON = new Set(['waiting_for_approval'])
 const NOT_SENT = new Set(['waiting_for_approval', 'rejected'])
 
-function worst(states: readonly string[]): FlowStatus | undefined {
+function worst(marked: readonly OverlayMark[]): FlowStatus | undefined {
   let top: { tone: StatusTone; label: string } | undefined
   let finished = false
   let skipped = false
-  for (const state of states) {
+  for (const { state, waits_for } of marked) {
     if (state === 'pending') continue
     if (state === 'succeeded') {
       finished = true
@@ -665,7 +665,7 @@ function worst(states: readonly string[]): FlowStatus | undefined {
       skipped = true
       continue
     }
-    const mark = stepMark({ state })
+    const mark = stepMark({ state, waits_for })
     if (!top || (RANK[mark.tone] ?? 0) > (RANK[top.tone] ?? 0)) top = mark
   }
   if (top) return { tone: top.tone, label: top.label }
@@ -680,8 +680,12 @@ export type OverlayStep = Pick<RunStep, 'step_path' | 'state'> & {
   waits_for?: RunStep['waits_for']
 }
 
-const overlayState = (step: OverlayStep): string =>
-  step.waits_for && stepState(step) === 'running' ? 'waiting_for_approval' : stepState(step)
+type OverlayMark = { state: string; waits_for?: RunStep['waits_for'] }
+
+const overlayState = (step: OverlayStep): OverlayMark => ({
+  state: step.waits_for && stepState(step) === 'running' ? 'waiting_for_approval' : stepState(step),
+  waits_for: step.waits_for,
+})
 
 const refused = (step: OverlayStep): boolean =>
   step.state === 'rejected' || step.decision?.rejected === true
@@ -689,7 +693,8 @@ const refused = (step: OverlayStep): boolean =>
 const rank = (status: Pick<FlowStatus, 'tone'>): number => RANK[status.tone] ?? 0
 
 function approvalMark(mine: readonly OverlayStep[]): FlowStatus | undefined {
-  const state = mine.some((s) => WAITING_FOR_PERSON.has(s.state))
+  const waiting = mine.find((s) => WAITING_FOR_PERSON.has(s.state))
+  const state = waiting
     ? 'waiting_for_approval'
     : mine.some(refused)
       ? 'rejected'
@@ -697,7 +702,7 @@ function approvalMark(mine: readonly OverlayStep[]): FlowStatus | undefined {
         ? 'cancelled'
         : null
   if (state === null) return undefined
-  const mark = stepMark({ state })
+  const mark = stepMark({ state, waits_for: waiting?.waits_for })
   return { tone: mark.tone, label: mark.label }
 }
 

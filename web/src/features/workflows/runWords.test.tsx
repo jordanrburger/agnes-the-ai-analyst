@@ -664,3 +664,85 @@ describe('a run that waits for someone with a long name', () => {
     expect(screen.getByText(sentence).closest('[title]')?.getAttribute('title')).toBe(sentence)
   })
 })
+
+describe('a step that waits for someone', () => {
+  const waiting = (you: boolean, state = 'running') => ({
+    ...RUN_LIVE_DETAIL.steps[0],
+    state,
+    waits_for: { kind: 'question', who: 'person', name: 'Bo Lindqvist', you },
+  })
+
+  it('needs the viewer only when it waits for them', () => {
+    expect(stepMark(waiting(true) as never).tone).toBe('needs-you')
+    expect(stepMark(waiting(true, 'waiting_for_approval') as never).tone).toBe('needs-you')
+  })
+
+  it('reads as waiting for that person when it waits for someone else', () => {
+    expect(stepMark(waiting(false) as never)).toEqual({
+      tone: 'waiting',
+      label: 'Waiting for Bo Lindqvist',
+    })
+    expect(stepMark(waiting(false, 'waiting_for_approval') as never).tone).toBe('waiting')
+  })
+})
+
+describe('the diagram of a run whose step waits for someone', () => {
+  const model = diagramModel({
+    goal: 'x',
+    bindings: { checker: { person: 'dana@example.com' } },
+    do: [{ ask: { human: '$bindings.checker', task: 'fine?' } }],
+  } as never)
+  const key = [...model.info.values()].find((meta) => meta.stepKey)?.stepKey ?? 'ask'
+  const marks = (you: boolean) =>
+    Object.values(
+      overlayStatuses(
+        model,
+        [
+          {
+            id: 's1',
+            run_id: 'r1',
+            step_path: key,
+            branch: '',
+            state: 'running',
+            decision: { waiting: 'human' },
+            waits_for: { kind: 'question', who: 'person', name: 'Bo Lindqvist', you },
+          } as never,
+        ],
+        false,
+      ),
+    )
+
+  it('marks the step Needs you only for the person it waits for', () => {
+    expect(marks(true).map((status) => status.tone)).toContain('needs-you')
+    expect(marks(false).map((status) => status.tone)).not.toContain('needs-you')
+    expect(marks(false)).toContainEqual({ tone: 'waiting', label: 'Waiting for Bo Lindqvist' })
+  })
+})
+
+describe('the status line of a run that waits', () => {
+  const line = (you: boolean) => {
+    const step = {
+      ...RUN_LIVE_DETAIL.steps[0],
+      state: 'running',
+      waits_for: { kind: 'question', who: 'person', name: 'Bo Lindqvist', you },
+    }
+    const { unmount } = render(
+      <RunStatus
+        run={{ ...RUN_LIVE, state: 'running' } as never}
+        steps={[step] as never}
+        onReadAsText={() => undefined}
+      />,
+    )
+    const tone = screen
+      .getByText(you ? 'Waiting for you' : 'Waiting for Bo Lindqvist')
+      .closest('[data-tone]')
+      ?.getAttribute('data-tone')
+    unmount()
+    return tone
+  }
+
+  it('needs the viewer only when the run waits for them', () => {
+    expect(line(true)).toBe('needs-you')
+    expect(line(false)).toBe('waiting')
+  })
+})

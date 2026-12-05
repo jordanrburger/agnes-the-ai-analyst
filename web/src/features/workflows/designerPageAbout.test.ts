@@ -104,3 +104,34 @@ describe('designer page context', () => {
     expect(copy({ tab: 'inbox' })?.page).toBeUndefined()
   })
 })
+
+describe('a run that waits for someone else', () => {
+  const waiting = (you: boolean) =>
+    ({
+      run: { id: 'wfr_w1', mode: 'live', state: 'running', started_at: '2026-11-23T10:00:00Z' },
+      steps: [
+        {
+          id: 'st-1',
+          step_path: 'ask',
+          state: 'running',
+          waits_for: { kind: 'question', who: 'person', name: 'Bo Lindqvist', you },
+        },
+      ],
+      invocations: [],
+    }) as unknown as WorkflowRunDetail
+  const title = (you: boolean) =>
+    pageAbout({
+      runs: undefined,
+      version: null,
+      head: 5,
+      tab: 'runs',
+      runId: 'wfr_w1',
+      run: waiting(you),
+      now: new Date('2026-11-23T12:00:00Z'),
+    })?.about.title
+
+  it('names whom it waits for, and says you only when it waits for the viewer', () => {
+    expect(title(false)).toMatch(/\(waiting for Bo Lindqvist\)$/)
+    expect(title(true)).toMatch(/\(waiting for you\)$/)
+  })
+})

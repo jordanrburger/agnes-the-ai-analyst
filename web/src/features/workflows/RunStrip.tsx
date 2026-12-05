@@ -215,7 +215,7 @@ export function RunStatus({
           <StatusMark
             size="md"
             className="tw:shrink-0"
-            tone={waiting ? 'needs-you' : mark.tone}
+            tone={waiting ? (sentence === 'Waiting for you' ? 'needs-you' : 'waiting') : mark.tone}
             label={waiting && sentence ? sentence : mark.label}
             glyph={!waiting && mark.tone === 'stopped'}
           />

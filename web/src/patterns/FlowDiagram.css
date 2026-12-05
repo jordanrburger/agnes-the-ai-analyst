@@ -812,6 +812,12 @@ a.flow-diagram__node:focus-visible {
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--lane-main) 18%, transparent);
 }
 
+.flow-diagram__chip[data-state='waiting'] {
+  --chip-ink: var(--ds-accent-info-ink);
+  --chip-line: color-mix(in oklab, var(--ds-accent-info-ink) 55%, var(--ds-surface));
+  --chip-fill: color-mix(in oklab, var(--ds-accent-info-ink) 7%, var(--ds-surface));
+}
+
 .flow-diagram__chip[data-state='failed'] {
   --chip-ink: var(--ds-accent-danger-ink);
   --chip-line: var(--ds-accent-danger-ink);
@@ -950,6 +956,10 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__state[data-state='running'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-info-ink);
+}
+
+.flow-diagram__state[data-state='waiting'] .flow-diagram__state-swatch {
   border-color: var(--ds-accent-info-ink);
 }
 

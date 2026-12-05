@@ -7,7 +7,13 @@ import { personDecisionAnswer, verdictWord } from './taskAnswer'
 import { approvalOf, stepMark, stepState, triggerLabel } from './runs'
 import type { AgentRunRef, Definition, RunStep } from './types'
 
-const LOUD: ReadonlySet<StatusTone> = new Set(['needs-you', 'failed', 'running', 'stuck'])
+const LOUD: ReadonlySet<StatusTone> = new Set([
+  'needs-you',
+  'waiting',
+  'failed',
+  'running',
+  'stuck',
+])
 const FINISHED = new Set(['succeeded', 'failed'])
 const NOT_REACHED = new Set(['pending', 'skipped'])
 const LINE_MAX = 90

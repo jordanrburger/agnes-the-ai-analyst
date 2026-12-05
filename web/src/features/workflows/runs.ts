@@ -198,8 +198,13 @@ export function waitsForSession(
 
 export function stepMark(step: StepLike): Mark {
   if (waitsForSession(step) && !step.waits_for) return { tone: 'running', label: QUEUED_WORD }
-  if (step.waits_for && stepState(step) === 'running') {
-    return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
+  const state = stepState(step)
+  if (step.waits_for && (state === 'running' || state === 'waiting_for_approval')) {
+    if (step.waits_for.you) return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
+    return {
+      tone: 'waiting',
+      label: step.waits_for.name ? `Waiting for ${step.waits_for.name}` : STATUS_WORDS.waiting,
+    }
   }
   if (stepState(step) === 'running' && decidedCase(step) !== undefined)
     return { tone: 'ready', label: DONE_WORD }

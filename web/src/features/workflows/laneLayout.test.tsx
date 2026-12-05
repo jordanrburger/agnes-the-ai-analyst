@@ -569,6 +569,14 @@ describe('a rejected or refused step', () => {
   })
 })
 
+describe('a step that waits for someone else', () => {
+  it('has its own state, apart from running and from needs you', () => {
+    expect(runStateOf({ tone: 'waiting', label: 'Waiting for Bo Lindqvist' })).toBe('waiting')
+    expect(runStateOf({ tone: 'running', label: 'Running' })).toBe('running')
+    expect(runStateOf({ tone: 'needs-you', label: 'Needs you' })).toBe('needs')
+  })
+})
+
 describe('a loop that wraps over several rows', () => {
   const step = (n: number) => ({ [`s${n}`]: { call: 'agnes.query' } })
   const WIDE = {

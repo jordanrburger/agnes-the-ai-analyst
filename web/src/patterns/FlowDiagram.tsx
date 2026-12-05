@@ -363,6 +363,7 @@ function ProblemMark({ problem }: { problem: FlowProblem }) {
 export type RunState =
   | 'done'
   | 'running'
+  | 'waiting'
   | 'failed'
   | 'needs'
   | 'stopped'
@@ -381,8 +382,9 @@ export function runStateOf(status: FlowStatus | undefined): RunState {
     case 'stuck':
       return 'needs'
     case 'running':
-    case 'waiting':
       return 'running'
+    case 'waiting':
+      return 'waiting'
     default:
       return 'stopped'
   }
@@ -394,6 +396,7 @@ const STATE_GLYPH: Partial<
   done: CheckIcon,
   failed: XIcon,
   needs: TriangleAlertIcon,
+  waiting: ClockIcon,
   stopped: OctagonAlertIcon,
   rejected: BanIcon,
 }
@@ -2096,6 +2099,7 @@ const STATE_KEY: readonly (readonly [RunState, string])[] = [
   ['running', STATUS_WORDS.running],
   ['failed', STATUS_WORDS.failed],
   ['needs', STATUS_WORDS['needs-you']],
+  ['waiting', STATUS_WORDS.waiting],
   ['stopped', STATUS_WORDS.stopped],
   ['rejected', REJECTED_WORD],
   ['pending', STATUS_WORDS.scheduled],
@@ -2111,13 +2115,16 @@ function StateLegend({
   const present = new Set<RunState>()
   const skipped = new Set<string>()
   let rejectedWord: string = REJECTED_WORD
+  const waitingWords = new Set<string>()
   for (const node of nodes) {
     if (!['card', 'gate', 'stack'].includes(node.shape)) continue
     const status = statuses[node.id]
     present.add(runStateOf(status))
     if (status?.skipped) skipped.add(status.label)
     if (status?.rejected) rejectedWord = status.label
+    if (status && runStateOf(status) === 'waiting') waitingWords.add(status.label)
   }
+  const waitingWord = waitingWords.size === 1 ? [...waitingWords][0]! : STATUS_WORDS.waiting
   const shown = STATE_KEY.filter(([state]) => present.has(state))
   const pendingWord = skipped.has("Didn't run") ? "Didn't run" : STATUS_WORDS.scheduled
   return (
@@ -2125,7 +2132,13 @@ function StateLegend({
       {shown.map(([state, word]) => (
         <span key={state} className="flow-diagram__state" data-state={state}>
           <span className="flow-diagram__state-swatch" />
-          {state === 'pending' ? pendingWord : state === 'rejected' ? rejectedWord : word}
+          {state === 'pending'
+            ? pendingWord
+            : state === 'rejected'
+              ? rejectedWord
+              : state === 'waiting'
+                ? waitingWord
+                : word}
         </span>
       ))}
     </div>

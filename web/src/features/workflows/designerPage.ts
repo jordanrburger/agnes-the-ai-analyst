@@ -121,12 +121,18 @@ export function pageAbout({
       return { about: { name: 'design', title: 'the design' }, context: { tab } }
     case 'runs': {
       if (runId) {
-        const waiting =
-          run !== undefined &&
-          (run.steps as unknown as RunStep[]).some((step) => step.waits_for != null)
-        const title = run
-          ? `${lower(runName(run.run, now))} (${waiting ? 'waiting for you' : runMark(run.run).label.toLowerCase()})`
-          : 'this run'
+        const waits = run
+          ? (run.steps as unknown as RunStep[]).flatMap((step) =>
+              step.waits_for ? [step.waits_for] : [],
+            )
+          : []
+        const held = waits.find((wait) => wait.you) ?? waits[0]
+        const word = held
+          ? `waiting for ${held.you ? 'you' : (held.name ?? 'someone')}`
+          : run
+            ? runMark(run.run).label.toLowerCase()
+            : ''
+        const title = run ? `${lower(runName(run.run, now))} (${word})` : 'this run'
         return {
           about: { name: `run:${runId}`, title },
           context: { tab, run_id: runId, ...(run ? { summary: runSummary(run) } : {}) },
