@@ -770,7 +770,10 @@ describe('the waiting mark', () => {
     render(
       <StepCardHead
         title="Review the large invoice"
-        status={{ tone: 'waiting', label: 'Waiting for Bo Lindqvist (handed over from Dana Novak)' }}
+        status={{
+          tone: 'waiting',
+          label: 'Waiting for Bo Lindqvist (handed over from Dana Novak)',
+        }}
       />,
     )
     const word = screen.getByText('Waiting for Bo Lindqvist (handed over from Dana Novak)')
@@ -796,10 +799,12 @@ describe('a run that waits for you and for someone else', () => {
       waits_for: { kind: 'question', who: 'person', name, you },
     })
     const run = { ...RUN_LIVE, state: 'running' } as never
-    expect(runSentence(run, [wait('Verify Admin', true), wait('Bo Lindqvist', false)] as never)).toBe(
-      'Waiting for you',
+    expect(
+      runSentence(run, [wait('Verify Admin', true), wait('Bo Lindqvist', false)] as never),
+    ).toBe('Waiting for you')
+    expect(runSentence(run, [wait('Bo Lindqvist', false)] as never)).toBe(
+      'Waiting for Bo Lindqvist',
     )
-    expect(runSentence(run, [wait('Bo Lindqvist', false)] as never)).toBe('Waiting for Bo Lindqvist')
   })
 })
 
@@ -827,9 +832,7 @@ describe('a step whose rounds wait for you and for someone else', () => {
       [mine, theirs],
       [theirs, mine],
     ]) {
-      const tones = Object.values(
-        overlayFor(model, steps as never),
-      ).map((status) => status.tone)
+      const tones = Object.values(overlayFor(model, steps as never)).map((status) => status.tone)
       expect(tones).toContain('needs-you')
     }
   })
