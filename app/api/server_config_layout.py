@@ -6528,6 +6528,16 @@ FIELDS: dict[str, _Field] = {
         "help": "The address the server binds to. Nothing reads it live, so changing it currently has no effect.",
         "hidden": "unused",
     },
+    "security.ssrf_allowed_hosts": {
+        "label": "Hosts allowed on a private network",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Host names {brand} may reach on a private network address, such as an internal git server "
+        "or MCP server. Covers admin URLs, SSO issuers and MCP sign-in. Loopback and cloud metadata "
+        "addresses stay refused. Applies without a restart.",
+    },
     "theme.*": {
         "label": "Custom brand colors and fonts",
         "area": "look",

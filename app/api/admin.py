@@ -1612,6 +1612,33 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
     )
 
 
+_SSRF_ALLOWED_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+
+
+def _validate_security_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("security")
+    if not isinstance(section, dict) or "ssrf_allowed_hosts" not in section:
+        return
+    raw = section["ssrf_allowed_hosts"]
+    if raw is None:
+        return
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise HTTPException(status_code=422, detail="security.ssrf_allowed_hosts must be a list of host names")
+    hosts: list[str] = []
+    for item in raw:
+        host = item.strip().lower()
+        if not host:
+            continue
+        if len(host) > 253 or not _SSRF_ALLOWED_HOST_RE.match(host):
+            raise HTTPException(
+                status_code=422,
+                detail=f"security.ssrf_allowed_hosts: {item!r} is not a host name (no scheme, port, path or wildcard)",
+            )
+        if host not in hosts:
+            hosts.append(host)
+    section["ssrf_allowed_hosts"] = hosts
+
+
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
     server = sections.get("server")
     if not isinstance(server, dict):
@@ -6013,6 +6040,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "teams",
     "theme",
     "server",
+    "security",
     "auth",
     "ai",
     "materialize",
@@ -6329,7 +6357,7 @@ _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
 # dialog before submitting them. The API accepts them; this list exists so
 # the audit entry can flag the change as high-risk and the UI can surface
 # the right warning copy.
-_DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
+_DANGER_SECTIONS: tuple[str, ...] = ("auth", "server", "security")
 
 # Field-level danger: a section that is mostly harmless branding/config but
 # carries a few leaves that are raw markup BY DESIGN — trusted-operator HTML/JS
@@ -6494,6 +6522,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
+    "security": "live",
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
     "email": "live",
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
@@ -8985,6 +9014,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "knowledge (company memory, notes, proposals, checks, decisions, open questions) is copied in full. "
                 "Copies made before a later change stay until a reset. Read on every run."
             ),
+        },
+    },
+    "security": {
+        "ssrf_allowed_hosts": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": "Host names Agnes may reach on a private network address (for example an internal git "
+            "server or MCP server): admin URLs, SSO issuers and MCP OAuth sign-in. Loopback, link-local and "
+            "cloud metadata addresses stay refused. Applies without a restart.",
         },
     },
     "ops_export": {
@@ -17176,6 +17215,7 @@ def update_server_config(
     sections = _apply_search_model_choice(sections, _load_current_instance_yaml().get("search"))
     expanded = copy.deepcopy(sections)
     _validate_server_section(sections)
+    _validate_security_section(sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
