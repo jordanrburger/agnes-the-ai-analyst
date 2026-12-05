@@ -54,12 +54,12 @@ def discover_get_routes() -> tuple[list[str], str | None, str | None]:
             failure = f"{OPENAPI_PATH} unavailable after {attempt} attempt(s): {type(exc).__name__}"
             continue
         spec = json_or_none(response) if response.status_code == 200 else None
-        if isinstance(spec, dict) and isinstance(spec.get("paths"), dict):
+        if isinstance(spec, dict) and isinstance(spec.get("openapi"), str) and isinstance(spec.get("paths"), dict):
             routes = sorted(
                 path
                 for path, operations in spec["paths"].items()
                 if isinstance(operations, dict)
-                and "get" in operations
+                and isinstance(operations.get("get"), dict)
                 and "{" not in path
                 and path.startswith("/")
                 and not path.startswith("//")
