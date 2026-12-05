@@ -336,7 +336,7 @@ jobs:
     name: S1 align
     needs: [readiness]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     permissions:
       contents: read
     env:

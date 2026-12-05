@@ -12,8 +12,14 @@ import urllib.request
 OPENAPI_PATH = "/openapi.json"
 
 
+class RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def warm(base_url: str, token: str, *, attempts: int, timeout_s: float) -> str | None:
     url = base_url.rstrip("/") + OPENAPI_PATH
+    opener = urllib.request.build_opener(RefuseRedirect)
     failure = "not attempted"
     for attempt in range(1, attempts + 1):
         request = urllib.request.Request(
@@ -21,7 +27,7 @@ def warm(base_url: str, token: str, *, attempts: int, timeout_s: float) -> str |
         )
         started = time.monotonic()
         try:
-            with urllib.request.urlopen(request, timeout=timeout_s) as response:
+            with opener.open(request, timeout=timeout_s) as response:
                 size = len(response.read())
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             failure = f"attempt {attempt}: {type(exc).__name__}"

@@ -63,7 +63,10 @@ def discover_get_routes() -> tuple[list[str], str | None, str | None]:
                 and "{" not in path
                 and excluded_reason(path) is None
             )
-            return routes, None, None
+            if routes:
+                return routes, None, None
+            failure = f"{OPENAPI_PATH} lists no GET route to sweep after {attempt} attempt(s)"
+            continue
         failure = f"{OPENAPI_PATH} unavailable after {attempt} attempt(s): {brief(response)}"
     return [], None, failure
 
@@ -79,8 +82,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         )
         return
     if failure:
-        metafunc.parametrize(("role", "route"), [pytest.param("none", failure, id="openapi-unavailable")])
-        return
+        pytest.fail(f"route sweep cannot run: {failure}", pytrace=False)
     cases = [
         pytest.param(role, route, id=f"{role}:{route}")
         for route in routes
@@ -92,14 +94,10 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
 
 @pytest.fixture
 def role_client(request, role):
-    if role == "none":
-        return None
     return request.getfixturevalue(role)
 
 
 def test_get_route(role, route, role_client, remote_config):
-    if role == "none":
-        pytest.fail(f"route sweep did not run: {route}", pytrace=False)
     try:
         response = role_client.get(route)
     except httpx.TimeoutException:
