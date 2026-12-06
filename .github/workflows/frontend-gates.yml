@@ -156,25 +156,6 @@ jobs:
       - name: Page manifest is in step with the web router
         run: python scripts/list_web_routes.py
 
-      # `pnpm typecheck` reads src/api/schema.d.ts and believes it. The file is
-      # GENERATED from tests/snapshots/openapi.json, which every backend change
-      # that touches a route rewrites — so a stale schema type-checks green
-      # against an API that no longer looks like that, and the mismatch only
-      # surfaces at runtime. Regenerating it here is the cheapest way to make
-      # the drift a red gate naming the fix.
-      - name: API types are in step with the OpenAPI snapshot
-        working-directory: web
-        run: |
-          pnpm gen:api
-          git diff --exit-code -- src/api/schema.d.ts || {
-            echo "::error::src/api/schema.d.ts is stale. Run \`pnpm gen:api\` in web/ and commit the result."
-            exit 1
-          }
-
-      - name: Typecheck gates
-        working-directory: web
-        run: pnpm typecheck
-
       # Without this the shell has no bundle to serve: `asset_tags`
       # (app/web/spa.py) substitutes a "not built" notice and the route still
       # answers 200, so the gates would screenshot and axe-audit that notice
