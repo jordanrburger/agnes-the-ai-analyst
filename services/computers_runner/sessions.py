@@ -4,7 +4,6 @@ import asyncio
 import base64
 import json
 import posixpath
-import signal
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -148,11 +147,12 @@ if os.path.isdir(root):
 print(json.dumps(rows))
 """
 
-KILL_TREE_SCRIPT = r"""
+TREE_SIGNAL_SCRIPT = r"""
 import os, signal, sys
 
-root = int(sys.argv[1])
-marker = ("AGNES_COMPUTER_SESSION=%s" % sys.argv[2]).encode() if len(sys.argv) > 2 else None
+mode = sys.argv[1]
+root = int(sys.argv[2])
+marker = ("AGNES_COMPUTER_SESSION=%s" % sys.argv[3]).encode() if len(sys.argv) > 3 else None
 if not os.path.exists("/proc/%d" % root):
     sys.exit(1)
 
@@ -197,6 +197,9 @@ def send(pids, signum):
             pass
 
 
+if mode == "cont":
+    send(tree(), signal.SIGCONT)
+    sys.exit(0)
 seen = set()
 while True:
     pids = [pid for pid in tree() if pid not in seen]
@@ -204,8 +207,10 @@ while True:
         break
     send(pids, signal.SIGSTOP)
     seen.update(pids)
-send(seen, signal.SIGKILL)
+if mode == "kill":
+    send(seen, signal.SIGKILL)
 """
+TREE_SIGNAL_MODES = {SIGNALS["STOP"]: "stop", SIGNALS["CONT"]: "cont", SIGNALS["KILL"]: "kill"}
 
 FOLLOW_SCRIPT = r"""
 import os, sys, time
@@ -380,8 +385,8 @@ class SessionRegistry:
     async def signal(self, incus: Incus, name: str, state: SessionState, signum: int) -> None:
         if state.pid is None:
             raise SessionExited(state.session_id)
-        if signum == signal.SIGKILL:
-            argv = [PYTHON, "-c", KILL_TREE_SCRIPT, str(state.pid), state.session_id]
+        if signum in TREE_SIGNAL_MODES:
+            argv = [PYTHON, "-c", TREE_SIGNAL_SCRIPT, TREE_SIGNAL_MODES[signum], str(state.pid), state.session_id]
         else:
             argv = [KILL, f"-{signum}", str(state.pid)]
         code, _, _ = await incus.run(name, argv)
