@@ -659,6 +659,90 @@ def test_a_decision_write_waits_for_an_erase_in_progress(pg_engine_at_head):
     assert repo.get("analyst", "erasing")["decision"] == "normal"
 
 
+def _with_a_new_category(actions=None):
+    from src.session_sensitivity.policy import (
+        DEFAULT_ACTIONS,
+        DEFAULT_BUILTIN_CATEGORIES,
+        BuiltinCategory,
+        SensitivityConfig,
+    )
+
+    return SensitivityConfig(
+        builtin_categories={**DEFAULT_BUILTIN_CATEGORIES, "legal": BuiltinCategory("legal?", 50.0, "max")},
+        actions={**DEFAULT_ACTIONS, "legal": "off", **(actions or {})},
+    )
+
+
+def _quiet_erase(repo, thread_id):
+    from datetime import timedelta
+
+    ended = datetime.now(UTC) - timedelta(days=30)
+    _rate(
+        repo,
+        thread_id,
+        "erase",
+        categories={**SCORED, "personal": {"score": 90.0, "decision": "yes"}},
+        chunks=SCORED_CHUNKS,
+        versions={"thresholds": "old"},
+        last_event_at=ended,
+        content_seen_at=ended,
+    )
+
+
+def test_a_rating_the_new_thresholds_cannot_recompute_is_stamped_and_keeps_its_verdicts(pg_engine_at_head, monkeypatch):
+    from src.session_sensitivity.builtin import thresholds_digest
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _quiet_erase(repo, "kept")
+    config = _with_a_new_category()
+    _redecide(repo, monkeypatch, config)
+    row = repo.get("analyst", "kept")
+    assert row["decision"] == "erase"
+    assert row["versions"]["thresholds"] == thresholds_digest(config.builtin_categories)
+
+
+def test_a_rating_the_new_thresholds_cannot_recompute_follows_a_looser_action(pg_engine_at_head, monkeypatch):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _quiet_erase(repo, "released")
+    _redecide(repo, monkeypatch, _with_a_new_category({"personal": "record"}))
+    row = repo.get("analyst", "released")
+    assert (row["decision"], row["erase_due_at"]) == ("normal", None)
+
+
+def test_changed_actions_never_release_a_rating_that_waits_for_new_thresholds(pg_engine_at_head, monkeypatch):
+    from datetime import timedelta
+
+    from app.worker import kinds_session_sensitivity as worker
+    from src.session_sensitivity.policy import DEFAULT_ACTIONS, SensitivityConfig, erase_delay
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    ended = datetime.now(UTC) - timedelta(days=2)
+    _rate(
+        repo,
+        "held",
+        "restrict",
+        categories={
+            **SCORED,
+            "mnpi": {"score": 60.0, "decision": "yes"},
+            "secrets": {"score": 0.0, "decision": "no", "by": "rule"},
+        },
+        chunks=SCORED_CHUNKS,
+        versions={"thresholds": "old", "actions": "old"},
+        last_event_at=ended,
+        content_seen_at=ended,
+    )
+    base = _stricter_mnpi()
+    config = SensitivityConfig(
+        builtin_categories=base.builtin_categories, actions={**DEFAULT_ACTIONS, "mnpi": "record"}
+    )
+    run = worker._Run(repo, None, config)
+    run.redecide_row(repo.actions_stale_page(run.digest, 10)[0], datetime.now(UTC), erase_delay(config))
+    row = repo.get("analyst", "held")
+    assert (row["decision"], row["versions"]["actions"]) == ("restrict", run.digest)
+    _redecide(repo, monkeypatch, config)
+    assert repo.get("analyst", "held")["decision"] == "normal"
+
+
 def _redecide(repo, monkeypatch, config):
     from app import instance_config
     from src import session_purge, session_sensitivity_purge

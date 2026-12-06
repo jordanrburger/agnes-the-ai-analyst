@@ -119,9 +119,17 @@ def _thresholds_redecide(
             [(chunk["chars"], (chunk["details"] or {}).get("scores")) for chunk in chunks],
             config.builtin_categories,
         )
-        if rated is None or missing_required(rated, config.actions):
-            return None
         stored, legacy = stored_categories(row["categories"])
+        quiet = not (
+            _running(row["last_event_at"], config.quiet_minutes, now) or row["content_seen_at"] is None or legacy
+        )
+        if rated is None or missing_required(rated, config.actions):
+            kept = never_looser(
+                row["decision"],
+                decide(stored, config.actions),
+                running=not quiet or missing_required(stored, config.actions),
+            )
+            return DecisionChange(kept, versions={"thresholds": digest})
         builtin = {name: value for name, value in rated.items() if name not in RULE_CATEGORIES}
         decision = never_looser(
             row["decision"],

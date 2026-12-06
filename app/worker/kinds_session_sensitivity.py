@@ -14,6 +14,7 @@ from app.worker.registry import Deferred
 from src.repository_errors import RequiresPostgresBackend
 from src.session_sensitivity.contract import CategoryResult, ChunkRecord, Provider, Rating, RatingPlan
 from src.session_sensitivity.events import SessionEvent, chat_events, checked_prefix, content_origin, session_events
+from src.session_sensitivity.builtin import thresholds_digest
 from src.session_sensitivity.policy import (
     ERASE,
     NORMAL,
@@ -136,6 +137,7 @@ class _Run:
         self.provider = provider
         self.config = config
         self.digest = actions_digest(config.actions)
+        self.thresholds = thresholds_digest(config.builtin_categories)
         self.held: list[tuple[str, str]] = []
         self.result: dict[str, Any] = _result()
         self.active: deque[_Job] = deque()
@@ -174,7 +176,7 @@ class _Run:
                 return None
             decision, fresh, partial = self.redecided(current, _active_at(row, current), categories, legacy, now)
             held_until_session_ends = decision != fresh and not legacy and not partial
-            if held_until_session_ends:
+            if held_until_session_ends and not self.awaits_thresholds(current):
                 return None
             return DecisionChange(decision, versions={"actions": self.digest})
 
@@ -193,9 +195,21 @@ class _Run:
         decision = never_looser(
             row["decision"],
             fresh,
-            running=_running(active_at, self.config, now) or row["content_seen_at"] is None or legacy or partial,
+            running=_running(active_at, self.config, now)
+            or row["content_seen_at"] is None
+            or legacy
+            or partial
+            or self.awaits_thresholds(row),
         )
         return decision, fresh, partial
+
+    def awaits_thresholds(self, row: Mapping[str, Any]) -> bool:
+        return (
+            row.get("provider") == "builtin"
+            and row.get("thresholds_version") != 0
+            and bool(row.get("categories"))
+            and (row.get("versions") or {}).get("thresholds", self.thresholds) != self.thresholds
+        )
 
     def rescan(self, row: Mapping[str, Any], now: datetime, erase_after: timedelta) -> None:
         events, _raw = _source_events(row)
@@ -219,7 +233,7 @@ class _Run:
             return DecisionChange(
                 decision,
                 categories={name: category_entry(name, value, by, floor=legacy) for name, (value, by) in rules.items()},
-                versions={"actions": self.digest} if decision == fresh else {},
+                versions={"actions": self.digest} if decision == fresh or self.awaits_thresholds(current) else {},
                 archive=True,
             )
 
