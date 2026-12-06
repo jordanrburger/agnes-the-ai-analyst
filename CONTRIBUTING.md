@@ -1062,6 +1062,22 @@ aggregates every job above and treats a job its scope did not need as
 "skipped", not failed) and `docker-build`; shard counts change job names like
 `test-pg (21)`, never a required check.
 
+The weights the shards pack with come from the merge queue's own runs.
+`shard-weights.yml` runs daily on `main`: `scripts/ci/queue_durations.py` reads
+the JUnit reports of the three newest green merge-queue runs that ran the full
+suite and publishes each test's median time as the `shard-weights` artifact.
+`decide` takes the newest artifact that is at most 14 days old (repository
+variable `SHARD_WEIGHTS_MAX_AGE_DAYS`), and every `test-shard` and `test-pg` job
+of the run fetches that same file and checks its SHA-256, because jobs that
+packed with different weights would skip or repeat tests. With no usable
+artifact, or with the repository variable `SHARD_WEIGHTS=committed`, the jobs
+pack with the committed `.test_durations`. That file still feeds the local
+lanes, the shard sizing of a pull request's selection and
+`scripts/ci/suite_cpu_ratchet.py`. To refresh it, download the `shard-weights`
+artifact of the latest `Shard weights` run, copy it over `.test_durations` and
+open a pull request; Devin skips a diff of that size, so it needs a person's
+approval.
+
 **A PR that gets no CI is not reviewable, whatever it targets.** `ci.yml`'s
 `pull_request` trigger runs only for PRs into `main` and `integration` — the
 filter was removed once (67c80b378) and deliberately re-added (ce4f16cb2) to
