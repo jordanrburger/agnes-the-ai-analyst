@@ -22,6 +22,7 @@ export interface Facet<T> {
   countsCover?: boolean
   single?: boolean
   toggle?: boolean
+  description?: string
   match?: FacetMatch
   onMatchChange?: (match: FacetMatch) => void
   matchLabel?: string

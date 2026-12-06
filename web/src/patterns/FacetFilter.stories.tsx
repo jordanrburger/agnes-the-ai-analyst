@@ -221,6 +221,27 @@ export const ServerCounts: Story = {
   },
 }
 
+const LARGE_FACET = {
+  key: 'large',
+  label: 'Large',
+  description: 'Tables with more than a million rows.',
+  values: (row: Dataset) => (row.rows > 1_000_000 ? ['large'] : []),
+  options: ['large'],
+  toggle: true,
+}
+
+export const OnOffRow: Story = {
+  args: { facets: [...DATASET_FACETS, LARGE_FACET], counts: true },
+  play: async () => {
+    const body = within(document.body)
+    await userEvent.click(body.getByRole('button', { name: /Filter/ }))
+    const row = await body.findByRole('checkbox', { name: 'Large' })
+    await expect(row).toHaveAccessibleDescription('Tables with more than a million rows.')
+    await userEvent.click(row)
+    await expect(row).toBeChecked()
+  },
+}
+
 export const WithChips: Story = {
   render: (args) => (
     <FilterWithChips

@@ -483,6 +483,35 @@ describe('FacetFilter — counts from the server', () => {
   })
 })
 
+describe('FacetFilter — on/off row', () => {
+  it('names the row by its label, describes it and applies its one value', () => {
+    const onChange = vi.fn()
+    const parked: Facet<Row> = {
+      key: 'parked',
+      label: 'Parked',
+      description: 'The send to the support tracker failed.',
+      values: () => [],
+      options: ['parked'],
+      counts: { parked: 2 },
+      toggle: true,
+    }
+    render(
+      <FacetFilter
+        label="Filter reports"
+        facets={[parked]}
+        rows={rows}
+        selection={{}}
+        onChange={onChange}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    const box = screen.getByRole('checkbox', { name: 'Parked' })
+    expect(box).toHaveAccessibleDescription('The send to the support tracker failed.')
+    fireEvent.click(box)
+    expect(onChange).toHaveBeenCalledWith({ parked: ['parked'] })
+  })
+})
+
 describe('menuMaxHeight', () => {
   it('leaves the CSS cap when the room below is larger', () => {
     expect(menuMaxHeight(100, 1000, 600)).toBeNull()

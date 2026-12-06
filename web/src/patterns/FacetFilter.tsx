@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -590,22 +591,21 @@ export function FacetFilter<T>({
             const catOpen = openCat === f.key
             if (f.toggle) {
               return (
-                <Label className="fbar-cat fbar-cat__toggle" data-cat={f.key} key={f.key}>
-                  <Checkbox
-                    checked={picked.length > 0}
-                    onCheckedChange={() =>
-                      onChange(
-                        picked.length > 0
-                          ? without(selection, f.key)
-                          : { ...selection, [f.key]: [options[0]!] },
-                      )
-                    }
-                  />
-                  <span className="fbar-cat__label">{f.label}</span>
-                  {optionCounts && (
-                    <span className="fbar-menu__opt-n">{optionCounts.get(options[0]!) ?? 0}</span>
-                  )}
-                </Label>
+                <ToggleRow
+                  key={f.key}
+                  facetKey={f.key}
+                  label={f.label}
+                  description={f.description}
+                  checked={picked.length > 0}
+                  count={optionCounts ? (optionCounts.get(options[0]!) ?? 0) : undefined}
+                  onCheckedChange={() =>
+                    onChange(
+                      picked.length > 0
+                        ? without(selection, f.key)
+                        : { ...selection, [f.key]: [options[0]!] },
+                    )
+                  }
+                />
               )
             }
             return (
@@ -695,6 +695,51 @@ export function FacetFilter<T>({
         </div>
       )}
     </div>
+  )
+}
+
+function ToggleRow({
+  facetKey,
+  label,
+  description,
+  checked,
+  count,
+  onCheckedChange,
+}: {
+  facetKey: string
+  label: string
+  description?: string
+  checked: boolean
+  count?: number
+  onCheckedChange: () => void
+}) {
+  const id = useId()
+  return (
+    <Label className="fbar-cat fbar-cat__toggle" data-cat={facetKey}>
+      <span className="fbar-cat__box">
+        <Checkbox
+          checked={checked}
+          aria-labelledby={`${id}-label`}
+          aria-describedby={description ? `${id}-description` : undefined}
+          onCheckedChange={onCheckedChange}
+        />
+      </span>
+      <span className="fbar-cat__text">
+        <span className="fbar-cat__label" id={`${id}-label`}>
+          {label}
+        </span>
+        {description && (
+          <span className="fbar-cat__description" id={`${id}-description`}>
+            {description}
+          </span>
+        )}
+      </span>
+      {count !== undefined && (
+        <span className="fbar-cat__end">
+          <span className="fbar-menu__opt-n">{count}</span>
+        </span>
+      )}
+    </Label>
   )
 }
 

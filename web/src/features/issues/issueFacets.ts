@@ -145,7 +145,13 @@ function facetFor(
       single: true,
       display: (v) => CREATED_LABELS[v as IssueCreatedWindow] ?? v,
     }
-  if (key === 'parked') return { ...base, options: [PARKED], toggle: true }
+  if (key === 'parked')
+    return {
+      ...base,
+      options: [PARKED],
+      toggle: true,
+      description: 'The send to the support tracker failed.',
+    }
   return {
     ...base,
     ...(key === 'team' ? { order: [WAITING_TEAM, NO_TEAM] } : {}),
