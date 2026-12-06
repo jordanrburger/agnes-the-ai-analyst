@@ -969,6 +969,21 @@ fails locally while CI is green. And always pass `connectors/` next to
 `tests/`: every connector keeps its tests beside its code, so `tests/` alone
 silently skips them.
 
+For a focused check of the GoogleSQL lexer’s scaling, run
+`.venv/bin/python scripts/dev/googlesql_benchmark.py` from any worktree.
+Concurrent callers on the same machine share one run of all ten cases. A
+successful result is reusable for 24 hours with matching source, interpreter
+and host inputs. Use `--fresh` to measure again. Each call prints JSON with
+the outcome and the benchmark process's user and system CPU time. The local
+`--lane impacted` run shares this measurement when it selects all ten cases.
+A directly named pytest reproduction and CI both measure the cases afresh.
+
+When a CI main shard selects the benchmark, its step summary compares the
+earlier prediction to the fresh pytest cases. The `googlesql-shadow-v1-*`
+artifact records the donor, the number of matching cases and the measured
+CPU and case times. A predicted pass followed by a failure is a false green.
+Only the fresh suite decides the merge check.
+
 **A documentation-only change needs no lane.** Run
 `python3 scripts/verify_syncmap.py` and the always-run doc guards listed in
 `scripts/ci/ci_scope.py` (`ALWAYS_RUN`), and stop there. A lane over prose

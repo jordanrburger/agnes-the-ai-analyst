@@ -85,6 +85,8 @@ jobs:
       checks: read
       pull-requests: read
     outputs:
+      googlesql_source: ${{ steps.googlesql.outputs.source }}
+      googlesql_history: ${{ steps.googlesql.outputs.history }}
       ejected: ${{ steps.retest.outputs.ejected }}
       retest_count: ${{ steps.retest.outputs.retest_count }}
       scope: ${{ steps.scope.outputs.scope }}
@@ -229,6 +231,15 @@ jobs:
               echo "- No coverage-map artifact was available: the coverage selector ran its rule layer only"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Look up previous GoogleSQL observations
+        id: googlesql
+        if: steps.scope.outputs.main_groups != '[]' && (steps.scope.outputs.scope == 'full' || contains(steps.scope.outputs.tests, 'tests/test_bq_pushdown_googlesql_reading.py'))
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 -m scripts.ci.googlesql_shadow lookup
 
   docs-tests:
     needs: decide
@@ -444,13 +455,36 @@ jobs:
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
+          if grep -Eq '^tests/test_bq_pushdown_googlesql_reading\.py($|#|::)' "$shard_list"; then
+            python3 -m scripts.ci.googlesql_shadow predict || echo "::warning::GoogleSQL shadow prediction unavailable"
+          fi
           pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
+          GOOGLESQL_HISTORY: ${{ needs.decide.outputs.googlesql_history }}
+          GOOGLESQL_SHADOW_IMAGE_DIGEST: ${{ vars.AGNES_CI_RUNNER_IMAGE_DIGEST }}
           TESTING: "1"
           SCOPE: ${{ needs.decide.outputs.scope }}
           TESTS: ${{ needs.decide.outputs.tests }}
           EVENT: ${{ github.event_name }}
           AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
+
+      - name: Compare GoogleSQL prediction with fresh cases
+        id: googlesql_observe
+        if: always() && steps.tests.outputs.googlesql_selected == 'true'
+        continue-on-error: true
+        env:
+          GOOGLESQL_SHARD: ${{ matrix.group }}
+        run: python3 -m scripts.ci.googlesql_shadow observe
+
+      - name: Keep GoogleSQL shadow observation
+        if: always() && steps.googlesql_observe.outputs.observed == 'true' && needs.decide.outputs.googlesql_source != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: googlesql-shadow-v1-${{ needs.decide.outputs.googlesql_source }}${{ steps.googlesql_observe.outputs.suffix }}
+          path: ${{ runner.temp }}/googlesql-shadow.json
+          retention-days: 3
+          overwrite: true
 
       - name: Keep the JUnit report of the nightly
         if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
