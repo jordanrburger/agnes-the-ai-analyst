@@ -460,6 +460,16 @@ def test_a_full_suite_diff_touching_web_inputs_still_runs_the_web_jobs(
     assert _plan(repo, impacted_base, head, impacted=False).web is True
 
 
+def test_a_file_outside_web_that_a_web_source_imports_runs_the_web_jobs(repo: Path, impacted_base: str) -> None:
+    start = _commit(
+        repo,
+        {"web/src/patterns/name.ts": "import names from '../../../src/names.json'\n", "src/names.json": "{}\n"},
+        "import",
+    )
+    head = _commit(repo, {"src/names.json": '{"a": 1}\n'}, "names")
+    assert _plan(repo, start, head, impacted=False).web is True
+
+
 def test_a_full_suite_forced_by_a_bad_sha_keeps_the_web_jobs(repo: Path, impacted_base: str) -> None:
     result = _plan(repo, impacted_base, "0" * 40, impacted=False)
     assert (result.scope, result.web) == (FULL, True)
