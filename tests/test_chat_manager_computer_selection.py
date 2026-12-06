@@ -314,11 +314,8 @@ def test_a_computer_keeps_only_its_newest_paused_runners(wired):
             last_activity=datetime.now(UTC),
         )
         assert routing.claim_session(sessions[i], routing.this_gateway_id())
-    mgr._live[sessions[1]].sinks.append(
-        SimpleNamespace(participant_email="u@x", sink=MagicMock(supports_approvals=False))
-    )
     mgr._live[sessions[2]].sinks.append(
-        SimpleNamespace(participant_email="u@x", sink=MagicMock(supports_approvals=True))
+        SimpleNamespace(participant_email="u@x", sink=MagicMock(supports_approvals=False))
     )
     assert routing.claim_session(sessions[3], "another-gateway")
 

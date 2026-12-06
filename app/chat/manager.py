@@ -15590,14 +15590,13 @@ class ChatManager:
         session_lock = self._get_session_lock(session.id)
         live = self._live.get(session.id)
         if session_lock.locked() or (
-            live is not None
-            and (live.state != SessionState.PAUSED or live._resume_lock.locked() or _approval_attended(live))
+            live is not None and (live.state != SessionState.PAUSED or live._resume_lock.locked() or live.sinks)
         ):
             return False
         async with session_lock:
             async with live._resume_lock if live is not None else contextlib.nullcontext():
                 if self._live.get(session.id) is not live or (
-                    live is not None and (live.state != SessionState.PAUSED or _approval_attended(live))
+                    live is not None and (live.state != SessionState.PAUSED or live.sinks)
                 ):
                     return False
                 gateway_id = routing.this_gateway_id()
