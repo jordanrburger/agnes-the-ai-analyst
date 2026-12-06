@@ -322,6 +322,25 @@ def test_a_capped_run_redecides_up_to_the_cap_and_the_next_run_continues(job):
     assert _stale_for(job, changed) == []
 
 
+def test_the_redecide_wave_takes_at_most_half_the_run_and_never_pauses_after_its_cap(job, monkeypatch):
+    from app.worker import kinds_session_sensitivity
+
+    pauses, deadlines = [], []
+    monkeypatch.setattr(kinds_session_sensitivity, "REDECIDE_PAGE", 1)
+    monkeypatch.setattr(kinds_session_sensitivity.time, "sleep", pauses.append)
+    real = kinds_session_sensitivity._Run.redecide_on_actions
+
+    def spy(self, deadline):
+        deadlines.append(deadline - kinds_session_sensitivity.time.monotonic())
+        return real(self, deadline)
+
+    monkeypatch.setattr(kinds_session_sensitivity._Run, "redecide_on_actions", spy)
+    changed = _three_rated_and_actions_changed(job)
+    job.run(actions=changed, redecide_max_per_run=2, redecide_pause_ms=50)
+    assert pauses == [0.05]
+    assert deadlines[-1] <= kinds_session_sensitivity.BUDGET_SECONDS * 0.5
+
+
 def test_the_redecide_wave_pauses_between_pages(job, monkeypatch):
     from app.worker import kinds_session_sensitivity
 

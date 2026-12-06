@@ -2568,7 +2568,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "The rest waits for the next run; erasing those sessions waits too. 0 means no limit. 0 to 100000000.",
-        "hidden": "tuning",
     },
     "session_analysis.sensitivity.redecide.pause_ms": {
         "label": "Pause between pages of stored ratings decided again, milliseconds",
@@ -2576,7 +2575,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Spreads the load of a change to an action over time. 0 to 60000.",
-        "hidden": "tuning",
     },
     "session_analysis.sensitivity.builtin.questions_version": {
         "label": "Version of the built-in questions",

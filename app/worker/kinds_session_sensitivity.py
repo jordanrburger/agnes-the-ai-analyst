@@ -44,6 +44,7 @@ KIND = "session-sensitivity-rate"
 CHAT = "chat"
 CANDIDATE_LIMIT = 500
 REDECIDE_PAGE = 200
+REDECIDE_SHARE = 0.5
 LEASE_SECONDS = 600
 BUDGET_SECONDS = LEASE_SECONDS * 0.8
 CALL_SECONDS = LEASE_SECONDS * 0.9
@@ -170,6 +171,8 @@ class _Run:
                 return
             after = (rows[-1]["source"], rows[-1]["thread_id"])
             self.repo.save_redecide_cursor(self.digest, after)
+            if cap and seen >= cap:
+                return
             if pause:
                 time.sleep(min(pause, max(0.0, deadline - time.monotonic())))
 
@@ -636,7 +639,7 @@ def _sweep(
     run = _Run(repo, provider_for(config, call_deadline), config, now=one)
     try:
         if one is None:
-            run.redecide_on_actions(deadline)
+            run.redecide_on_actions(started + BUDGET_SECONDS * REDECIDE_SHARE)
         candidates = repo.due_candidates(
             CANDIDATE_LIMIT,
             since=repo.enabled_since(),
