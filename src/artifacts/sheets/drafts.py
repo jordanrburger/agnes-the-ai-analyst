@@ -666,7 +666,14 @@ class SheetDrafts:
             return self._published(artifact_id, written)
         raise PublishInProgress("someone is publishing this Sheet right now", hint="try again in a moment")
 
-    def create(self, actor: Any, *, title: str, xlsx: bytes | None) -> dict:
+    def create(
+        self,
+        actor: Any,
+        *,
+        title: str,
+        xlsx: bytes | None,
+        on_create: Callable[[Connection, str, int], None] | None = None,
+    ) -> dict:
         from app.instance_config import artifacts_config
 
         require_switch()
@@ -696,6 +703,8 @@ class SheetDrafts:
                 user_id=user_id,
                 agent_id=agent_id,
             )
+            if on_create is not None:
+                on_create(conn, artifact_id, number)
 
         try:
             artifact = self.svc.create(

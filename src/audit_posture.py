@@ -433,6 +433,17 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sharepoint/connections/{connection_id}/facts-extract": ("sharepoint_facts.extraction_triggered"),
     # -- app.api.admin_slack_secrets -------------------------------------------
     "DELETE /api/admin/slack-secrets/{name}": "slack.secret.clear",
+    "POST /api/knowledge-imports": "knowledge_import.connect_start",
+    "POST /api/knowledge-imports/token": "knowledge_import.connect",
+    "POST /api/knowledge-imports/{import_id}/close": "knowledge_import.close",
+    "POST /api/knowledge-imports/{import_id}/inventory": "knowledge_import.inventory_start",
+    "POST /api/knowledge-imports/{import_id}/cancel": "knowledge_import.inventory_cancel",
+    "POST /api/knowledge-imports/{import_id}/plans": "knowledge_import.plan_start",
+    "POST /api/knowledge-imports/{import_id}/runs": "knowledge_import.run_start",
+    "POST /api/knowledge-imports/{import_id}/runs/{run_id}/cancel": "knowledge_import.run_cancel",
+    "POST /api/knowledge-imports/{import_id}/verifications": "knowledge_import.verify_start",
+    "PUT /api/knowledge-imports/confluence/client-secret": "knowledge_import.secret.set",
+    "DELETE /api/knowledge-imports/confluence/client-secret": "knowledge_import.secret.clear",
     "PUT /api/admin/slack-secrets/{name}": "slack.secret.set",
     "PUT /api/admin/wallet/key": "wallet.key.set",
     "DELETE /api/admin/wallet/key": "wallet.key.delete",
@@ -1354,6 +1365,7 @@ POSTURE: dict[str, str] = {
     # of numbers per sample; there's nothing an admin needs to see PER
     # request beyond what the aggregate read below already answers.
     "POST /api/telemetry/web-journeys": "exempt:noise",
+    "POST /api/telemetry/web-events": "exempt:noise",
     "POST /api/otlp/v1/{signal}": "exempt:noise",
     "PUT /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.assign",
     "DELETE /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.unassign",
@@ -2080,6 +2092,15 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/ai/chat-gateway/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
+    "GET /api/knowledge-imports": "knowledge_import.read",
+    "GET /api/knowledge-imports/{import_id}": "knowledge_import.read",
+    "GET /api/knowledge-imports/{import_id}/report": "knowledge_import.read",
+    "GET /api/knowledge-imports/{import_id}/plans/{plan_id}": "knowledge_import.read",
+    "GET /api/knowledge-imports/{import_id}/runs": "knowledge_import.read",
+    "GET /api/knowledge-imports/{import_id}/runs/{run_id}": "knowledge_import.read",
+    "GET /api/knowledge-imports/{import_id}/runs/{run_id}/evidence": "knowledge_import.evidence_read",
+    "GET /api/knowledge-imports/confluence/callback": "knowledge_import.connect",
+    "GET /api/knowledge-imports/confluence/client-secret": "knowledge_import.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",
     "GET /api/admin/wallet/catalog": "wallet.catalog.read",
     "GET /api/v1/wallet/allowances": "wallet.allowance.read",
@@ -2221,6 +2242,7 @@ READ_POSTURE: dict[str, str] = {
     # Web-chat journey timings (#2951 phase 1) — a cross-user aggregate like
     # chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/web-journeys": "usage.web_journeys",
+    "GET /api/admin/telemetry/web-events": "usage.web_events",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "usage.facets",
     "GET /api/admin/telemetry/kpis": "usage.kpis",
@@ -3140,6 +3162,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
+    "GET /_pub/p/confluence/{cloud_id}/{page_id}": "exempt:noise",
     "GET /_pub/p/{share_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/pages": "exempt:noise",
     "GET /_pub/p/{share_id}/map": "artifact.read",
@@ -3327,6 +3350,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v1/me/shared-knowledge/search",
         "GET /api/v1/me/shared-knowledge/{owner}/files/{path:path}",
         "GET /api/source-credentials/callback",
+        "GET /api/knowledge-imports/confluence/callback",
         "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/v1/channel-seat/context/{contribution_id}",
         "GET /api/v1/agent-settings-changes",
@@ -3554,6 +3578,9 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-index": "job.run",
     "knowledge-repository-index": "job.run",
     "knowledge-repository-capture": "job.run",
+    "knowledge-import-sweep": "job.run",
+    "knowledge-import-inventory": "job.run",
+    "knowledge-import-run": "job.run",
     "artifact-event-sequence": "job.run",
     "artifact-visits-close": "job.run",
     "artifact-follow-backfill": "job.run",

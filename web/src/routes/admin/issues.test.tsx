@@ -686,3 +686,44 @@ describe('AdminIssuesPage thread', () => {
     }
   })
 })
+
+describe('AdminIssuesPage list state', () => {
+  const routedStatus = () =>
+    (lastRouter!.state.location.search as { status?: string; report?: string }).status
+
+  it('keeps the status in the address, with a report open', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?status=all&report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(routedStatus()).toBe('all')
+    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('Dashboard is slow')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
+    await waitFor(() => expect(routedStatus()).toBe('resolved'))
+    expect(
+      within(rowOf('Dashboard is slow')).getByRole('link', { name: 'Dashboard is slow' }),
+    ).toHaveAttribute('href', '/admin/issues?status=resolved&report=i2')
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Open' }))
+    await waitFor(() => expect(routedStatus()).toBeUndefined())
+    await screen.findByText('Export button does nothing')
+  })
+
+  it('shows how many reports match and loads the ones past the first page', async () => {
+    const later = { ...OPEN_ONE, id: 'i7', number: 50, title: 'Past the first page' }
+    mount({
+      'GET /api/admin/issues': (req) =>
+        new URL(req.url).searchParams.get('offset') === '1'
+          ? json({ data: [later], count: 1 })
+          : json({ data: [OPEN_ONE], count: 1, truncated: { limit: 200, total: 2 } }),
+    })
+    await screen.findByText('Export button does nothing')
+    expect(screen.getByText(/Loaded 1 of 2/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Past the first page')
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+  })
+})

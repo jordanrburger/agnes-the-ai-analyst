@@ -1,17 +1,14 @@
 {
   "filterSlot": [
-    "routes/admin/issues.tsx",
     "routes/admin/studio/suggestions.tsx",
     "routes/admin/tokens.tsx",
-    "routes/me/issues.tsx",
     "routes/metric-catalog/index.tsx"
   ],
   "exclusiveFacetFilter": [
+    "features/issues/useIssuesList.tsx",
     "features/metrics/CatalogFilters.tsx",
     "features/tokens/TokenFilterBar.tsx",
     "features/wallet/mandates/MandateFilters.tsx",
-    "routes/admin/issues.tsx",
-    "routes/admin/studio/suggestions.tsx",
-    "routes/me/issues.tsx"
+    "routes/admin/studio/suggestions.tsx"
   ]
 }

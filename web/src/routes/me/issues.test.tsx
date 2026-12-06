@@ -1502,3 +1502,66 @@ describe('Shared with me', () => {
     await waitFor(() => expect(removed).toBe('/api/issues/i1/participants/u2'))
   })
 })
+
+describe('MyIssuesPage list state and paging', () => {
+  it('reads the status from the address and keeps it across scopes and row links', async () => {
+    mount(
+      {
+        'GET /api/issues/shared': (req) =>
+          new URL(req.url).searchParams.get('status') === 'resolved'
+            ? json({ data: [{ ...RESOLVED_ONE, id: 'i9', title: 'Shared and done' }], count: 1 })
+            : json({ data: [], count: 0 }),
+      },
+      PILOT + '?status=resolved',
+    )
+    await screen.findByText('Dashboard is slow')
+    expect(screen.getByRole('radio', { name: 'Resolved' })).toHaveAttribute('aria-checked', 'true')
+    expect(
+      within(rowOf('Dashboard is slow')).getByRole('link', { name: 'Dashboard is slow' }),
+    ).toHaveAttribute('href', '/me/issues?status=resolved&report=i2')
+
+    await userEvent.click(screen.getByRole('link', { name: 'Shared with me' }))
+    await screen.findByText('Shared and done')
+    expect(screen.getByRole('radio', { name: 'Resolved' })).toHaveAttribute('aria-checked', 'true')
+
+    await userEvent.click(screen.getByRole('link', { name: 'My reports' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Open' }))
+    await screen.findByText('Export button does nothing')
+    expect(
+      within(rowOf('Export button does nothing')).getByRole('link', {
+        name: 'Export button does nothing',
+      }),
+    ).toHaveAttribute('href', '/me/issues?report=i1')
+  })
+
+  it('counts every matching report, loads the rest and keeps them through a refresh', async () => {
+    const third = { ...OPEN_ONE, id: 'i3', number: 44, title: 'Past the first page' }
+    mount({
+      'GET /api/issues/mine': (req) =>
+        new URL(req.url).searchParams.get('offset') === '2'
+          ? json({ data: [third], count: 1 })
+          : json({
+              data: [OPEN_ONE, { ...OPEN_ONE, id: 'i2', number: 43, title: 'Second' }],
+              count: 2,
+              truncated: { limit: 200, total: 3 },
+            }),
+    })
+    await screen.findByText('Export button does nothing')
+    expect(screen.getByText(/Loaded 2 of 3/)).toBeInTheDocument()
+    expect(screen.queryByText('Past the first page')).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Past the first page')
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+
+    const pagesBefore = calls.filter((c) => c.query.get('offset') === '2').length
+    window.dispatchEvent(new Event('agnes:issue-reported'))
+    await waitFor(() =>
+      expect(calls.filter((c) => c.query.get('offset') === '2').length).toBeGreaterThan(
+        pagesBefore,
+      ),
+    )
+    expect(screen.getByText('Past the first page')).toBeInTheDocument()
+    expect(screen.getByText('Export button does nothing')).toBeInTheDocument()
+  })
+})

@@ -528,6 +528,28 @@
           "reason": "An import tool with read-only JSON and leftover previews of the draft; it holds no saved setting."
         }
       }
+    },
+    "features/artifacts-filters/ConnectStep.tsx": {
+      "count": 1,
+      "sections": {
+        "ki-token-form": {
+          "kind": "not-settings",
+          "reason": "A form that connects Confluence with an API token instead of OAuth; the token is sent once and never shown back, so there is no saved value to summarise."
+        }
+      }
+    },
+    "features/artifacts-filters/InventoryReportView.tsx": {
+      "count": 2,
+      "sections": {
+        "ki-shape": {
+          "kind": "not-settings",
+          "reason": "Page ages, tree depth and author counts computed from the inventory; a read-only report, nothing is saved here."
+        },
+        "ki-files": {
+          "kind": "not-settings",
+          "reason": "The attachments over the size limit found by the inventory; a read-only report, nothing is saved here."
+        }
+      }
     }
   }
 }

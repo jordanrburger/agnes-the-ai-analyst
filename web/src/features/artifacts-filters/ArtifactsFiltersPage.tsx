@@ -136,6 +136,7 @@ import { NewArtifactDialog } from './NewArtifactDialog'
 import { AddToSpaceDialog, canEditSomeSpace, useSpaces } from './AddToSpaceDialog'
 import { NewSheetDialog } from '../artifact-sheet/NewSheetDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
+import { ImportKnowledgePanel } from './ImportKnowledgePanel'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { DataAppShareDialog } from '../data-app-detail/DataAppShareDialog'
@@ -337,6 +338,7 @@ export interface ArtifactsFiltersPageProps {
   instanceSettings?: ArtifactSettings
   appTrash?: boolean
   newArtifactRequest?: number
+  importOutcome?: string | null
   canChat?: boolean
   agentProfiles: boolean
   recentlyOpened?: boolean
@@ -373,6 +375,7 @@ export function ArtifactsFiltersPage({
   instanceSettings,
   appTrash = false,
   newArtifactRequest = 0,
+  importOutcome = null,
   canChat = false,
   agentProfiles,
   recentlyOpened = false,
@@ -1019,6 +1022,8 @@ export function ArtifactsFiltersPage({
     setNewDesignSystemOpen(true)
   }
   const [addContentSystemOpen, setAddContentSystemOpen] = useState(false)
+  const importOn = isAdmin && instanceSettings?.confluence_import_enabled === true
+  const [importOpen, setImportOpen] = useState(importOutcome != null)
   const importWorkedExamples = useMutation({
     mutationFn: api.importContentSystemExamples,
     onSuccess: (result) => {
@@ -2019,10 +2024,15 @@ export function ArtifactsFiltersPage({
       </div>
     </AskSearchField>
   ) : null
+  const importMenu: OverflowMenuItem[] =
+    importOn && !isLibrary
+      ? [{ label: 'Import knowledge', onSelect: () => setImportOpen(true) }]
+      : []
   const headerMenu: OverflowMenuItem[] = [
     ...(headerSearch
       ? [{ label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) }]
       : []),
+    ...importMenu,
     ...(['systems', 'trash'] as const).map((target) => ({
       label: PLACE_TITLES[target],
       onSelect: () => openPlace(target),
@@ -2549,7 +2559,7 @@ export function ArtifactsFiltersPage({
               }
               secondaryAction={headerSearch ?? headerSecondary}
               primaryAction={headerPrimary}
-              menu={lookNext ? headerMenu : undefined}
+              menu={lookNext ? headerMenu : importMenu.length > 0 ? importMenu : undefined}
               menuLabel="More artifact places"
             />
             {lookNext ? (
@@ -2806,6 +2816,14 @@ export function ArtifactsFiltersPage({
               onOpenChange={setAddContentSystemOpen}
               instanceName={instanceName}
             />
+            {importOn && (
+              <ImportKnowledgePanel
+                client={client}
+                open={importOpen}
+                onOpenChange={setImportOpen}
+                outcome={importOutcome}
+              />
+            )}
           </div>
           {docked && drawerOpen && (
             <aside
