@@ -602,6 +602,9 @@ export function FacetFilter<T>({
                     }
                   />
                   <span className="fbar-cat__label">{f.label}</span>
+                  {optionCounts && (
+                    <span className="fbar-menu__opt-n">{optionCounts.get(options[0]!) ?? 0}</span>
+                  )}
                 </Label>
               )
             }

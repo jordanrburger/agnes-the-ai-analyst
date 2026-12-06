@@ -1,11 +1,10 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import {
-  ExclusiveFacetFilter,
   SidePanel,
   ViewTabs,
-  type ExclusiveFacet,
+  type FacetSelection,
   type IndexHeader,
   type IndexPageProps,
   type IndexPageSingle,
@@ -23,42 +22,62 @@ import {
 } from './api'
 import { issueColumns, type IssueViewer } from './columns'
 import {
+  ISSUE_ORDERINGS,
+  availableFilters,
+  issueFacets,
+  keptFilters,
+  narrowedBeyondStatus,
+  queueFilters,
+  queueOrder,
+  queueStatus,
+  rememberLabels,
+  statusParam,
+  statusSelection,
+  type IssueFacetLabels,
+  type IssueFilterKey,
+  type IssueStatusParam,
+} from './issueFacets'
+import {
   IssueDetailSheetBody,
   issueDetailSubtitle,
   issueDetailTitle,
   type IssueDetailSheetBodyProps,
 } from './IssueDetailSheet'
 import { useIssueParticipantsPanel } from './IssueParticipantsPanel'
-import type { IssueDetail, IssueQueueRow, IssueQueueStatus } from './types'
+import type { IssueDetail, IssueQueueRow } from './types'
 import { useCommentComposer } from './useCommentComposer'
 import { useIssueResponderPanel } from './useIssueResponderPanel'
 
 export interface IssuesSearch {
   report?: string
   q?: string
-  status?: 'resolved' | 'all'
+  status?: IssueStatusParam
+  f?: Record<string, string[]>
+  order?: 'created'
 }
 
 export function validateIssuesSearch(raw: Record<string, unknown>): IssuesSearch {
-  const { q } = listSearch(raw)
+  const { q, f } = listSearch(raw)
   return {
     ...(typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}),
     ...(q ? { q } : {}),
     ...(raw.status === 'resolved' || raw.status === 'all' ? { status: raw.status } : {}),
+    ...(f ? { f } : {}),
+    ...(raw.order === 'created' ? { order: 'created' as const } : {}),
   }
 }
 
-const DEFAULT_ISSUE_STATUS: IssueQueueStatus = 'active'
-
-const STATUS_FACET: ExclusiveFacet = {
-  key: 'status',
-  label: 'Filter by status',
-  options: [
-    { value: 'active', label: 'Open' },
-    { value: 'resolved', label: 'Resolved' },
-    { value: 'all', label: 'All' },
-  ],
-  defaultValue: DEFAULT_ISSUE_STATUS,
+export function listStateOf(
+  search: IssuesSearch,
+  keys: readonly IssueFilterKey[],
+): Pick<IssuesSearch, 'q' | 'status' | 'f' | 'order'> {
+  const f = keptFilters(search.f, keys)
+  return {
+    ...(search.q ? { q: search.q } : {}),
+    ...(search.status ? { status: search.status } : {}),
+    ...(f ? { f } : {}),
+    ...(search.order ? { order: search.order } : {}),
+  }
 }
 
 export interface IssuesListSource {
@@ -85,6 +104,7 @@ export interface IssuesListConfig {
   search: IssuesSearch
   update: (patch: Partial<IssuesSearch>) => void
   source: IssuesListSource
+  filters: readonly IssueFilterKey[]
   header: Omit<IndexHeader, 'count'>
   views?: (known: { responderQueue: boolean }) => IssuesListViews
   notice?: (page: IssueQueuePage | undefined) => ReactNode
@@ -115,21 +135,44 @@ export function useIssuesList(config: IssuesListConfig): {
   const queryClient = useQueryClient()
   const { term, setTerm, committed } = useUrlSearchTerm('q', { search })
   const clearing = term === '' && committed !== ''
-  const status = search.status ?? DEFAULT_ISSUE_STATUS
+  const status = queueStatus(search.status)
   const openId = search.report
   const q = search.q
+  const [served, setServed] = useState<{ source: string; keys: readonly IssueFilterKey[] }>()
+  const offered = served?.source === source.key ? served.keys : config.filters
+  const filters = useMemo(() => queueFilters(search.f, offered), [search.f, offered])
+  const order = queueOrder(search.order)
 
   const openReport = (id: string | null) => update({ report: id ?? undefined })
 
   const list = useInfiniteQuery({
-    queryKey: [...queryBase, 'list', source.key, status, q ?? ''],
-    queryFn: ({ pageParam }) => source.load(status, q, pageParam),
+    queryKey: [...queryBase, 'list', source.key, status, q ?? '', filters, order],
+    queryFn: ({ pageParam }) => source.load({ status, q, filters, order }, pageParam),
     initialPageParam: 0,
     getNextPageParam: (last) => last.nextOffset,
     refetchInterval: LIST_REFRESH_MS,
+    placeholderData: keepPreviousData,
   })
   const pages = list.data?.pages
   const first = pages?.[0]
+  const [seenLabels] = useState<IssueFacetLabels>(() => new Map())
+  rememberLabels(seenLabels, first?.facets)
+  if (first?.facets && !list.isPlaceholderData) {
+    const keys = availableFilters(config.filters, first.facets)
+    if (served?.source !== source.key || keys.join() !== served.keys.join())
+      setServed({ source: source.key, keys })
+  }
+  const selection: FacetSelection = {
+    ...keptFilters(search.f, offered),
+    status: statusSelection(search.status),
+  }
+  const setSelection = (next: FacetSelection) => {
+    const { status: picked, ...rest } = next
+    update({
+      status: statusParam(picked),
+      f: keptFilters(rest, offered),
+    })
+  }
   const rows = useMemo(() => loadedRows(pages), [pages])
   const loaded = rows ?? []
   const total = pages?.[pages.length - 1]?.total
@@ -179,15 +222,22 @@ export function useIssuesList(config: IssuesListConfig): {
     views: views ? (
       <ViewTabs views={views.items} activeId={views.active} onSelect={views.onSelect} />
     ) : undefined,
-    filter: (
-      <ExclusiveFacetFilter
-        facet={STATUS_FACET}
-        value={status}
-        onChange={(next) =>
-          update({ status: next === 'resolved' || next === 'all' ? next : undefined })
-        }
-      />
-    ),
+    facets: {
+      label: 'Filter reports',
+      list: issueFacets(first?.facets, offered, selection, seenLabels),
+      selection,
+      onChange: setSelection,
+      noun: 'report',
+    },
+    display: {
+      ordering: {
+        items: ISSUE_ORDERINGS,
+        value: order,
+        onChange: (id) => update({ order: id === 'created' ? 'created' : undefined }),
+      },
+      changed: order !== 'activity',
+      onReset: () => update({ order: undefined }),
+    },
     primaryAction: config.primaryAction,
     query: {
       data: rows,
@@ -195,6 +245,8 @@ export function useIssuesList(config: IssuesListConfig): {
       isError: failedFirst,
       error: list.error,
       refetch: list.refetch,
+      stale: list.isPlaceholderData,
+      narrowed: narrowedBeyondStatus(q, filters, search.status, first?.facets),
       total,
       truncated: list.hasNextPage,
       more: list.hasNextPage

@@ -96369,7 +96369,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; `{\"id\": \"~triage\", \"name\": \"Waiting for triage\", \"kind\": \"waiting\"}` while it waits for triage; null for a report triage never saw or that was resolved while it waited, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -96987,7 +96987,7 @@
         "type": "object"
       },
       "IssueQueueEnvelope": {
-        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out.",
+        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out. ``facets`` is set on the first page when asked for: per\nfilter, how many reports each value would show with every other filter\nkept.",
         "properties": {
           "categorizes": {
             "anyOf": [
@@ -97010,6 +97010,23 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/IssueQueueFacetValue"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
           },
           "mirror_gap": {
             "anyOf": [
@@ -97052,6 +97069,35 @@
           "count"
         ],
         "title": "IssueQueueEnvelope",
+        "type": "object"
+      },
+      "IssueQueueFacetValue": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "IssueQueueFacetValue",
         "type": "object"
       },
       "IssueQueueRow": {
@@ -97678,6 +97724,23 @@
             "title": "Data",
             "type": "array"
           },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/IssueQueueFacetValue"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
+          },
           "mirror_gap": {
             "anyOf": [
               {
@@ -98025,6 +98088,23 @@
             "title": "Data",
             "type": "array"
           },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/IssueQueueFacetValue"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
+          },
           "mirror_gap": {
             "anyOf": [
               {
@@ -98316,7 +98396,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; `{\"id\": \"~triage\", \"name\": \"Waiting for triage\", \"kind\": \"waiting\"}` while it waits for triage; null for a report triage never saw or that was resolved while it waited, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -222752,7 +222832,7 @@
     },
     "/api/admin/issues": {
       "get": {
-        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results.",
+        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and\ncombined with AND across filters and OR within one: `team` (a responder id, `~triage` for the reports\nwaiting for triage or `~none` for those triage never saw or that were resolved while they waited; ignored\nwhile triage is off), `category` (`~none` for reports with no category), `reporter` (a user id),\n`parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`, `90d` or `365d`).\n`order=created` lists the newest reports first instead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of\neach filter would show with the other filters kept, counted over the same reports the list may show.",
         "operationId": "list_issue_queue_api_admin_issues_get",
         "parameters": [
           {
@@ -222809,6 +222889,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {
@@ -294299,7 +294474,7 @@
     },
     "/api/issues/assigned": {
       "get": {
-        "description": "The reports assigned to a responder group the caller is in, newest activity first.\n\nA group the rubric names as a responder, or the coordinators group behind the default responder (which also\ntakes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on\n(`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports\nare filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or\nreporter holds every word, ignoring case and accents; `#N` also matches report N.",
+        "description": "The reports assigned to a responder group the caller is in, newest activity first.\n\nA group the rubric names as a responder, or the coordinators group behind the default responder (which also\ntakes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on\n(`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports\nare filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or\nreporter holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order`\nand `facets=true` work as on `GET /api/admin/issues`.",
         "operationId": "list_assigned_issues_api_issues_assigned_get",
         "parameters": [
           {
@@ -294359,6 +294534,101 @@
             }
           },
           {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -294411,7 +294681,7 @@
     },
     "/api/issues/mine": {
       "get": {
-        "description": "The caller's own reports, newest activity first.\n\n`q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches\nreport N. It searches only the caller's own reports.",
+        "description": "The caller's own reports, newest activity first, or newest first with `order=created`.\n\n`q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches\nreport N. It searches only the caller's own reports. The list filters (`category`, `reporter`, `parked`,\n`created`) and `facets=true` work as on `GET /api/admin/issues`; `team` is ignored here. The facets here are\nstatus, category and created.",
         "operationId": "list_my_issues_api_issues_mine_get",
         "parameters": [
           {
@@ -294471,6 +294741,101 @@
             }
           },
           {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -294523,7 +294888,7 @@
     },
     "/api/issues/shared": {
       "get": {
-        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter\nemail holds every word, ignoring case and accents; `#N` also matches report N.",
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter\nemail holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order` and\n`facets=true` work as on `GET /api/admin/issues`, except `team`, which is ignored here; the facets here are\nstatus, category, reporter (labelled by email) and created.",
         "operationId": "list_shared_issues_api_issues_shared_get",
         "parameters": [
           {
@@ -294580,6 +294945,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {

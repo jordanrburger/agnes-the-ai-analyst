@@ -43867,9 +43867,17 @@ export interface components {
             categorizes?: boolean | null;
             count: number;
             data: components["schemas"]["IssueQueueRow"][];
+            facets?: {
+                [key: string]: components["schemas"]["IssueQueueFacetValue"][];
+            } | null;
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
+        };
+        IssueQueueFacetValue: {
+            count: number;
+            label?: string | null;
+            value: string;
         };
         IssueQueueRow: {
             body?: string | null;
@@ -43960,6 +43968,9 @@ export interface components {
             categorizes?: boolean | null;
             count: number;
             data: components["schemas"]["IssueSharedQueueRow"][];
+            facets?: {
+                [key: string]: components["schemas"]["IssueQueueFacetValue"][];
+            } | null;
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
@@ -44004,6 +44015,9 @@ export interface components {
             categorizes?: boolean | null;
             count: number;
             data: components["schemas"]["IssueStaffQueueRow"][];
+            facets?: {
+                [key: string]: components["schemas"]["IssueQueueFacetValue"][];
+            } | null;
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
@@ -72514,6 +72528,13 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string | null;
+                team?: string[];
+                category?: string[];
+                reporter?: string[];
+                parked?: boolean;
+                created?: ("7d" | "30d" | "90d" | "365d") | null;
+                order?: "activity" | "created";
+                facets?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -115390,6 +115411,13 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string | null;
+                team?: string[];
+                category?: string[];
+                reporter?: string[];
+                parked?: boolean;
+                created?: ("7d" | "30d" | "90d" | "365d") | null;
+                order?: "activity" | "created";
+                facets?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -115436,6 +115464,13 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string | null;
+                team?: string[];
+                category?: string[];
+                reporter?: string[];
+                parked?: boolean;
+                created?: ("7d" | "30d" | "90d" | "365d") | null;
+                order?: "activity" | "created";
+                facets?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -115482,6 +115517,13 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string | null;
+                team?: string[];
+                category?: string[];
+                reporter?: string[];
+                parked?: boolean;
+                created?: ("7d" | "30d" | "90d" | "365d") | null;
+                order?: "activity" | "created";
+                facets?: boolean;
             };
             header?: {
                 authorization?: string | null;

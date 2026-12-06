@@ -3139,6 +3139,10 @@ _Avoid_: Bot, auto-reply connector, deflection
 The time between triage choosing a report's responder and the report being routed, while the answer-first connector answers and, after a solved answer, while the report waits on its reporter. A held report gets no Needs you item, is not sent to the support tracker, and its responder change does not reach the connector feed until the hold ends.
 _Avoid_: Parked, deflection, pending (unqualified)
 
+**Parked report**:
+A report whose send to the support tracker failed (`external_error` is set). Staff see the Parked mark on its row, and Admin › Issue reports and Assigned to my teams filter by it (`parked=true`). Not an Answer hold.
+_Avoid_: Failed (unqualified), stuck, held
+
 **Ask for a person**:
 The reporter's or a participant's request to send a held report to its responder at once; `escalate` in the API, the CLI and the MCP tool, the same word as the automated answer's verdict that passes a report on.
 _Avoid_: Escalate (in the web label), hand off, talk to a human

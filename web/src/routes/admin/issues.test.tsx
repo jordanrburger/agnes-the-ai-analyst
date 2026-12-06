@@ -100,9 +100,15 @@ let lastRouter: ReturnType<typeof createAppRouter> | null = null
 function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
   handlers.set('GET /api/admin/issues', (req) => {
     const status = new URL(req.url).searchParams.get('status')
-    if (status === 'resolved') return json({ data: [RESOLVED_ONE], count: 1 })
-    if (status === 'all') return json({ data: [OPEN_ONE, RESOLVED_ONE], count: 2 })
-    return json({ data: [OPEN_ONE], count: 1 })
+    const facets = {
+      status: [
+        { value: 'active', count: 1 },
+        { value: 'resolved', count: 1 },
+      ],
+    }
+    if (status === 'resolved') return json({ data: [RESOLVED_ONE], count: 1, facets })
+    if (status === 'all') return json({ data: [OPEN_ONE, RESOLVED_ONE], count: 2, facets })
+    return json({ data: [OPEN_ONE], count: 1, facets })
   })
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
@@ -129,11 +135,33 @@ function rowOf(text: string) {
   return screen.getByText(text).closest('tr') as HTMLElement
 }
 
+async function pickFilter(group: string, value: string) {
+  await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+  const menu = await screen.findByRole('menu', { name: 'Filter reports' })
+  const category = within(menu).getByRole('button', { name: new RegExp(`^${group}`) })
+  if (category.getAttribute('aria-expanded') !== 'true') await userEvent.click(category)
+  const name = new RegExp(`^${value}`)
+  const option = await waitFor(
+    () =>
+      within(menu).queryByRole('radio', { name }) ?? within(menu).getByRole('checkbox', { name }),
+  )
+  await userEvent.click(option)
+  await userEvent.keyboard('{Escape}')
+}
+
+const routed = () =>
+  lastRouter!.state.location.search as {
+    status?: string
+    report?: string
+    f?: Record<string, string[]>
+    order?: string
+  }
+
 describe('AdminIssuesPage', () => {
-  it('loads the Open tab by default and renders one row per report', async () => {
+  it('loads the open reports by default and renders one row per report', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    expect(screen.getByRole('radio', { name: 'Open' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('button', { name: /^Edit filter — Status: Open/ })).toBeInTheDocument()
     expect(screen.getByText('#42')).toBeInTheDocument()
     expect(screen.getByText(/ada@example\.com/)).toBeInTheDocument()
     expect(
@@ -146,12 +174,12 @@ describe('AdminIssuesPage', () => {
     ).toBe(true)
   })
 
-  it('switches tabs and refetches by status', async () => {
+  it('filters by status and refetches', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
+    await pickFilter('Status', 'Resolved')
     await screen.findByText('Dashboard is slow')
-    expect(screen.getByRole('radio', { name: 'Resolved' })).toHaveAttribute('aria-checked', 'true')
+    expect(routed().status).toBe('resolved')
     expect(
       calls.some(
         (c) =>
@@ -166,7 +194,7 @@ describe('AdminIssuesPage', () => {
     mount()
     await screen.findByText('Export button does nothing')
     expect(screen.queryByRole('columnheader', { name: 'Support ticket' })).toBeNull()
-    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
+    await pickFilter('Status', 'Resolved')
     await screen.findByText('TRACK-9')
     expect(screen.getByRole('columnheader', { name: 'Support ticket' })).toBeInTheDocument()
     expect(within(rowOf('Dashboard is slow')).getByText('#43')).toBeInTheDocument()
@@ -521,7 +549,7 @@ describe('AdminIssuesPage', () => {
     mount()
     await screen.findByText('Export button does nothing')
     expect(screen.queryByRole('columnheader', { name: 'Category' })).toBeNull()
-    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
+    await pickFilter('Status', 'Resolved')
     await screen.findByText('Dashboard is slow')
     expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
     expect(screen.getByText('performance')).toBeInTheDocument()
@@ -688,8 +716,8 @@ describe('AdminIssuesPage thread', () => {
 })
 
 describe('AdminIssuesPage list state', () => {
-  const routedStatus = () =>
-    (lastRouter!.state.location.search as { status?: string; report?: string }).status
+  const lastList = () =>
+    calls.filter((c) => c.method === 'GET' && c.path === '/api/admin/issues').at(-1)!.query
 
   it('keeps the status in the address, with a report open', async () => {
     mount(DETAIL_HANDLERS, PILOT + '?status=all&report=i1')
@@ -697,19 +725,89 @@ describe('AdminIssuesPage list state', () => {
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(routedStatus()).toBe('all')
-    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
+    expect(routed().status).toBe('all')
+    expect(screen.queryByRole('button', { name: /^Edit filter — Status/ })).toBeNull()
     expect(screen.getByText('Dashboard is slow')).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
-    await waitFor(() => expect(routedStatus()).toBe('resolved'))
+    await pickFilter('Status', 'Resolved')
+    await waitFor(() => expect(routed().status).toBe('resolved'))
     expect(
       within(rowOf('Dashboard is slow')).getByRole('link', { name: 'Dashboard is slow' }),
     ).toHaveAttribute('href', '/admin/issues?status=resolved&report=i2')
 
-    await userEvent.click(screen.getByRole('radio', { name: 'Open' }))
-    await waitFor(() => expect(routedStatus()).toBeUndefined())
+    await pickFilter('Status', 'Open')
+    await waitFor(() => expect(routed().status).toBeUndefined())
     await screen.findByText('Export button does nothing')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear Status filter' }))
+    await waitFor(() => expect(routed().status).toBe('all'))
+  })
+
+  it('sends each filter and the order from the address, and counts what the server counts', async () => {
+    mount(
+      {
+        'GET /api/admin/issues': (req) => {
+          const facets = new URL(req.url).searchParams.get('facets') === 'true'
+          return json({
+            data: [OPEN_ONE],
+            count: 1,
+            truncated: { limit: 200, total: 230 },
+            ...(facets
+              ? {
+                  facets: {
+                    status: [
+                      { value: 'active', count: 230 },
+                      { value: 'resolved', count: 4 },
+                    ],
+                    team: [
+                      { value: 'data', label: 'Data team', count: 120 },
+                      { value: '~triage', label: 'Waiting for triage', count: 9 },
+                    ],
+                    reporter: [{ value: 'u1', label: 'Ada Lovelace', count: 230 }],
+                    parked: [{ value: 'parked', count: 3 }],
+                    created: [
+                      { value: '7d', count: 12 },
+                      { value: '30d', count: 40 },
+                      { value: '90d', count: 90 },
+                      { value: '365d', count: 230 },
+                    ],
+                  },
+                }
+              : {}),
+          })
+        },
+      },
+      PILOT + '?order=created&f=' + encodeURIComponent(JSON.stringify({ team: ['data'] })),
+    )
+    await screen.findByText('Export button does nothing')
+    expect(lastList().getAll('team')).toEqual(['data'])
+    expect(lastList().get('order')).toBe('created')
+    expect(lastList().get('facets')).toBe('true')
+    expect(screen.getByRole('button', { name: /^Edit filter — Team: Data team/ })).toBeVisible()
+    expect(screen.getByText('230 reports')).toBeInTheDocument()
+
+    await pickFilter('Reporter', 'Ada Lovelace')
+    await waitFor(() => expect(routed().f).toEqual({ team: ['data'], reporter: ['u1'] }))
+    await pickFilter('Created', 'Last 30 days')
+    await waitFor(() => expect(lastList().get('created')).toBe('30d'))
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    await userEvent.click(
+      within(await screen.findByRole('menu', { name: 'Filter reports' })).getByRole('checkbox', {
+        name: /^Parked/,
+      }),
+    )
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(lastList().get('parked')).toBe('true'))
+    expect(lastList().getAll('reporter')).toEqual(['u1'])
+    expect(routed().order).toBe('created')
+
+    await userEvent.click(screen.getByRole('button', { name: /^Display/ }))
+    const ordering = await screen.findByRole('combobox', { name: 'Ordering' })
+    expect(ordering).toHaveTextContent('Created')
+    await userEvent.click(ordering)
+    await userEvent.click(await screen.findByRole('option', { name: 'Last activity' }))
+    await waitFor(() => expect(routed().order).toBeUndefined())
+    expect(lastList().get('order')).toBeNull()
   })
 
   it('shows how many reports match and loads the ones past the first page', async () => {

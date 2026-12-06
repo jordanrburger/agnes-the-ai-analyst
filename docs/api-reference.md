@@ -6840,6 +6840,23 @@ page by page; `truncated` is `null` on the page that holds the last report.
 `/api/issues/mine` and `/api/issues/shared` also answer `responder_queue`:
 whether the caller is in a responder group.
 
+The four lists also take filters, each repeatable, combined with AND across
+filters and OR within one: `category` (`~none` for reports with no category),
+`reporter` (a user id), `team` (a
+responder id, `~triage` for reports waiting for triage or `~none` for reports
+triage never saw or that were resolved while they waited; staff lists only, ignored while triage is off), `parked=true` (the send to the support tracker
+failed) and `created` (`7d`, `30d`, `90d` or `365d`). At most 50 values per
+filter and 300 characters per value, the longest category a support tracker can
+sync (`400 invalid_filter`). `order=created`
+lists the newest reports first instead of the most recent activity
+(`order=activity`, the default). `facets=true` adds `facets` to the first page
+(`offset` 0): for each filter the list offers, every value with the number of
+reports it would show with the other filters, the search and the withheld
+reports applied the same way as the list (`{"status": [{"value": "active",
+"count": n}, {"value": "resolved", "count": n}], "team": [{"value", "label",
+"count"}], ...}`); a list leaves out the filters that mean nothing to it.
+`reporter` holds the 100 reporters with the most reports, plus any picked.
+
 `GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=&offset=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is
