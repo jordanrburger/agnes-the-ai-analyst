@@ -291,6 +291,45 @@ def test_capacity_reclaim_skips_refs_of_another_runtime(wired):
     assert [mgr._repo.get_session(i).sandbox_id for i in sessions] == [*refs[:2], None]
 
 
+def test_a_computer_keeps_only_its_newest_paused_runners(wired):
+    from app.chat.manager import LiveSession, SessionState
+
+    mgr, *_ = wired
+    refs = [*(f"computer:c1:chat_{i}" for i in range(7)), "computer:c2:chat_x", "agnes-chatsbx-chat_d"]
+    sessions = []
+    for minute, ref in enumerate(refs, start=1):
+        s = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id=ref, runner_pid=1)
+        mgr._repo.set_sandbox_paused_at(s.id, datetime(2026, 1, 1, 0, minute, tzinfo=UTC))
+        sessions.append(s.id)
+    mgr._provider.destroy = AsyncMock()
+    mgr._computer_provider.verify_terminated = AsyncMock(side_effect=lambda sandbox_id: sandbox_id != refs[0])
+    for i in (1, 2):
+        mgr._live[sessions[i]] = LiveSession(
+            chat_id=sessions[i],
+            user_email="u@x",
+            state=SessionState.PAUSED,
+            handle=None,
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
+        )
+        assert routing.claim_session(sessions[i], routing.this_gateway_id())
+    mgr._live[sessions[2]].sinks.append(
+        SimpleNamespace(participant_email="u@x", sink=MagicMock(supports_approvals=False))
+    )
+    assert routing.claim_session(sessions[3], "another-gateway")
+
+    assert asyncio.run(mgr.cap_paused_computer_runners()) == [sessions[1]]
+    assert [c.kwargs["sandbox_id"] for c in mgr._computer_provider.destroy.await_args_list] == refs[:2]
+    mgr._provider.destroy.assert_not_awaited()
+    assert [mgr._repo.get_session(i).sandbox_id for i in sessions] == [refs[0], None, *refs[2:]]
+    assert sessions[1] not in mgr._live
+    assert sessions[2] in mgr._live
+    assert routing.owner_of(sessions[1]) is None
+    assert routing.owner_of(sessions[3]) == "another-gateway"
+    assert asyncio.run(mgr.cap_paused_computer_runners()) == []
+
+
 def test_evicting_a_paused_computer_session_destroys_it_in_the_computer(wired):
     mgr, *_ = wired
     mgr._repo.clear_sandbox_ref = MagicMock()
