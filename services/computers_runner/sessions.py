@@ -148,7 +148,9 @@ print(json.dumps(rows))
 """
 
 TREE_SIGNAL_SCRIPT = r"""
-import os, signal, sys
+import os, signal, sys, time
+
+QUIESCE_SECONDS = 10
 
 mode = sys.argv[1]
 root = int(sys.argv[2])
@@ -172,8 +174,8 @@ def tree():
         if not entry.isdigit():
             continue
         try:
-            with open("/proc/%s/stat" % entry) as handle:
-                parent = int(handle.read().rsplit(")", 1)[1].split()[1])
+            with open("/proc/%s/stat" % entry, "rb") as handle:
+                parent = int(handle.read().rsplit(b")", 1)[1].split()[1])
         except (OSError, IndexError, ValueError):
             continue
         children.setdefault(parent, []).append(int(entry))
@@ -189,6 +191,14 @@ def tree():
     return found
 
 
+def halted(pid):
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as handle:
+            return handle.read().rsplit(b")", 1)[1].split()[0] in (b"T", b"t", b"Z", b"X")
+    except (OSError, IndexError):
+        return True
+
+
 def send(pids, signum):
     for pid in pids:
         try:
@@ -201,14 +211,25 @@ if mode == "cont":
     send(tree(), signal.SIGCONT)
     sys.exit(0)
 seen = set()
+quiet = False
+deadline = time.monotonic() + QUIESCE_SECONDS
 while True:
     pids = [pid for pid in tree() if pid not in seen]
-    if not pids:
+    if pids:
+        send(pids, signal.SIGSTOP)
+        seen.update(pids)
+        continue
+    if all(halted(pid) for pid in seen):
+        if not [pid for pid in tree() if pid not in seen]:
+            quiet = True
+            break
+        continue
+    if time.monotonic() > deadline:
         break
-    send(pids, signal.SIGSTOP)
-    seen.update(pids)
+    time.sleep(0.01)
 if mode == "kill":
     send(seen, signal.SIGKILL)
+sys.exit(0 if quiet else 2)
 """
 TREE_SIGNAL_MODES = {SIGNALS["STOP"]: "stop", SIGNALS["CONT"]: "cont", SIGNALS["KILL"]: "kill"}
 
