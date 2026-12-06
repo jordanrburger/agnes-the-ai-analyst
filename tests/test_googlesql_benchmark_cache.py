@@ -10,6 +10,8 @@ import pytest
 if sys.platform not in {"linux", "darwin"}:
     pytest.skip("The local benchmark uses Linux or macOS process accounting and locks", allow_module_level=True)
 
+import fcntl
+
 from scripts.dev import googlesql_benchmark as benchmark
 
 
@@ -67,3 +69,24 @@ def test_expired_or_malformed_receipt_runs_again(tmp_path, capsys):
         receipt.write_text(broken)
         assert benchmark.run(root, cache) == 0
         assert json.loads(capsys.readouterr().out)["result"] == "executed"
+
+
+def test_expired_waiter_cannot_take_a_live_lock(tmp_path):
+    path = tmp_path / "lock"
+    with path.open("a") as owner, path.open("a") as waiter:
+        fcntl.flock(owner, fcntl.LOCK_EX)
+        with pytest.raises(benchmark.BenchmarkTimeout):
+            benchmark.acquire(waiter.fileno(), deadline=time.monotonic())
+        fcntl.flock(owner, fcntl.LOCK_UN)
+        benchmark.acquire(waiter.fileno(), deadline=time.monotonic() + 1)
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_timed_out_forced_run_retires_the_previous_success(tmp_path, capsys):
+    root, cache = _checkout(tmp_path / "repo"), tmp_path / "cache"
+    assert benchmark.run(root, cache) == 0
+    with pytest.raises(benchmark.BenchmarkTimeout):
+        benchmark.run(root, cache, fresh=True, timeout=0)
+    assert benchmark.run(root, cache) == 0
+    assert [json.loads(line)["result"] for line in capsys.readouterr().out.splitlines()] == ["executed", "executed"]

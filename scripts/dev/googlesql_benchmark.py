@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import resource
+import signal
 import subprocess
 import sys
 import sysconfig
@@ -35,12 +36,33 @@ ALLOWED_IMPORTS = {
     *(name[:-3].replace("/", ".") for name in INPUTS if name.startswith("src/")),
 }
 MAX_AGE = 24 * 60 * 60
-ENTRY = "import runpy, sys; sys.path.append('.'); runpy.run_module('scripts.benchmarks.googlesql', run_name='__main__')"
+TIMEOUT = 300
+ENTRY = """
+import signal
+import sys
+import time
+
+signal.signal(signal.SIGALRM, signal.SIG_DFL)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+remaining = float(sys.argv[1]) - time.monotonic()
+if remaining <= 0:
+    raise SystemExit(124)
+signal.setitimer(signal.ITIMER_REAL, remaining)
+
+import runpy
+sys.path.append('.')
+runpy.run_module('scripts.benchmarks.googlesql', run_name='__main__')
+"""
+
+
+class BenchmarkTimeout(TimeoutError):
+    pass
 
 
 def cache_directory() -> Path:
     default = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
-    return Path(os.environ.get("XDG_CACHE_HOME", default)) / "agnes" / "googlesql-benchmark"
+    configured = Path(os.environ.get("XDG_CACHE_HOME", ""))
+    return (configured if configured.is_absolute() else default) / "agnes" / "googlesql-benchmark"
 
 
 def boot_identity() -> str:
@@ -110,7 +132,19 @@ def current_receipt(path: Path, key: str) -> bool:
         return False
 
 
-def execute(files: dict[str, bytes], lock_fd: int) -> tuple[int, float, float]:
+def acquire(lock_fd: int, deadline: float) -> None:
+    while True:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BenchmarkTimeout("GoogleSQL benchmark timed out waiting for another local worker") from None
+            time.sleep(min(remaining, 0.1))
+
+
+def execute(files: dict[str, bytes], lock_fd: int, deadline: float) -> tuple[int, float, float]:
     with tempfile.TemporaryDirectory(prefix="agnes-googlesql-") as work:
         directory = Path(work)
         for name, data in files.items():
@@ -119,31 +153,38 @@ def execute(files: dict[str, bytes], lock_fd: int) -> tuple[int, float, float]:
             dest.write_bytes(data)
         env = {"HOME": work, "TMPDIR": work, "LC_ALL": "C", "TZ": "UTC"}
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
-        result = subprocess.run(
-            [sys.executable, "-I", "-S", "-B", "-c", ENTRY],
-            cwd=directory,
-            env=env,
-            pass_fds=(lock_fd,),
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", "-S", "-B", "-c", ENTRY, str(deadline)],
+                cwd=directory,
+                env=env,
+                pass_fds=(lock_fd,),
+                timeout=max(0.0, deadline - time.monotonic()),
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise BenchmarkTimeout("GoogleSQL benchmark exceeded its local execution deadline") from None
+        if result.returncode in {-signal.SIGALRM, 124}:
+            raise BenchmarkTimeout("GoogleSQL benchmark exceeded its local execution deadline")
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         return result.returncode, after.ru_utime - before.ru_utime, after.ru_stime - before.ru_stime
 
 
-def run(root: Path, cache: Path, fresh: bool = False) -> int:
+def run(root: Path, cache: Path, fresh: bool = False, *, timeout: float = TIMEOUT) -> int:
     started = time.monotonic()
+    deadline = started + timeout
     files = snapshot(root)
     check_inputs(files)
     key = cache_key(files)
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     receipt = cache / f"{key}.json"
     with (cache / f"{key}.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        acquire(lock.fileno(), deadline)
         reused = not fresh and current_receipt(receipt, key)
         code, user_cpu, system_cpu = 0, 0.0, 0.0
         if not reused:
             receipt.unlink(missing_ok=True)
-            code, user_cpu, system_cpu = execute(files, lock.fileno())
+            code, user_cpu, system_cpu = execute(files, lock.fileno(), deadline)
         if code == 0 and snapshot(root) != files:
             print("GoogleSQL benchmark inputs changed during this request. Run again.", file=sys.stderr)
             code = 1
@@ -175,6 +216,9 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return run(Path(__file__).resolve().parents[2], args.cache_dir, args.fresh)
+    except BenchmarkTimeout as error:
+        print(f"{error} ({TIMEOUT} s limit)", file=sys.stderr)
+        return 124
     except (OSError, SyntaxError, ValueError, subprocess.SubprocessError) as error:
         print(f"GoogleSQL benchmark could not complete: {error}", file=sys.stderr)
         return 1

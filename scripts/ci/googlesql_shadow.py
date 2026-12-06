@@ -18,6 +18,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 TEST_FILE = "tests/test_bq_pushdown_googlesql_reading.py"
 FUNCTION = "test_googlesql_reading_check_is_linear"
@@ -68,7 +69,12 @@ def now() -> datetime:
 
 
 def timestamp(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if not isinstance(value, str):
+        raise ValueError("invalid timestamp")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("timestamp has no timezone")
+    return parsed.astimezone(timezone.utc)
 
 
 def digest(value: object) -> str:
@@ -82,29 +88,79 @@ def source_key() -> str:
     return digest(files)
 
 
-def runtime_key() -> tuple[str | None, str]:
-    def read(path: str) -> str:
-        p = Path(path)
-        return p.read_text().strip() if p.is_file() else ""
+def read_optional(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except FileNotFoundError:
+        return ""
 
-    cpu = read("/proc/cpuinfo").split("\n\n")[0]
-    cpu_model = [
-        s for s in cpu.splitlines() if s.split(":", 1)[0].strip() in {"model name", "flags", "microcode", "Hardware"}
-    ]
-    cpu_quota = read("/sys/fs/cgroup/cpu.max")
-    if not cpu_quota:
-        cpu_quota = " ".join(
-            read("/sys/fs/cgroup/cpu/" + name) for name in ("cpu.cfs_quota_us", "cpu.cfs_period_us")
-        ).strip()
-    if not cpu_model or not cpu_quota or not hasattr(os, "sched_getaffinity"):
-        return None, "unknown"
+
+def cpu_quota(root: Path, hosted_image: bool) -> str:
+    cgroup = root / "sys/fs/cgroup"
+    quota = read_optional(cgroup / "cpu.max")
+    if quota:
+        return quota
+    quota = read_optional(cgroup / "cpu/cpu.cfs_quota_us")
+    period = read_optional(cgroup / "cpu/cpu.cfs_period_us")
+    if quota or period:
+        return f"{quota} {period}" if quota and period else ""
+    if not hosted_image or read_optional(root / "proc/1/comm") != "systemd":
+        return ""
+    mountinfo = read_optional(root / "proc/self/mountinfo").splitlines()
+    if not any(row.split()[3:5] == ["/", "/sys/fs/cgroup"] and " - cgroup2 " in row for row in mountinfo):
+        return ""
+    if "cpu" not in read_optional(cgroup / "cgroup.controllers").split():
+        return ""
+    groups = read_optional(root / "proc/self/cgroup").splitlines()
+    if len(groups) != 1 or not groups[0].startswith("0::/"):
+        return ""
+    relative = Path(groups[0][len("0::/") :])
+    if relative.is_absolute() or ".." in relative.parts:
+        return ""
+    limits = []
+    for part in relative.parts:
+        cgroup /= part
+        limit = read_optional(cgroup / "cpu.max")
+        if not limit:
+            return ""
+        limits.append(limit)
+    return "/".join(["github-hosted-vm-root", *limits])
+
+
+def runtime_key(root: Path = Path("/")) -> tuple[str | None, str]:
+    cpu = read_optional(root / "proc/cpuinfo").split("\n\n")[0]
+    cpu_fields = {
+        "model name",
+        "flags",
+        "microcode",
+        "Hardware",
+        "Features",
+        "CPU implementer",
+        "CPU architecture",
+        "CPU part",
+        "CPU variant",
+        "CPU revision",
+    }
+    cpu_model = [s for s in cpu.splitlines() if s.split(":", 1)[0].strip() in cpu_fields]
+    os_release = read_optional(root / "etc/os-release")
+    host = os.environ.get("RUNNER_ENVIRONMENT")
     image = ""
-    if os.environ.get("RUNNER_ENVIRONMENT") == "self-hosted":
+    if host == "self-hosted":
         configured = os.environ.get("GOOGLESQL_SHADOW_IMAGE_DIGEST", "")
         if re.fullmatch(r"sha256:[0-9a-f]{64}", configured):
             image = configured
-    elif os.environ.get("ImageOS") and os.environ.get("ImageVersion"):
+    elif host == "github-hosted" and os.environ.get("ImageOS") and os.environ.get("ImageVersion"):
         image = f"{os.environ['ImageOS']}/{os.environ['ImageVersion']}"
+    hosted_ubuntu = bool(
+        host == "github-hosted"
+        and image
+        and os.environ.get("RUNNER_OS") == "Linux"
+        and platform.system() == "Linux"
+        and re.search(r'^ID="?ubuntu"?$', os_release, re.MULTILINE)
+    )
+    quota = cpu_quota(root, hosted_ubuntu)
+    if not cpu_model or not quota or not hasattr(os, "sched_getaffinity"):
+        return None, "unknown"
     with Path(sys.executable).open("rb") as binary:
         python_hash = hashlib.file_digest(binary, "sha256").hexdigest()
     import importlib.metadata
@@ -117,10 +173,10 @@ def runtime_key() -> tuple[str | None, str]:
             "image": image,
             "arch": platform.machine(),
             "kernel": platform.release(),
-            "os": read("/etc/os-release"),
+            "os": os_release,
             "python": [sys.version, python_hash],
             "packages": packages,
-            "cpu": [cpu_model, affinity, cpu_quota, psutil.cpu_count(logical=True)],
+            "cpu": [cpu_model, affinity, quota, psutil.cpu_count(logical=True)],
             "runner": os.environ.get("RUNNER_ENVIRONMENT"),
             "feature_trace": bool(os.environ.get("AGNES_FEATURE_TRACE")),
             "reruns": os.environ.get("EVENT") == "merge_group",
@@ -133,8 +189,36 @@ def gh(repo: str, suffix: str) -> bytes:
     return subprocess.run(["gh", "api", f"repos/{repo}/{suffix}"], capture_output=True, timeout=5, check=True).stdout
 
 
+READ_ERRORS = (
+    OSError,
+    EOFError,
+    ValueError,
+    KeyError,
+    TypeError,
+    RuntimeError,
+    subprocess.SubprocessError,
+    zipfile.BadZipFile,
+    zlib.error,
+)
+
+
+def read_observation(repo: str, artifact_id: int) -> dict:
+    raw = gh(repo, f"actions/artifacts/{artifact_id}/zip")
+    if len(raw) > MAX_BYTES:
+        raise ValueError("oversized observation")
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        if z.namelist() != [RECEIPT] or z.getinfo(RECEIPT).file_size > MAX_BYTES:
+            raise ValueError("invalid observation archive")
+        data = json.loads(z.read(RECEIPT))
+    if not isinstance(data, dict):
+        raise ValueError("invalid observation contents")
+    return data
+
+
 def load_receipt(repo: str, artifact: dict, key: str, cutoff: datetime) -> dict | None:
-    meta = artifact.get("workflow_run") or {}
+    if not isinstance(artifact, dict) or not isinstance(artifact.get("workflow_run"), dict):
+        return None
+    meta = artifact["workflow_run"]
     rid = meta.get("id")
     repo_id = int(os.environ["GITHUB_REPOSITORY_ID"])
     if (
@@ -144,55 +228,61 @@ def load_receipt(repo: str, artifact: dict, key: str, cutoff: datetime) -> dict 
         or rid == int(os.environ["GITHUB_RUN_ID"])
         or meta.get("repository_id") != repo_id
         or meta.get("head_repository_id") != repo_id
-        or not 0 < artifact["size_in_bytes"] <= MAX_BYTES
-        or not cutoff - TTL <= timestamp(artifact["updated_at"]) <= cutoff
     ):
         return None
-    run = json.loads(gh(repo, f"actions/runs/{rid}"))
-    if (
-        run["status"] != "completed"
-        or run["path"] != ".github/workflows/ci.yml"
-        or run["event"] not in {"pull_request", "merge_group", "push", "workflow_dispatch", "schedule"}
-        or run["repository"]["id"] != repo_id
-        or (run.get("head_repository") or {}).get("id") != repo_id
-        or run["head_sha"] != meta["head_sha"]
-        or not cutoff - TTL <= timestamp(run["updated_at"]) <= cutoff
-    ):
-        return None
-    if type(artifact["id"]) is not int:
-        raise ValueError("invalid artifact id")
-    raw = gh(repo, f"actions/artifacts/{artifact['id']}/zip")
-    if len(raw) > MAX_BYTES:
-        raise ValueError("oversized observation")
-    with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        if z.namelist() != [RECEIPT] or z.getinfo(RECEIPT).file_size > MAX_BYTES:
-            raise ValueError("invalid observation archive")
-        data = json.loads(z.read(RECEIPT))
-    if (
-        data.get("schema") != 1
-        or data.get("source") != key
-        or data.get("run") != rid
-        or data.get("attempt") != run["run_attempt"]
-        or run["head_sha"] not in (data.get("sha"), data.get("run_head"))
-        or data.get("fresh") not in {"pass", "fail", "inconclusive"}
-        or data.get("fresh") == "pass"
-        and data.get("matched_ids") != 10
-    ):
-        raise ValueError("invalid observation contents")
-    runtime = data.get("runtime")
-    if runtime is not None and (not isinstance(runtime, str) or not re.fullmatch(r"[a-f0-9]{64}", runtime)):
-        raise ValueError("invalid runtime key")
-    available = max(timestamp(artifact["updated_at"]), timestamp(run["updated_at"]))
-    return {
-        "run": rid,
-        "runtime": runtime,
-        "fresh": data["fresh"] if run["conclusion"] == "success" else "invalidated",
-        "available": available.isoformat(),
-        "scope": "default-branch"
-        if run["event"] in {"push", "schedule", "workflow_dispatch"}
-        and run["head_branch"] == os.environ.get("DEFAULT_BRANCH")
-        else run["event"],
-    }
+    candidate = {"run": rid, "published": cutoff.isoformat(), "available": None, "runtime": None, "fresh": "unreadable"}
+    try:
+        published = timestamp(artifact["updated_at"])
+        if not cutoff - TTL <= published <= cutoff:
+            return None
+        candidate["published"] = published.isoformat()
+        run = json.loads(gh(repo, f"actions/runs/{rid}"))
+        if (
+            run["status"] != "completed"
+            or run["path"] != ".github/workflows/ci.yml"
+            or run["event"] not in {"pull_request", "merge_group", "push", "workflow_dispatch", "schedule"}
+            or run["repository"]["id"] != repo_id
+            or (run.get("head_repository") or {}).get("id") != repo_id
+            or run["head_sha"] != meta["head_sha"]
+            or not cutoff - TTL <= timestamp(run["updated_at"]) <= cutoff
+        ):
+            return None
+        candidate["available"] = max(published, timestamp(run["updated_at"])).isoformat()
+        if type(artifact["id"]) is not int or not 0 < artifact["size_in_bytes"] <= MAX_BYTES:
+            raise ValueError("invalid artifact metadata")
+        data = read_observation(repo, artifact["id"])
+        if (
+            data.get("schema") != 1
+            or data.get("source") != key
+            or data.get("run") != rid
+            or type(data.get("attempt")) is not int
+            or run["head_sha"] not in (data.get("sha"), data.get("run_head"))
+        ):
+            raise ValueError("observation provenance mismatch")
+        if 0 < data["attempt"] < run["run_attempt"]:
+            return None
+        if data["attempt"] != run["run_attempt"]:
+            raise ValueError("invalid observation attempt")
+        runtime = data.get("runtime")
+        if runtime is not None and (not isinstance(runtime, str) or not re.fullmatch(r"[a-f0-9]{64}", runtime)):
+            raise ValueError("invalid runtime key")
+        candidate["runtime"] = runtime
+        if (
+            data.get("fresh") not in {"pass", "fail", "inconclusive"}
+            or data["fresh"] == "pass"
+            and data.get("matched_ids") != 10
+        ):
+            raise ValueError("invalid observation result")
+        return {
+            **candidate,
+            "fresh": data["fresh"] if run["conclusion"] == "success" else "invalidated",
+            "scope": "default-branch"
+            if run["event"] in {"push", "schedule", "workflow_dispatch"}
+            and run["head_branch"] == os.environ.get("DEFAULT_BRANCH")
+            else run["event"],
+        }
+    except READ_ERRORS as exc:
+        return {**candidate, "error": type(exc).__name__}
 
 
 def lookup(key: str) -> dict:
@@ -201,11 +291,7 @@ def lookup(key: str) -> dict:
     entries = json.loads(gh(repo, f"actions/artifacts?name={ARTIFACT}{key}&per_page={MAX_RECEIPTS}"))["artifacts"]
     with ThreadPoolExecutor(max_workers=MAX_RECEIPTS) as pool:
         candidates = list(pool.map(lambda a: load_receipt(repo, a, key, cutoff), entries))
-    return {
-        "source": key,
-        "cutoff": cutoff.isoformat(),
-        "receipts": sorted((c for c in candidates if c), key=lambda c: c["available"], reverse=True),
-    }
+    return {"source": key, "cutoff": cutoff.isoformat(), "receipts": [c for c in candidates if c is not None]}
 
 
 def prediction(
@@ -214,11 +300,33 @@ def prediction(
     if not runtime or history.get("source") != key or "receipts" not in history:
         return "unknown", "runtime or history unavailable", None
     instant = at or now()
-    for donor in history["receipts"]:
-        if instant - TTL <= timestamp(donor["available"]) <= instant and donor["runtime"] == runtime:
-            if donor["fresh"] == "pass":
-                return "hit", "prior positive observation", donor
-            return "miss", "latest matching observation invalidated", donor
+    matches = [
+        c
+        for c in history["receipts"]
+        if c["runtime"] in (None, runtime)
+        and instant - TTL <= timestamp(c.get("published") or c["available"]) <= instant
+        and (not c["available"] or timestamp(c["available"]) <= instant)
+    ]
+    passing = [c for c in matches if c["runtime"] == runtime and c["fresh"] == "pass"]
+    newest = max(passing, key=lambda c: (c.get("published") or c["available"], c["available"]), default=None)
+    blockers = [
+        c
+        for c in matches
+        if c["fresh"] != "pass"
+        and (
+            newest is None
+            or (c.get("published") or c["available"]) >= (newest.get("published") or newest["available"])
+            or c["available"]
+            and c["available"] >= newest["available"]
+        )
+    ]
+    if blockers:
+        latest = max(blockers, key=lambda c: c.get("published") or c["available"])
+        if latest["fresh"] == "unreadable" or latest["runtime"] is None:
+            return "unknown", "newer observation could not be verified", latest
+        return "miss", "latest matching observation invalidated", latest
+    if newest:
+        return "hit", "prior positive observation", newest
     return "miss", "no eligible receipt in lookup window", None
 
 
@@ -286,7 +394,7 @@ def collect_history(key: str, started: float) -> None:
     emit("source", key)
     try:
         history = lookup(key)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+    except READ_ERRORS as exc:
         history = {"source": key, "error": type(exc).__name__}
     history["lookup_seconds"] = round(time.monotonic() - started, 4)
     emit("history", json.dumps(history, separators=(",", ":")))

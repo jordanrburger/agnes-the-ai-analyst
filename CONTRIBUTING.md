@@ -973,16 +973,24 @@ For a focused check of the GoogleSQL lexer’s scaling, run
 `.venv/bin/python scripts/dev/googlesql_benchmark.py` from any worktree.
 Concurrent callers on the same machine share one run of all ten cases. A
 successful result is reusable for 24 hours with matching source, interpreter
-and host inputs. Use `--fresh` to measure again. Each call prints JSON with
+and host inputs. Waiting for the producer and executing the benchmark share a
+five-minute timeout. A timeout fails the local check. Use `--fresh` to measure
+again. Successful calls print JSON with
 the outcome and the benchmark process's user and system CPU time. The local
 `--lane impacted` run shares this measurement when it selects all ten cases.
-A directly named pytest reproduction and CI both measure the cases afresh.
+A pytest node ID such as
+`tests/test_bq_pushdown_googlesql_reading.py::test_googlesql_reading_check_is_linear`,
+a partial selection and CI all measure the selected cases afresh.
 
 When a CI main shard selects the benchmark, its step summary compares the
 earlier prediction to the fresh pytest cases. The `googlesql-shadow-v1-*`
 artifact records the donor, the number of matching cases and the measured
 CPU and case times. A predicted pass followed by a failure is a false green.
-Only the fresh suite decides the merge check.
+A prior observation can supply a pass only when its whole workflow succeeded.
+A newer failed workflow with the same inputs can therefore hide an older pass
+even when another test caused the failure. The reported savings estimate applies
+to this reuse policy. Same-repository PR observations are telemetry, and only
+the fresh suite decides the merge check.
 
 **A documentation-only change needs no lane.** Run
 `python3 scripts/verify_syncmap.py` and the always-run doc guards listed in

@@ -367,10 +367,12 @@ def local_googlesql_benchmark(request):
             and getattr(item, "originalname", None) == "test_googlesql_reading_check_is_linear"
         }
         if selected == set(CASES):
-            from scripts.dev.googlesql_benchmark import cache_directory, run
+            from scripts.dev.googlesql_benchmark import BenchmarkTimeout, cache_directory, run
 
             try:
                 status = run(config.rootpath, cache_directory())
+            except BenchmarkTimeout as error:
+                pytest.fail(str(error))
             except (OSError, SyntaxError, ValueError, subprocess.SubprocessError) as error:
                 print(f"Running GoogleSQL cases directly: {error}", file=sys.stderr)
     yield status == 0
