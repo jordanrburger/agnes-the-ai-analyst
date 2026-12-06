@@ -37,7 +37,8 @@ def open_runs_pinned_to_active(
                 waits.append(wait)
         nested = root["artifact_id"] != artifact_id
         calling = None
-        if nested and can_open(root["artifact_id"]):
+        hidden = nested and not can_open(root["artifact_id"])
+        if nested and not hidden:
             artifact = artifacts_repo().get(root["artifact_id"]) or {}
             calling = {"id": root["artifact_id"], "title": artifact.get("title") or "A workflow"}
         runs.append(
@@ -46,8 +47,8 @@ def open_runs_pinned_to_active(
                 "mode": root["mode"],
                 "state": root["state"],
                 "trigger_kind": root["trigger_kind"],
-                "initiator_user_id": root.get("initiator_user_id"),
-                "initiator_name": names.get(str(root.get("initiator_user_id") or "")),
+                "initiator_user_id": None if hidden else root.get("initiator_user_id"),
+                "initiator_name": None if hidden else names.get(str(root.get("initiator_user_id") or "")),
                 "created_at": root["created_at"],
                 "unsettled": root["state"] == "outcome_unknown",
                 "nested": nested,

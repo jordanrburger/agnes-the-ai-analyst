@@ -96,6 +96,7 @@ def test_a_run_of_another_workflow_waiting_inside_is_listed_and_named_only_when_
     assert hidden is not None
     assert hidden["runs"][0]["calling_workflow"] is None
     assert hidden["runs"][0]["waits_for"] == []
+    assert hidden["runs"][0]["initiator_name"] is None and hidden["runs"][0]["initiator_user_id"] is None
 
     quiet = open_runs_pinned_to_active(parent["artifact_id"], can_open=lambda _a: True, caller=OWNER)
     assert quiet is not None
