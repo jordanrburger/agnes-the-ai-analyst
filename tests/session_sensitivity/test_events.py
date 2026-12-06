@@ -144,6 +144,15 @@ def test_words_the_old_mask_took_stay_mangled_as_on_main_and_are_not_counted(sto
         ("use github_pat_" + "1A" * 11 + "_" + "b" * 59, "use <secret>"),
         (f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n...\nKUpRKfFLfRYC9AIKjbJT\nuser: bye", "<secret>\nuser: bye"),
         (f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n...\nassistant: thanks", "<secret>\n...\nassistant: thanks"),
+        (
+            f"```\n{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n...\n```\nConfigurationError: invalid option",
+            "```\n<secret>\n...\n```\nConfigurationError: invalid option",
+        ),
+        (
+            f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n~~~\nConfigurationErrorAbc",
+            "<secret>\n~~~\nConfigurationErrorAbc",
+        ),
+        (f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n| ConfigurationErrorAbc", "<secret>\n| ConfigurationErrorAbc"),
     ],
 )
 def test_mask_boundaries(store, text, masked):
