@@ -511,7 +511,6 @@ describe('FacetFilter — on/off row', () => {
     fireEvent.click(box)
     expect(onChange).toHaveBeenCalledWith({ parked: ['parked'] })
   })
-
 })
 
 describe('menuMaxHeight', () => {
