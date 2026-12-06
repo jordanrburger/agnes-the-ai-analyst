@@ -531,8 +531,9 @@ class IssueTriagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT issue_id, CASE WHEN state = 'waiting' THEN :waiting ELSE responder_id END FROM issue_triage "
-                    "WHERE issue_id = ANY(:ids) AND (responder_id IS NOT NULL OR state = 'waiting')"
+                    "SELECT t.issue_id, CASE WHEN t.state = 'waiting' THEN :waiting ELSE t.responder_id END "
+                    "FROM issue_triage t JOIN issue_reports r ON r.id = t.issue_id WHERE t.issue_id = ANY(:ids) "
+                    "AND CASE WHEN t.state = 'waiting' THEN r.status <> 'resolved' ELSE t.responder_id IS NOT NULL END"
                 ),
                 {"ids": issue_ids, "waiting": waiting},
             ).all()

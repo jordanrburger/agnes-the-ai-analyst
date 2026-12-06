@@ -1775,3 +1775,14 @@ def test_the_team_filter_and_its_counts_follow_the_list_a_responder_may_see(env)
     assert ids(ASSIGNED + "?team=default", env["member"]) == set()
     assert "team" not in _get(env, "/api/issues/mine?facets=true", env["analyst_token"]).json()["facets"]
     assert ids("/api/issues/mine?team=data", env["analyst_token"]) == ids("/api/issues/mine", env["analyst_token"])
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET status = 'resolved' WHERE id = :id"), {"id": waiting["id"]})
+    resolved = {
+        r["id"]: r["responder"] for r in _get(env, "/api/admin/issues?status=all", env["admin_token"]).json()["data"]
+    }
+    assert resolved[waiting["id"]] is None
+    assert ids("/api/admin/issues?status=all&team=~none", env["admin_token"]) == {untriaged["id"], waiting["id"]}
+    assert ids("/api/admin/issues?status=all&team=~triage", env["admin_token"]) == set()

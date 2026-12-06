@@ -35,6 +35,8 @@ const WAITING_TEAM = '~triage'
 
 const NO_TEAM = '~none'
 
+const NO_CATEGORY = '~none'
+
 const FACET_LABELS: Readonly<Record<IssueFilterKey, string>> = {
   team: 'Team',
   category: 'Category',
@@ -147,6 +149,7 @@ function facetFor(
   return {
     ...base,
     ...(key === 'team' ? { order: [WAITING_TEAM, NO_TEAM] } : {}),
+    ...(key === 'category' ? { order: [NO_CATEGORY] } : {}),
     ...(key === 'reporter' ? {} : { countsCover: true }),
     display: (v) => seen.get(labelKey(key, v)) ?? v,
   }

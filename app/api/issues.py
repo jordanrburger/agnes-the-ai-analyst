@@ -505,7 +505,8 @@ class IssueStaffQueueRow(IssueSharedQueueRow):
         default=None,
         description="The responder that holds the report, while issue triage and responder queues are on; "
         '`{"id": "~triage", "name": "Waiting for triage", "kind": "waiting"}` while it waits for '
-        "triage; null for a report triage never saw, and for a caller who is neither its responder nor an admin.",
+        "triage; null for a report triage never saw or that was resolved while it waited, and for a caller who "
+        "is neither its responder nor an admin.",
     )
 
 
@@ -3076,10 +3077,10 @@ async def list_issue_queue(
     `q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also
     matches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and
     combined with AND across filters and OR within one: `team` (a responder id, `~triage` for the reports
-    waiting for triage or `~none` for those triage never saw; ignored while triage is off), `category`
-    (`~none` for reports with no category), `reporter` (a user id), `parked=true` (the send to the support
-    tracker failed), `created` (`7d`, `30d`, `90d` or `365d`). `order=created` lists the newest reports first
-    instead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of
+    waiting for triage or `~none` for those triage never saw or that were resolved while they waited; ignored
+    while triage is off), `category` (`~none` for reports with no category), `reporter` (a user id),
+    `parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`, `90d` or `365d`).
+    `order=created` lists the newest reports first instead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of
     each filter would show with the other filters kept, counted over the same reports the list may show.
     """
     from app.web.route_helpers import support_mirror_gap, support_tracker_categorizes

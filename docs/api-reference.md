@@ -6844,7 +6844,7 @@ The four lists also take filters, each repeatable, combined with AND across
 filters and OR within one: `category` (`~none` for reports with no category),
 `reporter` (a user id), `team` (a
 responder id, `~triage` for reports waiting for triage or `~none` for reports
-triage never saw; staff lists only, ignored while triage is off), `parked=true` (the send to the support tracker
+triage never saw or that were resolved while they waited; staff lists only, ignored while triage is off), `parked=true` (the send to the support tracker
 failed) and `created` (`7d`, `30d`, `90d` or `365d`). At most 50 values per
 filter and 200 characters per value (`400 invalid_filter`). `order=created`
 lists the newest reports first instead of the most recent activity

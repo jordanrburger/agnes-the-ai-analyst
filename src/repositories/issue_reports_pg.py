@@ -345,7 +345,8 @@ NO_CATEGORY = "~none"
 _CATEGORY_SQL = "COALESCE(r.external_category, :category_none)"
 _REPORTER_FACET_LIMIT = 100
 _TEAM_SQL = (
-    "COALESCE((SELECT CASE WHEN t.state = 'waiting' THEN :team_waiting "
+    "COALESCE((SELECT CASE WHEN t.state = 'waiting' AND r.status = 'resolved' THEN :team_none "
+    "WHEN t.state = 'waiting' THEN :team_waiting "
     "WHEN t.responder_id = ANY(:team_live) THEN t.responder_id ELSE :team_default END "
     "FROM issue_triage t WHERE t.issue_id = r.id), :team_none)"
 )
