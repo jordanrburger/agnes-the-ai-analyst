@@ -54,6 +54,31 @@ describe('a person step that asks for a decision', () => {
     })
   })
 
+  it('keeps the plain fields when the note is required but the yes-or-no field is not', () => {
+    const noteOnly = taskFields({
+      type: 'object',
+      properties: { approved: { type: 'boolean' }, note: { type: 'string' } },
+      required: ['note'],
+    })
+    expect(decisionOf(noteOnly)).toBeUndefined()
+  })
+
+  it('sends a required note as written and an optional one trimmed', () => {
+    const required = taskFields({
+      type: 'object',
+      properties: { approved: { type: 'boolean' }, note: { type: 'string' } },
+      required: ['approved', 'note'],
+    })
+    expect(decisionAnswer(decisionOf(required)!, true, '  At the listed price ')).toEqual({
+      approved: true,
+      note: '  At the listed price ',
+    })
+    expect(decisionAnswer(decisionOf(flagged)!, false, '  Too dear ')).toEqual({
+      approved: false,
+      note: 'Too dear',
+    })
+  })
+
   it('is one required pick of a few options with an optional note', () => {
     const pick = taskFields({
       type: 'object',

@@ -182,7 +182,7 @@ export function decisionOf(fields: TaskField[], step?: string): TaskDecision | u
   if (!note) {
     return { field: flag.name, kind, choices: flag.choices, note: undefined, noteRequired: false }
   }
-  return note.kind === 'text'
+  return note.kind === 'text' && (!note.required || flag.required)
     ? {
         field: flag.name,
         kind,
@@ -209,7 +209,7 @@ export function decisionAnswer(
     return { [decision.field]: text ? `${word}: ${text}` : word }
   }
   return decision.note && text
-    ? { [decision.field]: value, [decision.note]: text }
+    ? { [decision.field]: value, [decision.note]: decision.noteRequired ? note : text }
     : { [decision.field]: value }
 }
 
