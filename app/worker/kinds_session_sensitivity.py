@@ -20,6 +20,7 @@ from src.session_sensitivity.policy import (
     ERASE,
     NORMAL,
     RULE_CATEGORIES,
+    RULE_SOURCES,
     SensitivityConfig,
     category_entry,
     decide,
@@ -30,6 +31,7 @@ from src.session_sensitivity.policy import (
     questions_version,
     rule_categories,
     stored_categories,
+    with_provided,
 )
 
 logger = logging.getLogger(__name__)
@@ -288,7 +290,8 @@ class _Run:
             self.error(row, _no_progress(job))
             return
         provided = {name: value for name, value in rating.categories.items() if name not in RULE_CATEGORIES}
-        categories = {**provided, **rule_categories(events[:covered], self.config.actions)}
+        rules = with_provided(rule_categories(events[:covered], self.config.actions), rating.categories)
+        categories = {**provided, **{name: value for name, (value, _by) in rules.items()}}
         previous_decision = row["decision"] if row["rated_at"] is not None else None
         legacy = previous_decision is not None and stored_categories(row["categories"])[1]
         decision = never_looser(
@@ -296,12 +299,15 @@ class _Run:
             decide(categories, self.config.actions),
             running=job.running or covered < len(events) or legacy,
         )
-        stored = {name: category_entry(name, value) for name, value in categories.items()}
+        stored = {
+            **{name: category_entry(name, value) for name, value in provided.items()},
+            **{name: category_entry(name, value, by) for name, (value, by) in rules.items()},
+        }
         if legacy:
             stored |= {
                 name: entry
                 for name, entry in row["categories"].items()
-                if name in RULE_CATEGORIES and entry.get("by") != "rule" and entry.get("decision") == "yes"
+                if name in RULE_CATEGORIES and entry.get("by") not in RULE_SOURCES and entry.get("decision") == "yes"
             }
         saved = self.repo.save_rating(
             source,
