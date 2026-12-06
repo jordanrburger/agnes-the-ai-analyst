@@ -123,7 +123,7 @@ def key_start(prefix_width: int) -> str:
 
 KEY_CHAR = r"(?:[A-Za-z0-9_]|-(?!----))"
 _WS = r"(?:[ \t>\r\n]|\\[nrt]?+)"
-_ELISION_LINE = r"(?:[.*_\u2026-]{1,16}+|\[(?:\.{1,16}+|\u2026)\])[ \t]*+(?:\r?\n|\\n)"
+_ELISION_LINE = r"(?:[.*_\u2026-]{1,16}+|\[(?:\.{1,16}+|\u2026)\])[ \t]*+(?:\r?\n|(?:\\r)?\\n)"
 
 # Each rule: (severity, category, regex, human-readable reason).
 # Severities: "high" — always a blocker; "medium" — currently treated as

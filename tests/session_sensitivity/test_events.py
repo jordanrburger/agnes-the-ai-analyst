@@ -145,6 +145,10 @@ def test_words_the_old_mask_took_stay_mangled_as_on_main_and_are_not_counted(sto
         (f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n...\nKUpRKfFLfRYC9AIKjbJT\nuser: bye", "<secret>\nuser: bye"),
         (f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n...\nassistant: thanks", "<secret>\n...\nassistant: thanks"),
         (
+            f"{PEM_HEAD}\\r\\nMIIBOgIBAAJBAKj34GkxFhD90vcN\\r\\n...\\r\\nKUpRKfFLfRYC9AIKjbJT\\r\\nuser: bye",
+            "<secret>\\r\\nuser: bye",
+        ),
+        (
             f"```\n{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n...\n```\nConfigurationError: invalid option",
             "```\n<secret>\n...\n```\nConfigurationError: invalid option",
         ),
