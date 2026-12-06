@@ -2397,8 +2397,8 @@ async def list_my_issues(
     limit: int = Query(default=50, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
-    query: QueueQuery = Depends(queue_query),
     user: dict = Depends(get_current_user),
+    query: QueueQuery = Depends(queue_query),
     repo: Any = Depends(_issues_repo),
 ):
     """The caller's own reports, newest activity first, or newest first with `order=created`.
@@ -2442,8 +2442,8 @@ def list_shared_issues(
     limit: int = Query(default=50, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
-    query: QueueQuery = Depends(queue_query),
     user: dict = Depends(get_current_user),
+    query: QueueQuery = Depends(queue_query),
     repo: Any = Depends(_issues_repo),
 ):
     """The reports the caller takes part in as a participant, newest activity first.
@@ -2490,8 +2490,8 @@ async def list_assigned_issues(
     limit: int = Query(default=100, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
-    query: QueueQuery = Depends(queue_query),
     user: dict = Depends(get_current_user),
+    query: QueueQuery = Depends(queue_query),
     repo: Any = Depends(_issues_repo),
 ):
     """The reports assigned to a responder group the caller is in, newest activity first.
@@ -3068,8 +3068,8 @@ async def list_issue_queue(
     limit: int = Query(default=100, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
-    query: QueueQuery = Depends(queue_query),
     _admin: dict = Depends(require_admin),
+    query: QueueQuery = Depends(queue_query),
     repo: Any = Depends(_issues_repo),
 ):
     """The full queue across every reporter (admin only).
