@@ -76,3 +76,30 @@ def test_the_guest_reader_copies_a_selected_passage_link_and_offers_it_when_the_
     assert {k: guest_copies(None, built)[k] for k in nothing} == nothing
     for forged in ("#totals", '#agnes-passage={"exact":"x"}', 42):
         assert {k: guest_copies(pinned, forged)[k] for k in nothing} == nothing, forged
+
+
+def test_a_copied_passage_link_carries_context_only_when_the_text_repeats():
+    text = "Intro\n      \n        PRICING\n        Simple pricing.\n        Download it free.\n   ABOUT\n   Simple pricing.\n   End."
+    unique = text.index("Download it free.")
+    built = run_passage(
+        "P.withPassage('#cenik', P.linkSelector(text, start, end))", text=text, start=unique, end=unique + 17
+    )
+    assert built == "#cenik&agnes-passage=Download%20it%20free."
+    for start in (text.index("Simple pricing."), text.rindex("Simple pricing.")):
+        built = run_passage(
+            "P.withPassage('', P.linkSelector(text, start, end))", text=text, start=start, end=start + 15
+        )
+        assert "%5Cn" not in built and len(built) < 90, built
+        spec = run_passage("P.split(hash).spec", hash=built)
+        assert run_passage("P.locate(text, spec)", text=text, spec=spec) == {
+            "start": start,
+            "end": start + 15,
+            "tied": False,
+        }
+    old = "#cenik&agnes-passage=" + quote(
+        '{"exact":"Simple pricing.","prefix":"\\n  PRICING\\n  ","suffix":""}', safe=""
+    )
+    spec = run_passage("P.split(hash).spec", hash=old)
+    assert run_passage("P.locate(text, spec)", text=text, spec=spec)["start"] == text.index("Simple pricing.")
+    tilde = run_passage("P.split(P.withPassage('', {exact: 'a~b', prefix: '', suffix: ''})).spec")
+    assert tilde == {"exact": "a~b", "prefix": "", "suffix": ""}
