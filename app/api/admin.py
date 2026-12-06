@@ -11177,6 +11177,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": _SENSITIVITY_DEFAULTS.concurrency,
                     "hint": "Provider calls a rating run makes at once. The model's or provider's rate limits bound how many help. Clamped 1-64.",
                 },
+                "redecide": {
+                    "kind": "object",
+                    "hint": "How fast stored ratings are decided again after an action changes.",
+                    "fields": {
+                        "max_per_run": {
+                            "kind": "int",
+                            "default": _SENSITIVITY_DEFAULTS.redecide_max_per_run,
+                            "hint": "Stored ratings one rating run decides again or rescans after an action changes; the next run continues. 0 means no limit. Clamped 0-100000000.",
+                        },
+                        "pause_ms": {
+                            "kind": "int",
+                            "default": _SENSITIVITY_DEFAULTS.redecide_pause_ms,
+                            "hint": "Milliseconds the rating run pauses between pages of 200 stored ratings it decides again. Clamped 0-60000.",
+                        },
+                    },
+                },
                 "builtin": {
                     "kind": "object",
                     "hint": "The built-in provider's questions and thresholds.",

@@ -10,6 +10,7 @@ from src.session_sensitivity.policy import (
     RESTRICT,
     decide,
     missing_required,
+    missing_rule,
     never_looser,
     rule_categories,
     stored_categories,
@@ -96,3 +97,15 @@ def test_a_providers_secrets_yes_counts_and_its_no_never_loosens_the_scan():
     assert with_provided({}, {"secrets": _yes()}) == {}
     raw = {"secrets": {"score": 95.0, "decision": "yes", "by": "provider"}}
     assert stored_categories(raw) == ({"secrets": _yes(95.0)}, False)
+    floored = {"secrets": {"score": 0.0, "decision": "no", "by": "rule", "floor": True}}
+    assert stored_categories(floored) == ({"secrets": _no(0.0)}, True)
+    assert stored_categories({"secrets": {"floor": True}}) == ({}, True)
+
+
+def test_a_missing_secrets_verdict_is_stale_only_when_its_action_acts():
+    full = {"mnpi": _no(), "personal": _no(), "pii_high": _no()}
+    assert missing_rule(full, {**ACTIONS, "secrets": RESTRICT}) is True
+    assert missing_rule(full, {**ACTIONS, "secrets": ERASE}) is True
+    assert missing_rule(full, {**ACTIONS, "secrets": RECORD}) is False
+    assert missing_rule(full, {**ACTIONS, "secrets": OFF}) is False
+    assert missing_rule({**full, "secrets": _no()}, {**ACTIONS, "secrets": RESTRICT}) is False

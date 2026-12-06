@@ -306,6 +306,52 @@ def test_changed_actions_redecide_stored_ratings_without_the_provider(job):
     assert job.row("s7")["decision"] == "erase"
 
 
+def _three_rated_and_actions_changed(job):
+    for thread_id in ("cap-1", "cap-2", "cap-3"):
+        _append(job.engine, thread_id, ["a", "b"], ENDED)
+        _received(job.engine, thread_id, ENDED)
+    job.run()
+    return {"personal": "restrict", "pii_high": "erase", "mnpi": "restrict"}
+
+
+def test_a_capped_run_redecides_up_to_the_cap_and_the_next_run_continues(job):
+    changed = _three_rated_and_actions_changed(job)
+    job.run(actions=changed, redecide_max_per_run=2)
+    assert len(_stale_for(job, changed)) == 1
+    job.run(actions=changed, redecide_max_per_run=2)
+    assert _stale_for(job, changed) == []
+
+
+def test_the_redecide_wave_takes_at_most_half_the_run_and_never_pauses_after_its_cap(job, monkeypatch):
+    from app.worker import kinds_session_sensitivity
+
+    pauses, deadlines = [], []
+    monkeypatch.setattr(kinds_session_sensitivity, "REDECIDE_PAGE", 1)
+    monkeypatch.setattr(kinds_session_sensitivity.time, "sleep", pauses.append)
+    real = kinds_session_sensitivity._Run.redecide_on_actions
+
+    def spy(self, deadline):
+        deadlines.append(deadline - kinds_session_sensitivity.time.monotonic())
+        return real(self, deadline)
+
+    monkeypatch.setattr(kinds_session_sensitivity._Run, "redecide_on_actions", spy)
+    changed = _three_rated_and_actions_changed(job)
+    job.run(actions=changed, redecide_max_per_run=2, redecide_pause_ms=50)
+    assert pauses == [0.05]
+    assert deadlines[-1] <= kinds_session_sensitivity.BUDGET_SECONDS * 0.5
+
+
+def test_the_redecide_wave_pauses_between_pages(job, monkeypatch):
+    from app.worker import kinds_session_sensitivity
+
+    pauses = []
+    monkeypatch.setattr(kinds_session_sensitivity, "REDECIDE_PAGE", 1)
+    monkeypatch.setattr(kinds_session_sensitivity.time, "sleep", pauses.append)
+    changed = _three_rated_and_actions_changed(job)
+    job.run(actions=changed, redecide_pause_ms=50)
+    assert (pauses, _stale_for(job, changed)) == ([0.05] * 3, [])
+
+
 def test_a_providers_secrets_answer_is_ignored_while_the_action_is_off(job):
     _append(job.engine, "s-prov", ["a", "b"], ENDED)
     _received(job.engine, "s-prov", ENDED)
@@ -350,7 +396,7 @@ def test_a_re_rating_never_releases_a_session_a_providers_secrets_answer_restric
         job.run()
         row = job.row("s-retry")
         assert (row["status"], row["decision"]) == ("ok", "restrict")
-        assert row["categories"]["secrets"] == {"score": 95, "decision": "yes"}
+        assert row["categories"]["secrets"] == {"score": 0.0, "decision": "no", "by": "rule", "floor": True}
         with job.engine.begin() as conn:
             conn.execute(sa.text("update session_classification set status = 'error' where thread_id = 's-retry'"))
 
@@ -366,6 +412,162 @@ def test_a_rule_made_secrets_yes_follows_the_configured_action_on_redecide(job):
 
 
 STRICT = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "restrict"}
+OFF_SECRETS = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "off"}
+
+
+def test_a_providers_secrets_yes_restricts_when_the_scan_finds_nothing(job):
+    _append(job.engine, "s-pyes", ["a", "b"], ENDED)
+    _received(job.engine, "s-pyes", ENDED)
+    job.provider.extra = {"secrets": CategoryResult(score=95.0, decision="yes")}
+    job.run(actions=STRICT)
+    row = job.row("s-pyes")
+    assert (row["decision"], row["categories"]["secrets"]) == (
+        "restrict",
+        {"score": 95.0, "decision": "yes", "by": "provider"},
+    )
+
+
+def test_a_tightened_secrets_action_rescans_sessions_without_a_verdict_once(job):
+    _append(job.engine, "s-late", [f"use {'ghp_' + 'a' * 36} please", "ok"], ENDED)
+    _received(job.engine, "s-late", ENDED)
+    job.run(actions=OFF_SECRETS)
+    assert ("secrets" in job.row("s-late")["categories"], job.row("s-late")["decision"]) == (False, "normal")
+    job.run(actions={**OFF_SECRETS, "secrets": "record"})
+    assert "secrets" not in job.row("s-late")["categories"]
+    assert job.run(actions=STRICT)["redecided"] == 1
+    row = job.row("s-late")
+    assert (row["decision"], row["categories"]["secrets"]["by"]) == ("restrict", "rule")
+    assert job.run(actions=STRICT)["redecided"] == 0
+    assert len(job.provider.calls) == 1
+
+
+ALL_OFF = {"personal": "off", "pii_high": "off", "mnpi": "off", "secrets": "off"}
+TOKEN = f"use {'ghp_' + 'a' * 36} please"
+
+
+def _set_categories(job, thread_id, sql):
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(f"update session_classification set categories = {sql} where thread_id = :t"), {"t": thread_id}
+        )
+
+
+def _stale_for(job, actions):
+    from app.worker.kinds_session_sensitivity import actions_digest
+
+    return job.repo.actions_stale_page(actions_digest(actions), 10)
+
+
+def test_a_providers_reconfirmed_secrets_yes_on_a_legacy_rating_reaches_a_raised_action(job):
+    _append(job.engine, "s-reconf", ["a", "b"], ENDED)
+    _received(job.engine, "s-reconf", ENDED)
+    job.run()
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set decision = 'restrict', status = 'error', "
+                """categories = categories || '{"secrets": {"score": 95, "decision": "yes"}}' """
+                "where thread_id = 's-reconf'"
+            )
+        )
+    job.provider.extra = {"secrets": CategoryResult(score=97.0, decision="yes")}
+    job.run()
+    row = job.row("s-reconf")
+    assert (row["decision"], row["categories"]["secrets"]) == (
+        "restrict",
+        {"score": 97.0, "decision": "yes", "by": "provider", "floor": True},
+    )
+    job.run(actions={**SensitivityConfig().actions, "secrets": "erase"})
+    row = job.row("s-reconf")
+    assert (row["decision"], row["erase_due_at"] is not None) == ("erase", True)
+    assert len(job.provider.calls) == 2
+
+
+def test_a_rating_without_categories_is_scanned_once_when_secrets_go_to_erase(job):
+    _append(job.engine, "s-empty", [TOKEN, "ok"], ENDED)
+    _received(job.engine, "s-empty", ENDED)
+    job.run(actions=ALL_OFF)
+    _set_categories(job, "s-empty", "'{}'::jsonb")
+    erase = {**ALL_OFF, "secrets": "erase"}
+    assert job.run(actions=erase)["redecided"] == 1
+    row = job.row("s-empty")
+    assert (row["decision"], row["erase_due_at"] is not None, row["categories"]["secrets"]["by"]) == (
+        "erase",
+        True,
+        "rule",
+    )
+    assert (_stale_for(job, erase), job.run(actions=erase)["redecided"], len(job.provider.calls)) == ([], 0, 1)
+
+
+def test_a_rating_missing_a_newly_required_provider_score_still_gets_the_secrets_scan(job):
+    _append(job.engine, "s-gap", [TOKEN, "ok"], ENDED)
+    _received(job.engine, "s-gap", ENDED)
+    job.run(actions={**ALL_OFF, "personal": "erase", "pii_high": "erase"})
+    _set_categories(job, "s-gap", "categories - 'mnpi'")
+    erase = {**STRICT, "secrets": "erase"}
+    assert job.run(actions=erase)["redecided"] == 1
+    row = job.row("s-gap")
+    assert (row["decision"], row["erase_due_at"] is not None, "mnpi" in row["categories"]) == ("erase", True, False)
+    assert (_stale_for(job, erase), job.run(actions=erase)["redecided"], len(job.provider.calls)) == ([], 0, 1)
+
+
+def _legacy_secrets_yes(job, thread_id, status="ok"):
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set decision = 'restrict', status = :s, "
+                """categories = categories || '{"secrets": {"score": 95, "decision": "yes"}}' where thread_id = :t"""
+            ),
+            {"s": status, "t": thread_id},
+        )
+
+
+def test_a_session_flagged_while_a_provider_score_is_missing_is_erased_when_secrets_rise_to_erase(job):
+    _append(job.engine, "s-rise", [TOKEN, "ok"], ENDED)
+    _received(job.engine, "s-rise", ENDED)
+    job.run(actions={**ALL_OFF, "personal": "erase", "pii_high": "erase"})
+    _set_categories(job, "s-rise", "categories - 'mnpi'")
+    job.run(actions=STRICT)
+    assert job.row("s-rise")["decision"] == "restrict"
+    job.run(actions={**STRICT, "secrets": "erase"})
+    row = job.row("s-rise")
+    assert (row["decision"], row["erase_due_at"] is not None, len(job.provider.calls)) == ("erase", True, 1)
+
+
+def test_content_rated_while_secrets_are_off_is_scanned_when_they_act_again(job):
+    _append(job.engine, "s-off", ["a", "b"], ENDED)
+    _received(job.engine, "s-off", ENDED)
+    job.run()
+    _legacy_secrets_yes(job, "s-off", status="error")
+    job.run()
+    assert job.row("s-off")["categories"]["secrets"]["floor"] is True
+    _append(job.engine, "s-off", [TOKEN, "ok"], ENDED, first=2)
+    job.run(actions=OFF_SECRETS)
+    assert (job.row("s-off")["categories"]["secrets"], job.row("s-off")["decision"]) == ({"floor": True}, "restrict")
+    job.run(actions={**OFF_SECRETS, "secrets": "erase"})
+    row = job.row("s-off")
+    assert (row["decision"], row["erase_due_at"] is not None, len(job.provider.calls)) == ("erase", True, 3)
+
+
+def test_a_rescanned_legacy_provider_answer_stays_in_the_rating_history(job):
+    _append(job.engine, "s-hist", ["a", "b"], ENDED)
+    _received(job.engine, "s-hist", ENDED)
+    job.run()
+    _legacy_secrets_yes(job, "s-hist")
+    job.run(actions=STRICT)
+    with job.engine.connect() as conn:
+        history = conn.execute(
+            sa.text("select categories, decision from session_classification_history where thread_id = 's-hist'")
+        ).all()
+    assert [(row.categories["secrets"], row.decision) for row in history] == [
+        ({"score": 95, "decision": "yes"}, "restrict")
+    ]
+    row = job.row("s-hist")
+    assert (row["decision"], row["categories"]["secrets"], len(job.provider.calls)) == (
+        "restrict",
+        {"score": 95.0, "decision": "yes", "by": "provider", "floor": True},
+        1,
+    )
 
 
 def test_the_builtin_providers_own_secrets_score_never_replaces_the_scan(job, monkeypatch):
@@ -378,18 +580,6 @@ def test_the_builtin_providers_own_secrets_score_never_replaces_the_scan(job, mo
     assert (row["decision"], row["categories"]["secrets"]) == (
         "normal",
         {"score": 0.0, "decision": "no", "by": "rule"},
-    )
-
-
-def test_a_providers_secrets_yes_restricts_when_the_scan_finds_nothing(job):
-    _append(job.engine, "s-pyes", ["a", "b"], ENDED)
-    _received(job.engine, "s-pyes", ENDED)
-    job.provider.extra = {"secrets": CategoryResult(score=95.0, decision="yes")}
-    job.run(actions=STRICT)
-    row = job.row("s-pyes")
-    assert (row["decision"], row["categories"]["secrets"]) == (
-        "restrict",
-        {"score": 95.0, "decision": "yes", "by": "provider"},
     )
 
 
@@ -1053,3 +1243,85 @@ def test_one_conversation_is_rated_at_once_while_still_running(job):
     assert job.row("s30")["decision"] == "normal"
     assert job.row("s30")["content_seen_at"] is not None
     assert job.row("s31") is None
+
+
+OLD = NOW - timedelta(days=9)
+QUIET_ERASE = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "off"}
+
+
+def _retention(job, monkeypatch):
+    from src import session_sensitivity_purge
+
+    erased = []
+    monkeypatch.setattr(
+        session_sensitivity_purge, "_purge_one", lambda thread_id, user_id, failed: erased.append(thread_id) or True
+    )
+    session_sensitivity_purge.purge_not_saved(7, now=datetime.now(UTC))
+    return erased
+
+
+def test_a_secrets_rescan_keeps_the_coverage_time_so_a_later_sync_defers_erasure(job, monkeypatch):
+    _enabled_since(job.engine, NOW - timedelta(days=30))
+    _append(job.engine, "s-cover", [TOKEN, "b", "c"], OLD)
+    _received(job.engine, "s-cover", OLD)
+    job.provider.covered = 0
+    job.run(actions=OFF_SECRETS)
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text("update session_classification set rated_at = :at where thread_id = 's-cover'"),
+            {"at": OLD + timedelta(hours=1)},
+        )
+    _received(job.engine, "s-cover", NOW - timedelta(days=1))
+    job.run(actions={**OFF_SECRETS, "secrets": "erase"})
+    row = job.row("s-cover")
+    assert (row["decision"], row["content_seen_at"]) == ("erase", None)
+    assert _retention(job, monkeypatch) == []
+    row = job.row("s-cover")
+    assert (row["rated_at"], row["erase_due_at"] > NOW) == (OLD + timedelta(hours=1), True)
+
+
+def test_a_clean_rescan_of_a_quiet_session_drops_an_erase_its_action_no_longer_gives(job, monkeypatch):
+    _enabled_since(job.engine, NOW - timedelta(days=30))
+    _append(job.engine, "s-super", ["a", "b"], OLD)
+    _received(job.engine, "s-super", OLD)
+    job.provider.answer = {"personal"}
+    job.run(actions=QUIET_ERASE)
+    assert job.row("s-super")["decision"] == "erase"
+    job.run(actions={**QUIET_ERASE, "personal": "off", "secrets": "restrict"})
+    row = job.row("s-super")
+    assert (row["decision"], row["erase_due_at"], row["categories"]["secrets"]["decision"]) == ("normal", None, "no")
+    assert _retention(job, monkeypatch) == []
+
+
+def test_a_rescan_never_writes_over_a_release_made_while_it_scanned(job, monkeypatch):
+    from app.worker import kinds_session_sensitivity
+
+    _enabled_since(job.engine, NOW - timedelta(days=30))
+    _append(job.engine, "s-race", ["a", "b"], OLD)
+    _received(job.engine, "s-race", OLD)
+    job.provider.answer = {"personal"}
+    job.run(actions=QUIET_ERASE)
+    before = job.row("s-race")
+    assert before["decision"] == "erase"
+    scan = kinds_session_sensitivity._source_events
+
+    def released_meanwhile(row):
+        job.repo.redecide(
+            "analyst",
+            "s-race",
+            decision="normal",
+            was_decision="erase",
+            was_rated_at=before["rated_at"],
+            erase_after=timedelta(days=7),
+            categories={**before["categories"], "personal": {"score": 40.0, "decision": "no"}},
+            versions={**before["versions"], "thresholds": "raised"},
+        )
+        return scan(row)
+
+    monkeypatch.setattr(kinds_session_sensitivity, "_source_events", released_meanwhile)
+    job.run(actions={**QUIET_ERASE, "secrets": "restrict"})
+    row = job.row("s-race")
+    assert (row["decision"], row["erase_due_at"]) == ("normal", None)
+    assert (row["categories"]["personal"]["decision"], row["categories"]["secrets"]["decision"]) == ("no", "no")
+    assert row["versions"]["thresholds"] == "raised"
+    assert _retention(job, monkeypatch) == []

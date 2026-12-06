@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import contextvars
-import hashlib
-import json
 import logging
 import time
 from collections import deque
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -16,17 +14,22 @@ from app.worker.registry import Deferred
 from src.repository_errors import RequiresPostgresBackend
 from src.session_sensitivity.contract import CategoryResult, ChunkRecord, Provider, Rating, RatingPlan
 from src.session_sensitivity.events import SessionEvent, chat_events, checked_prefix, content_origin, session_events
+from src.session_sensitivity.builtin import thresholds_digest
 from src.session_sensitivity.policy import (
     ERASE,
     NORMAL,
     RULE_CATEGORIES,
-    RULE_SOURCES,
     SensitivityConfig,
+    DecisionChange,
+    actions_digest,
     category_entry,
     decide,
     erase_delay,
+    floor_entry,
     missing_required,
+    missing_rule,
     never_looser,
+    provided_answers,
     provider_for,
     questions_version,
     rule_categories,
@@ -41,6 +44,7 @@ KIND = "session-sensitivity-rate"
 CHAT = "chat"
 CANDIDATE_LIMIT = 500
 REDECIDE_PAGE = 200
+REDECIDE_SHARE = 0.5
 LEASE_SECONDS = 600
 BUDGET_SECONDS = LEASE_SECONDS * 0.8
 CALL_SECONDS = LEASE_SECONDS * 0.9
@@ -49,10 +53,6 @@ BACKFILL_RETRY = timedelta(minutes=5)
 BACKFILL_NEXT = timedelta(seconds=30)
 ONE_RETRY = timedelta(seconds=15)
 ONE_WAITS = 20
-
-
-def actions_digest(actions: Mapping[str, str]) -> str:
-    return hashlib.sha256(json.dumps(dict(actions), sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _window(payload: Mapping[str, Any]) -> tuple[datetime, datetime] | None:
@@ -99,6 +99,11 @@ def _last_event_at(events: Sequence[SessionEvent], row: Mapping[str, Any]) -> da
     return row.get("end_at") or row.get("changed_at") or datetime.now(UTC)
 
 
+def _active_at(snapshot: Mapping[str, Any], current: Mapping[str, Any]) -> datetime | None:
+    times = [at for at in (snapshot.get("active_at"), current["last_event_at"]) if at is not None]
+    return max(times) if times else None
+
+
 def _source_events(row: Mapping[str, Any]) -> tuple[list[SessionEvent], list[str]]:
     if row["source"] == CHAT:
         return chat_events(row["thread_id"])
@@ -134,6 +139,7 @@ class _Run:
         self.provider = provider
         self.config = config
         self.digest = actions_digest(config.actions)
+        self.thresholds = thresholds_digest(config.builtin_categories)
         self.held: list[tuple[str, str]] = []
         self.result: dict[str, Any] = _result()
         self.active: deque[_Job] = deque()
@@ -143,10 +149,15 @@ class _Run:
         self.answers: dict[Hashable, Any] = {}
 
     def redecide_on_actions(self, deadline: float) -> None:
-        after = None
+        after = self.repo.redecide_cursor(self.digest)
         erase_after = erase_delay(self.config)
-        while time.monotonic() < deadline:
-            rows = self.repo.actions_stale_page(self.digest, REDECIDE_PAGE, after)
+        cap = self.config.redecide_max_per_run
+        pause = self.config.redecide_pause_ms / 1000
+        seen = 0
+        while time.monotonic() < deadline and (cap == 0 or seen < cap):
+            page = REDECIDE_PAGE if cap == 0 else min(REDECIDE_PAGE, cap - seen)
+            rows = self.repo.actions_stale_page(self.digest, page, after)
+            seen += len(rows)
             now = datetime.now(UTC)
             for row in rows:
                 try:
@@ -155,35 +166,110 @@ class _Run:
                     logger.warning(
                         "session sensitivity: re-deciding %s failed: %s", row["thread_id"], type(exc).__name__
                     )
-            if len(rows) < REDECIDE_PAGE:
+            if len(rows) < page:
+                self.repo.save_redecide_cursor(self.digest, None)
                 return
             after = (rows[-1]["source"], rows[-1]["thread_id"])
+            self.repo.save_redecide_cursor(self.digest, after)
+            if cap and seen >= cap:
+                return
+            if pause:
+                time.sleep(min(pause, max(0.0, deadline - time.monotonic())))
 
     def redecide_row(self, row: Mapping[str, Any], now: datetime, erase_after: timedelta) -> None:
-        categories, legacy = stored_categories(row["categories"])
-        if not categories or missing_required(categories, self.config.actions):
+        if missing_rule(stored_categories(row["categories"])[0], self.config.actions):
+            self.rescan(row, now, erase_after)
             return
+
+        def compute(current: Mapping[str, Any]) -> DecisionChange | None:
+            if current["rated_at"] is None or (current["versions"] or {}).get("actions") == self.digest:
+                return None
+            categories, legacy = stored_categories(current["categories"])
+            if missing_rule(categories, self.config.actions):
+                return None
+            active_at = _active_at(row, current)
+            decision, fresh, partial = self.redecided(current, active_at, categories, legacy, now)
+            if decision != fresh and not legacy and not partial and self.session_open(current, active_at, now):
+                return None
+            return DecisionChange(decision, versions={"actions": self.digest})
+
+        self.write(row, compute, erase_after)
+
+    def redecided(
+        self,
+        row: Mapping[str, Any],
+        active_at: datetime | None,
+        categories: Mapping[str, CategoryResult],
+        legacy: bool,
+        now: datetime,
+    ) -> tuple[str, str, bool]:
+        partial = missing_required(categories, self.config.actions)
         fresh = decide(categories, self.config.actions)
         decision = never_looser(
             row["decision"],
             fresh,
-            running=_running(row["last_event_at"], self.config, now) or row["content_seen_at"] is None or legacy,
+            running=self.session_open(row, active_at, now) or legacy or partial or self.awaits_thresholds(row),
         )
-        held_until_session_ends = decision != fresh and not legacy
-        if held_until_session_ends:
-            return
-        if self.repo.redecide(
-            row["source"],
-            row["thread_id"],
-            decision=decision,
-            was_decision=row["decision"],
-            was_rated_at=row["rated_at"],
-            erase_after=erase_after,
-            versions={**(row["versions"] or {}), "actions": self.digest},
-        ):
-            self.result["redecided"] += int(decision != row["decision"])
-            if decision not in (NORMAL, row["decision"]):
-                self.held.append((row["source"], row["thread_id"]))
+        return decision, fresh, partial
+
+    def session_open(self, row: Mapping[str, Any], active_at: datetime | None, now: datetime) -> bool:
+        return _running(active_at, self.config, now) or row["content_seen_at"] is None
+
+    def awaits_thresholds(self, row: Mapping[str, Any]) -> bool:
+        return (
+            row.get("provider") == "builtin"
+            and row.get("thresholds_version") != 0
+            and bool(row.get("categories"))
+            and (row.get("versions") or {}).get("thresholds", self.thresholds) != self.thresholds
+        )
+
+    def rescan(self, row: Mapping[str, Any], now: datetime, erase_after: timedelta) -> None:
+        events, _raw = _source_events(row)
+        checked = row["checked"] if isinstance(row["checked"], list) else []
+        scanned = rule_categories(events[: checked_prefix(events, checked)], self.config.actions)
+
+        def compute(current: Mapping[str, Any]) -> DecisionChange | None:
+            if (
+                current["rated_at"] is None
+                or current["rated_at"] != row["rated_at"]
+                or current["checked"] != row["checked"]
+                or (current["versions"] or {}).get("actions") == self.digest
+            ):
+                return None
+            categories, legacy = stored_categories(current["categories"])
+            if not missing_rule(categories, self.config.actions):
+                return None
+            rules = with_provided(scanned, provided_answers(current["categories"]))
+            merged = {**categories, **{name: value for name, (value, _by) in rules.items()}}
+            active_at = _active_at(row, current)
+            decision, fresh, _partial = self.redecided(current, active_at, merged, legacy, now)
+            settled = decision == fresh or (
+                self.awaits_thresholds(current) and not self.session_open(current, active_at, now)
+            )
+            return DecisionChange(
+                decision,
+                categories={name: category_entry(name, value, by, floor=legacy) for name, (value, by) in rules.items()},
+                versions={"actions": self.digest} if settled else {},
+                archive=True,
+            )
+
+        self.write(row, compute, erase_after)
+
+    def write(
+        self,
+        row: Mapping[str, Any],
+        compute: Callable[[Mapping[str, Any]], DecisionChange | None],
+        erase_after: timedelta,
+    ) -> None:
+        written = self.repo.update_decision(row["source"], row["thread_id"], compute, erase_after=erase_after)
+        if written is not None:
+            previous, change = written
+            self.counted(row, previous, change.decision)
+
+    def counted(self, row: Mapping[str, Any], previous: str, decision: str) -> None:
+        self.result["redecided"] += int(decision != previous)
+        if decision not in (NORMAL, previous):
+            self.held.append((row["source"], row["thread_id"]))
 
     def error(self, row: Mapping[str, Any], reason: str) -> None:
         self.repo.record_error(
@@ -196,17 +282,18 @@ class _Run:
         )
         self.result["errors"] += 1
 
-    def finalize(self, row: Mapping[str, Any], categories: dict[str, CategoryResult], legacy: bool) -> None:
-        final = never_looser(row["decision"], decide(categories, self.config.actions), running=legacy)
-        if final != row["decision"]:
-            self.repo.redecide(
-                row["source"],
-                row["thread_id"],
-                decision=final,
-                was_decision=row["decision"],
-                was_rated_at=row["rated_at"],
-                erase_after=erase_delay(self.config),
-            )
+    def finalize(self, row: Mapping[str, Any]) -> None:
+        def compute(current: Mapping[str, Any]) -> DecisionChange | None:
+            if (
+                current["rated_at"] != row["rated_at"]
+                or (current["versions"] or {}).get("actions", self.digest) != self.digest
+            ):
+                return None
+            categories, legacy = stored_categories(current["categories"])
+            final = never_looser(current["decision"], decide(categories, self.config.actions), running=legacy)
+            return None if final == current["decision"] else DecisionChange(final)
+
+        self.repo.update_decision(row["source"], row["thread_id"], compute, erase_after=erase_delay(self.config))
         self.repo.mark_seen(row["source"], row["thread_id"], at=row["changed_at"], was_rated_at=row["rated_at"])
 
     def session(self, row: Mapping[str, Any]) -> _Job | None:
@@ -245,7 +332,7 @@ class _Run:
             or (bool(unrated) and (row["source"], row["thread_id"]) == self.now)
         ):
             if rated and not unrated and not running:
-                self.finalize(row, scored, legacy)
+                self.finalize(row)
             return None
         source, thread_id = row["source"], row["thread_id"]
         previous = [
@@ -303,14 +390,10 @@ class _Run:
         )
         stored = {
             **{name: category_entry(name, value) for name, value in provided.items()},
-            **{name: category_entry(name, value, by) for name, (value, by) in rules.items()},
+            **{name: category_entry(name, value, by, floor=legacy) for name, (value, by) in rules.items()},
         }
         if legacy:
-            stored |= {
-                name: entry
-                for name, entry in row["categories"].items()
-                if name in RULE_CATEGORIES and entry.get("by") not in RULE_SOURCES and entry.get("decision") == "yes"
-            }
+            stored |= {name: floor_entry() for name in RULE_CATEGORIES if name not in stored}
         saved = self.repo.save_rating(
             source,
             thread_id,
@@ -556,7 +639,7 @@ def _sweep(
     run = _Run(repo, provider_for(config, call_deadline), config, now=one)
     try:
         if one is None:
-            run.redecide_on_actions(deadline)
+            run.redecide_on_actions(started + BUDGET_SECONDS * REDECIDE_SHARE)
         candidates = repo.due_candidates(
             CANDIDATE_LIMIT,
             since=repo.enabled_since(),

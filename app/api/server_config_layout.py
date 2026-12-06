@@ -2562,6 +2562,20 @@ FIELDS: dict[str, _Field] = {
         "help": "Provider calls a rating run makes at the same time. The model's or provider's rate limits bound how many help. 1 to 64.",
         "hidden": "tuning",
     },
+    "session_analysis.sensitivity.redecide.max_per_run": {
+        "label": "Stored ratings decided again per run after an action changes",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "The rest waits for the next run; erasing those sessions waits too. 0 means no limit. 0 to 100000000.",
+    },
+    "session_analysis.sensitivity.redecide.pause_ms": {
+        "label": "Pause between pages of stored ratings decided again, milliseconds",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Spreads the load of a change to an action over time. 0 to 60000.",
+    },
     "session_analysis.sensitivity.builtin.questions_version": {
         "label": "Version of the built-in questions",
         "area": "knowledge",
