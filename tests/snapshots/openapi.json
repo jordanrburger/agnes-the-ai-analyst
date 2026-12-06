@@ -3540,6 +3540,39 @@
         "title": "ActionsList",
         "type": "object"
       },
+      "ActivationImpactOut": {
+        "properties": {
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "capped": {
+            "description": "More open runs exist than are listed.",
+            "title": "Capped",
+            "type": "boolean"
+          },
+          "runs": {
+            "description": "Open root runs pinned to the active activation, live and test, including runs of other workflows that wait inside this one. Activating another version ends each of them except those marked unsettled.",
+            "items": {
+              "$ref": "#/components/schemas/ImpactRunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "activation_id",
+          "version_number",
+          "capped",
+          "runs"
+        ],
+        "title": "ActivationImpactOut",
+        "type": "object"
+      },
       "ActivityClaudeAccounts": {
         "properties": {
           "enterprise_org": {
@@ -92430,6 +92463,24 @@
         "title": "IdentityRelinkResponse",
         "type": "object"
       },
+      "ImpactCallingWorkflowOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "ImpactCallingWorkflowOut",
+        "type": "object"
+      },
       "ImpactComparisonOut": {
         "properties": {
           "basis": {
@@ -92624,6 +92675,141 @@
           "themes"
         ],
         "title": "ImpactOut",
+        "type": "object"
+      },
+      "ImpactRunOut": {
+        "properties": {
+          "calling_workflow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImpactCallingWorkflowOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a nested run: the workflow that started it, only when the viewer may open it."
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initiator_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator Name"
+          },
+          "initiator_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator User Id"
+          },
+          "mode": {
+            "enum": [
+              "live",
+              "test"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "nested": {
+            "description": "The run belongs to another workflow and waits inside this one as a nested step.",
+            "title": "Nested",
+            "type": "boolean"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          },
+          "unsettled": {
+            "description": "An action of the run has an unknown outcome: activation does not end it, it stays open until someone settles the send.",
+            "title": "Unsettled",
+            "type": "boolean"
+          },
+          "waits_for": {
+            "description": "What the run waits for now; steps of workflows the viewer may not open are left out.",
+            "items": {
+              "$ref": "#/components/schemas/ImpactWaitOut"
+            },
+            "title": "Waits For",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "state",
+          "trigger_kind",
+          "created_at",
+          "unsettled",
+          "nested",
+          "waits_for"
+        ],
+        "title": "ImpactRunOut",
+        "type": "object"
+      },
+      "ImpactWaitOut": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "question",
+              "approval"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "who": {
+            "enum": [
+              "person",
+              "owner",
+              "agent"
+            ],
+            "title": "Who",
+            "type": "string"
+          },
+          "you": {
+            "title": "You",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "who",
+          "you"
+        ],
+        "title": "ImpactWaitOut",
         "type": "object"
       },
       "ImportApplyRequest": {
@@ -197035,6 +197221,17 @@
       },
       "WorkflowReadinessOut": {
         "properties": {
+          "activation_impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivationImpactOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with impact=true, for an Editor or an active deputy who may open the workflow, and only while a version is active: the open runs activating another version would end."
+          },
           "artifact_id": {
             "title": "Artifact Id",
             "type": "string"
@@ -201465,7 +201662,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.9"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -358986,6 +359183,18 @@
               "default": true,
               "description": "Also check the connections live.",
               "title": "Probe",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Also list the open runs that activating another version would end.",
+            "in": "query",
+            "name": "impact",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also list the open runs that activating another version would end.",
+              "title": "Impact",
               "type": "boolean"
             }
           },

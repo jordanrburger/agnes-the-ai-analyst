@@ -73,6 +73,47 @@ class WorkflowChangesOut(BaseModel):
     other: list[str]
 
 
+class ImpactWaitOut(BaseModel):
+    kind: Literal["question", "approval"]
+    who: Literal["person", "owner", "agent"]
+    name: str | None = None
+    you: bool
+
+
+class ImpactCallingWorkflowOut(BaseModel):
+    id: str
+    title: str
+
+
+class ImpactRunOut(BaseModel):
+    id: str
+    mode: Literal["live", "test"]
+    state: str
+    trigger_kind: str
+    initiator_user_id: str | None = None
+    initiator_name: str | None = None
+    created_at: datetime
+    unsettled: bool = Field(
+        description="An action of the run has an unknown outcome: activation does not end it, it stays open until someone settles the send."
+    )
+    nested: bool = Field(description="The run belongs to another workflow and waits inside this one as a nested step.")
+    calling_workflow: ImpactCallingWorkflowOut | None = Field(
+        default=None, description="For a nested run: the workflow that started it, only when the viewer may open it."
+    )
+    waits_for: list[ImpactWaitOut] = Field(
+        description="What the run waits for now; steps of workflows the viewer may not open are left out."
+    )
+
+
+class ActivationImpactOut(BaseModel):
+    activation_id: str
+    version_number: int
+    capped: bool = Field(description="More open runs exist than are listed.")
+    runs: list[ImpactRunOut] = Field(
+        description="Open root runs pinned to the active activation, live and test, including runs of other workflows that wait inside this one. Activating another version ends each of them except those marked unsettled."
+    )
+
+
 class WorkflowReadinessOut(BaseModel):
     artifact_id: str
     version_number: int | None = None
@@ -110,6 +151,10 @@ class WorkflowReadinessOut(BaseModel):
             "live: at least one connection was asked in this check; recent: connections were judged from recent "
             "answers only; local: connections were not checked."
         )
+    )
+    activation_impact: ActivationImpactOut | None = Field(
+        default=None,
+        description="Only with impact=true, for an Editor or an active deputy who may open the workflow, and only while a version is active: the open runs activating another version would end.",
     )
 
 
@@ -475,6 +520,20 @@ def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
         raise HTTPException(status_code=404, detail={"error": "not_a_workflow"}) from exc
 
 
+def _activation_impact(user: Any, artifact_id: str) -> dict | None:
+    from app.artifacts.access import at_least
+    from src.repositories import artifacts_repo
+    from src.workflows.activation_impact import open_runs_pinned_to_active
+
+    def can_open(other_id: str) -> bool:
+        other = artifacts_repo().get(other_id)
+        return other is not None and at_least(effective_level(user, other), "manage")
+
+    if not can_open(artifact_id):
+        return None
+    return open_runs_pinned_to_active(artifact_id, can_open=can_open, caller=human_id(user))
+
+
 def _is_person_credential(request: Request, user: Any) -> bool:
     try:
         require_person_credential(request, user)
@@ -534,6 +593,9 @@ def get_readiness(
         default=None, ge=1, description="The version to check; the active one, else the latest."
     ),
     probe: bool = Query(default=True, description="Also check the connections live."),
+    impact: bool = Query(
+        default=False, description="Also list the open runs that activating another version would end."
+    ),
     acknowledged: list[str] | None = Query(default=None, max_length=50),
     user: Any = Depends(get_current_user),
 ) -> dict:
@@ -552,6 +614,8 @@ def get_readiness(
     if reduced:
         return _reduced_readiness(report)
     report["reusable_acknowledgements"] = activation_rules.reusable_acknowledgements(checked)
+    if impact:
+        report["activation_impact"] = _activation_impact(user, artifact_id)
     return _with_artifact_titles(report, user)
 
 

@@ -111,6 +111,7 @@ export function workflowsApi(api: ApiClient) {
       probe: boolean,
       version: number | null = null,
       acknowledged: string[] = [],
+      impact = false,
     ): Promise<WorkflowReadiness> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/readiness', {
@@ -118,6 +119,7 @@ export function workflowsApi(api: ApiClient) {
             path: { artifact_id: id },
             query: {
               probe,
+              ...(impact ? { impact } : {}),
               ...(version ? { version } : {}),
               ...(acknowledged.length > 0 ? { acknowledged } : {}),
             },
