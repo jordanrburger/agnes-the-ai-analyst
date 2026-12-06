@@ -140,7 +140,13 @@ describe('a rejected run', () => {
 
 describe('a person step answered with OK or Not OK', () => {
   it('stores the answers saved workflows branch on', () => {
-    const decision = { field: 'answer', kind: 'named', choices: [], note: undefined } as const
+    const decision = {
+      field: 'answer',
+      kind: 'named',
+      choices: [],
+      note: undefined,
+      noteRequired: false,
+    } as const
     expect(decisionAnswer(decision, true, '')).toEqual({ answer: 'Approved' })
     expect(decisionAnswer(decision, false, 'No')).toEqual({ answer: 'Rejected: No' })
   })

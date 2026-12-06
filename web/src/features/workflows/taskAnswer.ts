@@ -126,6 +126,7 @@ export interface TaskDecision {
   words?: 'approve' | 'ok'
   choices: readonly string[]
   note: string | undefined
+  noteRequired: boolean
   noteLabel?: string
 }
 
@@ -171,15 +172,25 @@ export function decisionOf(fields: TaskField[], step?: string): TaskDecision | u
           words: decisionWords(step),
           choices: [],
           note: undefined,
+          noteRequired: false,
         }
       : undefined
   }
   if (fields.length > 2) return undefined
   const kind = flag.kind === 'boolean' ? 'boolean' : 'choice'
   const note = fields.find((field) => field !== flag)
-  if (!note) return { field: flag.name, kind, choices: flag.choices, note: undefined }
-  return note.kind === 'text' && !note.required
-    ? { field: flag.name, kind, choices: flag.choices, note: note.name, noteLabel: note.label }
+  if (!note) {
+    return { field: flag.name, kind, choices: flag.choices, note: undefined, noteRequired: false }
+  }
+  return note.kind === 'text' && (!note.required || flag.required)
+    ? {
+        field: flag.name,
+        kind,
+        choices: flag.choices,
+        note: note.name,
+        noteRequired: note.required,
+        noteLabel: note.label,
+      }
     : undefined
 }
 
@@ -198,7 +209,7 @@ export function decisionAnswer(
     return { [decision.field]: text ? `${word}: ${text}` : word }
   }
   return decision.note && text
-    ? { [decision.field]: value, [decision.note]: text }
+    ? { [decision.field]: value, [decision.note]: decision.noteRequired ? note : text }
     : { [decision.field]: value }
 }
 

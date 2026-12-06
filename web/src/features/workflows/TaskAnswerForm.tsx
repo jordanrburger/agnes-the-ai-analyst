@@ -103,8 +103,8 @@ function FieldInput({
 }
 
 function noteLabelOf(decision: TaskDecision): string {
-  const own = decision.noteLabel?.trim()
-  return own ? `${own} (optional)` : 'Note (optional)'
+  const own = decision.noteLabel?.trim() || 'Note'
+  return decision.noteRequired ? own : `${own} (optional)`
 }
 
 function DecisionForm({
@@ -121,9 +121,15 @@ function DecisionForm({
   const noteId = useId()
   const [note, setNote] = useState('')
   const [asked, setAsked] = useState(false)
-  const noting = asked || decision.kind === 'named'
+  const [missing, setMissing] = useState(false)
+  const noting = asked || decision.kind === 'named' || decision.noteRequired
   const [chosen, setChosen] = useState<boolean | string | undefined>()
   const decide = (value: boolean | string) => {
+    if (decision.noteRequired && note.trim() === '') {
+      setMissing(true)
+      document.getElementById(noteId)?.focus()
+      return
+    }
     setChosen(value)
     onAnswer(decisionAnswer(decision, value, note))
   }
@@ -147,16 +153,30 @@ function DecisionForm({
       className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-col tw:gap-3 tw:border-t tw:border-border tw:bg-card tw:pb-1 tw:pt-3"
     >
       {takesNote(decision) && noting && (
-        <FormGroup>
-          <Label htmlFor={noteId}>{noteLabelOf(decision)}</Label>
+        <FormGroup state={missing ? 'error' : undefined}>
+          <Label htmlFor={noteId}>
+            {noteLabelOf(decision)}
+            {decision.noteRequired && <Label.Required />}
+          </Label>
           <Textarea
             id={noteId}
             value={note}
             disabled={busy}
             maxLength={10000}
             autoFocus={asked}
-            onValueChange={setNote}
+            state={missing ? 'error' : undefined}
+            aria-required={decision.noteRequired ? true : undefined}
+            aria-invalid={missing ? true : undefined}
+            onValueChange={(next) => {
+              setNote(next)
+              if (next.trim() !== '') setMissing(false)
+            }}
           />
+          {missing && (
+            <FormGroup.Error>
+              This step needs a note with your answer. Write one, then choose again.
+            </FormGroup.Error>
+          )}
         </FormGroup>
       )}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
