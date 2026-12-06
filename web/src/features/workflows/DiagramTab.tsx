@@ -6,7 +6,7 @@ import { FactList, IconButton, LoadFailed, Note, StateView, useNarrow } from '..
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
-import { diagramModel, stepAnchor } from './diagram'
+import { diagramModel, stepAnchor, type DiagramModel } from './diagram'
 import { DefinitionEditor, type EditStart } from './DefinitionEditor'
 import { useDesignerSurface, useDesignerView } from './WorkflowDesigner'
 import { ALL_OF, DEFINITION_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from './keys'
@@ -14,7 +14,12 @@ import { versionChoices } from './runVersion'
 import { RecipientsPreviewDialog } from './RecipientsPreview'
 import { HeldHint } from './HeldHint'
 import { useServiceAppNames } from './ServiceJobPicker'
-import { CollectionName, NO_RUN, RunOverlayDiagram } from './RunOverlay'
+import { NO_RUN, RunOverlayDiagram } from './RunOverlay'
+import { RunDetail } from './RunDetail'
+import type { RunPicker } from './RunStrip'
+import { CollectionName } from './StepFacts'
+import { workflowPage, workflowRunHref, workflowRunsHref } from './paths'
+import { toast } from '../../patterns/toast'
 import { summarizeSteps, workflowState, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
 import { useDiagramEditor } from './editor/DiagramEditor'
@@ -23,18 +28,11 @@ import { SavedVersionNote } from './SavedVersionNote'
 import { UndoControl } from './UndoControl'
 import { workflowError } from './errors'
 
-function reveal(anchor: string): void {
-  const row = document.getElementById(anchor)
-  if (!row) return
-  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  row.tabIndex = -1
-  row.focus({ preventScroll: true })
-  row.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
-}
-
 const RECIPIENTS = 'agnes.recipients'
+const NOTHING = (): void => {}
+const NO_MODEL: DiagramModel = { nodes: [], edges: [], info: new Map(), slots: [] }
 const NARROW_EDIT =
-  'Editing in the diagram needs a wider screen. Use the designer chat or the Versions tab instead.'
+  'Editing in Design needs a wider screen. Use the designer chat or Version history instead.'
 
 function collectionOf(step: StepSummary): string | undefined {
   return step.details.find((detail) => detail.collection)?.collection
@@ -56,6 +54,10 @@ export function DiagramTab({
   designable = false,
   onActivate,
   blockedReason,
+  canStartRuns = false,
+  runId,
+  runPicker,
+  backdrop,
 }: {
   show: WorkflowShow
   api: ApiClient
@@ -64,6 +66,10 @@ export function DiagramTab({
   designable?: boolean
   onActivate?: (version: number) => void
   blockedReason?: (version: number) => string | undefined
+  canStartRuns?: boolean
+  runId?: string | null
+  runPicker?: RunPicker
+  backdrop?: ReactNode
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -83,9 +89,20 @@ export function DiagramTab({
     string,
     unknown
   >
+  const versionParam = Number(search.version)
+  const askedVersion = Number.isInteger(versionParam) && versionParam > 0 ? versionParam : null
   const [pick, setPick] = useState<{ version: number; basis: string } | null>(() =>
-    search.panel === 'settings' && head !== null ? { version: head, basis } : null,
+    askedVersion !== null
+      ? { version: askedVersion, basis }
+      : search.panel === 'settings' && head !== null
+        ? { version: head, basis }
+        : null,
   )
+  const [versionSeen, setVersionSeen] = useState(askedVersion)
+  if (versionSeen !== askedVersion) {
+    setVersionSeen(askedVersion)
+    if (askedVersion !== null) setPick({ version: askedVersion, basis })
+  }
   const narrow = useNarrow()
   const [yamlStart, setYamlStart] = useState<EditStart | null>(null)
   const [above, setAbove] = useState<HTMLDivElement | null>(null)
@@ -114,34 +131,44 @@ export function DiagramTab({
     () => (version && definition ? { version: version.version_number, definition } : null),
     [version, definition],
   )
-  const fromUrl = typeof search.run === 'string' && search.run !== ''
-  const [selected, setSelected] = useState<string | null>(null)
+  const runParam = runId ?? null
+  const stepParam = typeof search.step === 'string' && search.step !== '' ? search.step : null
+  const fromUrl = runParam !== null
   const [chosenRun, setChosenRun] = useState<string | null>(null)
+  const [runSeen, setRunSeen] = useState(runParam)
+  if (runSeen !== runParam) {
+    setRunSeen(runParam)
+    setChosenRun(null)
+  }
   const trashed = show.artifact_status === 'trashed'
   const mayEdit = canEdit && !trashed && head !== null
   const onHead = wanted !== null && wanted === head
-  const editHere = mayEdit && onHead
-  const overlay = fromUrl
+  const inRuns = runId != null
+  const editsHead = onHead || inRuns
+  const editHere = mayEdit && editsHead
   const runPicked = chosenRun !== null ? chosenRun !== NO_RUN : fromUrl
-  const editing = editHere && !narrow && !runPicked && yamlStart === null
+  const editorFree = editHere && !narrow && yamlStart === null
+  const editing = editorFree && !runPicked
+  const cardEdit = editorFree && runPicked
   const finish = (next: number, activating = false) => {
     setYamlStart(null)
     setSaved(next)
     setActivating(activating ? next : null)
-    setSelected(null)
     setPick({ version: next, basis: `${active}:${next}` })
   }
   const designerView = useDesignerView()
   const [clearedStep, setClearedStep] = useState<string | null>(null)
+  const toDesign = useCallback(
+    (extra: Record<string, string> = {}) => {
+      const query = new URLSearchParams({ tab: 'diagram', ...extra }).toString()
+      void router.navigate({ href: `${workflowPage(id, show.instance)}?${query}` })
+    },
+    [router, id, show.instance],
+  )
   const showDraft = useCallback(() => {
     setChosenRun(NO_RUN)
-    const { pathname, searchStr } = router.state.location
-    const params = new URLSearchParams(searchStr)
-    if (!params.has('run')) return
-    params.delete('run')
-    const rest = params.toString()
-    void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
-  }, [router])
+    if (inRuns) toDesign()
+  }, [inRuns, toDesign])
   const [designerSave, setDesignerSave] = useState<number | null>(null)
   const refreshSaved = useCallback(
     (version: number | null) => {
@@ -176,6 +203,7 @@ export function DiagramTab({
     head,
     shown,
     editing,
+    cardEdit,
     mayEdit,
     isOwner,
     canActivate: onActivate !== undefined,
@@ -186,6 +214,7 @@ export function DiagramTab({
     designing: designing && head !== null,
     onDesignerProposed: showDraft,
     onDesignerSaved: designerSaved,
+    backdrop,
   })
   const dirty = surface.dirty
   useEffect(() => setHeld(dirty), [dirty])
@@ -197,13 +226,13 @@ export function DiagramTab({
   const aboutName = about?.name ?? null
   const clearAbout = useCallback(() => setClearedStep(aboutName), [aboutName])
   const onDesignerMessage = surface.onDesignerMessage
-  const live = surface.live
+  const takesProposals = surface.live || (designing && head !== null)
   const designerSurface = useMemo(
     () =>
-      designable
-        ? { onMessage: onDesignerMessage, about, onAboutCleared: clearAbout, ready: live }
+      designable && !inRuns
+        ? { onMessage: onDesignerMessage, about, onAboutCleared: clearAbout, ready: takesProposals }
         : null,
-    [designable, onDesignerMessage, about, clearAbout, live],
+    [designable, inRuns, onDesignerMessage, about, clearAbout, takesProposals],
   )
   useDesignerSurface(designerSurface)
   const drawn = surface.definition
@@ -213,27 +242,13 @@ export function DiagramTab({
     () => new Map([...actions].map(([name, action]) => [name, action.title])),
     [actions],
   )
-  const plain = useMemo(
-    () => diagramModel(drawn ?? {}, { appNames, actions }),
-    [drawn, appNames, actions],
-  )
   const steps = useMemo(
     () => (drawn ? summarizeSteps(drawn, { appNames, actionTitles }) : []),
     [drawn, appNames, actionTitles],
   )
-  const open = useCallback(
-    (stepId: string) => {
-      const path = plain.info.get(stepId)?.path
-      if (path === undefined) return
-      setSelected(stepId)
-      reveal(stepAnchor(path))
-    },
-    [plain],
-  )
   const choose = useCallback(
     (next: number, dropRun: boolean) => {
       setPick({ version: next, basis })
-      setSelected(null)
       if (!dropRun) return
       setChosenRun(null)
       const { pathname, searchStr } = router.state.location
@@ -244,6 +259,40 @@ export function DiagramTab({
       void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
     },
     [basis, router],
+  )
+  const selectStep = surface.selectStep
+  const stepKnown = stepParam !== null && steps.some((step) => step.name === stepParam)
+  const [stepTaken, setStepTaken] = useState<string | null>(null)
+  useEffect(() => {
+    if (!stepKnown || stepParam === null || !editing || stepTaken === stepParam) return
+    setStepTaken(stepParam)
+    selectStep(stepParam)
+  }, [stepKnown, stepParam, editing, selectStep, stepTaken])
+  const plain = useMemo(
+    () => (definition ? diagramModel(definition, { actions, appNames }) : null),
+    [definition, actions, appNames],
+  )
+  const openRunPage = useCallback(
+    (runId: string) => void router.navigate({ href: workflowRunHref(id, runId, show.instance) }),
+    [router, id, show.instance],
+  )
+  const leaveRun = useCallback(() => {
+    toast.error('That run belongs to another workflow. Open it from that workflow.')
+    void router.navigate({ href: workflowRunsHref(id, show.instance), replace: true })
+  }, [router, id, show.instance])
+  const changeStep = useMemo(
+    () =>
+      mayEdit && editsHead && !narrow
+        ? {
+            has: (key: string) => steps.some((step) => step.name === key),
+            open: (key: string) => {
+              if (inRuns)
+                toDesign({ step: key, ...(head !== null ? { version: String(head) } : {}) })
+              else selectStep(key)
+            },
+          }
+        : undefined,
+    [mayEdit, editsHead, narrow, steps, inRuns, toDesign, selectStep, head],
   )
   if (yamlStart) {
     return (
@@ -306,77 +355,102 @@ export function DiagramTab({
       ? readerReason(show)
       : head === null
         ? null
-        : !onHead
+        : !editsHead
           ? `Changes start from the newest version, version ${head}.`
-          : runPicked
-            ? 'A run is shown; go back to the diagram to change the steps.'
-            : narrow
-              ? NARROW_EDIT
-              : null
-  let content: ReactNode
-  if (!surface.live && !loaded && fetched.isPending) {
-    content = <StateView state="loading" message="Loading the definition…" />
-  } else if (!surface.live && !loaded && fetched.isError) {
-    content = (
-      <LoadFailed what="the definition" query={fetched} reason={workflowError(fetched.error)} />
-    )
-  } else if (!surface.live && !shown) {
-    content = <StateView state="empty" message="This version has no definition to draw." />
-  } else {
+          : narrow
+            ? NARROW_EDIT
+            : null
+  const runView = runPicked && runParam !== null
+  const editFrame = (body: ReactNode) => {
     const header = surface.header
     const newestAction =
       mayEdit && !onHead && head !== null ? (
         <IconButton
           variant="secondary"
-          label={`Show version ${head} and change it`}
+          label={narrow ? `Show version ${head}` : `Show version ${head} and change it`}
           onClick={() => choose(head, true)}
         >
-          Edit the newest version
+          {narrow ? 'Show the newest version' : 'Edit the newest version'}
         </IconButton>
       ) : undefined
+    return (
+      <div ref={surface.frame} className="tw:flex tw:flex-col">
+        <div ref={setAbove} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4 tw:empty:hidden">
+          {!header && !runView && (reason || newestAction) && (
+            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+              {reason && <p className="tw:m-0 tw:text-sm">{reason}</p>}
+              {newestAction}
+            </div>
+          )}
+          {header ? (
+            <SectionCard
+              id="workflow-diagram"
+              title={header.title}
+              badges={header.badges}
+              description={header.description}
+              actions={header.actions}
+              divider={false}
+            >
+              {surface.lead}
+            </SectionCard>
+          ) : null}
+        </div>
+        <div className="tw:min-w-0">{body}</div>
+      </div>
+    )
+  }
+  let content: ReactNode
+  if (runView) {
+    content = (
+      <RunDetail
+        key={runParam}
+        api={api}
+        show={show}
+        runId={runParam}
+        isOwner={isOwner}
+        canStartRuns={canStartRuns}
+        onBack={showDraft}
+        onOpen={openRunPage}
+        onForeign={leaveRun}
+        onShowVersion={(next) => toDesign({ version: String(next) })}
+        picker={runPicker}
+        embedded
+        renderDiagram={(_definition, _version, focus) =>
+          editFrame(
+            <RunOverlayDiagram
+              focus={focus}
+              api={api}
+              show={show}
+              version={wanted}
+              plain={plain ?? NO_MODEL}
+              plainSelected={null}
+              onPlainOpen={NOTHING}
+              onShowVersion={(next) => choose(next, false)}
+              chosen={runParam}
+              versionNote={false}
+              actions={actions}
+              changeStep={changeStep}
+              stepEdit={cardEdit ? surface.stepEdit : undefined}
+              editReason={reason}
+            />,
+          )
+        }
+      />
+    )
+  } else if (backdrop !== undefined && surface.live) {
+    content = editFrame(surface.body)
+  } else if (!surface.live && !cardEdit && !loaded && fetched.isPending) {
+    content = <StateView state="loading" message="Loading the definition…" />
+  } else if (!surface.live && !cardEdit && !loaded && fetched.isError) {
+    content = (
+      <LoadFailed what="the definition" query={fetched} reason={workflowError(fetched.error)} />
+    )
+  } else if (!surface.live && !cardEdit && !shown) {
+    content = <StateView state="empty" message="This version has no definition to draw." />
+  } else {
     content = (
       <>
-        <div ref={surface.frame} className="tw:flex tw:flex-col">
-          <div ref={setAbove} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4 tw:empty:hidden">
-            {!header && (reason || newestAction) && (
-              <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-                {reason && <p className="tw:m-0 tw:text-sm">{reason}</p>}
-                {newestAction}
-              </div>
-            )}
-            {header ? (
-              <SectionCard
-                id="workflow-diagram"
-                title={header.title}
-                badges={header.badges}
-                description={header.description}
-                actions={header.actions}
-                divider={false}
-              >
-                {surface.lead}
-              </SectionCard>
-            ) : null}
-          </div>
-          <div className="tw:min-w-0">
-            {overlay ? (
-              <RunOverlayDiagram
-                key={wanted}
-                api={api}
-                show={show}
-                version={wanted}
-                plain={plain}
-                plainSelected={selected}
-                onPlainOpen={open}
-                onShowVersion={(next) => choose(next, false)}
-                chosen={chosenRun}
-                idle={surface.body}
-                actions={actions}
-              />
-            ) : (
-              surface.body
-            )}
-          </div>
-        </div>
+        {editFrame(surface.body)}
         <SectionCard id="workflow-steps" title="Steps as a list" collapsible="closed">
           <FactList
             facts={steps.map((step) => ({
@@ -426,7 +500,7 @@ export function DiagramTab({
         {designing && designerSave !== null && designerSave === listed && (
           <UndoControl api={api} show={show} onRestored={restored} />
         )}
-        {picker}
+        {!runView && backdrop === undefined && picker}
         {content}
         {surface.dialogs}
         {previewing !== null ? (

@@ -603,6 +603,7 @@ class WorkflowApproval(Base):
         ),
         Index("ix_workflow_approvals_assignee", "assignee_user_id", "state"),
         Index("ix_workflow_approvals_expiry", "expires_at", postgresql_where=text("state = 'pending'")),
+        Index("ix_workflow_approvals_root", "root_run_id"),
     )
 
 

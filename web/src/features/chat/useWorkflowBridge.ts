@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ServerFrame, WorkingCopy } from '../../api/chatFrames'
+import type { JsonValue, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import {
   WORKFLOW_RENAMED_MESSAGE,
   WORKFLOW_SAVED_MESSAGE,
@@ -34,6 +34,16 @@ interface PreviewCall {
   ops: unknown
   baseVersion: number | null
   turnId: string | null
+}
+
+const refusedPreview = (result: JsonValue | undefined): boolean => {
+  const outcome = unwrapped(result ?? null)
+  return (
+    typeof outcome === 'object' &&
+    outcome !== null &&
+    !Array.isArray(outcome) &&
+    (outcome as Record<string, unknown>).refused === true
+  )
 }
 
 const versionOf = (value: unknown): number | null =>
@@ -211,6 +221,7 @@ export function useWorkflowBridge(
       previews.current.delete(id)
       sent.current.add(id)
       if (!call || frame.is_error || call.artifactId !== artifactId) return
+      if (refusedPreview(frame.result)) return
       const ops = proposedOps(call.ops)
       if (!ops) return
       tell({

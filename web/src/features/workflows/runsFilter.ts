@@ -1,4 +1,4 @@
-import { dayAfter, FINISHED_WORD, STATUS_WORDS } from '../../patterns'
+import { dayAfter, STATUS_WORDS } from '../../patterns'
 import type { WorkflowRun } from './types'
 
 export type RunView = 'all' | 'live' | 'test'
@@ -23,7 +23,7 @@ export const GROUP_LABEL: Record<RunGroup, string> = {
   needs_you: STATUS_WORDS['needs-you'],
   failed: STATUS_WORDS.failed,
   stopped: STATUS_WORDS.stopped,
-  finished: FINISHED_WORD,
+  finished: STATUS_WORDS.found,
 }
 
 export const DEFAULT_DAYS = 30

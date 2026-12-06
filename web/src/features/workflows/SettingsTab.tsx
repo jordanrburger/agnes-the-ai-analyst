@@ -1,8 +1,9 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
-import { AppLink, FactList, type Fact } from '../../patterns'
+import { FactList, useNarrow, type Fact } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { formatUsd } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
@@ -91,24 +92,32 @@ function Summary({
   facts,
   empty,
   changeHref,
+  noChange,
 }: {
   id: string
   title: string
   facts: Fact[]
   empty?: string
   changeHref: string | null
+  noChange?: string
 }) {
+  const router = useRouter()
   return (
     <SectionCard
       id={id}
       title={title}
       actions={
         changeHref ? (
-          <Button variant="secondary" size="small" asChild>
-            <AppLink href={changeHref} aria-label={`Change ${title.toLowerCase()}`}>
-              Change…
-            </AppLink>
+          <Button
+            variant="secondary"
+            size="small"
+            aria-label={`Change ${title.toLowerCase()}`}
+            onClick={() => void router.navigate({ href: changeHref, replace: true })}
+          >
+            Change…
           </Button>
+        ) : noChange ? (
+          <span className="tw:text-sm tw:text-muted-foreground">{noChange}</span>
         ) : undefined
       }
     >
@@ -151,10 +160,20 @@ export function SettingsTab({
     | null
     | undefined
   const names = useBoundNames(api, definition)
-  const changeHref =
-    canEdit && show.artifact_status !== 'trashed'
-      ? `${workflowPage(id, show.instance)}?tab=diagram&panel=settings`
+  const narrow = useNarrow()
+  const trashed = show.artifact_status === 'trashed'
+  const mayChange = canEdit && !trashed && !narrow
+  const changeFor = (section: string) =>
+    mayChange
+      ? `${workflowPage(id, show.instance)}?tab=settings&panel=settings&from=settings&section=${section}`
       : null
+  const noChange = mayChange
+    ? undefined
+    : trashed
+      ? 'This workflow is in the trash, so it cannot be changed.'
+      : !canEdit
+        ? 'You cannot change these settings.'
+        : 'Changing needs a wider screen.'
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
@@ -164,20 +183,23 @@ export function SettingsTab({
             id="workflow-about"
             title="About"
             facts={aboutFacts(show, definition)}
-            changeHref={changeHref}
+            changeHref={changeFor('about')}
+            noChange={noChange}
           />
           <Summary
             id="workflow-limits"
             title="Limits"
             facts={limitFacts(definition, show.instance === true)}
-            changeHref={changeHref}
+            changeHref={changeFor('limits')}
+            noChange={noChange}
           />
           <Summary
             id="workflow-used-values"
             title="Used values"
             facts={bindingFacts(definition, names)}
             empty="This workflow uses no values."
-            changeHref={changeHref}
+            changeHref={changeFor('values')}
+            noChange={noChange}
           />
         </>
       )}

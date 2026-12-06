@@ -31,6 +31,48 @@ export const TableWithTag: Story = {
   },
 }
 
+export const TableWithParties: Story = {
+  args: {
+    label: 'Handoffs',
+    layout: 'table',
+    columns: ['From', 'To', 'What changed hands', 'State', 'At'],
+    items: [
+      {
+        id: 'p1',
+        tone: 'needs-you',
+        title: 'body, risk_count',
+        context: 'Draft the update → Check the update',
+        parties: { from: { name: 'Status writer' }, to: { name: 'You' } },
+        outcome: 'Needs you',
+        outcomeTone: 'needs-you',
+        when: '4:31 PM',
+        onToggle: () => {},
+      },
+      {
+        id: 'p3',
+        tone: 'waiting',
+        title: 'Review the large invoice',
+        context: 'Start → Review the large invoice',
+        parties: { from: { name: 'You' }, to: { name: 'Bo Lindqvist' } },
+        outcome: 'Waiting',
+        outcomeTone: 'waiting',
+        outcomeGlyph: true,
+        when: '4:29 PM',
+        onToggle: () => {},
+      },
+      {
+        id: 'p2',
+        tone: 'stopped',
+        title: 'Starts when someone runs it',
+        context: 'Start → Draft the update',
+        parties: { from: { name: 'You' }, to: { name: 'Status writer' } },
+        when: '4:30 PM',
+        onToggle: () => {},
+      },
+    ],
+  },
+}
+
 export const Runs: Story = {
   parameters: {
     docs: {

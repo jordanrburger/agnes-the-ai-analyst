@@ -550,6 +550,15 @@
           "reason": "The attachments over the size limit found by the inventory; a read-only report, nothing is saved here."
         }
       }
+    },
+    "features/workflows/RunDetail.tsx": {
+      "count": 1,
+      "sections": {
+        "RUN_STEPS_ANCHOR": {
+          "kind": "not-settings",
+          "reason": "The run's steps as a list under its diagram: a readout of the run, not a saved value."
+        }
+      }
     }
   }
 }

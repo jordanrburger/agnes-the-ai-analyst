@@ -9,6 +9,8 @@ import {
   labelOnPath,
   labelSize,
   layoutFlow,
+  laneRows,
+  NARROW_LANE_LABEL,
   layoutKey,
   marksStatus,
   narrowViewport,
@@ -19,6 +21,7 @@ import {
   orthogonal,
   readElkResult,
   roundedPath,
+  supportsLaneRows,
   usedLanes,
   foldRows,
   wrapWidth,
@@ -510,5 +513,167 @@ describe('drop targets of a dragged card', () => {
     expect(nearestDrop(zones, { x: 150, y: 30 }, 28)).toBe('after-a')
     expect(nearestDrop(zones, { x: 30, y: 150 }, 28)).toBe('slot')
     expect(nearestDrop(zones, { x: 150, y: 80 }, 28)).toBeNull()
+  })
+})
+
+describe('laneRows', () => {
+  const base = (nodes: FlowNodeSpec[]): FlowLayout => ({
+    nodes: nodes.map((node, index) => ({
+      id: node.id,
+      x: index * 260,
+      y: 0,
+      width: 212,
+      height: 58,
+      group: false,
+    })),
+    edges: [],
+    width: nodes.length * 260,
+    height: 58,
+    vertical: false,
+    wrapped: false,
+  })
+
+  it('keeps the left to right order, one row per lane, and never overlaps two cards of one lane', () => {
+    const nodes = [
+      card('a', { lane: 'x' }),
+      card('b', { lane: 'y' }),
+      card('c', { lane: 'x' }),
+      card('d', { lane: 'x' }),
+    ]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'd' },
+    ]
+    const out = laneRows(base(nodes), nodes, edges, ['x', 'y'])
+    const at = (id: string) => out.nodes.find((node) => node.id === id)!
+    expect(at('a').y).toBe(at('c').y)
+    expect(at('a').y).toBe(at('d').y)
+    expect(at('b').y).toBeGreaterThan(at('a').y)
+    expect(at('b').x).toBeGreaterThan(at('a').x)
+    expect(at('c').x).toBeGreaterThan(at('b').x)
+    expect(at('d').x).toBeGreaterThanOrEqual(at('c').x + at('c').width)
+    expect(out.lanes?.map((lane) => lane.id)).toEqual(['x', 'y'])
+    expect(out.height).toBe(2 * (out.lanes?.[0]?.height ?? 0))
+    expect(out.edges.every((edge) => edge.points.length >= 2)).toBe(true)
+  })
+
+  it('draws a run as small cards in low rows, the start as a dot', () => {
+    expect(nodeSize({ shape: 'card', tone: 'trigger' }, false, true)).toEqual([24, 24])
+    expect(nodeSize({ shape: 'card', kindLabel: 'Agent', detail: 'x' }, false, true)).toEqual([
+      84, 40,
+    ])
+    const nodes = [card('a', { lane: 'x' }), card('b', { lane: 'y' })]
+    const small = base(nodes)
+    small.nodes = small.nodes.map((node) => ({ ...node, width: 84, height: 40 }))
+    const out = laneRows(small, nodes, [{ from: 'a', to: 'b' }], ['x', 'y'], true)
+    expect(out.lanes?.[0]?.height).toBe(72)
+    expect(out.labelWidth).toBe(160)
+  })
+
+  it('keeps every step clear of the lane label column on a narrow canvas', () => {
+    const nodes = [card('a', { lane: 'x' }), card('b', { lane: 'x' }), card('c', { lane: 'y' })]
+    const small = base(nodes)
+    small.nodes = small.nodes.map((node) => ({ ...node, width: 84, height: 40 }))
+    const flow = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+    ]
+    const out = laneRows(small, nodes, flow, ['x', 'y'], true, true)
+    expect(out.labelWidth).toBe(NARROW_LANE_LABEL)
+    for (const node of out.nodes) expect(node.x).toBeGreaterThanOrEqual(NARROW_LANE_LABEL)
+  })
+
+  const fork = (lanes: [string, string]) => {
+    const nodes = [
+      card('p', { lane: 'x' }),
+      card('a', { lane: lanes[0] }),
+      card('b', { lane: lanes[1] }),
+      card('j', { lane: 'x' }),
+    ]
+    const layout = base(nodes)
+    layout.nodes = [
+      { ...(layout.nodes[0] as FlowLayout['nodes'][number]), x: 0, y: 40 },
+      { ...(layout.nodes[1] as FlowLayout['nodes'][number]), x: 260, y: 0 },
+      { ...(layout.nodes[2] as FlowLayout['nodes'][number]), x: 260, y: 80 },
+      { ...(layout.nodes[3] as FlowLayout['nodes'][number]), x: 520, y: 40 },
+    ]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'p', to: 'a' },
+      { from: 'p', to: 'b' },
+      { from: 'a', to: 'j' },
+      { from: 'b', to: 'j' },
+    ]
+    const out = laneRows(
+      { ...layout, edges: edges.map((e, i) => ({ id: `e${i}`, ...e, points: [], labelAt: null })) },
+      nodes,
+      edges,
+      ['x', 'y'],
+      true,
+    )
+    return { out, at: (id: string) => out.nodes.find((node) => node.id === id)! }
+  }
+
+  it('keeps parallel steps of one lane in one column, each on its own track', () => {
+    const { out, at } = fork(['y', 'y'])
+    expect(at('a').x).toBe(at('b').x)
+    expect(at('b').y).toBeGreaterThanOrEqual(at('a').y + at('a').height)
+    const [x, y] = out.lanes ?? []
+    expect(y!.height).toBeGreaterThan(x!.height)
+    expect(y!.y).toBe(x!.height)
+    expect(at('a').y).toBeGreaterThanOrEqual(y!.y)
+    expect(at('b').y + at('b').height).toBeLessThanOrEqual(y!.y + y!.height)
+    expect(out.height).toBe(x!.height + y!.height)
+    expect(at('j').x).toBeGreaterThan(at('a').x + at('a').width)
+    expect(at('j').y).toBe(at('p').y)
+    expect(out.edges.every((edge) => edge.points.length >= 2)).toBe(true)
+  })
+
+  it('keeps parallel steps of different lanes in one column, one track each', () => {
+    const { out, at } = fork(['x', 'y'])
+    expect(at('a').x).toBe(at('b').x)
+    expect(at('a').y).toBe(at('p').y)
+    expect(out.lanes?.map((lane) => lane.height)).toEqual([72, 72])
+  })
+
+  it('routes a connector back to an earlier step through the gap above its track', () => {
+    const nodes = [card('p', { lane: 'x' }), card('a', { lane: 'x' })]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'p', to: 'a' },
+      { from: 'a', to: 'p', label: 'repeat', reference: true },
+    ]
+    const layout = base(nodes)
+    const out = laneRows(
+      { ...layout, edges: edges.map((e, i) => ({ id: `e${i}`, ...e, points: [], labelAt: null })) },
+      nodes,
+      edges,
+      ['x'],
+    )
+    const back = out.edges[1]!
+    const top = Math.min(...back.points.map((point) => point.y))
+    expect(top).toBeLessThan(Math.min(...out.nodes.map((node) => node.y)))
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(back.points[back.points.length - 1]!.x).toBe(out.nodes[0]!.x)
+    expect(out.width).toBeGreaterThanOrEqual(Math.max(...back.points.map((point) => point.x)))
+  })
+
+  it('lays out a flow with a connector back to its start in rows', async () => {
+    const nodes = [card('p', { lane: 'x' }), card('a', { lane: 'y' }), card('b', { lane: 'x' })]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'p', to: 'a' },
+      { from: 'a', to: 'b' },
+      { from: 'a', to: 'p', label: 'repeat', reference: true },
+    ]
+    const out = await layoutFlow(nodes, edges, false, false, undefined, ['x', 'y'], true)
+    const at = (id: string) => out.nodes.find((node) => node.id === id)!
+    expect(out.edges.map((edge) => edge.id)).toEqual(['e0', 'e1', 'e2'])
+    expect(out.edges[2]?.label).toBe('repeat')
+    expect(at('a').x).toBeGreaterThan(at('p').x)
+    expect(at('b').x).toBeGreaterThan(at('a').x)
+  })
+
+  it('only draws rows for a flow without groups', () => {
+    expect(supportsLaneRows([card('a')])).toBe(true)
+    expect(supportsLaneRows([card('a', { shape: 'group' })])).toBe(false)
   })
 })

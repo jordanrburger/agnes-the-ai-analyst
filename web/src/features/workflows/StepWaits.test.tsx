@@ -126,6 +126,7 @@ describe('A step that waits on the run page', () => {
         waits_for: { kind: 'question', who: 'person', name: 'Dana Doe', you: false },
       }),
     })
+    fireEvent.click(await screen.findByRole('button', { name: 'Steps as a list' }))
     const steps = await screen.findByRole('list', { name: 'Steps of this run' })
     fireEvent.click(within(steps).getByRole('button', { name: /Triage/ }))
     expect(await screen.findByText('Waits for an answer from Dana Doe')).toBeInTheDocument()
