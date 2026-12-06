@@ -37,6 +37,7 @@ INPUTS = (
     "conftest.py",
     "tests/conftest.py",
     "tests/_process_state_guard.py",
+    "tests/_googlesql_benchmark.py",
     "tests/quarantine.json",
     "scripts/ci/quarantine.py",
     "tests/_backend_pin.py",

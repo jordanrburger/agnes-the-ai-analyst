@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import contextlib
-import os
 import random
-import subprocess
-import sys
 import time
 
 import pytest
@@ -14,6 +11,8 @@ import app.api.query as query_mod
 from scripts.benchmarks.googlesql import CASES, check_case
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.googlesql_reading import googlesql_reading_agrees
+
+pytest_plugins = ["tests._googlesql_benchmark"]
 
 DIVERGENT_PUSHDOWN_STATEMENTS = [
     "SELECT 'a\\' /*' AS x FROM bq.ds.secret -- */",
@@ -344,40 +343,6 @@ def test_agreeing_readings_never_hide_a_bigquery_visible_reference_from_the_guar
 )
 def test_googlesql_hidden_spans(sql, expected):
     assert googlesql_hidden_spans(sql) == expected
-
-
-@pytest.fixture(scope="module")
-def local_googlesql_benchmark(request):
-    config = request.config
-    eligible = (
-        config.getoption("--lane", default=None) == "impacted"
-        and config.getoption("--shard-files", default=None) is None
-        and not os.environ.get("CI")
-        and not os.environ.get("GITHUB_ACTIONS")
-        and sys.platform in {"darwin", "linux"}
-        and query_mod._googlesql_reading_agrees is googlesql_reading_agrees
-        and not any("::" in arg for arg in config.args)
-    )
-    status = None
-    if eligible:
-        selected = {
-            item.callspec.params["case"]
-            for item in request.session.items
-            if item.parent is request.node
-            and getattr(item, "originalname", None) == "test_googlesql_reading_check_is_linear"
-        }
-        if selected == set(CASES):
-            from scripts.dev.googlesql_benchmark import BenchmarkTimeout, cache_directory, run
-
-            try:
-                status = run(config.rootpath, cache_directory())
-            except BenchmarkTimeout as error:
-                pytest.fail(str(error))
-            except (OSError, SyntaxError, ValueError, subprocess.SubprocessError) as error:
-                print(f"Running GoogleSQL cases directly: {error}", file=sys.stderr)
-    yield status == 0
-    if status:
-        pytest.fail(f"The isolated GoogleSQL benchmark exited {status}. Its cases also ran directly.")
 
 
 @pytest.mark.parametrize("case", CASES, ids=[unit for unit, _, _ in CASES])
