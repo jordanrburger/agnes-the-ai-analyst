@@ -487,6 +487,7 @@ services:
       - APPS_RUNNER_TOKEN=${APPS_RUNNER_TOKEN:-}
       - DATA_DIR=/data
       - COMPUTERS_HOST_DATA_DIR=${COMPUTERS_HOST_DATA_DIR:-}
+    mem_limit: 512m
     restart: unless-stopped
 
   telegram-bot:
