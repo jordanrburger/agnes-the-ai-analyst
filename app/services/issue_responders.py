@@ -384,9 +384,15 @@ def holding_responders(issue_ids: list[str]) -> dict[str, dict[str, str]]:
     if rubric is None:
         return {}
     from src.repositories import issue_triage_repo
+    from src.repositories.issue_reports_pg import WAITING_TEAM
 
-    held = issue_triage_repo().responders_of(issue_ids)
-    refs = {rid: responder_ref(resolve_responder(rubric, rid)) for rid in set(held.values())}
+    held = issue_triage_repo().responders_of(issue_ids, waiting=WAITING_TEAM)
+    refs = {
+        rid: {"id": rid, "name": "Waiting for triage", "kind": "waiting"}
+        if rid == WAITING_TEAM
+        else responder_ref(resolve_responder(rubric, rid))
+        for rid in set(held.values())
+    }
     return {i: refs[rid] for i, rid in held.items()}
 
 

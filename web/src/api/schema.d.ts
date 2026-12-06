@@ -30408,6 +30408,12 @@ export interface components {
             actions: components["schemas"]["ActionDeclaration"][];
             version?: number | null;
         };
+        ActivationImpactOut: {
+            activation_id: string;
+            capped: boolean;
+            runs: components["schemas"]["ImpactRunOut"][];
+            version_number: number;
+        };
         ActivityClaudeAccounts: {
             enterprise_org: number;
             no_account: number;
@@ -43155,6 +43161,10 @@ export interface components {
             snapshot_dropped: boolean;
             user_id: string;
         };
+        ImpactCallingWorkflowOut: {
+            id: string;
+            title: string;
+        };
         ImpactComparisonOut: {
             basis: "same_topics" | "all_conversations";
             unattributed_conversations: number;
@@ -43183,6 +43193,25 @@ export interface components {
             share_verified: number | null;
             themes: components["schemas"]["NodeImpactOut"][];
             topics: components["schemas"]["NodeImpactOut"][];
+        };
+        ImpactRunOut: {
+            calling_workflow?: components["schemas"]["ImpactCallingWorkflowOut"] | null;
+            created_at: string;
+            id: string;
+            initiator_name?: string | null;
+            initiator_user_id?: string | null;
+            mode: "live" | "test";
+            nested: boolean;
+            state: string;
+            trigger_kind: string;
+            unsettled: boolean;
+            waits_for: components["schemas"]["ImpactWaitOut"][];
+        };
+        ImpactWaitOut: {
+            kind: "question" | "approval";
+            name?: string | null;
+            who: "person" | "owner" | "agent";
+            you: boolean;
         };
         ImportApplyRequest: {
             accept?: string[];
@@ -43838,9 +43867,17 @@ export interface components {
             categorizes?: boolean | null;
             count: number;
             data: components["schemas"]["IssueQueueRow"][];
+            facets?: {
+                [key: string]: components["schemas"]["IssueQueueFacetValue"][];
+            } | null;
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
+        };
+        IssueQueueFacetValue: {
+            count: number;
+            label?: string | null;
+            value: string;
         };
         IssueQueueRow: {
             body?: string | null;
@@ -43931,6 +43968,9 @@ export interface components {
             categorizes?: boolean | null;
             count: number;
             data: components["schemas"]["IssueSharedQueueRow"][];
+            facets?: {
+                [key: string]: components["schemas"]["IssueQueueFacetValue"][];
+            } | null;
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
@@ -43975,6 +44015,9 @@ export interface components {
             categorizes?: boolean | null;
             count: number;
             data: components["schemas"]["IssueStaffQueueRow"][];
+            facets?: {
+                [key: string]: components["schemas"]["IssueQueueFacetValue"][];
+            } | null;
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
@@ -58401,6 +58444,13 @@ export interface components {
             state: string;
             version_number: number;
         };
+        WorkflowAgentChange: {
+            agent_gone: boolean;
+            agent_id?: string | null;
+            agent_name?: string | null;
+            step: string;
+            step_title?: string | null;
+        };
         WorkflowAskLendersBody: {
             version?: number | null;
         };
@@ -58781,6 +58831,7 @@ export interface components {
         };
         WorkflowListItem: {
             active_version?: number | null;
+            agent_stopped: boolean;
             artifact_id: string;
             created_at?: string | null;
             instance: boolean;
@@ -58826,6 +58877,7 @@ export interface components {
             paused_reason?: string | null;
         };
         WorkflowReadinessOut: {
+            activation_impact?: components["schemas"]["ActivationImpactOut"] | null;
             artifact_id: string;
             authority_epoch?: number | null;
             blocking_count: number;
@@ -58887,6 +58939,7 @@ export interface components {
             active_activation_id?: string | null;
             active_authority_epoch?: number | null;
             active_version?: number | null;
+            agent_changes?: components["schemas"]["WorkflowAgentChange"][];
             artifact_id: string;
             artifact_status?: string | null;
             authority_epoch: number;
@@ -72475,6 +72528,13 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string | null;
+                team?: string[];
+                category?: string[];
+                reporter?: string[];
+                parked?: boolean;
+                created?: ("7d" | "30d" | "90d" | "365d") | null;
+                order?: "activity" | "created";
+                facets?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -115351,6 +115411,13 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string | null;
+                team?: string[];
+                category?: string[];
+                reporter?: string[];
+                parked?: boolean;
+                created?: ("7d" | "30d" | "90d" | "365d") | null;
+                order?: "activity" | "created";
+                facets?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -115397,6 +115464,13 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string | null;
+                team?: string[];
+                category?: string[];
+                reporter?: string[];
+                parked?: boolean;
+                created?: ("7d" | "30d" | "90d" | "365d") | null;
+                order?: "activity" | "created";
+                facets?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -115443,6 +115517,13 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string | null;
+                team?: string[];
+                category?: string[];
+                reporter?: string[];
+                parked?: boolean;
+                created?: ("7d" | "30d" | "90d" | "365d") | null;
+                order?: "activity" | "created";
+                facets?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -155439,6 +155520,7 @@ export interface operations {
             query?: {
                 version?: number | null;
                 probe?: boolean;
+                impact?: boolean;
                 acknowledged?: string[] | null;
             };
             header?: {

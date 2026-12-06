@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { ReadMore, StateView } from '../../patterns'
+import { Note, ReadMore, StateView } from '../../patterns'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { CompactPanelApi } from './api'
 import { AsksBeforeField } from './AsksBeforeField'
@@ -9,6 +9,7 @@ import { CardFailed } from './CardFailed'
 import { PanelCard } from './PanelCard'
 import { EditableText, PanelField } from './PanelField'
 import { settingsKey, useSettingsSave } from './useSettingsSave'
+import { fetchWorkflowsUsing, workflowsUsingKey, workflowsUsingNotes } from './workflowsUsing'
 
 export function AboutCard({
   agent,
@@ -30,6 +31,13 @@ export function AboutCard({
     retry: false,
   })
   const save = useSettingsSave(api, agent.id, () => setRevision((n) => n + 1))
+  const using = useQuery({
+    queryKey: workflowsUsingKey(agent.id),
+    queryFn: () => fetchWorkflowsUsing(api, queryClient, agent.id),
+    enabled: canEdit,
+    retry: false,
+  })
+  const usingNotes = using.data ? workflowsUsingNotes(using.data) : []
   const current = settings.data
   if (settings.isError)
     return (
@@ -49,6 +57,29 @@ export function AboutCard({
   if (!canEdit && !current.role && !current.instructions && !current.asksBefore) return null
   return (
     <PanelCard card="about" title="About">
+      {canEdit && using.isError ? (
+        <Note
+          tone="neutral"
+          icon="danger"
+          heading="Couldn’t check which workflows use this agent"
+          actions={[{ label: 'Try again', onClick: () => void using.refetch() }]}
+        >
+          Editing it may stop a workflow that does.
+        </Note>
+      ) : null}
+      {canEdit
+        ? usingNotes.map((note) => (
+            <Note
+              key={note.id}
+              id={`agent-workflows-${note.id}`}
+              tone={note.tone}
+              heading={note.heading}
+              actions={note.actions}
+            >
+              {note.body}
+            </Note>
+          ))
+        : null}
       <div className="agent-panel-compact__fields" key={revision}>
         {canEdit ? (
           <>

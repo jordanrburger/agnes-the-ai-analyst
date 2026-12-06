@@ -165,3 +165,30 @@ class TestStripTemplatePlaceholdersDoesNotAddPerCharacterMemory:
         # under that catches the array coming back without pinning an exact
         # byte count to Python's own string/list bookkeeping.
         assert peak < 20_000_000, f"peak extra memory was {peak} bytes — looks like a per-character array is back"
+
+
+def test_findings_never_carry_the_secret(tmp_path):
+    from src.store_guardrails.static_scan import scan_dir
+
+    aws = "AKIA" + "IOSFODNN7EXAMPLE"
+    tokens = [
+        aws,
+        "ASIA" + "IOSFODNN7EXAMPLE",
+        "ghp_" + "Zq7" * 12,
+        "ghs_" + "Rt5" * 12,
+        "github_pat_" + "1A" * 11 + "_" + "b" * 59,
+        "sk-" + "Ab1" * 12,
+        "xoxb-" + "Qw2" * 5,
+    ]
+    lines = [f'KEY = "{token}"' for token in tokens]
+    lines += [f'KEY = "x{tokens[1]}"', f'KEY = "9{tokens[3]}"', f'eval(x) or "{aws}"', "AKIA{{x}}IOSFODNN7EXAMPLE"]
+    (tmp_path / "creds.py").write_text("\n".join(lines) + "\n")
+
+    findings = scan_dir(tmp_path)["findings"]
+
+    assert {(f["line"], f["category"]) for f in findings} >= {(n, "secret_leak") for n in range(1, len(lines) + 1)}
+    dumped = repr(findings)
+    for token in tokens:
+        assert token not in dumped
+        assert token[4:] not in dumped
+    assert all("<secret>" in f["snippet"] for f in findings)

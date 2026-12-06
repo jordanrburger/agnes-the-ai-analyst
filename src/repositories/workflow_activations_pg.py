@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.repositories.workflow_authority_pg import confirm_instance_admin_in
 from src.workflows.errors import (
     ActivationConflict,
     EpochMismatch,
@@ -16,7 +17,6 @@ from src.workflows.errors import (
     WorkflowPaused,
     new_id,
 )
-from src.repositories.workflow_authority_pg import confirm_instance_admin_in
 from src.workflows.locks import lock_workflow
 
 
@@ -250,6 +250,32 @@ class WorkflowActivationsPgRepository:
                 .mappings()
                 .first()
             )
+
+    def active_snapshots(self, artifact_ids: list[str]) -> list[dict[str, Any]]:
+        if not artifact_ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, artifact_id, execution_snapshot FROM workflow_activations "
+                    "WHERE state = 'active' AND artifact_id = ANY(:ids)"
+                ),
+                {"ids": list(artifact_ids)},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def active_using_agent(self, agent_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id, a.artifact_id, a.version_number, a.owner_user_id, a.execution_snapshot "
+                    "FROM workflow_activations a WHERE a.state = 'active' AND EXISTS ("
+                    "SELECT 1 FROM jsonb_each(COALESCE(a.execution_snapshot->'agents', CAST('{}' AS jsonb))) e "
+                    "WHERE e.value->>'agent_id' = :agent_id) ORDER BY a.activated_at DESC, a.id"
+                ),
+                {"agent_id": agent_id},
+            ).mappings()
+            return [dict(r) for r in rows]
 
     def latest_for_versions(self, artifact_id: str, version_numbers: list[int]) -> dict[int, dict[str, Any]]:
         if not version_numbers:

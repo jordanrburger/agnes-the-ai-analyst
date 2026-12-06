@@ -32,6 +32,7 @@ export function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
   return (
     <>
       <StatusMark {...issueStatus(row, isAdmin)} />
+      {isAdmin && row.external_error && ' '}
       {isAdmin && row.external_error && (
         <span title={row.external_error}>
           <StatusMark tone="failed" label="Parked" />

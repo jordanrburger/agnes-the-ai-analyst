@@ -14,8 +14,8 @@ from app.auth.dependencies import get_current_user
 from src.artifacts import spaces as artifact_spaces
 from src.artifacts.errors import ArtifactError, InvalidState
 from src.audit_helpers import log_safe
+from src.workflows import agent_use, exposure
 from src.workflows import edits as workflow_edits
-from src.workflows import exposure
 from src.workflows import service as workflows
 from src.workflows.dsl import NAME_PATTERN, EditorControl, EditorIcon
 from src.workflows.engine import console
@@ -254,6 +254,10 @@ class WorkflowListItem(BaseModel):
     needs_reactivation: bool = Field(
         default=False, description="True when its authority changed since activation, so the owner activates it again."
     )
+    agent_stopped: bool = Field(
+        default=False,
+        description="True when an agent the active version pins was edited or deleted since activation, so its runs stop there until it is activated again.",
+    )
     spaces: list[WorkflowSpaceRef] = Field(
         default_factory=list,
         description="The Spaces that hold this workflow and that the caller can open; membership grants no access.",
@@ -333,6 +337,16 @@ class WorkflowJobGrantShown(BaseModel):
     granted_at: datetime
 
 
+class WorkflowAgentChange(BaseModel):
+    step: str
+    agent_id: str | None = Field(
+        default=None, description="Null for a viewer who neither manages the workflow nor may see that agent."
+    )
+    agent_name: str | None = None
+    agent_gone: bool = False
+    step_title: str | None = Field(default=None, description="The step's Title in the active version, when it has one.")
+
+
 class WorkflowShow(BaseModel):
     artifact_id: str
     title: str | None = None
@@ -346,6 +360,10 @@ class WorkflowShow(BaseModel):
     active_authority_epoch: int | None = None
     active_activation_id: str | None = None
     needs_reactivation: bool = False
+    agent_changes: list[WorkflowAgentChange] = Field(
+        default_factory=list,
+        description="Steps of the active version whose pinned agent was edited, replaced or deleted since activation; those steps stop until the version is activated again.",
+    )
     deputy_view: bool = False
     viewer_is_deputy: bool = Field(
         default=False, description="True when the caller is an active deputy of the workflow's owner."
@@ -696,6 +714,9 @@ def list_workflows(
     people = people_info([row["owner_user_id"] for row in rows])
     summaries = console.list_summaries([row["artifact_id"] for row in rows], user)
     outlines = workflows.list_outlines([row for row in rows if row["definition_visible"]])
+    stopped = agent_use.stopped_artifacts(
+        [row["artifact_id"] for row in rows if row["definition_visible"] and row["active_version"] is not None]
+    )
     spaces_enabled = space_reader_enabled()
     member_of = (
         artifact_spaces.readable_memberships(user, [row["artifact_id"] for row in rows]) if spaces_enabled else {}
@@ -718,6 +739,7 @@ def list_workflows(
                 "owner_name": (people.get(row["owner_user_id"]) or {}).get("name"),
                 "owner_email": (people.get(row["owner_user_id"]) or {}).get("email"),
                 "instance": instance_owner is not None and row["owner_user_id"] == instance_owner,
+                "agent_stopped": row["artifact_id"] in stopped,
                 "spaces": member_of.get(row["artifact_id"], []),
                 **summaries[row["artifact_id"]],
                 **outlines.get(row["artifact_id"], {}),
@@ -775,6 +797,18 @@ def _mark_untestable_versions(user: Any, artifact_id: str, versions: list[dict[s
         version["test_refusal"] = f"{reason[:1].upper()}{reason[1:]}." if reason else None
 
 
+def _may_name_agent(user: Any, level: Any):
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if pub_access.at_least(level, "manage"):
+        return lambda agent_id: True
+    if isinstance(user, PRINCIPAL_TYPES):
+        return lambda agent_id: False
+    from app.api.agents_admin import agent_visible_to
+
+    return lambda agent_id: agent_visible_to(agent_id, user)
+
+
 @router.get("/{artifact_id}", response_model=WorkflowShow)
 def show_workflow(
     version: int | None = Query(default=None, ge=1, description="A version number; the latest when omitted."),
@@ -811,6 +845,7 @@ def show_workflow(
         "active_authority_epoch": active_epoch,
         "active_activation_id": active["id"] if active else None,
         "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
+        "agent_changes": (agent_use.agent_changes(active, _may_name_agent(user, level)) if level is not None else []),
         "can_manage": level is not None and pub_access.at_least(level, "manage"),
         "can_test_versions": level is not None
         and pub_access.at_least(level, "manage")
