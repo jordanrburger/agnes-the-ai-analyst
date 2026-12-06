@@ -282,19 +282,10 @@ class IssueNotExternallyManaged(Exception):
         self.status = status
 
 
-def _with_status(where: str, params: dict[str, Any], status: str | Sequence[str] | None) -> tuple[str, dict[str, Any]]:
-    """Shared by ``_list`` and ``_count`` because they answer the same question
-    and must answer it identically: the envelope pairs the rows with the
-    count, so a clause that drifted between the two would report a total the
-    list cannot contain and mis-set ``truncated``. Both alias the table ``r``
-    so this is one string rather than two that have to agree.
+StatusFilter = str | Sequence[str] | None
 
-    ``ISSUE_STATUS_ACTIVE`` is not a stored value. It means "not resolved", so
-    it covers ``awaiting_customer`` as well as ``open``: the Open tab and every
-    CLI default send it, and with exact equality a report the tracker parked on
-    the reporter would otherwise vanish from the view that reporter looks at.
-    ``None`` is no filter at all, which is what ``all`` resolves to upstream.
-    """
+
+def _with_status(where: str, params: dict[str, Any], status: StatusFilter) -> tuple[str, dict[str, Any]]:
     if not status:
         return where, params
     if status == ISSUE_STATUS_ACTIVE:
@@ -794,7 +785,7 @@ class IssueReportsPgRepository:
         self,
         user_id: str,
         *,
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         limit: int = 50,
         q: str | None = None,
         offset: int = 0,
@@ -808,7 +799,7 @@ class IssueReportsPgRepository:
         user_id: str,
         *,
         wanted: Sequence[str],
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         q: str | None = None,
         filters: QueueFilters | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
@@ -818,7 +809,7 @@ class IssueReportsPgRepository:
     def list_all(
         self,
         *,
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         limit: int = 100,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
@@ -833,7 +824,7 @@ class IssueReportsPgRepository:
         self,
         *,
         wanted: Sequence[str],
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
@@ -846,7 +837,7 @@ class IssueReportsPgRepository:
         self,
         scope: ResponderScope,
         *,
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         limit: int = 100,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
@@ -861,7 +852,7 @@ class IssueReportsPgRepository:
         self,
         scope: ResponderScope,
         *,
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
@@ -875,7 +866,7 @@ class IssueReportsPgRepository:
         scope: ResponderScope,
         *,
         wanted: Sequence[str],
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
@@ -1036,7 +1027,7 @@ class IssueReportsPgRepository:
         self,
         user_id: str,
         *,
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         q: str | None = None,
         filters: QueueFilters | None = None,
     ) -> int:
@@ -1047,7 +1038,7 @@ class IssueReportsPgRepository:
         self,
         user_id: str,
         *,
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         limit: int = 50,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
@@ -1062,7 +1053,7 @@ class IssueReportsPgRepository:
         self,
         user_id: str,
         *,
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
@@ -1076,7 +1067,7 @@ class IssueReportsPgRepository:
         user_id: str,
         *,
         wanted: Sequence[str],
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
@@ -1691,7 +1682,7 @@ class IssueReportsPgRepository:
     def count_all(
         self,
         *,
-        status: str | Sequence[str] | None = None,
+        status: StatusFilter = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
@@ -4451,7 +4442,7 @@ class IssueReportsPgRepository:
         where: str,
         params: dict[str, Any],
         *,
-        status: str | Sequence[str] | None,
+        status: StatusFilter,
         limit: int,
         offset: int = 0,
         filters: QueueFilters | None = None,
@@ -4473,7 +4464,7 @@ class IssueReportsPgRepository:
         self,
         where: str,
         params: dict[str, Any],
-        status: str | Sequence[str] | None,
+        status: StatusFilter,
         filters: QueueFilters | None = None,
     ) -> int:
         where, params = _with_status(*_with_filters(where, params, filters), status)
@@ -4487,7 +4478,7 @@ class IssueReportsPgRepository:
         where: str,
         params: dict[str, Any],
         *,
-        status: str | Sequence[str] | None,
+        status: StatusFilter,
         filters: QueueFilters | None,
         wanted: Sequence[str],
     ) -> dict[str, list[dict[str, Any]]]:

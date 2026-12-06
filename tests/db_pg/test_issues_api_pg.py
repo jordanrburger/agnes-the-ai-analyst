@@ -336,11 +336,9 @@ def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(
         "parked on the reporter",
         "done",
     }
-    assert titles("/api/admin/issues?status=awaiting_customer&status=resolved", adm) >= {
-        "parked on the reporter",
-        "done",
-    }
-    assert "still open" not in titles("/api/admin/issues?status=awaiting_customer&status=resolved", adm)
+    waiting_or_done = titles("/api/admin/issues?status=awaiting_customer&status=resolved", adm)
+    assert waiting_or_done >= {"parked on the reporter", "done"}
+    assert "still open" not in waiting_or_done
     assert c.get("/api/issues/mine?status=open&status=closed", headers=tok).status_code == 400
     assert c.get("/api/issues/mine?status=all&status=closed", headers=tok).status_code == 400
 

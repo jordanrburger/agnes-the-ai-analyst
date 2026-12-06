@@ -92,6 +92,7 @@ from src.issue_triage import (
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
+    ISSUE_STATUSES_ACTIVE,
     ISSUE_STATUSES,
     MAX_UPLOADS_PER_COMMENT,
     WIRE_UPLOAD_MAX_BYTES,
@@ -1655,13 +1656,10 @@ def _status_or_400(status: list[str]) -> str | tuple[str, ...] | None:
         return None
     if len(tokens) == 1:
         return next(iter(tokens))
-    stored = {s for token in tokens for s in (_ACTIVE_STATUSES if token == ISSUE_STATUS_ACTIVE else (token,))}
+    stored = {s for token in tokens for s in (ISSUE_STATUSES_ACTIVE if token == ISSUE_STATUS_ACTIVE else (token,))}
     if stored >= set(ISSUE_STATUSES):
         return None
     return tuple(s for s in ISSUE_STATUSES if s in stored)
-
-
-_ACTIVE_STATUSES = tuple(s for s in ISSUE_STATUSES if s != "resolved")
 
 
 @router.post("/api/issues", status_code=201)
