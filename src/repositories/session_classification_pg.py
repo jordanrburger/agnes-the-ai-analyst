@@ -563,7 +563,6 @@ class SessionClassificationPgRepository:
         conditions = [
             _TABLE.c.purged_at.is_(None),
             _TABLE.c.rated_at.is_not(None),
-            _TABLE.c.categories != sa.text("'{}'::jsonb"),
             _TABLE.c.versions["actions"].astext.is_distinct_from(digest),
         ]
         if after is not None:

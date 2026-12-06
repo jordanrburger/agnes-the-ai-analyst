@@ -160,12 +160,16 @@ class _Run:
 
     def redecide_row(self, row: Mapping[str, Any], now: datetime, erase_after: timedelta) -> None:
         categories, legacy = stored_categories(row["categories"])
-        if not categories or missing_required(categories, self.config.actions):
+        partial = missing_required(categories, self.config.actions)
+        rescanned = self.rescan(row) if missing_rule(categories, self.config.actions) else {}
+        if partial and not rescanned:
             return
-        rescanned = {} if legacy or not missing_rule(categories, self.config.actions) else self.rescan(row)
         categories |= rescanned
         stored = (
-            {**row["categories"], **{name: category_entry(name, value) for name, value in rescanned.items()}}
+            {
+                **(row["categories"] or {}),
+                **{name: category_entry(name, value, floor=legacy) for name, value in rescanned.items()},
+            }
             if rescanned
             else None
         )
@@ -173,9 +177,12 @@ class _Run:
         decision = never_looser(
             row["decision"],
             fresh,
-            running=_running(row["last_event_at"], self.config, now) or row["content_seen_at"] is None or legacy,
+            running=_running(row["last_event_at"], self.config, now)
+            or row["content_seen_at"] is None
+            or legacy
+            or partial,
         )
-        held_until_session_ends = decision != fresh and not legacy
+        held_until_session_ends = decision != fresh and not legacy and not partial
         if held_until_session_ends:
             if stored is not None:
                 self.repo.redecide(
@@ -324,13 +331,13 @@ class _Run:
         )
         stored = {
             **{name: category_entry(name, value) for name, value in provided.items()},
-            **{name: category_entry(name, value, by) for name, (value, by) in rules.items()},
+            **{name: category_entry(name, value, by, floor=legacy) for name, (value, by) in rules.items()},
         }
         if legacy:
             stored |= {
                 name: entry
                 for name, entry in row["categories"].items()
-                if name in RULE_CATEGORIES and entry.get("by") != "rule" and entry.get("decision") == "yes"
+                if name in RULE_CATEGORIES and name not in stored
             }
         saved = self.repo.save_rating(
             source,

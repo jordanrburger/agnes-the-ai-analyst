@@ -27,6 +27,7 @@ BY_RULE = "rule"
 BY_PROVIDER = "provider"
 BY_BOTH = "both"
 RULE_SOURCES = (BY_RULE, BY_PROVIDER, BY_BOTH)
+FLOOR = "floor"
 LLM_SCORER = "llm"
 DECISION_MODEL_SCORER = "decision_model"
 _STRICTNESS = {PENDING: 0, NORMAL: 1, RESTRICT: 2, ERASE: 3}
@@ -153,9 +154,11 @@ def with_provided(
     return merged
 
 
-def category_entry(name: str, value: CategoryResult, by: str = BY_RULE) -> dict[str, object]:
+def category_entry(name: str, value: CategoryResult, by: str = BY_RULE, *, floor: bool = False) -> dict[str, object]:
     entry: dict[str, object] = {"score": value.score, "decision": value.decision}
-    return {**entry, "by": by} if name in RULE_CATEGORIES else entry
+    if name not in RULE_CATEGORIES:
+        return entry
+    return {**entry, "by": by, FLOOR: True} if floor else {**entry, "by": by}
 
 
 def stored_categories(raw: object) -> tuple[dict[str, CategoryResult], bool]:
@@ -169,6 +172,7 @@ def stored_categories(raw: object) -> tuple[dict[str, CategoryResult], bool]:
         if name in RULE_CATEGORIES and entry.get("by") not in RULE_SOURCES:
             legacy = legacy or entry["decision"] == "yes"
             continue
+        legacy = legacy or (name in RULE_CATEGORIES and entry.get(FLOOR) is True)
         score = entry.get("score")
         parsed[name] = CategoryResult(
             score=float(score) if isinstance(score, (int, float)) else 0.0, decision=entry["decision"]
