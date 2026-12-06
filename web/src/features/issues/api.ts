@@ -20,8 +20,12 @@ export interface MirrorGap {
   why: string
 }
 
+const ISSUES_PAGE_SIZE = 200
+
 export interface IssueQueuePage {
   rows: IssueQueueRow[]
+  total: number
+  nextOffset?: number
   categorizes?: boolean | null
   mirrorGap: MirrorGap[]
   responderQueue: boolean
@@ -32,46 +36,58 @@ export interface IssueMutationResult {
   cleared_external_key?: string | null
 }
 
-function toPage(envelope: {
+interface QueueEnvelope {
   data: IssueQueueRow[]
+  truncated?: { total: number } | null
   categorizes?: boolean | null
   mirror_gap?: MirrorGap[] | null
   responder_queue?: boolean | null
-}): IssueQueuePage {
-  return {
-    rows: envelope.data,
-    categorizes: envelope.categorizes,
-    mirrorGap: envelope.mirror_gap ?? [],
-    responderQueue: envelope.responder_queue === true,
-  }
 }
+
+const toPage =
+  (offset: number) =>
+  (envelope: QueueEnvelope): IssueQueuePage => {
+    const loaded = offset + envelope.data.length
+    const total = envelope.data.length > 0 ? envelope.truncated?.total : undefined
+    return {
+      rows: envelope.data,
+      total: total ?? loaded,
+      nextOffset: total === undefined ? undefined : loaded,
+      categorizes: envelope.categorizes,
+      mirrorGap: envelope.mirror_gap ?? [],
+      responderQueue: envelope.responder_queue === true,
+    }
+  }
+
+const queueQuery = (status: IssueQueueStatus, q: string | undefined, offset: number) => ({
+  params: {
+    query: {
+      status,
+      limit: ISSUES_PAGE_SIZE,
+      ...(offset > 0 ? { offset } : {}),
+      ...withSearch(q),
+    },
+  },
+})
+
+export type IssuesClient = ReturnType<typeof issuesApi>
+
+export type IssueQueueLoader = (
+  status: IssueQueueStatus,
+  q?: string,
+  offset?: number,
+) => Promise<IssueQueuePage>
 
 export function issuesApi(api: ApiClient) {
   return {
-    list: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
-      unwrap(
-        api.GET('/api/admin/issues', {
-          params: { query: { status, limit: 200, ...withSearch(q) } },
-        }),
-      ).then(toPage),
-    mine: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
-      unwrap(
-        api.GET('/api/issues/mine', {
-          params: { query: { status, limit: 200, ...withSearch(q) } },
-        }),
-      ).then(toPage),
-    assigned: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
-      unwrap(
-        api.GET('/api/issues/assigned', {
-          params: { query: { status, limit: 200, ...withSearch(q) } },
-        }),
-      ).then(toPage),
-    shared: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
-      unwrap(
-        api.GET('/api/issues/shared', {
-          params: { query: { status, limit: 200, ...withSearch(q) } },
-        }),
-      ).then(toPage),
+    list: (status: IssueQueueStatus, q?: string, offset = 0): Promise<IssueQueuePage> =>
+      unwrap(api.GET('/api/admin/issues', queueQuery(status, q, offset))).then(toPage(offset)),
+    mine: (status: IssueQueueStatus, q?: string, offset = 0): Promise<IssueQueuePage> =>
+      unwrap(api.GET('/api/issues/mine', queueQuery(status, q, offset))).then(toPage(offset)),
+    assigned: (status: IssueQueueStatus, q?: string, offset = 0): Promise<IssueQueuePage> =>
+      unwrap(api.GET('/api/issues/assigned', queueQuery(status, q, offset))).then(toPage(offset)),
+    shared: (status: IssueQueueStatus, q?: string, offset = 0): Promise<IssueQueuePage> =>
+      unwrap(api.GET('/api/issues/shared', queueQuery(status, q, offset))).then(toPage(offset)),
     addParticipant: (id: string, email: string): Promise<IssueParticipantAdded> =>
       unwrap(
         api.POST('/api/issues/{issue_id}/participants', {

@@ -700,10 +700,10 @@ class IssueReportsPgRepository:
         return _row(rows[0])
 
     def list_for_user(
-        self, user_id: str, *, status: str | None = None, limit: int = 50, q: str | None = None
+        self, user_id: str, *, status: str | None = None, limit: int = 50, q: str | None = None, offset: int = 0
     ) -> list[dict[str, Any]]:
         where, params = _with_search("r.created_by = :uid", {"uid": user_id}, q, _OWN_REPORT_FIELDS)
-        return self._list(where, params, status=status, limit=limit)
+        return self._list(where, params, status=status, limit=limit, offset=offset)
 
     def list_all(
         self,
@@ -713,9 +713,10 @@ class IssueReportsPgRepository:
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         where, params = _with_search(*_without_surface("TRUE", {}, exclude_surface, exclude_pages), q, _QUEUE_FIELDS)
-        return self._list(where, params, status=status, limit=limit)
+        return self._list(where, params, status=status, limit=limit, offset=offset)
 
     def list_for_responders(
         self,
@@ -726,11 +727,12 @@ class IssueReportsPgRepository:
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         where, params = _with_search(
             *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
         )
-        return self._list(where, params, status=status, limit=limit)
+        return self._list(where, params, status=status, limit=limit, offset=offset)
 
     def count_for_responders(
         self,
@@ -907,11 +909,12 @@ class IssueReportsPgRepository:
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         where, params = _with_search(
             *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
         )
-        return self._list(where, params, status=status, limit=limit)
+        return self._list(where, params, status=status, limit=limit, offset=offset)
 
     def count_shared_with(
         self,
@@ -4287,15 +4290,18 @@ class IssueReportsPgRepository:
         self._update(issue_id, "webhook_delivered_at = current_timestamp", {})
 
     # -- helpers -------------------------------------------------------
-    def _list(self, where: str, params: dict[str, Any], *, status: str | None, limit: int) -> list[dict[str, Any]]:
+    def _list(
+        self, where: str, params: dict[str, Any], *, status: str | None, limit: int, offset: int = 0
+    ) -> list[dict[str, Any]]:
         where, params = _with_status(where, params, status)
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        _ROW_SELECT + f" WHERE {where} ORDER BY r.last_activity_at DESC, r.number DESC LIMIT :limit"
+                        _ROW_SELECT
+                        + f" WHERE {where} ORDER BY r.last_activity_at DESC, r.number DESC LIMIT :limit OFFSET :offset"
                     ),
-                    {**params, "limit": max(1, min(int(limit), 500))},
+                    {**params, "limit": max(1, min(int(limit), 500)), "offset": max(0, int(offset))},
                 )
                 .mappings()
                 .all()
