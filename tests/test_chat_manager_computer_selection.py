@@ -301,12 +301,13 @@ def test_a_computer_keeps_only_its_newest_paused_runners(wired):
         mgr._repo.set_sandbox_paused_at(s.id, datetime(2026, 1, 1, 0, minute, tzinfo=UTC))
         sessions.append(s.id)
     mgr._provider.destroy = AsyncMock()
+    mgr._computer_provider.verify_terminated = AsyncMock(side_effect=lambda sandbox_id: sandbox_id != refs[0])
 
-    assert asyncio.run(mgr.cap_paused_computer_runners()) == sessions[:2]
+    assert asyncio.run(mgr.cap_paused_computer_runners()) == [sessions[1]]
     assert [c.kwargs["sandbox_id"] for c in mgr._computer_provider.destroy.await_args_list] == refs[:2]
     mgr._provider.destroy.assert_not_awaited()
-    assert [mgr._repo.get_session(i).sandbox_id for i in sessions] == [None, None, *refs[2:]]
-    assert asyncio.run(mgr.cap_paused_computer_runners("c1")) == []
+    assert [mgr._repo.get_session(i).sandbox_id for i in sessions] == [refs[0], None, *refs[2:]]
+    assert asyncio.run(mgr.cap_paused_computer_runners()) == []
 
 
 def test_evicting_a_paused_computer_session_destroys_it_in_the_computer(wired):

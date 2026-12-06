@@ -8239,7 +8239,6 @@ class ChatManager:
 
         if await asyncio.to_thread(computers_service.pool_out_of_room):
             raise await self._computer_start_failed(session, computer["id"], "computer_disk_full")
-        await self.cap_paused_computer_runners(str(computer["id"]))
         if await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_required, session.id):
             await self._clear_plugins_on_computer(session, computer)
             await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_done, session.id)
@@ -15516,63 +15515,104 @@ class ChatManager:
         ]
         candidates.sort(key=lambda s: s.sandbox_paused_at)
         for session in candidates:
-            evicted = await self._evict_if_still_paused(session)
-            if evicted is None:
+            live = self._live.get(session.id)
+            if live is None:
+                if await self._evict_paused_sandbox(session):
+                    return True
+                return False
+            if live.state != SessionState.PAUSED or live._resume_lock.locked():
                 continue
-            return evicted
+            async with live._resume_lock:
+                # Re-check under the lock: a resume may have won the race for
+                # it between the fast skip above and this acquire, in which
+                # case the session is no longer ours to take.
+                if live.state != SessionState.PAUSED or self._live.get(session.id) is not live:
+                    continue
+                if await self._evict_paused_sandbox(session):
+                    return True
+                return False
         return False
 
-    async def _evict_if_still_paused(self, session) -> bool | None:
-        live = self._live.get(session.id)
-        if live is None:
-            return await self._evict_paused_sandbox(session)
-        if live.state != SessionState.PAUSED or live._resume_lock.locked():
-            return None
-        async with live._resume_lock:
-            if live.state != SessionState.PAUSED or self._live.get(session.id) is not live:
-                return None
-            return await self._evict_paused_sandbox(session)
+    def _start_computer_runner_cap(self) -> None:
+        if getattr(self, "_computer_provider", None) is None:
+            return
+        task = self.__dict__.get("_computer_runner_cap_task")
+        if task is not None and not task.done():
+            return
+        self.__dict__["_computer_runner_cap_task"] = asyncio.create_task(self.cap_paused_computer_runners())
 
-    async def cap_paused_computer_runners(self, computer_id: str | None = None) -> list[str]:
+    async def cap_paused_computer_runners(self) -> list[str]:
         if getattr(self, "_computer_provider", None) is None:
             return []
-        async with self._reclaim_lock:
-            try:
-                paused = await asyncio.to_thread(self._repo.list_paused_sessions, paused_before=datetime.now(UTC))
-            except Exception:
-                logger.exception("computer paused-runner cap: listing paused sessions failed")
-                return []
-            current = self._current_runtime()
-            by_computer: dict[str, list[Any]] = {}
-            for session in paused or []:
-                if (
-                    not session.sandbox_id
-                    or session.sandbox_paused_at is None
-                    or not session.sandbox_id.startswith(COMPUTER_SANDBOX_PREFIX)
-                    or runtime_handoff.is_foreign_runtime_ref(session.sandbox_id, current=current)
+        try:
+            paused = await asyncio.to_thread(self._repo.list_paused_sessions, paused_before=datetime.now(UTC))
+        except Exception:
+            logger.exception("computer paused-runner cap: listing paused sessions failed")
+            return []
+        current = self._current_runtime()
+        by_computer: dict[str, list[Any]] = {}
+        for session in paused or []:
+            if (
+                not session.sandbox_id
+                or session.sandbox_paused_at is None
+                or not session.sandbox_id.startswith(COMPUTER_SANDBOX_PREFIX)
+                or runtime_handoff.is_foreign_runtime_ref(session.sandbox_id, current=current)
+                or _requires_verified_retirement(session)
+            ):
+                continue
+            computer_id = session.sandbox_id[len(COMPUTER_SANDBOX_PREFIX) :].partition(":")[0]
+            if computer_id:
+                by_computer.setdefault(computer_id, []).append(session)
+        ended: list[str] = []
+        for sessions in by_computer.values():
+            sessions.sort(key=lambda s: s.sandbox_paused_at)
+            for session in sessions[: max(len(sessions) - _COMPUTER_PAUSED_RUNNERS_MAX, 0)]:
+                try:
+                    if await self._end_paused_computer_runner(session):
+                        ended.append(session.id)
+                except Exception:
+                    logger.exception("computer paused-runner cap: ending %s failed; continuing", session.id)
+        if ended:
+            logger.info(
+                "computer paused-runner cap: ended %d paused runner(s) over %d per computer: %s",
+                len(ended),
+                _COMPUTER_PAUSED_RUNNERS_MAX,
+                ended,
+            )
+        return ended
+
+    async def _end_paused_computer_runner(self, session) -> bool:
+        session_lock = self._get_session_lock(session.id)
+        live = self._live.get(session.id)
+        if session_lock.locked() or (
+            live is not None and (live.state != SessionState.PAUSED or live._resume_lock.locked())
+        ):
+            return False
+        async with session_lock:
+            async with live._resume_lock if live is not None else contextlib.nullcontext():
+                if self._live.get(session.id) is not live or (live is not None and live.state != SessionState.PAUSED):
+                    return False
+                gateway_id = routing.this_gateway_id()
+                if not await asyncio.to_thread(
+                    routing.claim_session, session.id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC
                 ):
-                    continue
-                owner = session.sandbox_id[len(COMPUTER_SANDBOX_PREFIX) :].partition(":")[0]
-                if not owner or (computer_id is not None and owner != computer_id):
-                    continue
-                by_computer.setdefault(owner, []).append(session)
-            evicted: list[str] = []
-            for owner, sessions in by_computer.items():
-                sessions.sort(key=lambda s: s.sandbox_paused_at)
-                for session in sessions[: max(len(sessions) - _COMPUTER_PAUSED_RUNNERS_MAX, 0)]:
-                    try:
-                        if await self._evict_if_still_paused(session):
-                            evicted.append(session.id)
-                    except Exception:
-                        logger.exception("computer paused-runner cap: evicting %s failed; continuing", session.id)
-            if evicted:
-                logger.info(
-                    "computer paused-runner cap: ended %d paused runner(s) over %d per computer: %s",
-                    len(evicted),
-                    _COMPUTER_PAUSED_RUNNERS_MAX,
-                    evicted,
-                )
-            return evicted
+                    return False
+                try:
+                    row = await asyncio.to_thread(self._repo.get_session, session.id)
+                    if row is None or row.sandbox_id != session.sandbox_id or row.sandbox_paused_at is None:
+                        return False
+                    if await self._terminate_sandbox_verified(session.sandbox_id) is not True:
+                        logger.warning(
+                            "computer paused-runner cap: %s did not confirm its runner ended; kept it", session.id
+                        )
+                        return False
+                    await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
+                    if live is not None and self._live.get(session.id) is live:
+                        self._live.pop(session.id, None)
+                        self._drop_run_dispatch(session.id)
+                    return True
+                finally:
+                    await asyncio.to_thread(routing.release_session, session.id, gateway_id)
 
     async def release_allocated_sandbox(self, chat_id: str) -> bool:
         """Make sure NO sandbox is left allocated to `chat_id`.
@@ -15948,7 +15988,7 @@ class ChatManager:
                         await self._end_unowned_computer_sessions()
                     except Exception:
                         logger.exception("reaper: unowned computer session sweep failed; continuing")
-                await self.cap_paused_computer_runners()
+                self._start_computer_runner_cap()
                 paused_cutoff = now - timedelta(seconds=self._config.paused_ttl_seconds)
                 # #867: a failing list_paused_sessions (DB hiccup) must skip
                 # this cycle's sweep, not propagate out and kill the reaper.
