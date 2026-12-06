@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -410,7 +411,9 @@ export function FacetFilter<T>({
   // A chip edit lands on the category's search field, else its first option,
   // as `openCategory` does.
   useEffect(() => {
-    if (open && single) focusQuietly(popEl.current?.querySelector<HTMLElement>(POP_FOCUS))
+    if (!open || !single) return
+    const scope = popEl.current ?? menuEl.current?.querySelector('.fbar-cat.is-single')
+    focusQuietly(scope?.querySelector<HTMLElement>(POP_FOCUS))
   }, [open, single, openCat])
 
   useEffect(() => {
@@ -589,23 +592,19 @@ export function FacetFilter<T>({
             if (options.length === 0) return null
             const catOpen = openCat === f.key
             if (f.toggle) {
+              const on = picked.length > 0
+              const value = options[0]!
               return (
-                <Label className="fbar-cat fbar-cat__toggle" data-cat={f.key} key={f.key}>
-                  <Checkbox
-                    checked={picked.length > 0}
-                    onCheckedChange={() =>
-                      onChange(
-                        picked.length > 0
-                          ? without(selection, f.key)
-                          : { ...selection, [f.key]: [options[0]!] },
-                      )
-                    }
-                  />
-                  <span className="fbar-cat__label">{f.label}</span>
-                  {optionCounts && (
-                    <span className="fbar-menu__opt-n">{optionCounts.get(options[0]!) ?? 0}</span>
-                  )}
-                </Label>
+                <ToggleRow
+                  key={f.key}
+                  facet={f}
+                  alone={single && catOpen}
+                  checked={on}
+                  count={optionCounts ? (optionCounts.get(value) ?? 0) : undefined}
+                  onCheckedChange={() =>
+                    onChange(on ? without(selection, f.key) : { ...selection, [f.key]: [value] })
+                  }
+                />
               )
             }
             return (
@@ -695,6 +694,52 @@ export function FacetFilter<T>({
         </div>
       )}
     </div>
+  )
+}
+
+function ToggleRow({
+  facet: { key, label, description },
+  alone,
+  checked,
+  count,
+  onCheckedChange,
+}: {
+  facet: Pick<Facet<unknown>, 'key' | 'label' | 'description'>
+  alone: boolean
+  checked: boolean
+  count?: number
+  onCheckedChange: () => void
+}) {
+  const id = useId()
+  return (
+    <Label
+      className={alone ? 'fbar-cat fbar-cat__toggle is-single' : 'fbar-cat fbar-cat__toggle'}
+      data-cat={key}
+    >
+      <span className="fbar-cat__box">
+        <Checkbox
+          checked={checked}
+          aria-labelledby={`${id}-label`}
+          aria-describedby={description ? `${id}-description` : undefined}
+          onCheckedChange={onCheckedChange}
+        />
+      </span>
+      <span className="fbar-cat__text">
+        <span className="fbar-cat__label" id={`${id}-label`}>
+          {label}
+        </span>
+        {description && (
+          <span className="fbar-cat__description" id={`${id}-description`}>
+            {description}
+          </span>
+        )}
+      </span>
+      {count !== undefined && (
+        <span className="fbar-cat__end">
+          <span className="fbar-menu__opt-n">{count}</span>
+        </span>
+      )}
+    </Label>
   )
 }
 
