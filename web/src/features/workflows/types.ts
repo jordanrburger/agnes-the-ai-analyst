@@ -36,6 +36,7 @@ export type DataAppRow = components['schemas']['DataAppOut']
 export type AppJob = components['schemas']['DataAppJobOut']
 
 export type WorkflowRun = components['schemas']['RunConsoleOut']
+export type ActivationImpact = components['schemas']['ActivationImpactOut']
 export type RunsSummary = components['schemas']['RunsSummaryOut']
 export type WorkflowRunDetail = components['schemas']['RunDetailConsoleOut']
 export type RunConsole = components['schemas']['RunConsoleDetailOut']

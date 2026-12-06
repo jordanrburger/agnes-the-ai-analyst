@@ -30408,6 +30408,12 @@ export interface components {
             actions: components["schemas"]["ActionDeclaration"][];
             version?: number | null;
         };
+        ActivationImpactOut: {
+            activation_id: string;
+            capped: boolean;
+            runs: components["schemas"]["ImpactRunOut"][];
+            version_number: number;
+        };
         ActivityClaudeAccounts: {
             enterprise_org: number;
             no_account: number;
@@ -43147,6 +43153,10 @@ export interface components {
             snapshot_dropped: boolean;
             user_id: string;
         };
+        ImpactCallingWorkflowOut: {
+            id: string;
+            title: string;
+        };
         ImpactComparisonOut: {
             basis: "same_topics" | "all_conversations";
             unattributed_conversations: number;
@@ -43175,6 +43185,25 @@ export interface components {
             share_verified: number | null;
             themes: components["schemas"]["NodeImpactOut"][];
             topics: components["schemas"]["NodeImpactOut"][];
+        };
+        ImpactRunOut: {
+            calling_workflow?: components["schemas"]["ImpactCallingWorkflowOut"] | null;
+            created_at: string;
+            id: string;
+            initiator_name?: string | null;
+            initiator_user_id?: string | null;
+            mode: "live" | "test";
+            nested: boolean;
+            state: string;
+            trigger_kind: string;
+            unsettled: boolean;
+            waits_for: components["schemas"]["ImpactWaitOut"][];
+        };
+        ImpactWaitOut: {
+            kind: "question" | "approval";
+            name?: string | null;
+            who: "person" | "owner" | "agent";
+            you: boolean;
         };
         ImportApplyRequest: {
             accept?: string[];
@@ -51634,7 +51663,6 @@ export interface components {
             started_from?: "jira" | null;
             state: string;
             trigger_kind: string;
-            waits_for?: components["schemas"]["RunWaitOut"][] | null;
         };
         RunConversationResponse: {
             live: boolean;
@@ -51825,12 +51853,6 @@ export interface components {
             cache_read?: number | null;
             input?: number | null;
             output?: number | null;
-        };
-        RunWaitOut: {
-            kind: "question" | "approval";
-            name?: string | null;
-            who: "person" | "owner" | "agent";
-            you: boolean;
         };
         RunnerEventPayload: {
             action: string;
@@ -58795,6 +58817,7 @@ export interface components {
             paused_reason?: string | null;
         };
         WorkflowReadinessOut: {
+            activation_impact?: components["schemas"]["ActivationImpactOut"] | null;
             artifact_id: string;
             authority_epoch?: number | null;
             blocking_count: number;
@@ -155400,6 +155423,7 @@ export interface operations {
             query?: {
                 version?: number | null;
                 probe?: boolean;
+                impact?: boolean;
                 acknowledged?: string[] | null;
             };
             header?: {
@@ -155584,7 +155608,6 @@ export interface operations {
                 limit?: number;
                 before?: string | null;
                 definition_version?: number | null;
-                waits_for?: boolean;
                 since?: string | null;
                 until?: string | null;
                 status?: ("running" | "needs_you" | "failed" | "stopped" | "finished")[] | null;

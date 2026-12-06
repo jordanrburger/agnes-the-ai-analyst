@@ -6,18 +6,9 @@ import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note, pluralize } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
-import { workflowPage, workflowRunHref } from './paths'
 import { usePauseResume } from './usePauseResume'
 import { isActiveChanged, isNotReady, notReadyBlockers, workflowError } from './errors'
-import {
-  ACTIVATION_VERSION_KEY,
-  ALL_OF,
-  LIST_KEY,
-  READINESS_ALL,
-  READINESS_KEY,
-  RUNS_KEY,
-  RUNS_PAGE,
-} from './keys'
+import { ACTIVATION_VERSION_KEY, ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY } from './keys'
 import {
   activationConsequences,
   activationHeadline,
@@ -168,8 +159,8 @@ export function useWorkflowControls(
     enabled: (activating || mayOperate(show, role, 'activate')) && id !== '' && latest !== null,
   })
   const dialogReadiness = useQuery({
-    queryKey: READINESS_KEY(id, false, target),
-    queryFn: () => client.readiness(id, false, target),
+    queryKey: [...READINESS_KEY(id, false, target), 'impact'] as const,
+    queryFn: () => client.readiness(id, false, target, [], true),
     enabled: activating && id !== '' && target !== null,
   })
   const targetShown = target !== null && show?.version?.version_number === target
@@ -191,12 +182,7 @@ export function useWorkflowControls(
   const activeDefinition = activeShown
     ? show?.version?.definition
     : activeFetched.data?.version?.definition
-  const openRuns = useQuery({
-    queryKey: [...RUNS_KEY(id), 'open', activeNumber] as const,
-    queryFn: () => client.openLiveRuns(id, activeNumber as number),
-    enabled: activating && id !== '' && activeNumber !== null,
-  })
-  const openWarning = openRunsWarning(activeNumber, openRuns.data ?? [], RUNS_PAGE)
+  const openWarning = openRunsWarning(dialogReadiness.data?.activation_impact, id, show?.instance)
   const baseline = dialogReadiness.data
     ? (dialogReadiness.data.current_activation_id ?? null)
     : undefined
@@ -404,8 +390,7 @@ export function useWorkflowControls(
   }
   const targetPending = !targetShown && targetFetched.isPending
   const activePending = activeNumber !== null && !activeShown && activeFetched.isPending
-  const openRunsPending = activeNumber !== null && openRuns.isPending
-  const consequencesLoading = target !== null && (targetPending || activePending || openRunsPending)
+  const consequencesLoading = target !== null && (targetPending || activePending)
   const dialogPending =
     target !== null && ((dialogReadiness.isPending && probeReport === null) || consequencesLoading)
   useEffect(() => {
@@ -517,30 +502,31 @@ export function useWorkflowControls(
             )}
           </div>
         )}
-        {openWarning && (
-          <Note
-            heading={openWarning.heading}
-            items={openWarning.items.map((item) => ({
-              id: item.id,
-              tone: item.id === 'rest' ? ('neutral' as const) : ('warn' as const),
-              title: item.title,
-              detail: item.detail,
-              action: {
-                label: item.label,
-                onClick: () => {
-                  close()
-                  void router.navigate({
-                    href:
-                      item.id === 'rest'
-                        ? `${workflowPage(id, show?.instance)}?tab=runs&mode=live&status=running,needs_you`
-                        : workflowRunHref(id, item.id, show?.instance),
-                  })
-                },
-              },
-            }))}
-          >
-            {openWarning.footer}
-          </Note>
+        {[openWarning?.willEnd, openWarning?.staysOpen].map(
+          (block) =>
+            block && (
+              <Note
+                key={block.heading}
+                heading={block.heading}
+                items={block.items.map((item) => ({
+                  id: item.id,
+                  tone: item.tone,
+                  title: item.title,
+                  detail: item.detail,
+                  action: item.href
+                    ? {
+                        label: item.label,
+                        onClick: () => {
+                          close()
+                          void router.navigate({ href: item.href as string })
+                        },
+                      }
+                    : undefined,
+                }))}
+              >
+                {block.footer}
+              </Note>
+            ),
         )}
         {consequencesLoading ? (
           <p className="tw:m-0 tw:text-sm">Checking what changes…</p>
@@ -554,11 +540,6 @@ export function useWorkflowControls(
               ))}
             </ul>
           )
-        )}
-        {openRuns.isError && (
-          <p className="tw:m-0 tw:text-sm">
-            Could not check which runs are still open. Activating still ends every open run.
-          </p>
         )}
         {required.length > 0 && (
           <ActivationDataReach

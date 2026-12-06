@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { clockWords } from '../../patterns/cadence'
 import { SETTLED_TONES } from '../../patterns/statusWords'
-import type { WorkflowConsent, WorkflowRun } from './types'
+import type { WorkflowConsent } from './types'
 import {
   activationConsequences,
   activationHeadline,
@@ -577,36 +577,60 @@ describe('consentStatus', () => {
 })
 
 describe('openRunsWarning', () => {
-  const run = (id: string, patch: Partial<WorkflowRun>) =>
-    ({
-      id,
-      state: 'running',
-      trigger_kind: 'manual',
-      initiator_name: 'Dana',
-      initiator_user_id: 'u1',
-      created_at: '2026-12-05T09:00:00Z',
-      cancel_requested_at: null,
-      waits_for: null,
-      ...patch,
-    }) as WorkflowRun
-  it('says nothing without open runs and names each wait with the run words', () => {
-    expect(openRunsWarning(1, [], 50)).toBeNull()
-    expect(openRunsWarning(null, [run('a', {})], 50)).toBeNull()
+  type Impact = NonNullable<Parameters<typeof openRunsWarning>[0]>
+  const run = (id: string, patch: Partial<Impact['runs'][number]>): Impact['runs'][number] => ({
+    id,
+    mode: 'live',
+    state: 'running',
+    trigger_kind: 'manual',
+    initiator_name: 'Dana',
+    initiator_user_id: 'u1',
+    created_at: '2026-12-05T09:00:00Z',
+    unsettled: false,
+    nested: false,
+    calling_workflow: null,
+    waits_for: [],
+    ...patch,
+  })
+  const impact = (runs: Impact['runs']): Impact => ({
+    activation_id: 'a1',
+    version_number: 3,
+    capped: false,
+    runs,
+  })
+  it('says nothing without open runs', () => {
+    expect(openRunsWarning(undefined, 'wf')).toBeNull()
+    expect(openRunsWarning(impact([]), 'wf')).toBeNull()
+  })
+  it('names each kind of run and keeps unsettled runs out of the ending count', () => {
     const warning = openRunsWarning(
-      3,
-      [
+      impact([
         run('a', { waits_for: [{ kind: 'question', who: 'person', name: 'Ana', you: false }] }),
-        run('b', { waits_for: [{ kind: 'question', who: 'person', name: 'Dana', you: true }] }),
-        run('c', { waits_for: [{ kind: 'approval', who: 'agent', name: null, you: false }] }),
-        run('d', {}),
-        run('e', { state: 'queued' }),
-      ],
-      50,
+        run('b', {
+          mode: 'test',
+          waits_for: [{ kind: 'question', who: 'person', name: 'Dana', you: true }],
+        }),
+        run('c', { nested: true, calling_workflow: { id: 'wf2', title: 'Monthly close' } }),
+        run('d', { nested: true, calling_workflow: null }),
+        run('e', { unsettled: true, state: 'outcome_unknown' }),
+      ]),
+      'wf',
     )
-    expect(warning?.items.map((item) => item.id)).toEqual(['a', 'b', 'c', 'rest'])
-    expect(new Set(warning?.items.map((item) => item.label)).size).toBe(4)
-    expect(warning?.items[0]?.detail).toContain('Ana')
-    expect(warning?.items[1]?.detail).toContain('your')
-    expect(warning?.items[2]?.detail).toContain('agent')
+    const ending = warning?.willEnd
+    expect(ending?.items.map((item) => item.id)).toEqual(['a', 'b', 'c', 'rest'])
+    expect(ending?.heading).toContain('4')
+    expect(ending?.items[0]?.detail).toContain('Ana')
+    expect(ending?.items[1]?.title).toContain('Test run')
+    expect(ending?.items[1]?.detail).toContain('your')
+    expect(ending?.items[2]?.title).toContain('Monthly close')
+    expect(ending?.items[2]?.href).toContain('/workflows/wf2')
+    expect(warning?.staysOpen?.items.map((item) => item.id)).toEqual(['e'])
+    expect(warning?.staysOpen?.items[0]?.tone).toBe('neutral')
+  })
+  it('does not link a nested run whose calling workflow the viewer may not open', () => {
+    const warning = openRunsWarning(impact([run('d', { nested: true })]), 'wf')
+    expect(warning?.willEnd?.items[0]?.href).toBeNull()
+    expect(warning?.willEnd?.items[0]?.title).toContain('another workflow')
+    expect(warning?.staysOpen).toBeNull()
   })
 })

@@ -111,6 +111,7 @@ export function workflowsApi(api: ApiClient) {
       probe: boolean,
       version: number | null = null,
       acknowledged: string[] = [],
+      impact = false,
     ): Promise<WorkflowReadiness> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/readiness', {
@@ -118,6 +119,7 @@ export function workflowsApi(api: ApiClient) {
             path: { artifact_id: id },
             query: {
               probe,
+              ...(impact ? { impact } : {}),
               ...(version ? { version } : {}),
               ...(acknowledged.length > 0 ? { acknowledged } : {}),
             },
@@ -374,23 +376,6 @@ export function workflowsApi(api: ApiClient) {
       )
       return { rows: page.data, schedule: page.next_schedule ?? null }
     },
-    openLiveRuns: async (id: string, version: number): Promise<WorkflowRun[]> =>
-      (
-        await unwrap(
-          api.GET('/api/workflows/{artifact_id}/runs', {
-            params: {
-              path: { artifact_id: id },
-              query: {
-                limit: RUNS_PAGE,
-                status: ['running', 'needs_you'],
-                mode: 'live',
-                definition_version: version,
-                waits_for: true,
-              },
-            },
-          }),
-        )
-      ).data,
     newestRunOfVersion: async (id: string, version: number): Promise<WorkflowRun | null> => {
       const page = await unwrap(
         api.GET('/api/workflows/{artifact_id}/runs', {

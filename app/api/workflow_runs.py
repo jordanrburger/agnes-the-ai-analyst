@@ -125,19 +125,7 @@ class RunCostOut(BaseModel):
     )
 
 
-class RunWaitOut(BaseModel):
-    kind: Literal["question", "approval"]
-    who: Literal["person", "owner", "agent"]
-    name: str | None = None
-    you: bool
-
-
 class RunConsoleOut(RunOut):
-    waits_for: list[RunWaitOut] | None = Field(
-        default=None,
-        description="For a run that is still open: what it waits for right now, such as the answer of a named person. "
-        "Absent on a run that is not open.",
-    )
     initiator_name: str | None = None
     failure_reason: str | None = Field(
         default=None,
@@ -502,9 +490,6 @@ def list_runs(
     definition_version: int | None = Query(
         default=None, ge=1, le=2147483647, description="Only runs whose activation ran this saved version."
     ),
-    waits_for: bool = Query(
-        default=False, description="Add what each open run waits for right now (one lookup per open run)."
-    ),
     flt: RunFilter = Depends(),
     ctx: Any = Depends(_manage_or_deputy),
 ) -> dict:
@@ -526,8 +511,6 @@ def list_runs(
         definition_version=definition_version if versioned else None,
     )
     rows = [row | {"failure_reason": failure_reason(row)} for row in rows]
-    if waits_for:
-        _add_run_waits(rows, human_id(user))
     return {
         "data": rows if versioned else [row | {"definition_version": None} for row in rows],
         "next_schedule": console.next_schedule(pub["id"]),
@@ -652,27 +635,6 @@ def _add_waits_for(result: dict, caller: str | None) -> None:
     steps = result.get("steps") or []
     if steps and not result.get("reduced"):
         add_waits_for(steps, caller)
-
-
-_OPEN_RUN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
-
-
-def _add_run_waits(rows: list[dict], caller: str | None) -> None:
-    from src.repositories import workflow_engine_repo
-    from src.workflows.step_waits import add_waits_for
-
-    engine = workflow_engine_repo()
-    for row in rows:
-        if row["state"] not in _OPEN_RUN_STATES:
-            continue
-        steps = [dict(step) for step in engine.steps_for_root(row["id"])]
-        add_waits_for(steps, caller)
-        seen: list[dict] = []
-        for step in steps:
-            wait = step.get("waits_for")
-            if wait is not None and wait not in seen:
-                seen.append(wait)
-        row["waits_for"] = seen
 
 
 def _add_data_reads(result: dict) -> None:

@@ -3,8 +3,9 @@ import { pluralize } from '../../patterns/pluralize'
 import type { Definition } from './types'
 import { currentBrand } from '../../brand'
 import { dateTime } from '../../patterns/moment'
+import { workflowPage, workflowRunHref } from './paths'
 import { runMark, startedBy } from './runs'
-import type { WorkflowRun } from './types'
+import type { ActivationImpact } from './types'
 
 const PERSON_WAIT_MINUTES = 15
 
@@ -104,9 +105,11 @@ export function activationConsequences(
 
 const OPEN_RUNS_SHOWN = 3
 
-function waitText(run: WorkflowRun): string {
-  const status = runMark(run).label
-  const wait = run.waits_for?.[0]
+type ImpactRun = ActivationImpact['runs'][number]
+
+function waitText(run: ImpactRun): string {
+  const status = runMark({ state: run.state, cancel_requested_at: null }).label
+  const wait = run.waits_for[0]
   if (!wait) return status
   if (wait.who === 'agent') return `${status}, waiting for an agent's approval`
   const noun = wait.kind === 'question' ? 'answer' : 'approval'
@@ -117,38 +120,111 @@ function waitText(run: WorkflowRun): string {
     : `${status}, waiting for the ${noun} of a person`
 }
 
-export interface OpenRunsWarning {
+function runTitle(run: ImpactRun): string {
+  const when = dateTime(run.created_at)
+  if (run.nested) return `Run of ${run.calling_workflow?.title ?? 'another workflow'}, ${when}`
+  const kind = run.mode === 'test' ? 'Test run' : 'Live run'
+  return `${kind}: ${startedBy({ ...run, started_from: null })}, ${when}`
+}
+
+export interface OpenRunItem {
+  id: string
+  title: string
+  detail?: string
+  label: string
+  tone: 'warn' | 'neutral'
+  href: string | null
+}
+
+export interface OpenRunsBlock {
   heading: string
-  items: { id: string; title: string; detail?: string; label: string }[]
+  items: OpenRunItem[]
   footer: string
 }
 
+export interface OpenRunsWarning {
+  willEnd: OpenRunsBlock | null
+  staysOpen: OpenRunsBlock | null
+}
+
 export function openRunsWarning(
-  activeVersion: number | null | undefined,
-  runs: readonly WorkflowRun[],
-  pageSize: number,
+  impact: ActivationImpact | null | undefined,
+  workflowId: string,
+  instance?: boolean | null,
 ): OpenRunsWarning | null {
-  if (activeVersion == null || runs.length === 0) return null
-  const capped = runs.length >= pageSize
-  const shown = runs.slice(0, OPEN_RUNS_SHOWN).map((run, index) => {
-    const more = (run.waits_for?.length ?? 0) > 1 ? ' and more' : ''
+  if (!impact || impact.runs.length === 0) return null
+  const ending = impact.runs.filter((run) => !run.unsettled)
+  const unsettled = impact.runs.filter((run) => run.unsettled)
+  const item = (run: ImpactRun, position: number, tone: 'warn' | 'neutral'): OpenRunItem => {
+    const more = run.waits_for.length > 1 ? ' and more' : ''
+    const inside = run.nested ? ', inside this workflow' : ''
     return {
       id: run.id,
-      title: `Run ${index + 1}: ${startedBy(run)}, ${dateTime(run.created_at)}`,
-      detail: `${waitText(run)}${more}`,
-      label: `Open run ${index + 1}`,
+      title: runTitle(run),
+      detail: run.unsettled
+        ? 'Not sure the last action was sent. It stays open until someone settles it.'
+        : `${waitText(run)}${inside}${more}`,
+      label: `Open run ${position}`,
+      tone,
+      href: run.nested
+        ? run.calling_workflow
+          ? workflowRunHref(run.calling_workflow.id, run.id)
+          : null
+        : workflowRunHref(workflowId, run.id, instance),
     }
-  })
-  const rest = runs.length - shown.length
+  }
+  const shown = ending.slice(0, OPEN_RUNS_SHOWN).map((run, index) => item(run, index + 1, 'warn'))
+  const rest = ending.length - shown.length
+  const endItems: OpenRunItem[] = [...shown]
+  if (rest > 0)
+    endItems.push({
+      id: 'rest',
+      title: `and ${rest}${impact.capped ? '+' : ''} more`,
+      label: 'Show open runs',
+      tone: 'neutral',
+      href: `${workflowPage(workflowId, instance)}?tab=runs&status=running,needs_you`,
+    })
+  const version = impact.version_number
+  const endNotes = [
+    `Every run listed is marked Failed because another version was activated. That does not pause the workflow, and what it already did stays. A run that waits ends at its next check (every ${PERSON_WAIT_MINUTES} minutes by default, at most every hour) or when someone answers; that answer is not used.`,
+  ]
+  if (ending.some((run) => run.mode === 'test'))
+    endNotes.push(`A test run of version ${version} ends too.`)
+  if (ending.some((run) => run.nested))
+    endNotes.push('A run of another workflow that waits inside this one ends with it, whole.')
+  endNotes.push('Tests of other saved versions are not affected.')
+  const atLeast = impact.capped ? 'at least ' : ''
   return {
-    heading: `Open runs of version ${activeVersion} will end: ${capped ? 'at least ' : ''}${pluralize(runs.length, 'run')}`,
-    items:
-      rest > 0
-        ? [
-            ...shown,
-            { id: 'rest', title: `and ${rest}${capped ? '+' : ''} more`, label: 'Show open runs' },
-          ]
-        : shown,
-    footer: `Activating marks every open run Failed (another version was activated). That does not pause the workflow, and what a run already did stays. A run that waits ends at its next check (every ${PERSON_WAIT_MINUTES} minutes by default, at most every hour) or when someone answers; that answer is not used. Test runs are not affected.`,
+    willEnd:
+      ending.length > 0
+        ? {
+            heading: `Open runs of version ${version} will end: ${atLeast}${pluralize(ending.length, 'run')}`,
+            items: endItems,
+            footer: endNotes.join(' '),
+          }
+        : null,
+    staysOpen:
+      unsettled.length > 0
+        ? {
+            heading: `Stays open until settled: ${pluralize(unsettled.length, 'run')}`,
+            items: [
+              ...unsettled
+                .slice(0, OPEN_RUNS_SHOWN)
+                .map((run, index) => item(run, ending.length + index + 1, 'neutral')),
+              ...(unsettled.length > OPEN_RUNS_SHOWN
+                ? [
+                    {
+                      id: 'rest-unsettled',
+                      title: `and ${unsettled.length - OPEN_RUNS_SHOWN} more`,
+                      label: 'Show open runs',
+                      tone: 'neutral' as const,
+                      href: `${workflowPage(workflowId, instance)}?tab=runs&status=needs_you`,
+                    },
+                  ]
+                : []),
+            ],
+            footer: 'Activating does not end a run while an action of it has an unknown outcome.',
+          }
+        : null,
   }
 }
