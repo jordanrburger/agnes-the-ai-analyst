@@ -411,7 +411,9 @@ export function FacetFilter<T>({
   // A chip edit lands on the category's search field, else its first option,
   // as `openCategory` does.
   useEffect(() => {
-    if (open && single) focusQuietly(popEl.current?.querySelector<HTMLElement>(POP_FOCUS))
+    if (!open || !single) return
+    const scope = popEl.current ?? menuEl.current?.querySelector('.fbar-cat.is-single')
+    focusQuietly(scope?.querySelector<HTMLElement>(POP_FOCUS))
   }, [open, single, openCat])
 
   useEffect(() => {

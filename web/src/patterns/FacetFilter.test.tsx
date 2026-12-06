@@ -511,6 +511,34 @@ describe('FacetFilter — on/off row', () => {
     fireEvent.click(box)
     expect(onChange).toHaveBeenCalledWith({ parked: ['parked'] })
   })
+
+  it('takes focus when its chip reopens it, so Space clears it', () => {
+    const onChange = vi.fn()
+    function Reopen() {
+      const menu = useFacetMenu()
+      const all = [...facets, parked]
+      const selection = { parked: ['parked'] }
+      return (
+        <>
+          <FacetFilter
+            label="Filter reports"
+            facets={all}
+            rows={rows}
+            selection={selection}
+            onChange={onChange}
+            menu={menu}
+          />
+          <FacetChips facets={all} selection={selection} onChange={onChange} onEdit={menu.openAt} />
+        </>
+      )
+    }
+    render(<Reopen />)
+    fireEvent.click(screen.getByRole('button', { name: /Edit filter/ }))
+    const box = screen.getByRole('checkbox', { name: parked.label })
+    expect(box).toHaveFocus()
+    fireEvent.click(box)
+    expect(onChange).toHaveBeenCalledWith({})
+  })
 })
 
 describe('menuMaxHeight', () => {
