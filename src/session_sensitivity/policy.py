@@ -23,6 +23,10 @@ PROVIDERS = ("builtin", "http")
 AGGREGATES = ("max", "share")
 SECRETS = "secrets"
 RULE_CATEGORIES = (SECRETS,)
+BY_RULE = "rule"
+BY_PROVIDER = "provider"
+BY_BOTH = "both"
+RULE_SOURCES = (BY_RULE, BY_PROVIDER, BY_BOTH)
 LLM_SCORER = "llm"
 DECISION_MODEL_SCORER = "decision_model"
 _STRICTNESS = {PENDING: 0, NORMAL: 1, RESTRICT: 2, ERASE: 3}
@@ -130,9 +134,24 @@ def rule_categories(events: Sequence[SessionEvent], actions: Mapping[str, str]) 
     return {SECRETS: CategoryResult(score=0.0, decision="no")}
 
 
-def category_entry(name: str, value: CategoryResult) -> dict[str, object]:
+def with_provided(
+    rules: Mapping[str, CategoryResult], provided: Mapping[str, CategoryResult]
+) -> dict[str, tuple[CategoryResult, str]]:
+    merged: dict[str, tuple[CategoryResult, str]] = {}
+    for name, rule in rules.items():
+        answer = provided.get(name)
+        if answer is None or answer.decision != "yes":
+            merged[name] = (rule, BY_RULE)
+        elif rule.decision == "yes":
+            merged[name] = (CategoryResult(score=max(rule.score, answer.score), decision="yes"), BY_BOTH)
+        else:
+            merged[name] = (answer, BY_PROVIDER)
+    return merged
+
+
+def category_entry(name: str, value: CategoryResult, by: str = BY_RULE) -> dict[str, object]:
     entry: dict[str, object] = {"score": value.score, "decision": value.decision}
-    return {**entry, "by": "rule"} if name in RULE_CATEGORIES else entry
+    return {**entry, "by": by} if name in RULE_CATEGORIES else entry
 
 
 def stored_categories(raw: object) -> tuple[dict[str, CategoryResult], bool]:
@@ -144,7 +163,7 @@ def stored_categories(raw: object) -> tuple[dict[str, CategoryResult], bool]:
     for name, entry in raw.items():
         if not isinstance(entry, Mapping) or entry.get("decision") not in ("yes", "no"):
             continue
-        if name in RULE_CATEGORIES and entry.get("by") != "rule":
+        if name in RULE_CATEGORIES and entry.get("by") not in RULE_SOURCES:
             legacy = legacy or entry["decision"] == "yes"
             continue
         score = entry.get("score")
