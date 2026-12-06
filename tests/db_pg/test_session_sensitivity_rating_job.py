@@ -1262,9 +1262,7 @@ def test_a_rescan_never_writes_over_a_release_made_while_it_scanned(job, monkeyp
     monkeypatch.setattr(kinds_session_sensitivity, "_source_events", released_meanwhile)
     job.run(actions={**QUIET_ERASE, "secrets": "restrict"})
     row = job.row("s-race")
-    assert (row["decision"], row["erase_due_at"], "secrets" in row["categories"]) == ("normal", None, False)
+    assert (row["decision"], row["erase_due_at"]) == ("normal", None)
+    assert (row["categories"]["personal"]["decision"], row["categories"]["secrets"]["decision"]) == ("no", "no")
+    assert row["versions"]["thresholds"] == "raised"
     assert _retention(job, monkeypatch) == []
-    monkeypatch.setattr(kinds_session_sensitivity, "_source_events", scan)
-    job.run(actions={**QUIET_ERASE, "secrets": "restrict"})
-    row = job.row("s-race")
-    assert (row["decision"], row["categories"]["secrets"]["decision"]) == ("normal", "no")

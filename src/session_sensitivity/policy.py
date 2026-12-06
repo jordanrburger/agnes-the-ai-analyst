@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -95,6 +97,19 @@ class SensitivityConfig:
     builtin_categories: Mapping[str, BuiltinCategory] = field(default_factory=lambda: dict(DEFAULT_BUILTIN_CATEGORIES))
     builtin_questions_version: int = 1
     builtin_scorer: Literal["llm", "decision_model"] = "llm"
+
+
+@dataclass(frozen=True)
+class DecisionChange:
+    decision: str
+    categories: Mapping[str, object] = field(default_factory=dict)
+    versions: Mapping[str, object] = field(default_factory=dict)
+    dropped: tuple[str, ...] = ()
+    archive: bool = False
+
+
+def actions_digest(actions: Mapping[str, str]) -> str:
+    return hashlib.sha256(json.dumps(dict(actions), sort_keys=True).encode()).hexdigest()[:16]
 
 
 def erase_delay(config: SensitivityConfig) -> timedelta:

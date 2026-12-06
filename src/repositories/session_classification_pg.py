@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
@@ -19,6 +20,7 @@ from src.models.session_classification import (
 )
 from src.models.session_classification_chunk import SessionClassificationChunk
 from src.models.session_sensitivity_answer import SessionSensitivityAnswer
+from src.session_sensitivity.policy import DecisionChange
 from src.session_telemetry.clients import STORED_CLIENTS
 from src.term_search import escape_like
 
@@ -33,18 +35,6 @@ CHAT_SOURCE = "chat"
 SOURCES = (ANALYST_SOURCE, CHAT_SOURCE)
 STORE_CLIENTS = STORED_CLIENTS
 _ATTENTION = "(content_seen_at is null or status = 'error')"
-_RESCAN_GUARD = (
-    "rated_at",
-    "decision",
-    "erase_due_at",
-    "categories",
-    "versions",
-    "thresholds_version",
-    "checked",
-    "last_event_at",
-    "content_seen_at",
-    "override_decision",
-)
 _CHAT_OWNER = (
     "coalesce((select u.id from users u where u.email = cs.user_email order by u.id limit 1), "
     "(select u.id from users u where lower(u.email) = lower(cs.user_email) order by u.id limit 1))"
@@ -180,6 +170,13 @@ def _erase_key(source: str, thread_id: str) -> dict[str, Any]:
 
 def _keep_override_deadline(automatic: Any) -> Any:
     return sa.case((_TABLE.c.override_decision.is_not(None), _TABLE.c.erase_due_at), else_=automatic)
+
+
+def _merged(column: Any, keys: Mapping[str, Any], dropped: Sequence[str] = ()) -> Any:
+    base = sa.func.coalesce(column, sa.text("'{}'::jsonb"))
+    if dropped:
+        base = base.op("-")(sa.cast(sa.literal(list(dropped)), ARRAY(sa.Text)))
+    return base.op("||")(sa.literal(dict(keys), type_=JSONB))
 
 
 def _received_at(thread_id: Any) -> Any:
@@ -771,8 +768,6 @@ class SessionClassificationPgRepository:
         erase_after: timedelta,
         categories: Mapping[str, Any] | None = None,
         versions: Mapping[str, Any] | None = None,
-        was_categories: Mapping[str, Any] | None = None,
-        was_versions: Mapping[str, Any] | None = None,
     ) -> bool:
         values: dict[str, Any] = {"decision": decision}
         if decision != "erase":
@@ -792,51 +787,52 @@ class SessionClassificationPgRepository:
                     _TABLE.c.decision == was_decision,
                     _TABLE.c.rated_at.is_not_distinct_from(was_rated_at),
                     _TABLE.c.purged_at.is_(None),
-                    *([] if was_categories is None else [_TABLE.c.categories == dict(was_categories)]),
-                    *([] if was_versions is None else [_TABLE.c.versions == dict(was_versions)]),
                 )
                 .values(**values)
             )
         return result.rowcount > 0
 
-    def apply_rescan(
+    def update_decision(
         self,
         source: str,
         thread_id: str,
+        compute: Callable[[Mapping[str, Any]], DecisionChange | None],
         *,
-        was: Mapping[str, Any],
-        decision: str,
-        categories: Mapping[str, Any],
-        versions: Mapping[str, Any],
         erase_after: timedelta,
-    ) -> bool:
-        values: dict[str, Any] = {"decision": decision, "categories": dict(categories), "versions": dict(versions)}
-        if decision != "erase":
-            values["erase_due_at"] = _keep_override_deadline(sa.null())
-        elif was["decision"] != "erase":
-            values["erase_due_at"] = _keep_override_deadline(_TABLE.c.last_event_at + erase_after)
+    ) -> tuple[str, DecisionChange] | None:
         where = (_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
         with self._engine.begin() as conn:
-            previous = conn.execute(sa.select(_TABLE).where(*where).with_for_update()).mappings().first()
-            if previous is None or previous["purged_at"] is not None or previous["rated_at"] is None:
-                return False
-            if any(previous[name] != was.get(name) for name in _RESCAN_GUARD):
-                return False
-            conn.execute(
-                sa.insert(_HISTORY).values(
-                    source=source,
-                    thread_id=thread_id,
-                    user_id=previous["user_id"],
-                    rated_at=previous["rated_at"],
-                    provider=previous["provider"],
-                    status=previous["status"],
-                    categories=previous["categories"],
-                    versions=previous["versions"],
-                    decision=previous["decision"],
+            current = conn.execute(sa.select(_TABLE).where(*where).with_for_update()).mappings().first()
+            if current is None or current["purged_at"] is not None:
+                return None
+            change = compute(dict(current))
+            if change is None:
+                return None
+            values: dict[str, Any] = {"decision": change.decision}
+            if change.decision != "erase":
+                values["erase_due_at"] = _keep_override_deadline(sa.null())
+            elif current["decision"] != "erase":
+                values["erase_due_at"] = _keep_override_deadline(_TABLE.c.last_event_at + erase_after)
+            if change.categories or change.dropped:
+                values["categories"] = _merged(_TABLE.c.categories, change.categories, change.dropped)
+            if change.versions:
+                values["versions"] = _merged(_TABLE.c.versions, change.versions)
+            if change.archive:
+                conn.execute(
+                    sa.insert(_HISTORY).values(
+                        source=source,
+                        thread_id=thread_id,
+                        user_id=current["user_id"],
+                        rated_at=current["rated_at"],
+                        provider=current["provider"],
+                        status=current["status"],
+                        categories=current["categories"],
+                        versions=current["versions"],
+                        decision=current["decision"],
+                    )
                 )
-            )
             conn.execute(sa.update(_TABLE).where(*where).values(**values))
-        return True
+        return current["decision"], change
 
     def erase_started(self, source: str, thread_id: str) -> bool:
         with self._engine.connect() as conn:
