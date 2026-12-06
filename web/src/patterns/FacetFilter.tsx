@@ -590,20 +590,17 @@ export function FacetFilter<T>({
             if (options.length === 0) return null
             const catOpen = openCat === f.key
             if (f.toggle) {
+              const on = picked.length > 0
+              const value = options[0]!
               return (
                 <ToggleRow
                   key={f.key}
-                  facetKey={f.key}
-                  label={f.label}
-                  description={f.description}
-                  checked={picked.length > 0}
-                  count={optionCounts ? (optionCounts.get(options[0]!) ?? 0) : undefined}
+                  facet={f}
+                  alone={single && catOpen}
+                  checked={on}
+                  count={optionCounts ? (optionCounts.get(value) ?? 0) : undefined}
                   onCheckedChange={() =>
-                    onChange(
-                      picked.length > 0
-                        ? without(selection, f.key)
-                        : { ...selection, [f.key]: [options[0]!] },
-                    )
+                    onChange(on ? without(selection, f.key) : { ...selection, [f.key]: [value] })
                   }
                 />
               )
@@ -699,23 +696,24 @@ export function FacetFilter<T>({
 }
 
 function ToggleRow({
-  facetKey,
-  label,
-  description,
+  facet: { key, label, description },
+  alone,
   checked,
   count,
   onCheckedChange,
 }: {
-  facetKey: string
-  label: string
-  description?: string
+  facet: Pick<Facet<unknown>, 'key' | 'label' | 'description'>
+  alone: boolean
   checked: boolean
   count?: number
   onCheckedChange: () => void
 }) {
   const id = useId()
   return (
-    <Label className="fbar-cat fbar-cat__toggle" data-cat={facetKey}>
+    <Label
+      className={alone ? 'fbar-cat fbar-cat__toggle is-single' : 'fbar-cat fbar-cat__toggle'}
+      data-cat={key}
+    >
       <span className="fbar-cat__box">
         <Checkbox
           checked={checked}

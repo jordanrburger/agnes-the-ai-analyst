@@ -160,7 +160,7 @@
   border-radius: 0;
   box-shadow: none;
 }
-.fbar-chip__edit { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 0; border: none; background: none; font: inherit; color: inherit; cursor: pointer; }
+.fbar-chip__edit { display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 24px; margin-block: -2.5px; padding: 0; border: none; background: none; font: inherit; color: inherit; cursor: pointer; }
 .fbar-chip__label { flex: none; color: var(--ds-text-secondary); font-weight: var(--fw-500, 500); }
 /* A toggle facet's chip has no values span, so its label IS the chip's content —
    it takes the chip's own colour and weight rather than the muted "Category:"
@@ -169,7 +169,7 @@
 .fbar-chip__vals { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fbar-chip__edit:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); border-radius: 4px; }
 .fbar-chip__x { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; margin: -3.5px; padding: 3.5px; border: none; background: color-mix(in srgb, var(--ds-accent) 14%, transparent); background-clip: content-box; color: var(--ds-accent-text); border-radius: 50%; cursor: pointer; font: inherit; font-size: var(--fs-13, 13px); line-height: 1; }
-.fbar-chip__x:hover { background: var(--ds-action); background-clip: content-box; color: var(--ds-text-inverse); }
+.fbar-chip__x:hover { background-color: var(--ds-action); color: var(--ds-text-inverse); }
 .fbar-chip__x:focus-visible { outline: var(--ds-focus-outline); outline-offset: -2px; }
 .fbar-chips__clear { margin-left: 2px; border: none; background: none; color: var(--ds-text-secondary); font: inherit; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); font-weight: var(--fw-600, 600); cursor: pointer; padding: 4px 6px; }
 .fbar-chips__clear:hover { color: var(--ds-accent-text); text-decoration: underline; }

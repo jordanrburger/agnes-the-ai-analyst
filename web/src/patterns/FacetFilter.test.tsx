@@ -484,17 +484,40 @@ describe('FacetFilter — counts from the server', () => {
 })
 
 describe('FacetFilter — on/off row', () => {
+  const parked: Facet<Row> = {
+    key: 'parked',
+    label: 'Parked',
+    description: 'What parked means',
+    values: () => [],
+    options: ['parked'],
+    counts: { parked: 2 },
+    toggle: true,
+  }
+
+  function Reopen({ onChange }: { onChange: (next: FacetSelection) => void }) {
+    const menu = useFacetMenu()
+    return (
+      <>
+        <FacetFilter
+          label="Filter reports"
+          facets={[...facets, parked]}
+          rows={rows}
+          selection={{ parked: ['parked'] }}
+          onChange={onChange}
+          menu={menu}
+        />
+        <FacetChips
+          facets={[...facets, parked]}
+          selection={{ parked: ['parked'] }}
+          onChange={onChange}
+          onEdit={menu.openAt}
+        />
+      </>
+    )
+  }
+
   it('names the row by its label, describes it and applies its one value', () => {
     const onChange = vi.fn()
-    const parked: Facet<Row> = {
-      key: 'parked',
-      label: 'Parked',
-      description: 'The send to the support tracker failed.',
-      values: () => [],
-      options: ['parked'],
-      counts: { parked: 2 },
-      toggle: true,
-    }
     render(
       <FacetFilter
         label="Filter reports"
@@ -505,10 +528,20 @@ describe('FacetFilter — on/off row', () => {
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
-    const box = screen.getByRole('checkbox', { name: 'Parked' })
-    expect(box).toHaveAccessibleDescription('The send to the support tracker failed.')
+    const box = screen.getByRole('checkbox', { name: parked.label })
+    expect(box).toHaveAccessibleDescription(parked.description!)
     fireEvent.click(box)
     expect(onChange).toHaveBeenCalledWith({ parked: ['parked'] })
+  })
+
+  it('stays in the menu its chip reopens', () => {
+    const onChange = vi.fn()
+    render(<Reopen onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: /Edit filter/ }))
+    const row = screen.getByRole('checkbox', { name: parked.label }).closest('.fbar-cat')
+    expect(row).toHaveClass('is-single')
+    fireEvent.click(screen.getByRole('checkbox', { name: parked.label }))
+    expect(onChange).toHaveBeenCalledWith({})
   })
 })
 

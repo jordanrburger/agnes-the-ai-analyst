@@ -232,14 +232,6 @@ const LARGE_FACET = {
 
 export const OnOffRow: Story = {
   args: { facets: [...DATASET_FACETS, LARGE_FACET], counts: true },
-  play: async () => {
-    const body = within(document.body)
-    await userEvent.click(body.getByRole('button', { name: /Filter/ }))
-    const row = await body.findByRole('checkbox', { name: 'Large' })
-    await expect(row).toHaveAccessibleDescription('Tables with more than a million rows.')
-    await userEvent.click(row)
-    await expect(row).toBeChecked()
-  },
 }
 
 export const WithChips: Story = {
