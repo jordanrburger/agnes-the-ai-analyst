@@ -4522,9 +4522,10 @@ class IssueReportsPgRepository:
             if "reporter" in wanted:
                 w, p = scope("reporter")
                 rows = grouped(
-                    "SELECT r.created_by, max(r.created_by_email), COUNT(*) FROM issue_reports r "
-                    f"WHERE {w} GROUP BY r.created_by "
-                    "ORDER BY (r.created_by = ANY(:picked)) DESC, COUNT(*) DESC, r.created_by LIMIT :most",
+                    "SELECT v, e, n FROM (SELECT r.created_by AS v, max(r.created_by_email) AS e, COUNT(*) AS n, "
+                    "row_number() OVER (ORDER BY COUNT(*) DESC, r.created_by) AS rank FROM issue_reports r "
+                    f"WHERE {w} GROUP BY r.created_by) ranked "
+                    "WHERE rank <= :most OR v = ANY(:picked) ORDER BY rank",
                     {**p, "picked": list(chosen.reporters), "most": _REPORTER_FACET_LIMIT},
                 )
                 out["reporter"] = [{"value": v, "email": e, "count": int(n)} for v, e, n in rows]

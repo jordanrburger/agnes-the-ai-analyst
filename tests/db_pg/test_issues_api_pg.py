@@ -1291,6 +1291,8 @@ def test_list_filters_order_and_counts_follow_the_same_reports_as_the_list(state
         for v in c.get(queue, headers=admin, params={"facets": "true"}).json()["facets"]["reporter"]
     }
     assert labels["other-user"] == "other-user@example.com"
+    monkeypatch.setattr("src.repositories.issue_reports_pg._REPORTER_FACET_LIMIT", 1)
+    assert len(facets(queue, admin, status="active", reporter="other-user")["reporter"]) == 2
     narrowed = facets(queue, admin, status="all", category="Billing")
     assert narrowed["category"] == {"Billing": 1, "~none": 3} and narrowed["status"] == {"active": 1, "resolved": 0}
     assert c.get(queue, headers=admin).json()["facets"] is None

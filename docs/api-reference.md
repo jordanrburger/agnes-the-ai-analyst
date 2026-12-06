@@ -6846,7 +6846,8 @@ filters and OR within one: `category` (`~none` for reports with no category),
 responder id, `~triage` for reports waiting for triage or `~none` for reports
 triage never saw or that were resolved while they waited; staff lists only, ignored while triage is off), `parked=true` (the send to the support tracker
 failed) and `created` (`7d`, `30d`, `90d` or `365d`). At most 50 values per
-filter and 200 characters per value (`400 invalid_filter`). `order=created`
+filter and 300 characters per value, the longest category a support tracker can
+sync (`400 invalid_filter`). `order=created`
 lists the newest reports first instead of the most recent activity
 (`order=activity`, the default). `facets=true` adds `facets` to the first page
 (`offset` 0): for each filter the list offers, every value with the number of

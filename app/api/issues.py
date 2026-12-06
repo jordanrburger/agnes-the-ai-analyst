@@ -1535,7 +1535,7 @@ def _clamp(limit: int) -> int:
 
 _MAX_FILTER_VALUES = 50
 _STAFF_FACETS = ("status", "team", "reporter", "parked", "created")
-_MAX_FILTER_VALUE_CHARS = 200
+_MAX_FILTER_VALUE_CHARS = 300
 _WAITING_TEAM_LABEL = "Waiting for triage"
 _NO_TEAM_LABEL = "No team"
 _NO_CATEGORY_LABEL = "No category"
