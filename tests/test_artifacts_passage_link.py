@@ -102,7 +102,7 @@ def test_a_copied_passage_link_carries_context_only_when_the_text_repeats():
     spec = run_passage("P.split(hash).spec", hash=old)
     assert run_passage("P.locate(text, spec)", text=text, spec=spec)["start"] == text.index("Simple pricing.")
     tilde = run_passage("P.split(P.withPassage('', {exact: 'a~b', prefix: '', suffix: ''})).spec")
-    assert tilde == {"exact": "a~b", "prefix": "", "suffix": ""}
+    assert tilde["exact"] == "a~b" and not tilde["prefix"] and not tilde["suffix"]
     emoji = "ABC" + "a" + "\U0001f600" * 15 + "ABC"
     assert run_passage("P.withPassage('', P.linkSelector(text, 0, 3)).startsWith('#agnes-passage=')", text=emoji)
     braces = 'x {"exact":"foo","prefix":"x"} foo y'
@@ -110,3 +110,26 @@ def test_a_copied_passage_link_carries_context_only_when_the_text_repeats():
     built = run_passage("P.withPassage('', P.linkSelector(text, start, end))", text=braces, start=start, end=end)
     spec = run_passage("P.split(hash).spec", hash=built)
     assert run_passage("P.locate(text, spec)", text=braces, spec=spec) == {"start": start, "end": end, "tied": False}
+    old_spacing = "Report header. Total   revenue was up. Report header. Total revenue was up."
+    legacy = "#agnes-passage=" + quote(
+        '{"exact":"Total   revenue","prefix":"Report header. ","suffix":" was up."}', safe=""
+    )
+    spec = run_passage("P.split(hash).spec", hash=legacy)
+    assert run_passage("P.locate(text, spec)", text=old_spacing, spec=spec)["start"] == 15
+    price = "Basic monthly price $10 per user, billed monthly. Trial monthly price $10 per user, billed monthly."
+    for start in (price.index("$10"), price.rindex("$10")):
+        built = run_passage("P.withPassage('', P.linkSelector(text, start, start + 3, ''))", text=price, start=start)
+        spec = run_passage("P.split(hash).spec", hash=built)
+        assert run_passage("P.locate(text, spec)", text=price, spec=spec) == {
+            "start": start,
+            "end": start + 3,
+            "tied": False,
+        }
+    twins = "甲" + "漢" * 294 + "乙丙 x 丁" + "漢" * 294 + "戊己"
+    for start in (0, 300):
+        built = run_passage(
+            "P.withPassage('#tab=2', P.linkSelector(text, start, start + 296, '#tab=2'))", text=twins, start=start
+        )
+        spec = run_passage("P.split(hash).spec", hash=built)
+        hit = run_passage("P.locate(text, spec)", text=twins, spec=spec)
+        assert hit["start"] == start and hit["tied"] is False
