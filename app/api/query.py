@@ -73,7 +73,7 @@ from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user, hash_args, log_safe, with_data_app_slug
 from src.db import attach_remote_catalogs, discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
-from src.googlesql_lexer import googlesql_hidden_spans
+from src.googlesql_reading import googlesql_reading_agrees as _googlesql_reading_agrees
 from src.orchestrator_security import escape_sql_string_literal
 from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_by, interrupted_reason
 from src.query_error_hints import (
@@ -1346,20 +1346,6 @@ def _masked_text(
             copied = span.end
     pieces.append(lexed.text[copied:])
     return "".join(pieces)
-
-
-def _googlesql_reading_agrees(sql: str) -> bool:
-    duckdb_hidden = [(span.start, span.end) for span in duckdb_lex(sql).spans if span.kind != "identifier"]
-    if not duckdb_hidden:
-        return True
-    google_hidden = googlesql_hidden_spans(sql)
-    g = 0
-    for start, end in duckdb_hidden:
-        while g < len(google_hidden) and google_hidden[g][1] <= start:
-            g += 1
-        if g == len(google_hidden) or google_hidden[g][0] > start or google_hidden[g][1] < end:
-            return False
-    return True
 
 
 def _assert_googlesql_reading_agrees(sql: str) -> None:
