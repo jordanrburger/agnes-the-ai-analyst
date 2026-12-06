@@ -5,20 +5,21 @@ import type {
   IssueQueueFilters,
   IssueQueueOrder,
 } from './api'
-import type { IssueQueueRow, IssueQueueStatus } from './types'
+import { issueStatus, type IssueViewer } from './columns'
+import type { IssueQueueRow } from './types'
 
 export type IssueFilterKey = 'team' | 'category' | 'reporter' | 'parked' | 'created'
-
-export type IssueStatusParam = 'resolved' | 'all'
 
 export const ISSUE_ORDERINGS: readonly IndexOrdering<IssueQueueRow>[] = [
   { id: 'activity', label: ORDER_LABELS.activity },
   { id: 'created', label: ORDER_LABELS.created },
 ]
 
-const STATUS_LABELS: Readonly<Record<string, string>> = { active: 'Open', resolved: 'Resolved' }
+const ISSUE_STATUSES = ['open', 'awaiting_customer', 'resolved']
 
-const STATUS_VALUES = ['active', 'resolved']
+const DEFAULT_STATUSES = ['open', 'awaiting_customer']
+
+const ALL_STATUSES = 'all'
 
 const CREATED_LABELS: Readonly<Record<IssueCreatedWindow, string>> = {
   '7d': 'Last 7 days',
@@ -28,8 +29,6 @@ const CREATED_LABELS: Readonly<Record<IssueCreatedWindow, string>> = {
 }
 
 const CREATED_WINDOWS = Object.keys(CREATED_LABELS) as IssueCreatedWindow[]
-
-const PARKED = 'parked'
 
 const WAITING_TEAM = '~triage'
 
@@ -53,16 +52,24 @@ export const STAFF_ISSUE_FILTERS: readonly IssueFilterKey[] = [
   'created',
 ]
 
-export const queueStatus = (status: IssueStatusParam | undefined): IssueQueueStatus =>
-  status ?? 'active'
+export function statusSelection(status: string | undefined): string[] {
+  if (status === undefined) return [...DEFAULT_STATUSES]
+  if (status === ALL_STATUSES) return []
+  const named = status.split(',')
+  return ISSUE_STATUSES.filter((value) => named.includes(value))
+}
 
-export const statusSelection = (status: IssueStatusParam | undefined): string[] =>
-  status === 'all' ? [] : [queueStatus(status)]
+export function statusParam(values: readonly string[] | undefined): string | undefined {
+  const picked = ISSUE_STATUSES.filter((value) => values?.includes(value))
+  if (picked.length === 0) return ALL_STATUSES
+  return picked.join() === DEFAULT_STATUSES.join() ? undefined : picked.join(',')
+}
 
-export function statusParam(values: readonly string[] | undefined): IssueStatusParam | undefined {
-  const picked = values?.[0]
-  if (picked === undefined) return 'all'
-  return picked === 'resolved' ? 'resolved' : undefined
+export function readStatusParam(raw: unknown): string | undefined {
+  if (raw === ALL_STATUSES) return ALL_STATUSES
+  if (typeof raw !== 'string') return undefined
+  const picked = statusSelection(raw)
+  return picked.length > 0 ? statusParam(picked) : undefined
 }
 
 export const queueOrder = (order: string | undefined): IssueQueueOrder =>
@@ -103,7 +110,7 @@ export function availableFilters(
 export function narrowedBeyondStatus(
   q: string | undefined,
   filters: IssueQueueFilters,
-  status: IssueStatusParam | undefined,
+  statuses: readonly string[],
   facets: IssueQueueFacets | undefined,
 ): boolean {
   const filtered =
@@ -114,7 +121,7 @@ export function narrowedBeyondStatus(
     filters.parked === true ||
     filters.created !== undefined
   if (filtered) return true
-  if (status === 'all') return false
+  if (statuses.length === 0) return false
   return (facets?.status ?? []).some((item) => item.count > 0)
 }
 
@@ -146,12 +153,7 @@ function facetFor(
       display: (v) => CREATED_LABELS[v as IssueCreatedWindow] ?? v,
     }
   if (key === 'parked')
-    return {
-      ...base,
-      options: [PARKED],
-      toggle: true,
-      description: 'The send to the support tracker failed.',
-    }
+    return { ...base, toggle: true, description: 'The send to the support tracker failed.' }
   return {
     ...base,
     ...(key === 'team' ? { order: [WAITING_TEAM, NO_TEAM] } : {}),
@@ -166,17 +168,17 @@ export function issueFacets(
   keys: readonly IssueFilterKey[],
   selection: FacetSelection,
   seen: IssueFacetLabels,
+  viewer: IssueViewer,
 ): Facet<IssueQueueRow>[] {
   const status: Facet<IssueQueueRow> = {
     key: 'status',
     label: 'Status',
-    values: (row) => [row.status === 'resolved' ? 'resolved' : 'active'],
-    options: STATUS_VALUES,
-    order: STATUS_VALUES,
-    single: true,
+    values: (row) => [row.status],
+    order: ISSUE_STATUSES,
     counts: countsOf(facets, 'status'),
     countsCover: true,
-    display: (v) => STATUS_LABELS[v] ?? v,
+    display: (v) =>
+      ISSUE_STATUSES.includes(v) ? issueStatus({ status: v }, viewer === 'admin').label : v,
   }
   const offered = keys.filter(
     (key) => facets?.[key] !== undefined || (selection[key]?.length ?? 0) > 0,

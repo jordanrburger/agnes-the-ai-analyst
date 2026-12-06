@@ -33,7 +33,7 @@ which image, file or chart from the conversation to include.
 **Discussed in** with a link when the report is also discussed in a chat tool.
 Search it by words from a report's title or message, or by its number (`#42`).
 The number beside the title counts the reports that match. **Filter** narrows the
-list by status (open reports unless you change it), category or when a report was
+list by status (anything not resolved unless you change it), category or when a report was
 created, **Display** orders it by last activity or by when it was created, and the
 page address keeps both, so a copied link opens the same list. You
 get a notification in your [Inbox](/inbox) when your report gets a reply, is

@@ -201809,7 +201809,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.49.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -222832,7 +222832,7 @@
     },
     "/api/admin/issues": {
       "get": {
-        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and\ncombined with AND across filters and OR within one: `team` (a responder id, `~triage` for the reports\nwaiting for triage or `~none` for those triage never saw or that were resolved while they waited; ignored\nwhile triage is off), `category` (`~none` for reports with no category), `reporter` (a user id),\n`parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`, `90d` or `365d`).\n`order=created` lists the newest reports first instead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of\neach filter would show with the other filters kept, counted over the same reports the list may show.",
+        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and\ncombined with AND across filters and OR within one: `status` (`open`, `awaiting_customer`, `resolved`,\n`active` for every status but resolved, or `all`; none is all), `team` (a responder id, `~triage` for the reports\nwaiting for triage or `~none` for those triage never saw or that were resolved while they waited; ignored\nwhile triage is off), `category` (`~none` for reports with no category), `reporter` (a user id),\n`parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`, `90d` or `365d`).\n`order=created` lists the newest reports first instead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of\neach filter would show with the other filters kept, counted over the same reports the list may show.",
         "operationId": "list_issue_queue_api_admin_issues_get",
         "parameters": [
           {
@@ -222840,15 +222840,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -294482,15 +294479,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -294689,15 +294683,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -294896,15 +294887,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {

@@ -49,7 +49,7 @@ or an email address.
 - [Issue reports](/admin/issues), for admins: every report, its conversation,
   its status and who holds it, searched by title, message, reporter or
   number (`#42`). The number beside the title counts the reports that match.
-  **Filter** narrows it by status (open reports unless you change it), team
+  **Filter** narrows it by status (anything not resolved unless you change it), team
   (while triage is on, including **Waiting for triage** and **No team** for
   reports filed while it was off), category (with **No category**), reporter,
   **Parked** (the send to the support tracker failed) or when it was created,

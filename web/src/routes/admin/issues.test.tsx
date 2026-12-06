@@ -99,16 +99,20 @@ let lastRouter: ReturnType<typeof createAppRouter> | null = null
 
 function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
   handlers.set('GET /api/admin/issues', (req) => {
-    const status = new URL(req.url).searchParams.get('status')
+    const statuses = new URL(req.url).searchParams.getAll('status')
     const facets = {
       status: [
-        { value: 'active', count: 1 },
+        { value: 'open', count: 1 },
+        { value: 'awaiting_customer', count: 1 },
         { value: 'resolved', count: 1 },
       ],
+      parked: [{ value: 'parked', count: 0 }],
     }
-    if (status === 'resolved') return json({ data: [RESOLVED_ONE], count: 1, facets })
-    if (status === 'all') return json({ data: [OPEN_ONE, RESOLVED_ONE], count: 2, facets })
-    return json({ data: [OPEN_ONE], count: 1, facets })
+    const data = [
+      ...(statuses.length === 0 || statuses.includes('open') ? [OPEN_ONE] : []),
+      ...(statuses.length === 0 || statuses.includes('resolved') ? [RESOLVED_ONE] : []),
+    ]
+    return json({ data, count: data.length, facets })
   })
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
@@ -149,6 +153,11 @@ async function pickFilter(group: string, value: string) {
   await userEvent.keyboard('{Escape}')
 }
 
+async function onlyStatus(value: string) {
+  await userEvent.click(screen.getByRole('button', { name: 'Clear Status filter' }))
+  await pickFilter('Status', value)
+}
+
 const routed = () =>
   lastRouter!.state.location.search as {
     status?: string
@@ -161,7 +170,9 @@ describe('AdminIssuesPage', () => {
   it('loads the open reports by default and renders one row per report', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    expect(screen.getByRole('button', { name: /^Edit filter — Status: Open/ })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /^Edit filter — Status: Open, Waiting on reporter/ }),
+    ).toBeInTheDocument()
     expect(screen.getByText('#42')).toBeInTheDocument()
     expect(screen.getByText(/ada@example\.com/)).toBeInTheDocument()
     expect(
@@ -169,32 +180,61 @@ describe('AdminIssuesPage', () => {
         (c) =>
           c.method === 'GET' &&
           c.path === '/api/admin/issues' &&
-          c.query.get('status') === 'active',
+          c.query.getAll('status').join() === 'open,awaiting_customer',
       ),
     ).toBe(true)
   })
 
-  it('filters by status and refetches', async () => {
+  it('filters by each status alone or combined and refetches', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    await pickFilter('Status', 'Resolved')
-    await screen.findByText('Dashboard is slow')
-    expect(routed().status).toBe('resolved')
+    await onlyStatus('Resolved')
+    await waitFor(() => expect(routed().status).toBe('resolved'))
+    await waitFor(() => expect(screen.queryByText('Export button does nothing')).toBeNull())
+    expect(screen.getByText('Dashboard is slow')).toBeInTheDocument()
     expect(
-      calls.some(
-        (c) =>
-          c.method === 'GET' &&
-          c.path === '/api/admin/issues' &&
-          c.query.get('status') === 'resolved',
-      ),
-    ).toBe(true)
+      calls
+        .filter((c) => c.path === '/api/admin/issues')
+        .at(-1)!
+        .query.getAll('status'),
+    ).toEqual(['resolved'])
+    await pickFilter('Status', 'Open')
+    await waitFor(() => expect(routed().status).toBe('open,resolved'))
+    expect(
+      calls
+        .filter((c) => c.path === '/api/admin/issues')
+        .at(-1)!
+        .query.getAll('status'),
+    ).toEqual(['open', 'resolved'])
+    expect(
+      screen.getByRole('button', { name: /^Edit filter — Status: Open, Resolved/ }),
+    ).toBeVisible()
+  })
+
+  it('offers Parked only while some report is parked or the filter is on', async () => {
+    mount()
+    await screen.findByText('Export button does nothing')
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    const menu = await screen.findByRole('menu', { name: 'Filter reports' })
+    expect(within(menu).queryByRole('checkbox', { name: /^Parked/ })).toBeNull()
+    await userEvent.keyboard('{Escape}')
+  })
+
+  it('keeps Parked in the menu while it is on, so it can be switched off', async () => {
+    mount({}, PILOT + '?f=' + encodeURIComponent(JSON.stringify({ parked: ['parked'] })))
+    await screen.findByText('Export button does nothing')
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    const menu = await screen.findByRole('menu', { name: 'Filter reports' })
+    await userEvent.click(within(menu).getByRole('checkbox', { name: /^Parked/ }))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(routed().f).toBeUndefined())
   })
 
   it('keeps the report number next to the tracker key once a send has landed', async () => {
     mount()
     await screen.findByText('Export button does nothing')
     expect(screen.queryByRole('columnheader', { name: 'Support ticket' })).toBeNull()
-    await pickFilter('Status', 'Resolved')
+    await onlyStatus('Resolved')
     await screen.findByText('TRACK-9')
     expect(screen.getByRole('columnheader', { name: 'Support ticket' })).toBeInTheDocument()
     expect(within(rowOf('Dashboard is slow')).getByText('#43')).toBeInTheDocument()
@@ -719,6 +759,15 @@ describe('AdminIssuesPage list state', () => {
   const lastList = () =>
     calls.filter((c) => c.method === 'GET' && c.path === '/api/admin/issues').at(-1)!.query
 
+  it('reads old status links as before', async () => {
+    mount({}, PILOT + '?status=active')
+    await screen.findByText('Export button does nothing')
+    expect(lastList().getAll('status')).toEqual(['open', 'awaiting_customer'])
+    expect(
+      screen.getByRole('button', { name: /^Edit filter — Status: Open, Waiting on reporter/ }),
+    ).toBeVisible()
+  })
+
   it('keeps the status in the address, with a report open', async () => {
     mount(DETAIL_HANDLERS, PILOT + '?status=all&report=i1')
     const panel = await screen.findByRole('dialog')
@@ -736,6 +785,10 @@ describe('AdminIssuesPage list state', () => {
     ).toHaveAttribute('href', '/admin/issues?status=resolved&report=i2')
 
     await pickFilter('Status', 'Open')
+    await waitFor(() => expect(routed().status).toBe('open,resolved'))
+    await pickFilter('Status', 'Waiting on reporter')
+    await waitFor(() => expect(routed().status).toBe('open,awaiting_customer,resolved'))
+    await pickFilter('Status', 'Resolved')
     await waitFor(() => expect(routed().status).toBeUndefined())
     await screen.findByText('Export button does nothing')
 
@@ -756,7 +809,8 @@ describe('AdminIssuesPage list state', () => {
               ? {
                   facets: {
                     status: [
-                      { value: 'active', count: 230 },
+                      { value: 'open', count: 200 },
+                      { value: 'awaiting_customer', count: 30 },
                       { value: 'resolved', count: 4 },
                     ],
                     team: [

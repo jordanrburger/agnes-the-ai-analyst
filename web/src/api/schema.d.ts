@@ -72524,7 +72524,7 @@ export interface operations {
     list_issue_queue_api_admin_issues_get: {
         parameters: {
             query?: {
-                status?: string | null;
+                status?: string[];
                 limit?: number;
                 offset?: number;
                 q?: string | null;
@@ -115407,7 +115407,7 @@ export interface operations {
     list_assigned_issues_api_issues_assigned_get: {
         parameters: {
             query?: {
-                status?: string | null;
+                status?: string[];
                 limit?: number;
                 offset?: number;
                 q?: string | null;
@@ -115460,7 +115460,7 @@ export interface operations {
     list_my_issues_api_issues_mine_get: {
         parameters: {
             query?: {
-                status?: string | null;
+                status?: string[];
                 limit?: number;
                 offset?: number;
                 q?: string | null;
@@ -115513,7 +115513,7 @@ export interface operations {
     list_shared_issues_api_issues_shared_get: {
         parameters: {
             query?: {
-                status?: string | null;
+                status?: string[];
                 limit?: number;
                 offset?: number;
                 q?: string | null;
