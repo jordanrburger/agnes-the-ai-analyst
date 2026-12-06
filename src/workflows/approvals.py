@@ -329,7 +329,13 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def notice_context(artifact_id: Any, step_name: Any) -> str | None:
+def step_title(body: Any) -> str | None:
+    raw = body.get("title") if isinstance(body, Mapping) else None
+    text = " ".join(raw.split())[:MAX_NOTICE_STEP_CHARS] if isinstance(raw, str) else ""
+    return text or None
+
+
+def notice_context(artifact_id: Any, step_name: Any, step_label: str | None = None) -> str | None:
     leaf = str(step_name or "").rsplit("/", 1)[-1]
     step = " ".join(leaf.replace("_", " ").split())[:MAX_NOTICE_STEP_CHARS]
     if not step or not artifact_id:
@@ -339,7 +345,7 @@ def notice_context(artifact_id: Any, step_name: Any) -> str | None:
     title = workflow_title(str(artifact_id))
     if not title:
         return None
-    return f"{title} \u00b7 step {step}"
+    return f"{title} \u00b7 {step_label}" if step_label else f"{title} \u00b7 step {step}"
 
 
 def run_notice_url(context: Mapping[str, Any], approval_id: str) -> str:
@@ -398,10 +404,11 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
             return
         recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
     fallback = f"Step {' '.join(str(ctx.step_name).split())[:MAX_NOTICE_STEP_CHARS]}"
+    named = step_title(getattr(ctx, "body", None))
     payload = {
         "kind": APPROVAL_KIND,
-        "title": "A workflow action waits for your approval",
-        "body": notice_context(ctx.artifact_id, ctx.step_name) or fallback,
+        "title": f"Approve {named}" if named else "A workflow action waits for your approval",
+        "body": notice_context(ctx.artifact_id, ctx.step_name, named) or fallback,
         "url": approval_url(str(row["id"])),
         "event_key": f"workflow-approval:{row['id']}:open",
         "target_type": APPROVAL_TARGET,
@@ -802,7 +809,7 @@ class WorkflowApprovalGate:
                 decided,
                 "An approver agent denied a workflow action",
                 verdict.reason,
-                context=notice_context(ctx.artifact_id, ctx.step_name),
+                context=notice_context(ctx.artifact_id, ctx.step_name, step_title(getattr(ctx, "body", None))),
                 url=run_notice_url({"artifact_id": ctx.artifact_id, "run_id": ctx.run_id}, str(decided["id"])),
             )
         return decided
@@ -858,7 +865,7 @@ def notify_unavailable(ctx: StepContext, row: Mapping[str, Any]) -> None:
         logger.warning("the deputies of %s could not be read for an approval notice", ctx.artifact_id, exc_info=True)
         deputies = []
     recipients = list(dict.fromkeys([ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]))
-    where = notice_context(ctx.artifact_id, ctx.step_name)
+    where = notice_context(ctx.artifact_id, ctx.step_name, step_title(getattr(ctx, "body", None)))
     lead = f"{where}: " if where else ""
     notice = inbox_envelope(
         {
@@ -1186,7 +1193,26 @@ def view_approval(approval_id: str, user_id: str) -> dict[str, Any]:
         view["content"] = None
         view["origins"] = None
     artifact = artifacts_repo().get(str(context["artifact_id"])) if context.get("artifact_id") else None
-    return {**view, "state": state, "workflow_title": (artifact or {}).get("title")}
+    return {
+        **view,
+        "state": state,
+        "workflow_title": (artifact or {}).get("title"),
+        "step_title": _approval_step_title(context),
+        "decision_reason": (row.get("decision_reason") or None) if state in {"denied", "rejected"} else None,
+    }
+
+
+def _approval_step_title(context: Mapping[str, Any]) -> str | None:
+    from src.repositories import workflow_engine_repo, workflow_runs_repo
+    from src.workflows.definition_view import step_body
+
+    run_id, path = context.get("run_id"), context.get("step_path")
+    if not run_id or not path:
+        return None
+    run = workflow_runs_repo().get(str(run_id)) or {}
+    pinned = workflow_engine_repo().definition_for(run["activation_id"]) if run.get("activation_id") else None
+    definition = (pinned or {}).get("definition") or {}
+    return step_title(step_body(definition, str(path).rsplit("/", 1)[-1]))
 
 
 def decision_fingerprint(*parts: Any) -> str:

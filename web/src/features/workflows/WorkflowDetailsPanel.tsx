@@ -2,17 +2,27 @@ import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { AppLink, IconButton, SidePanel, StateView, StatusMark, Timestamp } from '../../patterns'
+import {
+  AppLink,
+  IconButton,
+  SidePanel,
+  StateView,
+  STATUS_WORDS,
+  StatusMark,
+  Timestamp,
+} from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { ProseInline } from '../../patterns/ProseView'
 import { workflowsApi } from './api'
 import { LastRun, NextRun, ownerOf, workflowTitle } from './columns'
 import { ALL_OF, RUNS_KEY } from './keys'
 import { rowAbilities, startsText, stepLabel, workflowMenu, type RowActions } from './listCards'
-import { workflowPage, workflowRunHref } from './paths'
-import { workflowState } from './present'
-import { runMark } from './runs'
-import type { Viewer, WorkflowListItem, WorkflowRun } from './types'
+import { workflowPage, workflowRunHref, workflowRunsHref } from './paths'
+import { stepTitles, workflowState } from './present'
+import { useServiceAppNames } from './ServiceJobPicker'
+import { isOpen, rejectedWord, runMark } from './runs'
+import { useWaitingRunIds } from './waitingRuns'
+import type { Definition, Viewer, WorkflowListItem, WorkflowRun } from './types'
 
 const RECENT_RUNS = 5
 
@@ -76,8 +86,13 @@ export function WorkflowDetailsPanel({
     queryKey: [...RUNS_KEY(id), 'panel'],
     enabled: row !== null && Boolean(row.last_run),
     retry: false,
-    queryFn: () => client.runs(id),
+    queryFn: () => client.recentRuns(id, RECENT_RUNS),
   })
+  const appNames = useServiceAppNames(client, row?.instance === true)
+  const titles = useMemo(
+    () => stepTitles(show.data?.version?.definition as Definition | undefined, appNames),
+    [show.data, appNames],
+  )
   const can = row ? rowAbilities(row, actions.viewer) : null
   const busy = actions.busy ? 'Another action is still running.' : undefined
   const operate = (label: string, word: string, onClick: () => void) => (
@@ -135,6 +150,7 @@ export function WorkflowDetailsPanel({
           showFailed={show.isError}
           onRetryShow={() => void show.refetch()}
           runs={runs}
+          titles={titles}
         />
       ) : null}
     </SidePanel>
@@ -163,6 +179,7 @@ function PanelBody({
   showFailed,
   onRetryShow,
   runs,
+  titles,
 }: {
   row: WorkflowListItem
   viewer: Viewer
@@ -170,11 +187,13 @@ function PanelBody({
   showFailed: boolean
   onRetryShow: () => void
   runs: RunsRead
+  titles: ReadonlyMap<string, string>
 }) {
+  const waitingIds = useWaitingRunIds()
   const page = workflowPage(row.artifact_id, row.instance)
   const state = workflowState(row)
   const starts = startsText(row)
-  const recent = (runs.data ?? []).filter((run) => run.mode === 'live').slice(0, RECENT_RUNS)
+  const recent = (runs.data ?? []).slice(0, RECENT_RUNS)
   return (
     <div className="tw:flex tw:flex-col tw:gap-6 tw:pb-6">
       {showFailed ? (
@@ -221,7 +240,7 @@ function PanelBody({
         <Section title="Steps">
           <ol className="tw:m-0 tw:flex tw:list-decimal tw:flex-col tw:gap-2 tw:pl-5 tw:text-sm">
             {(row.steps ?? []).map((step, index) => (
-              <li key={`${step.name}-${index}`}>{stepLabel(step)}</li>
+              <li key={`${step.name}-${index}`}>{titles.get(step.name) ?? stepLabel(step)}</li>
             ))}
           </ol>
           {row.step_count > (row.steps ?? []).length ? (
@@ -246,11 +265,14 @@ function PanelBody({
           />
         </Section>
       ) : null}
-      {recent.length > 0 ? (
+      {row.last_run && !runs.isPending && !runs.isError ? (
         <Section title="Recent runs">
           <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
             {recent.map((run) => {
-              const mark = runMark(run)
+              const mark =
+                isOpen(run) && waitingIds.has(run.id)
+                  ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
+                  : runMark(run)
               return (
                 <li key={run.id} className="tw:flex tw:items-center tw:justify-between tw:gap-3">
                   <AppLink
@@ -258,6 +280,8 @@ function PanelBody({
                     href={workflowRunHref(row.artifact_id, run.id, row.instance)}
                   >
                     <StatusMark tone={mark.tone} label={mark.label} />
+                    {run.state === 'rejected' ? ` ${rejectedWord(run.failure_reason)}` : null}
+                    {run.mode === 'test' ? ' · test run' : null}
                   </AppLink>
                   {run.started_at ? (
                     <span className="tw:text-sm tw:text-muted-foreground">
@@ -268,7 +292,7 @@ function PanelBody({
               )
             })}
           </ul>
-          <AppLink className="tw:text-sm" href={`${page}?tab=runs`}>
+          <AppLink className="tw:text-sm" href={workflowRunsHref(row.artifact_id, row.instance)}>
             All runs
           </AppLink>
         </Section>

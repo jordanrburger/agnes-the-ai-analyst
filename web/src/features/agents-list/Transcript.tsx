@@ -65,6 +65,22 @@ function Message({ message }: { message: TranscriptMessage }) {
   )
 }
 
+export function useRunTranscript(
+  client: AgentsListApi,
+  slug: string,
+  runId: string,
+  enabled = true,
+) {
+  return useInfiniteQuery({
+    queryKey: ['agent-run-transcript', slug, runId],
+    queryFn: ({ pageParam }) => client.transcript(slug, runId, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    retry: false,
+    enabled,
+  })
+}
+
 export function Transcript({
   client,
   slug,
@@ -76,14 +92,7 @@ export function Transcript({
   runId: string
   kept?: boolean
 }) {
-  const pages = useInfiniteQuery({
-    queryKey: ['agent-run-transcript', slug, runId],
-    queryFn: ({ pageParam }) => client.transcript(slug, runId, pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
-    retry: false,
-    enabled: kept,
-  })
+  const pages = useRunTranscript(client, slug, runId, kept)
   const none = <p className="run-transcript__notice">This run didn't keep a conversation.</p>
   if (!kept) return none
   if (pages.isPending) return <StateView state="loading" message="Loading the conversation…" />

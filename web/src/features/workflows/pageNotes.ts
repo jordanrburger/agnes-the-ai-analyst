@@ -31,6 +31,18 @@ export function failedStreak(
   return { count: settled === -1 ? live.length : settled, runId: newest.id }
 }
 
+export function laterRunSince(
+  rows: readonly WorkflowRun[] | undefined,
+  streak: FailedStreak | null,
+): boolean {
+  const failed = streak ? rows?.find((run) => run.id === streak.runId) : undefined
+  if (!failed) return false
+  const at = startedAt(failed)
+  return (rows ?? []).some(
+    (run) => run.id !== failed.id && startedAt(run) > at && !FAILED.has(run.state),
+  )
+}
+
 export function failedStreakTitle(streak: FailedStreak): string {
   return streak.count === 1
     ? 'The last run failed'
@@ -70,10 +82,6 @@ export function failedRunAsk(streak: FailedStreak, failure: RunFailure | null): 
 
 export const AGENT_CHANGED_TITLE = 'Stopped by an edit to an agent'
 
-export function waitingTitle(count: number): string {
-  return `${pluralize(count, 'approval or task', 'approvals or tasks')} ${pluralWord(count, 'waits', 'wait')} for you`
-}
-
 export const SHOWN_CHECKS = 2
 
 export function moreChecksTitle(count: number): string {
@@ -81,6 +89,8 @@ export function moreChecksTitle(count: number): string {
 }
 
 export const PAUSED_CHECK = 'workflow_paused'
+
+export const JOB_NOT_GRANTED = 'job_not_granted'
 
 export function redChecks(
   checks: readonly WorkflowCheck[] | undefined,

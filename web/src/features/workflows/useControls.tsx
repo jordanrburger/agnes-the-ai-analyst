@@ -235,11 +235,13 @@ export function useWorkflowControls(
   const readinessFailed = watching && readiness.isError
   const activateBlockedReason = !watching
     ? undefined
-    : readiness.isError
-      ? 'Could not check readiness - try again'
-      : blockingCount > 0
-        ? checksNeedAttention(blockingCount)
-        : undefined
+    : state.kind === 'paused'
+      ? 'The workflow is paused. Resume it first, then activate the version.'
+      : readiness.isError
+        ? 'Could not check readiness - try again'
+        : blockingCount > 0
+          ? checksNeedAttention(blockingCount)
+          : undefined
   const recheck = () => {
     void queryClient.invalidateQueries({ queryKey: READINESS_ALL(id) })
   }
@@ -304,7 +306,6 @@ export function useWorkflowControls(
   const canActivate =
     mayOperate(show, role, 'activate') &&
     hasVersion &&
-    !paused &&
     (show?.active_version !== latest ||
       show?.needs_reactivation === true ||
       (show?.agent_changes?.length ?? 0) > 0)

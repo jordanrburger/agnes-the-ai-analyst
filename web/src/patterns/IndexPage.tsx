@@ -61,6 +61,7 @@ interface IndexSearchBase {
   value: string
   onChange: (v: string) => void
   onClear?: () => void
+  joint?: true
 }
 
 export interface IndexSearchLocal<T> extends IndexSearchBase {

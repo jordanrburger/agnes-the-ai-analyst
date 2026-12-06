@@ -52,7 +52,7 @@ for the whole instance, in two parts:
   can tell them apart where they appear beside people's workflows and runs.
 - **Built-in jobs**: the jobs {{ brand }} runs on its own schedule, such as
   data refresh, knowledge packaging, the memory loop and the nightly prunes.
-  It is a table below the workflows, with its own search and Filter. The section starts collapsed; its header says how many jobs there are and,
+  It is a table below the workflows. The search above narrows it too, so the page has one search and one Filter; the section starts collapsed; its header says how many jobs there are and,
   when any last run failed, how many failed. Inside, the jobs are grouped by
   area; the Maintenance group (prunes, the health check, cleanups) comes last
   and starts collapsed.
@@ -126,7 +126,7 @@ name under **Started by**, linked to its run, for readers who may open that
 run; anyone else sees "A workflow". The next scheduled run of a job is in
 your own time and says so; the schedule itself is in UTC.
 
-A service workflow's page has no **Waiting for you** tab and no **Consents**
+A service workflow's page has no note about what waits for you and no **Consents**
 under Settings: it has no steps for a person, nothing waits for an approval,
 and it runs as {{ brand }}, so nobody lends it a connection.
 

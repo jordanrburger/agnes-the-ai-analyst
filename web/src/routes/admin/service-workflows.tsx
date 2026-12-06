@@ -1,11 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useMemo, useState } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
-import {
-  BuiltInJobsSection,
-  validateBuiltInJobsSearch,
-  type BuiltInJobsSearch,
-} from '../../features/workflows/BuiltInJobsSection'
+import { BuiltInJobsSection } from '../../features/workflows/BuiltInJobsSection'
 import { InstanceWorkflowDialog } from '../../features/workflows/InstanceWorkflowDialog'
 import { validateWorkflowsSearch, type WorkflowsSearch } from '../../features/workflows/listState'
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
@@ -14,10 +10,10 @@ import { SERVICE_WORKFLOWS, WorkflowsList } from '../../features/workflows/Workf
 import { useValidatedSearch } from '../../useValidatedSearch'
 import { useBrand } from '../../brand'
 
-type ServiceWorkflowsSearch = WorkflowsSearch & BuiltInJobsSearch
+type ServiceWorkflowsSearch = WorkflowsSearch
 
 function validateSearch(raw: Record<string, unknown>): ServiceWorkflowsSearch {
-  return { ...validateWorkflowsSearch(raw), ...validateBuiltInJobsSearch(raw) }
+  return validateWorkflowsSearch(raw)
 }
 
 export const Route = createFileRoute('/admin/service-workflows')({
@@ -82,9 +78,7 @@ function ServiceWorkflowsRoute() {
         empty: <p>{serviceWorkflowsEmpty(canInstance, 'New service workflow')}</p>,
         off: workflowsOn ? undefined : OFF,
       }}
-      extraSections={
-        <BuiltInJobsSection api={api} search={search} onSearchChange={onSearchChange} />
-      }
+      extraSections={<BuiltInJobsSection api={api} />}
       dialogs={
         <>
           {canInstance && designable ? (

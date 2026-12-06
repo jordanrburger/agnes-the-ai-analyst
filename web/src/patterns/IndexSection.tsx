@@ -125,6 +125,7 @@ export function IndexSection<T>({
   const loading = state === 'loading'
   const showToolbar =
     !shared &&
+    !(search?.joint === true && !facets && !filter && !toolbarExtra && !count) &&
     (loading ||
       state === 'ready' ||
       state === 'nothing_found' ||

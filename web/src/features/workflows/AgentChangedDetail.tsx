@@ -20,7 +20,7 @@ export function AgentChangedDetail({
         <span key={change.step}>
           <AppLink
             href={`${workflowPage(id, instance)}?tab=diagram${
-              version === null ? '' : `&diagramVersion=${version}`
+              version === null ? '' : `&version=${version}`
             }&step=${encodeURIComponent(change.step)}`}
           >
             {stepLabel(change.step, { title: change.step_title })}

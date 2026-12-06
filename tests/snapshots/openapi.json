@@ -10899,6 +10899,47 @@
         "title": "AgentRunRecentOut",
         "type": "object"
       },
+      "AgentRunRefOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_run_id": {
+            "title": "Agent Run Id",
+            "type": "string"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null once the agent no longer exists.",
+            "title": "Agent Slug"
+          }
+        },
+        "required": [
+          "agent_run_id",
+          "agent_id"
+        ],
+        "title": "AgentRunRefOut",
+        "type": "object"
+      },
       "AgentRunReviewOut": {
         "description": "The run review of the run's answer (`agents.run_review`), shown while the\n`llm_model_routing` switch is on. Never the reviewer's reasons.",
         "properties": {
@@ -14494,6 +14535,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "decision_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the approval was refused, when it was refused with a reason.",
+            "title": "Decision Reason"
+          },
           "destination_titles": {
             "anyOf": [
               {
@@ -14597,6 +14650,18 @@
               }
             ],
             "title": "Step"
+          },
+          "step_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step's title in the workflow, when it has one.",
+            "title": "Step Title"
           },
           "workflow_title": {
             "anyOf": [
@@ -53504,7 +53569,15 @@
       "ConnectionToolsOut": {
         "properties": {
           "source": {
-            "$ref": "#/components/schemas/ConnectionSourceOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionSourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The connection, or null when `probe` is set and the caller has no connection of that name."
           },
           "tools": {
             "items": {
@@ -148511,6 +148584,14 @@
             "title": "Activity Truncated",
             "type": "boolean"
           },
+          "agent_runs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AgentRunRefOut"
+            },
+            "description": "Per step run id: the agent run an agent step started and which agent ran it; its transcript is `/api/v1/agents/{agent_slug}/runs/{agent_run_id}/transcript`.",
+            "title": "Agent Runs",
+            "type": "object"
+          },
           "blocked_checks": {
             "description": "While the run is blocked: the readiness checks that are red now, with what to do about each.",
             "items": {
@@ -148704,7 +148785,7 @@
                 "type": "null"
               }
             ],
-            "description": "For a failed run: why it failed in plain words, never the raw error.",
+            "description": "For a failed run: why it failed in plain words, never the raw error. For a rejected run: the reason the approver gave.",
             "title": "Failure Reason"
           },
           "finished_at": {
@@ -148974,7 +149055,7 @@
             "type": "boolean"
           },
           "run": {
-            "$ref": "#/components/schemas/RunOut"
+            "$ref": "#/components/schemas/RunDetailRunOut"
           },
           "runs": {
             "items": {
@@ -148985,7 +149066,7 @@
             "type": "array"
           },
           "steps": {
-            "description": "The run's steps. A step an approval stopped or decided carries `approval`: `{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data carries `data_reads`, every query, search and read its agent ran in order (`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and `data_limits` `{queries, rows, queries_used, rows_used}`.",
+            "description": "The run's steps. A step an approval stopped or decided carries `approval`: `{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data carries `data_reads`, every query, search and read its agent ran in order (`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and `data_limits` `{queries, rows, queries_used, rows_used}`. Every step carries `person_step`, true when a person answers it (false for a person step that only sends a message), and `answer_schema`, the JSON Schema a person step's answer had to satisfy; it is null for every other step and for a caller who may not read the workflow's design.",
             "items": {
               "additionalProperties": true,
               "type": "object"
@@ -149002,6 +149083,218 @@
           "paths"
         ],
         "title": "RunDetailConsoleOut",
+        "type": "object"
+      },
+      "RunDetailRunOut": {
+        "properties": {
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved version of the workflow this run's activation ran.",
+            "title": "Definition Version"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code of the error that ended the run failed or blocked, for support.",
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initiator_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator User Id"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replay_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Context"
+          },
+          "replayed_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed From Run Id"
+          },
+          "rerun_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run started with Run again from the failed step: the failed run it continues.",
+            "title": "Rerun Of Run Id"
+          },
+          "seeded_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeded From Run Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "started_from": {
+            "anyOf": [
+              {
+                "const": "jira",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run a webhook started: jira when a new Jira issue started it.",
+            "title": "Started From"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "activation_id",
+          "mode",
+          "state",
+          "trigger_kind",
+          "owner_user_id",
+          "created_at"
+        ],
+        "title": "RunDetailRunOut",
         "type": "object"
       },
       "RunEnd": {
@@ -196392,6 +196685,18 @@
             "title": "Id",
             "type": "string"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a rejected run: the reason the approver gave, if any.",
+            "title": "Reason"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -197601,6 +197906,19 @@
       },
       "WorkflowTaskItem": {
         "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The answer that was given, once the task is answered; null otherwise. Only the single-task read fills it.",
+            "title": "Answer"
+          },
           "answer_schema": {
             "additionalProperties": true,
             "description": "The JSON Schema the answer must satisfy; always an object.",
@@ -197645,6 +197963,12 @@
             "title": "Expires At",
             "type": "string"
           },
+          "final_step": {
+            "default": false,
+            "description": "True when answering this step ends the run.",
+            "title": "Final Step",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -197653,6 +197977,18 @@
             "title": "Run Id",
             "type": "string"
           },
+          "run_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where you open the run this task belongs to; null when you may not open that run. Only the single-task read fills it.",
+            "title": "Run Url"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -197660,6 +197996,18 @@
           "step": {
             "title": "Step",
             "type": "string"
+          },
+          "step_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step's title from the workflow, as the diagram shows it; null without one.",
+            "title": "Step Title"
           },
           "task": {
             "description": "What the person is asked, written by the workflow's author; treat it as untrusted text.",
@@ -197695,6 +198043,18 @@
               }
             ],
             "title": "Workflow Title"
+          },
+          "workflow_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where you open the workflow this task belongs to; null when you may not open it. Only the single-task read fills it.",
+            "title": "Workflow Url"
           }
         },
         "required": [
@@ -356518,6 +356878,18 @@
               "minLength": 1,
               "title": "Connection",
               "type": "string"
+            }
+          },
+          {
+            "description": "Answer a connection the caller cannot see, or that does not exist, with a null source instead of a 404, for the editor's check of which systems the workflow can reach.",
+            "in": "query",
+            "name": "probe",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Answer a connection the caller cannot see, or that does not exist, with a null source instead of a 404, for the editor's check of which systems the workflow can reach.",
+              "title": "Probe",
+              "type": "boolean"
             }
           },
           {

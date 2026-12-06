@@ -18,6 +18,7 @@ export function EditBar({
   onCancel,
   onSave,
   onSettings,
+  commit = true,
 }: {
   canUndo: boolean
   canRedo: boolean
@@ -30,6 +31,7 @@ export function EditBar({
   onCancel: () => void
   onSave: () => void
   onSettings?: () => void
+  commit?: boolean
 }) {
   const [showing, setShowing] = useState(false)
   const showYaml = () => {
@@ -56,7 +58,7 @@ export function EditBar({
     })
   }
   return (
-    <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
+    <span data-avoid-pill className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
       {fold !== 'all' && (
         <>
           <IconButton
@@ -96,12 +98,21 @@ export function EditBar({
         </Button>
       )}
       <OverflowMenu label="More editing actions" variant="invisible" items={more} />
-      <Button type="button" variant="invisible" size="small" onClick={onCancel}>
-        Cancel
-      </Button>
-      <Button type="button" size="small" disabledReason={saveBlocked ?? undefined} onClick={onSave}>
-        {saving ? 'Saving…' : 'Save as a new version'}
-      </Button>
+      {commit && (
+        <>
+          <Button type="button" variant="invisible" size="small" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            size="small"
+            disabledReason={saveBlocked ?? undefined}
+            onClick={onSave}
+          >
+            {saving ? 'Saving…' : 'Save as a new version'}
+          </Button>
+        </>
+      )}
       {showing && yaml ? <YamlView controls={yaml} onClose={() => setShowing(false)} /> : null}
     </span>
   )
