@@ -654,6 +654,52 @@ describe('a rejected approval', () => {
     const failure = runFailure(detail('succeeded', steps))
     expect(failure.heading).toMatch(/was rejected/)
     expect(failure.reason).toMatch(/Wrong car.*went on/)
+    expect(failure.reason).not.toMatch(/otherwise/)
+  })
+
+  it('says the otherwise path only when a decision of the run took it', () => {
+    const asked = {
+      id: 's4',
+      run_id: 'r',
+      step_path: 'ask',
+      branch: '',
+      iteration: 0,
+      state: 'succeeded',
+      output: { answer: 'Rejected: Wrong car' },
+      answer_schema: FREE_TEXT,
+    }
+    const routed = (picked: number) => ({
+      id: 's5',
+      run_id: 'r',
+      step_path: 'route',
+      branch: '',
+      iteration: 0,
+      state: 'succeeded',
+      decision: { case: picked },
+    })
+    const definition = {
+      workflow: 'w',
+      trigger: { manual: true },
+      do: [
+        { ask: { human: 'dana@example.com', task: 'Which car?' } },
+        {
+          route: {
+            switch: [
+              { when: '${ ask.output.answer == "ok" }', do: [{ file: { call: 'agnes.query' } }] },
+              { default: [{ fix: { call: 'agnes.query' } }] },
+            ],
+          },
+        },
+      ],
+    }
+    const withRoute = (picked: number) =>
+      ({
+        run: { id: 'r', state: 'succeeded', trigger_kind: 'manual', mode: 'live' },
+        steps: [asked, routed(picked)],
+        console: { definition },
+      }) as unknown as WorkflowRunDetail
+    expect(runFailure(withRoute(1)).reason).toMatch(/otherwise/)
+    expect(runFailure(withRoute(0)).reason).not.toMatch(/otherwise/)
   })
 })
 

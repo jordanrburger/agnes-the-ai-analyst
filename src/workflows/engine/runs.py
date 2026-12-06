@@ -707,7 +707,8 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
         result["console"]["definition"] = None
         result["console"]["agent_runs"] = {}
         for step in result["steps"]:
-            step["answer_schema"] = None
+            if artifacts.get(step["run_id"]) == tree[0]["artifact_id"]:
+                step["answer_schema"] = None
     return result
 
 
@@ -764,7 +765,9 @@ def agent_text_fields(body: Any, output: Any) -> list[str] | None:
 
 
 def is_person_step(body: Any) -> bool:
-    return isinstance(body, dict) and "human" in body
+    from src.workflows.human_tasks import asks_no_answer
+
+    return isinstance(body, dict) and "human" in body and not asks_no_answer(body)
 
 
 def person_answer_schema(body: Any) -> dict[str, Any] | None:

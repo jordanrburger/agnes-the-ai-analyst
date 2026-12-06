@@ -267,7 +267,7 @@ class RunDetailOut(BaseModel):
         "carries `data_reads`, every query, search and read its agent ran in order "
         "(`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and "
         "`data_limits` `{queries, rows, queries_used, rows_used}`. Every step carries `person_step`, true when a "
-        "person answers it, and `answer_schema`, the JSON Schema a person step's answer had to satisfy; it is null "
+        "person answers it (false for a person step that only sends a message), and `answer_schema`, the JSON Schema a person step's answer had to satisfy; it is null "
         "for every other step and for a caller who may not read the workflow's design."
     )
     invocations: list[dict[str, Any]]

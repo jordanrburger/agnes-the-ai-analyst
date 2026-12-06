@@ -414,6 +414,27 @@ export function allStepNames(definition: Definition | null | undefined): string[
   return [...out]
 }
 
+export function tookOtherwise(
+  definition: Definition | null | undefined,
+  steps: readonly { step_path: string; state: string; decision?: Record<string, unknown> | null }[],
+): boolean {
+  if (!definition) return false
+  const switches = new Map<string, unknown[]>()
+  const visit = (entries: [string, Obj][]) => {
+    for (const [name, body] of entries) {
+      if (Array.isArray(body.switch)) switches.set(name, body.switch)
+      for (const [, nested] of children(body)) visit(nested)
+    }
+  }
+  visit(items(definition.do))
+  return steps.some((step) => {
+    const picked = step.state === 'succeeded' ? step.decision?.case : undefined
+    const cases = switches.get(step.step_path)
+    const entry = typeof picked === 'number' && cases ? cases[picked] : undefined
+    return isObj(entry) && 'default' in entry
+  })
+}
+
 const TITLE_CACHE = new WeakMap<object, StepTitles>()
 
 export function titlesOf(definition: Definition): StepTitles {

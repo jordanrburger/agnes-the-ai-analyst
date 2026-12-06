@@ -7,7 +7,7 @@ import {
   type StripFact,
 } from '../../patterns'
 import { durationText } from '../../patterns/moment'
-import { humanize, stepTitles, type StepTitles } from './present'
+import { humanize, stepTitles, tookOtherwise, type StepTitles } from './present'
 import { notOkAnswer, personDecisionAnswer } from './taskAnswer'
 import type {
   Definition,
@@ -504,6 +504,12 @@ export function runFailure(
         .find((step) => step.state === 'succeeded' && notOkAnswer(step.output, step) !== null)
     : undefined
   const saidNo = answeredNo ? notOkAnswer(answeredNo.output, answeredNo) : null
+  const answerWentOn = tookOtherwise(
+    detail.console?.definition as Definition | null | undefined,
+    steps,
+  )
+    ? wentOn
+    : ' The run went on.'
   const failed =
     (refusal && ended ? refused : undefined) ??
     steps.find((step) => stepState(step) === 'failed' && !sentBack.has(step.id))
@@ -523,7 +529,7 @@ export function runFailure(
     refusal && refused && (ended || handled)
       ? `${approvalReason(refusal)}${handledRefusal ? wentOn : ''}`
       : answeredNo
-        ? `${withStop(personDecisionAnswer(answeredNo.output, answeredNo)?.note ?? 'No reason was given.')}${wentOn}`
+        ? `${withStop(personDecisionAnswer(answeredNo.output, answeredNo)?.note ?? 'No reason was given.')}${answerWentOn}`
         : budgetStep
           ? `${stepName(budgetStep, titles)} stopped at its budget: ${BUDGET_REASON}`
           : issue

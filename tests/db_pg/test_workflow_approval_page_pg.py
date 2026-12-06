@@ -329,3 +329,66 @@ def test_a_person_step_answer_schema_reaches_only_who_may_read_the_design(svc, s
     deputy = step(THIRD)
     assert deputy["person_step"] is True
     assert deputy["answer_schema"] is None
+
+
+def test_a_nested_workflow_the_deputy_may_edit_keeps_its_answer_schema(svc, switch_on, monkeypatch, pg_engine):  # noqa: F811
+    from src.repositories import workflow_runs_repo
+    from src.workflows import service as workflows
+    from src.workflows.canonical import parse_definition_text
+    from src.workflows.engine import jobs
+    from src.workflows.engine import runs as engine_runs
+
+    monkeypatch.setattr(jobs, "kick_run", lambda root, **_: None)
+    parent_saved = _save(svc)
+    child_saved = workflows.create_workflow(
+        actor={"id": OWNER}, title=None, raw=parse_definition_text(ASK), artifacts_service=svc
+    )
+    parent = _running_run(_activate(parent_saved))
+    runs = workflow_runs_repo()
+    child, _ = runs.create_child_run(
+        parent_run_id=parent["id"], parent_invocation_key="k", activation_id=_activate(child_saved)["id"]
+    )
+    runs.ensure_step_run(child["id"], "ok_to_file")
+    _deputy(parent_saved["artifact_id"], THIRD, datetime.now(UTC) + timedelta(days=1))
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO artifact_user_grants (artifact_id, user_id, level) VALUES (:a, :u, 'manage')"),
+            {"a": child_saved["artifact_id"], "u": THIRD},
+        )
+
+    detail = engine_runs.inspect_run(user={"id": THIRD}, caller_user_id=THIRD, run_id=parent["id"])
+    nested = next(s for s in detail["steps"] if s["step_path"] == "ok_to_file")
+    assert detail["console"]["definition"] is None
+    assert nested["answer_schema"]["properties"]["answer"]["type"] == "string"
+
+
+MESSAGE = """
+workflow: message-demo
+goal: "A person is told when the intake is filed"
+trigger: {manual: true}
+bindings:
+  checker: {person: wf-other}
+do:
+  - tell_filed:
+      human: $bindings.checker
+      task: "The intake is filed."
+      answer: none
+"""
+
+
+def test_a_message_only_person_step_is_not_one_a_person_answers(svc, switch_on):  # noqa: F811
+    from src.repositories import workflow_runs_repo
+    from src.workflows import service as workflows
+    from src.workflows.canonical import parse_definition_text
+    from src.workflows.engine import runs as engine_runs
+
+    saved = workflows.create_workflow(
+        actor={"id": OWNER}, title=None, raw=parse_definition_text(MESSAGE), artifacts_service=svc
+    )
+    run = _running_run(_activate(saved))
+    workflow_runs_repo().ensure_step_run(run["id"], "tell_filed")
+
+    detail = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=run["id"])
+    message = next(s for s in detail["steps"] if s["step_path"] == "tell_filed")
+    assert message["person_step"] is False
+    assert message["answer_schema"] is None
