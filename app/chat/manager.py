@@ -15593,10 +15593,14 @@ class ChatManager:
                 if self._live.get(session.id) is not live or (live is not None and live.state != SessionState.PAUSED):
                     return False
                 gateway_id = routing.this_gateway_id()
-                if not await asyncio.to_thread(
+                owner = await asyncio.to_thread(routing.owner_of, session.id)
+                if owner is not None and (owner != gateway_id or live is None):
+                    return False
+                if owner is None and not await asyncio.to_thread(
                     routing.claim_session, session.id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC
                 ):
                     return False
+                ended = False
                 try:
                     row = await asyncio.to_thread(self._repo.get_session, session.id)
                     if row is None or row.sandbox_id != session.sandbox_id or row.sandbox_paused_at is None:
@@ -15610,9 +15614,11 @@ class ChatManager:
                     if live is not None and self._live.get(session.id) is live:
                         self._live.pop(session.id, None)
                         self._drop_run_dispatch(session.id)
+                    ended = True
                     return True
                 finally:
-                    await asyncio.to_thread(routing.release_session, session.id, gateway_id)
+                    if ended or owner is None:
+                        await asyncio.to_thread(routing.release_session, session.id, gateway_id)
 
     async def release_allocated_sandbox(self, chat_id: str) -> bool:
         """Make sure NO sandbox is left allocated to `chat_id`.
