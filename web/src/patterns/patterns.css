@@ -2071,7 +2071,7 @@ tr.is-expired,
 }
 .fbar-chip__x:focus-visible {
   outline: var(--ds-focus-outline);
-  outline-offset: -2px;
+  outline-offset: -2.5px;
 }
 .fbar-chips__clear {
   margin-left: 2px;
@@ -12914,6 +12914,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .fbar-cat__toggle:has(:focus-visible) {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
+}
+.fbar-cat__box > :focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 .fbar-cat__box {
   display: flex;

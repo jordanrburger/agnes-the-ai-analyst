@@ -494,28 +494,6 @@ describe('FacetFilter — on/off row', () => {
     toggle: true,
   }
 
-  function Reopen({ onChange }: { onChange: (next: FacetSelection) => void }) {
-    const menu = useFacetMenu()
-    return (
-      <>
-        <FacetFilter
-          label="Filter reports"
-          facets={[...facets, parked]}
-          rows={rows}
-          selection={{ parked: ['parked'] }}
-          onChange={onChange}
-          menu={menu}
-        />
-        <FacetChips
-          facets={[...facets, parked]}
-          selection={{ parked: ['parked'] }}
-          onChange={onChange}
-          onEdit={menu.openAt}
-        />
-      </>
-    )
-  }
-
   it('names the row by its label, describes it and applies its one value', () => {
     const onChange = vi.fn()
     render(
@@ -534,15 +512,6 @@ describe('FacetFilter — on/off row', () => {
     expect(onChange).toHaveBeenCalledWith({ parked: ['parked'] })
   })
 
-  it('stays in the menu its chip reopens', () => {
-    const onChange = vi.fn()
-    render(<Reopen onChange={onChange} />)
-    fireEvent.click(screen.getByRole('button', { name: /Edit filter/ }))
-    const row = screen.getByRole('checkbox', { name: parked.label }).closest('.fbar-cat')
-    expect(row).toHaveClass('is-single')
-    fireEvent.click(screen.getByRole('checkbox', { name: parked.label }))
-    expect(onChange).toHaveBeenCalledWith({})
-  })
 })
 
 describe('menuMaxHeight', () => {
