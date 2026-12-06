@@ -173,25 +173,41 @@ export function openRunsWarning(
         : workflowRunHref(workflowId, run.id, instance),
     }
   }
-  const shown = ending.slice(0, OPEN_RUNS_SHOWN).map((run, index) => item(run, index + 1, 'warn'))
-  const rest = ending.length - shown.length
-  const endItems: OpenRunItem[] = [...shown]
-  if (rest > 0)
-    endItems.push({
-      id: 'rest',
-      title: `and ${rest}${impact.capped ? '+' : ''} more`,
-      label: 'Show open runs',
-      tone: 'neutral',
-      href: `${workflowPage(workflowId, instance)}?tab=runs&status=running,needs_you`,
-    })
+  const listed = (
+    runs: ImpactRun[],
+    first: number,
+    tone: 'warn' | 'neutral',
+    restId: string,
+    restStatus: string,
+  ): OpenRunItem[] => {
+    const calling = runs.filter((run) => run.nested)
+    const own = runs.filter((run) => !run.nested)
+    const shownOwn = own.slice(0, OPEN_RUNS_SHOWN)
+    const items = [...calling, ...shownOwn].map((run, index) => item(run, first + index, tone))
+    const rest = own.length - shownOwn.length
+    if (rest > 0)
+      items.push({
+        id: restId,
+        title: `and ${rest}${impact.capped ? '+' : ''} more of this workflow's runs`,
+        label: 'Show open runs',
+        tone: 'neutral',
+        href: `${workflowPage(workflowId, instance)}?tab=runs&status=${restStatus}`,
+      })
+    return items
+  }
+  const endItems = listed(ending, 1, 'warn', 'rest', 'running,needs_you')
   const version = impact.version_number
-  const endNotes = [
-    `Every run listed is marked Failed because another version was activated. That does not pause the workflow, and what it already did stays. A run that waits ends at its next check (every ${PERSON_WAIT_MINUTES} minutes by default, at most every hour) or when someone answers; that answer is not used.`,
-  ]
+  const endNotes: string[] = []
+  if (ending.some((run) => !run.nested))
+    endNotes.push(
+      `A run of this workflow is marked Failed because another version was activated. That does not pause the workflow, and what it already did stays. A run that waits ends at its next check (every ${PERSON_WAIT_MINUTES} minutes by default, at most every hour) or when someone answers; that answer is not used.`,
+    )
   if (ending.some((run) => run.mode === 'test'))
     endNotes.push(`A test run of version ${version} ends too.`)
   if (ending.some((run) => run.nested))
-    endNotes.push('A run of another workflow that waits inside this one ends with it, whole.')
+    endNotes.push(
+      'A run of another workflow that waits inside this one fails as "the nested workflow changed" at its next check. That failure counts toward pausing that other workflow.',
+    )
   endNotes.push('Tests of other saved versions are not affected.')
   const atLeast = impact.capped ? 'at least ' : ''
   return {
@@ -207,22 +223,7 @@ export function openRunsWarning(
       unsettled.length > 0
         ? {
             heading: `Stays open until settled: ${pluralize(unsettled.length, 'run')}`,
-            items: [
-              ...unsettled
-                .slice(0, OPEN_RUNS_SHOWN)
-                .map((run, index) => item(run, ending.length + index + 1, 'neutral')),
-              ...(unsettled.length > OPEN_RUNS_SHOWN
-                ? [
-                    {
-                      id: 'rest-unsettled',
-                      title: `and ${unsettled.length - OPEN_RUNS_SHOWN} more`,
-                      label: 'Show open runs',
-                      tone: 'neutral' as const,
-                      href: `${workflowPage(workflowId, instance)}?tab=runs&status=needs_you`,
-                    },
-                  ]
-                : []),
-            ],
+            items: listed(unsettled, ending.length + 1, 'neutral', 'rest-unsettled', 'needs_you'),
             footer: 'Activating does not end a run while an action of it has an unknown outcome.',
           }
         : null,

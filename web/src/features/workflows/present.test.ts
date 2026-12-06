@@ -617,15 +617,23 @@ describe('openRunsWarning', () => {
       'wf',
     )
     const ending = warning?.willEnd
-    expect(ending?.items.map((item) => item.id)).toEqual(['a', 'b', 'c', 'rest'])
+    expect(ending?.items.map((item) => item.id)).toEqual(['c', 'd', 'a', 'b'])
     expect(ending?.heading).toContain('4')
-    expect(ending?.items[0]?.detail).toContain('Ana')
-    expect(ending?.items[1]?.title).toContain('Test run')
-    expect(ending?.items[1]?.detail).toContain('your')
-    expect(ending?.items[2]?.title).toContain('Monthly close')
-    expect(ending?.items[2]?.href).toContain('/workflows/wf2')
+    expect(ending?.items[0]?.title).toContain('Monthly close')
+    expect(ending?.items[0]?.href).toContain('/workflows/wf2')
+    expect(ending?.items[2]?.detail).toContain('Ana')
+    expect(ending?.items[3]?.title).toContain('Test run')
+    expect(ending?.items[3]?.detail).toContain('your')
     expect(warning?.staysOpen?.items.map((item) => item.id)).toEqual(['e'])
     expect(warning?.staysOpen?.items[0]?.tone).toBe('neutral')
+  })
+  it('lists every calling run first and counts only the own runs in the overflow row', () => {
+    const own = ['a', 'b', 'c', 'd', 'e'].map((id) => run(id, {}))
+    const calling = [run('x', { nested: true, calling_workflow: { id: 'wf2', title: 'Close' } })]
+    const warning = openRunsWarning(impact([...own, ...calling]), 'wf')
+    const ids = warning?.willEnd?.items.map((item) => item.id)
+    expect(ids).toEqual(['x', 'a', 'b', 'c', 'rest'])
+    expect(warning?.willEnd?.items[4]?.href).toContain('/workflows/wf?tab=runs')
   })
   it('does not link a nested run whose calling workflow the viewer may not open', () => {
     const warning = openRunsWarning(impact([run('d', { nested: true })]), 'wf')
