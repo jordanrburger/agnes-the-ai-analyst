@@ -31,7 +31,7 @@ const CREATED_WINDOWS = Object.keys(CREATED_LABELS) as IssueCreatedWindow[]
 
 const PARKED = 'parked'
 
-export const WAITING_TEAM = '~triage'
+const WAITING_TEAM = '~triage'
 
 const NO_TEAM = '~none'
 
@@ -42,6 +42,14 @@ const FACET_LABELS: Readonly<Record<IssueFilterKey, string>> = {
   parked: 'Parked',
   created: 'Created',
 }
+
+export const STAFF_ISSUE_FILTERS: readonly IssueFilterKey[] = [
+  'team',
+  'category',
+  'reporter',
+  'parked',
+  'created',
+]
 
 export const queueStatus = (status: IssueStatusParam | undefined): IssueQueueStatus =>
   status ?? 'active'
@@ -136,7 +144,6 @@ function facetFor(
       display: (v) => CREATED_LABELS[v as IssueCreatedWindow] ?? v,
     }
   if (key === 'parked') return { ...base, options: [PARKED], toggle: true }
-  if (key === 'category') return base
   return {
     ...base,
     ...(key === 'team' ? { order: [WAITING_TEAM, NO_TEAM] } : {}),

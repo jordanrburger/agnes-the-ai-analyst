@@ -51,10 +51,11 @@ or an email address.
   number (`#42`). The number beside the title counts the reports that match.
   **Filter** narrows it by status (open reports unless you change it), team
   (while triage is on, including **Waiting for triage** and **No team** for
-  reports filed while it was off), category, reporter,
+  reports filed while it was off), category (with **No category**), reporter,
   **Parked** (the send to the support tracker failed) or when it was created,
   each choice showing how many reports it would leave, **Display** orders it by
-  last activity or by when it was created, and the page address keeps both. After a reporter or commenter’s account is deleted, their
+  last activity or by when it was created, and the page address keeps both. The
+  Team column reads **Waiting for triage** while triage is still choosing. After a reporter or commenter’s account is deleted, their
   reports and comments show **Deleted user**. The recorded addresses are
   kept in the report history.
 - [Issue triage](/admin/issues/triage), for admins: each team's open reports

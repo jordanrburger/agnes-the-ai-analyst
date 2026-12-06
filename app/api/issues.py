@@ -97,7 +97,7 @@ from src.models.issue_reports import (
     WIRE_UPLOAD_MAX_BYTES,
 )
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
-from src.repositories.issue_reports_pg import NO_TEAM, WAITING_TEAM, QueueFilters, QueueTeams
+from src.repositories.issue_reports_pg import NO_CATEGORY, NO_TEAM, WAITING_TEAM, QueueFilters, QueueTeams
 from src.session_analysis.failure_issues import SIGNALS_SURFACE as SESSION_ANALYSIS_SIGNALS_SURFACE
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
@@ -503,8 +503,9 @@ class IssueStaffQueueRow(IssueSharedQueueRow):
     )
     responder: IssueResponderRef | None = Field(
         default=None,
-        description="The responder that holds the report, while issue triage and responder queues are on; null for a "
-        "report not yet triaged, and for a caller who is neither its responder nor an admin.",
+        description="The responder that holds the report, while issue triage and responder queues are on; "
+        '`{"id": "~triage", "name": "Waiting for triage", "kind": "waiting"}` while it waits for '
+        "triage; null for a report triage never saw, and for a caller who is neither its responder nor an admin.",
     )
 
 
@@ -1536,6 +1537,7 @@ _STAFF_FACETS = ("status", "team", "reporter", "parked", "created")
 _MAX_FILTER_VALUE_CHARS = 200
 _WAITING_TEAM_LABEL = "Waiting for triage"
 _NO_TEAM_LABEL = "No team"
+_NO_CATEGORY_LABEL = "No category"
 
 
 @dataclass(frozen=True)
@@ -1617,6 +1619,9 @@ def _labelled(facets: dict[str, list[dict]], rubric: Any, *, names: bool) -> dic
             if item["value"] == NO_TEAM
             else _team_name(rubric, item["value"])
         )
+    for item in facets.get("category", []):
+        if item["value"] == NO_CATEGORY:
+            item["label"] = _NO_CATEGORY_LABEL
     reporters = facets.get("reporter", [])
     known = accounts(item["value"] for item in reporters if item["count"] > 0) if names else {}
     for item in reporters:
@@ -2445,8 +2450,8 @@ def list_shared_issues(
     Someone else filed them and added the caller, or a responder or an admin did. Restricted reports are
     filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter
     email holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order` and
-    `facets=true` work as on `GET /api/admin/issues`, except `team`, which is ignored here; the facets here are status, category, reporter (labelled
-    by email) and created.
+    `facets=true` work as on `GET /api/admin/issues`, except `team`, which is ignored here; the facets here are
+    status, category, reporter (labelled by email) and created.
     """
     from app.web.route_helpers import support_tracker_categorizes
 
@@ -3071,11 +3076,11 @@ async def list_issue_queue(
     `q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also
     matches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and
     combined with AND across filters and OR within one: `team` (a responder id, `~triage` for the reports
-    waiting for triage or `~none` for those triage never saw; ignored while triage is off), `category`,
-    `reporter` (a user id), `parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`,
-    `90d` or `365d`). `order=created` lists the newest reports first instead of the most recent activity.
-    `facets=true` adds, on the first page, how many reports each value of each filter would show with the other
-    filters kept, counted over the same reports the list may show.
+    waiting for triage or `~none` for those triage never saw; ignored while triage is off), `category`
+    (`~none` for reports with no category), `reporter` (a user id), `parked=true` (the send to the support
+    tracker failed), `created` (`7d`, `30d`, `90d` or `365d`). `order=created` lists the newest reports first
+    instead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of
+    each filter would show with the other filters kept, counted over the same reports the list may show.
     """
     from app.web.route_helpers import support_mirror_gap, support_tracker_categorizes
 

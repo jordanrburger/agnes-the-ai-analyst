@@ -10,7 +10,11 @@ import {
   validateIssuesSearch,
   type IssuesSearch,
 } from '../../features/issues/useIssuesList'
-import type { IssueFilterKey } from '../../features/issues/issueFacets'
+import {
+  keptFilters,
+  STAFF_ISSUE_FILTERS,
+  type IssueFilterKey,
+} from '../../features/issues/issueFacets'
 import type { IssueQueueRow } from '../../features/issues/types'
 import { humanError } from '../../api/errorMessages'
 import { stringifySearch } from '../../searchParams'
@@ -63,7 +67,7 @@ const QUERY_BASE = ['my-issues'] as const
 
 const FILTERS: Record<Scope, readonly IssueFilterKey[]> = {
   mine: ['category', 'created'],
-  assigned: ['team', 'category', 'reporter', 'parked', 'created'],
+  assigned: STAFF_ISSUE_FILTERS,
   shared: ['category', 'reporter', 'created'],
 }
 
@@ -150,7 +154,7 @@ function MyIssuesRoute() {
         update({
           scope: scope === 'mine' ? undefined : scope,
           report: undefined,
-          f: listStateOf(search, FILTERS[scope]).f,
+          f: keptFilters(search.f, FILTERS[scope]),
         })
       },
     }),

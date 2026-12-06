@@ -1280,7 +1280,8 @@ def test_list_filters_order_and_counts_follow_the_same_reports_as_the_list(state
 
     counted = facets(queue, admin, status="active")
     assert counted["status"] == {"active": 3, "resolved": 1}
-    assert counted["category"] == {"Billing": 1}
+    assert counted["category"] == {"Billing": 1, "~none": 2}
+    assert set(ids(queue, admin, category="~none")) == set(ids(queue, admin)) - {billing}
     assert counted["parked"] == {"parked": 1}
     assert counted["created"] == {"7d": 2, "30d": 2, "90d": 3, "365d": 3}
     assert counted["reporter"]["other-user"] == 1
@@ -1291,13 +1292,13 @@ def test_list_filters_order_and_counts_follow_the_same_reports_as_the_list(state
     }
     assert labels["other-user"] == "other-user@example.com"
     narrowed = facets(queue, admin, status="all", category="Billing")
-    assert narrowed["category"] == {"Billing": 1} and narrowed["status"] == {"active": 1, "resolved": 0}
+    assert narrowed["category"] == {"Billing": 1, "~none": 3} and narrowed["status"] == {"active": 1, "resolved": 0}
     assert c.get(queue, headers=admin).json()["facets"] is None
     assert c.get(queue, headers=admin, params={"facets": "true", "offset": 1}).json()["facets"] is None
 
     mine = facets("/api/issues/mine", analyst, status="active")
     assert set(mine) == {"status", "category", "created"}
-    assert mine["status"] == {"active": 2, "resolved": 0} and mine["category"] == {"Billing": 1}
+    assert mine["status"] == {"active": 2, "resolved": 0} and mine["category"] == {"Billing": 1, "~none": 1}
     assert set(ids("/api/issues/mine", analyst, reporter="other-user")) == set()
 
     assert ids(queue, admin, team="data") == ids(queue, admin)

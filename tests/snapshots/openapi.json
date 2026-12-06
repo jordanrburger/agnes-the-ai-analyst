@@ -96369,7 +96369,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; `{\"id\": \"~triage\", \"name\": \"Waiting for triage\", \"kind\": \"waiting\"}` while it waits for triage; null for a report triage never saw, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -98396,7 +98396,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; `{\"id\": \"~triage\", \"name\": \"Waiting for triage\", \"kind\": \"waiting\"}` while it waits for triage; null for a report triage never saw, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -222832,7 +222832,7 @@
     },
     "/api/admin/issues": {
       "get": {
-        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and\ncombined with AND across filters and OR within one: `team` (a responder id, `~triage` for the reports\nwaiting for triage or `~none` for those triage never saw; ignored while triage is off), `category`,\n`reporter` (a user id), `parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`,\n`90d` or `365d`). `order=created` lists the newest reports first instead of the most recent activity.\n`facets=true` adds, on the first page, how many reports each value of each filter would show with the other\nfilters kept, counted over the same reports the list may show.",
+        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and\ncombined with AND across filters and OR within one: `team` (a responder id, `~triage` for the reports\nwaiting for triage or `~none` for those triage never saw; ignored while triage is off), `category`\n(`~none` for reports with no category), `reporter` (a user id), `parked=true` (the send to the support\ntracker failed), `created` (`7d`, `30d`, `90d` or `365d`). `order=created` lists the newest reports first\ninstead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of\neach filter would show with the other filters kept, counted over the same reports the list may show.",
         "operationId": "list_issue_queue_api_admin_issues_get",
         "parameters": [
           {
@@ -294888,7 +294888,7 @@
     },
     "/api/issues/shared": {
       "get": {
-        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter\nemail holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order` and\n`facets=true` work as on `GET /api/admin/issues`, except `team`, which is ignored here; the facets here are status, category, reporter (labelled\nby email) and created.",
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter\nemail holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order` and\n`facets=true` work as on `GET /api/admin/issues`, except `team`, which is ignored here; the facets here are\nstatus, category, reporter (labelled by email) and created.",
         "operationId": "list_shared_issues_api_issues_shared_get",
         "parameters": [
           {

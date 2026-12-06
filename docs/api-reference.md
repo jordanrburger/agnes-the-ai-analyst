@@ -6841,7 +6841,8 @@ page by page; `truncated` is `null` on the page that holds the last report.
 whether the caller is in a responder group.
 
 The four lists also take filters, each repeatable, combined with AND across
-filters and OR within one: `category`, `reporter` (a user id), `team` (a
+filters and OR within one: `category` (`~none` for reports with no category),
+`reporter` (a user id), `team` (a
 responder id, `~triage` for reports waiting for triage or `~none` for reports
 triage never saw; staff lists only, ignored while triage is off), `parked=true` (the send to the support tracker
 failed) and `created` (`7d`, `30d`, `90d` or `365d`). At most 50 values per

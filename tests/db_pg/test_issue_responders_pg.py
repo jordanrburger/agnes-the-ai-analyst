@@ -1764,6 +1764,9 @@ def test_the_team_filter_and_its_counts_follow_the_list_a_responder_may_see(env)
     }
     assert ids("/api/admin/issues?team=~triage", env["admin_token"]) == {waiting["id"]}
     assert ids("/api/admin/issues?team=~none", env["admin_token"]) == {untriaged["id"]}
+    shown = {r["id"]: r["responder"] for r in _get(env, "/api/admin/issues", env["admin_token"]).json()["data"]}
+    assert shown[waiting["id"]] == {"id": "~triage", "name": "Waiting for triage", "kind": "waiting"}
+    assert shown[untriaged["id"]] is None
     assert teams("/api/admin/issues?status=resolved&team=~triage", env["admin_token"]) == {
         "~triage": ("Waiting for triage", 0)
     }

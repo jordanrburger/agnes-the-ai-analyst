@@ -13,7 +13,7 @@ import {
   type IssuesSearch,
 } from '../../features/issues/useIssuesList'
 import type { IssueQueueRow } from '../../features/issues/types'
-import type { IssueFilterKey } from '../../features/issues/issueFacets'
+import { STAFF_ISSUE_FILTERS } from '../../features/issues/issueFacets'
 import { humanError } from '../../api/errorMessages'
 import { brandNames } from '../../brand'
 import { stringifySearch } from '../../searchParams'
@@ -23,7 +23,7 @@ const SUBJECT = 'Everything reported from inside the product, across every repor
 
 const QUERY_BASE = ['admin-issues'] as const
 
-const FILTERS: readonly IssueFilterKey[] = ['team', 'category', 'reporter', 'parked', 'created']
+const FILTERS = STAFF_ISSUE_FILTERS
 
 export const Route = createFileRoute('/admin/issues')({
   validateSearch: validateIssuesSearch,

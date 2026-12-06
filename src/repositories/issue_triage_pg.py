@@ -527,14 +527,14 @@ class IssueTriagePgRepository:
             )
         return dict(row) if row else None
 
-    def responders_of(self, issue_ids: list[str]) -> dict[str, str]:
+    def responders_of(self, issue_ids: list[str], *, waiting: str) -> dict[str, str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT issue_id, responder_id FROM issue_triage "
-                    "WHERE issue_id = ANY(:ids) AND responder_id IS NOT NULL"
+                    "SELECT issue_id, CASE WHEN state = 'waiting' THEN :waiting ELSE responder_id END FROM issue_triage "
+                    "WHERE issue_id = ANY(:ids) AND (responder_id IS NOT NULL OR state = 'waiting')"
                 ),
-                {"ids": issue_ids},
+                {"ids": issue_ids, "waiting": waiting},
             ).all()
         return {str(issue_id): str(responder_id) for issue_id, responder_id in rows}
 

@@ -341,6 +341,8 @@ QUEUE_ORDERS = {
 QUEUE_CREATED_DAYS = {"7d": 7, "30d": 30, "90d": 90, "365d": 365}
 WAITING_TEAM = "~triage"
 NO_TEAM = "~none"
+NO_CATEGORY = "~none"
+_CATEGORY_SQL = "COALESCE(r.external_category, :category_none)"
 _REPORTER_FACET_LIMIT = 100
 _TEAM_SQL = (
     "COALESCE((SELECT CASE WHEN t.state = 'waiting' THEN :team_waiting "
@@ -384,8 +386,8 @@ def _with_filters(
         where += f" AND {_TEAM_SQL} = ANY(:teams)"
         params.update(filters.team_map.params(), teams=list(filters.teams))
     if filters.categories and skip != "category":
-        where += " AND r.external_category = ANY(:categories)"
-        params["categories"] = list(filters.categories)
+        where += f" AND {_CATEGORY_SQL} = ANY(:categories)"
+        params.update(categories=list(filters.categories), category_none=NO_CATEGORY)
     if filters.reporters and skip != "reporter":
         where += " AND r.created_by = ANY(:reporters)"
         params["reporters"] = list(filters.reporters)
@@ -4512,9 +4514,8 @@ class IssueReportsPgRepository:
             if "category" in wanted:
                 w, p = scope("category")
                 rows = grouped(
-                    "SELECT r.external_category, COUNT(*) FROM issue_reports r "
-                    f"WHERE {w} AND r.external_category IS NOT NULL GROUP BY 1",
-                    p,
+                    f"SELECT {_CATEGORY_SQL}, COUNT(*) FROM issue_reports r WHERE {w} GROUP BY 1",
+                    {**p, "category_none": NO_CATEGORY},
                 )
                 out["category"] = [{"value": v, "count": int(n)} for v, n in rows]
             if "reporter" in wanted:
