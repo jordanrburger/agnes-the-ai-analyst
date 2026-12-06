@@ -200,20 +200,24 @@ def task_state(path):
         return None
 
 
-def halted(pid):
+def every_task(pid, states):
     try:
         tasks = os.listdir("/proc/%d/task" % pid)
     except OSError:
         return True
     for tid in tasks:
         state = task_state("/proc/%d/task/%s/stat" % (pid, tid))
-        if state is not None and state not in (b"T", b"t", b"Z", b"X"):
+        if state is not None and state not in states:
             return False
     return True
 
 
+def halted(pid):
+    return every_task(pid, (b"T", b"t", b"Z", b"X"))
+
+
 def dead(pid):
-    return task_state("/proc/%d/stat" % pid) in (None, b"Z", b"X")
+    return every_task(pid, (b"Z", b"X"))
 
 
 def send(pids, signum):
