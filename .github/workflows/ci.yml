@@ -100,8 +100,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: ${{ github.event_name == 'merge_group' && 2 || 0 }}
+          filter: ${{ github.event_name != 'merge_group' && 'blob:none' || '' }}
 
       - name: Plan the re-run of what the merge queue left failed or unfinished
         id: retest
@@ -161,6 +161,25 @@ jobs:
             fi
           done
           echo "::warning title=Markdown reads::no markdown-reads artifact is available; a markdown-only diff runs the tests that name the changed paths"
+
+      - name: Fetch the commits the scope decision reads and the shallow checkout lacks
+        if: github.event_name == 'merge_group'
+        env:
+          MARKDOWN_READS: ${{ steps.markdown_reads.outputs.path }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          if ! git merge-base --is-ancestor "$MQ_BASE" "$MQ_HEAD" 2>/dev/null; then
+            echo "::warning title=Shallow checkout::$MQ_BASE is not within two commits of $MQ_HEAD; fetching the full history"
+            git fetch --no-tags --filter=blob:none --unshallow origin "$MQ_HEAD" "$MQ_BASE"
+          fi
+          if [ -n "$MARKDOWN_READS" ] && python3 -c 'import sys; from pathlib import Path; from scripts.ci.ci_scope import changed_paths, is_markdown_only_path; paths = changed_paths(Path.cwd(), *sys.argv[1:]); sys.exit(0 if paths and all(map(is_markdown_only_path, paths)) else 1)' "$MQ_BASE" "$MQ_HEAD"; then
+            measured="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$MARKDOWN_READS" 2>/dev/null || true)"
+            if printf '%s' "$measured" | grep -Eq '^[0-9a-f]{40}$' && ! git cat-file -e "$measured^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 --filter=blob:none origin "$measured" ||
+                echo "::warning title=Markdown reads::could not fetch the measured commit $measured; a markdown-only diff runs the tests that name the changed paths"
+            fi
+          fi
 
       - name: Decide between the full suite, the impacted lane, the stratified sample and the markdown lane
         id: scope
