@@ -27,30 +27,40 @@ vi.mock('../../patterns/FlowDiagram', () => ({
     nodes,
     onOpen,
     insertMenu,
+    selectedCard,
   }: {
     nodes: { id: string; title: string; openable?: boolean }[]
     onOpen: (id: string) => void
     insertMenu?: unknown
+    selectedCard?: { label: string; render: () => React.ReactNode }
   }) => (
-    <ul data-testid="diagram" data-editable={insertMenu ? 'yes' : 'no'}>
-      {nodes.map((node) => (
-        <li key={node.id}>
-          {node.openable ? (
-            <button type="button" onClick={() => onOpen(node.id)}>
-              {`Diagram step ${node.title}`}
-            </button>
-          ) : (
-            node.title
-          )}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul data-testid="diagram" data-editable={insertMenu ? 'yes' : 'no'}>
+        {nodes.map((node) => (
+          <li key={node.id}>
+            {node.openable ? (
+              <button type="button" onClick={() => onOpen(node.id)}>
+                {`Diagram step ${node.title}`}
+              </button>
+            ) : (
+              node.title
+            )}
+          </li>
+        ))}
+      </ul>
+      {selectedCard ? (
+        <div role="dialog" aria-label={selectedCard.label}>
+          {selectedCard.render()}
+        </div>
+      ) : null}
+    </>
   ),
 }))
 
 stubFetch()
 
 const PAGE = `/workflows/${WF_ID}`
+const DESIGN = `${PAGE}?tab=diagram`
 const HEAD_ACTIVE = () => json({ ...SHOW, active_version: 2, active_activation_id: 'a-2' })
 const check = (over: Record<string, unknown>) => ({
   code: 'mutating_tool_not_granted',
@@ -127,7 +137,7 @@ const OLD_FIRST = (req: Request) =>
 
 describe('Workflow detail', () => {
   it('hands the saved definition to the diagram and lists every step', async () => {
-    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE })
+    renderAt(DESIGN, { [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE })
     expect(await screen.findByRole('heading', { name: 'Support watch' })).toBeInTheDocument()
     const source = (await screen.findByTestId('diagram')).textContent ?? ''
     for (const step of ['Read', 'Decide?', 'Ask', 'Notify']) expect(source).toContain(step)
@@ -136,7 +146,7 @@ describe('Workflow detail', () => {
   })
 
   it('lets an editor change a picked step beside the diagram, with no Edit to press', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
       'GET /api/workflows/dsl': DSL,
       [`POST ${PREVIEW}`]: PREVIEWS,
@@ -159,7 +169,7 @@ describe('Workflow detail', () => {
   })
 
   it('says there is nothing to draw before the first save, and checks no changes', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}`]: () =>
         json({ ...SHOW, active_version: null, versions: [], version: null }),
     })
@@ -173,7 +183,7 @@ describe('Workflow detail', () => {
 
   it('saves the changes as a new version, goes back to the plain diagram header and opens its activation', async () => {
     let head = 2
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}`]: () =>
         json({
           ...SHOW,
@@ -228,7 +238,7 @@ describe('Workflow detail', () => {
 
   it('gives a reader the same panels with nothing to change, and says why', async () => {
     renderAt(
-      PAGE,
+      DESIGN,
       {
         [`GET /api/workflows/${WF_ID}`]: () =>
           json({ ...SHOW, active_version: 2, can_manage: false }),
@@ -251,7 +261,7 @@ describe('Workflow detail', () => {
   })
 
   it('says a trashed workflow cannot be changed, even to its editor', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}`]: () =>
         json({ ...SHOW, active_version: 2, artifact_status: 'trashed' }),
     })
@@ -263,7 +273,7 @@ describe('Workflow detail', () => {
   })
 
   it('shows an editor an older version read-only and offers the newest one to change', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}`]: OLD_FIRST,
       [`POST ${PREVIEW}`]: PREVIEWS,
     })
@@ -279,7 +289,7 @@ describe('Workflow detail', () => {
     expect(screen.queryByRole('button', { name: 'Edit the newest version' })).toBeNull()
   })
 
-  it('opens the newest version with no run, and draws a run only when the link names one', async () => {
+  it('opens a workflow on its running run in Runs, and Design shows the newest version to change', async () => {
     const runHandlers = {
       [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
       [`GET /api/workflows/${WF_ID}/runs`]: () =>
@@ -293,14 +303,20 @@ describe('Workflow detail', () => {
         }),
       [`POST ${PREVIEW}`]: PREVIEWS,
     }
-    renderAt(PAGE, runHandlers)
+    const rendered = renderAt(PAGE, runHandlers)
+    await waitFor(() =>
+      expect(rendered.router.state.location.search).toMatchObject({ tab: 'runs', run: 'run-new' }),
+    )
+    expect(await screen.findByText('Read the run as text')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(screen.getByRole('tab', { name: 'Design' }))
+    await waitFor(() => expect(rendered.router.state.location.search).toEqual({ tab: 'diagram' }))
     expect(await screen.findByTestId('diagram')).toHaveAttribute('data-editable', 'yes')
-    expect(screen.queryByLabelText('Run shown')).toBeNull()
-    expect(requestsTo('GET', '/api/workflow-runs/run-new')).toHaveLength(0)
+    expect(screen.queryByText('Read the run as text')).toBeNull()
   })
 
-  it('shows the run a link names, says so in the page note and goes back to the diagram', async () => {
-    const rendered = renderAt(`${PAGE}?run=run-new`, {
+  it('opens an old Diagram link to a run in Runs, and All runs lists the runs', async () => {
+    const rendered = renderAt(`${PAGE}?tab=diagram&run=run-new`, {
       [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
       [`GET /api/workflows/${WF_ID}/runs`]: () =>
         json({ data: [{ ...RUN_LIVE, id: 'run-new', definition_version: 2 }] }),
@@ -312,16 +328,17 @@ describe('Workflow detail', () => {
           console: { definition_version: 2, definition: DEFINITION_V2, field_origins: {} },
         }),
     })
-    expect(await screen.findByText(/Showing the run of/)).toBeInTheDocument()
     await waitFor(() =>
-      expect(screen.getByTestId('diagram')).toHaveAttribute('data-editable', 'no'),
+      expect(rendered.router.state.location.search).toMatchObject({
+        tab: 'runs',
+        run: 'run-new',
+      }),
     )
-    expect(screen.getByText(/A run is shown; go back to the diagram/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the diagram' }))
-    await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('run='))
-    await waitFor(() =>
-      expect(screen.getByTestId('diagram')).toHaveAttribute('data-editable', 'yes'),
-    )
+    expect(await screen.findByRole('button', { name: 'Stop run' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'All runs' }))
+    await screen.findByRole('list', { name: 'Runs' })
+    expect(rendered.router.state.location.search).toMatchObject({ tab: 'runs', all: '1' })
+    expect(screen.queryByRole('button', { name: 'Stop run' })).toBeNull()
   })
 
   it('checks the shown version, and asks the connections only on request', async () => {
@@ -339,7 +356,7 @@ describe('Workflow detail', () => {
   })
 
   it('activates the latest version only after every disclosure is acknowledged', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`POST /api/workflows/${WF_ID}/activation`]: () =>
         json({
           id: 'a-1',
@@ -447,7 +464,7 @@ describe('Workflow detail', () => {
   }
 
   it('confirms every place with one checkbox after naming the sources and who can open each artifact', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}/readiness`]: () => json(TWO_PAGES([])),
       [`POST /api/workflows/${WF_ID}/activation`]: () =>
         json({ id: 'a-2', artifact_id: WF_ID, version_number: 2, acknowledgements: [] }),
@@ -486,7 +503,7 @@ describe('Workflow detail', () => {
 
   it('keeps the box ticked only when every place was confirmed at the active version', async () => {
     let reusable = ['ack-brief', 'ack-staged']
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}/readiness`]: () => json(TWO_PAGES(reusable)),
     })
     let dialog = await openActivation()
@@ -676,7 +693,7 @@ describe('Workflow detail', () => {
 
   it('keeps confirm disabled and shows the error when the target version cannot be checked', async () => {
     let calls = 0
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}/readiness`]: () => {
         calls += 1
         return calls === 1
@@ -697,7 +714,7 @@ describe('Workflow detail', () => {
   })
 
   it('counts the note in characters, not UTF-16 units', async () => {
-    renderAt(PAGE)
+    renderAt(DESIGN)
     const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
     await waitFor(() => expect(activateButton).toBeEnabled())
     fireEvent.click(activateButton)
@@ -715,7 +732,7 @@ describe('Workflow detail', () => {
   })
 
   it('disables activation with the reason while a check is red', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}/readiness`]: () =>
         json({
           ...READINESS_RED,
@@ -738,7 +755,9 @@ describe('Workflow detail', () => {
   })
 
   it('says the readiness check failed and offers to check again', async () => {
-    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}/readiness`]: () => json({ detail: 'x' }, 500) })
+    renderAt(DESIGN, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () => json({ detail: 'x' }, 500),
+    })
     const button = await screen.findByRole('button', { name: 'Activate version 2' })
     await waitFor(() => expect(button).toBeDisabled())
     await userEvent.click(screen.getByRole('button', { name: /More actions for/ }))
@@ -798,7 +817,7 @@ describe('Workflow detail', () => {
       created_at: '2026-10-20T09:00:00Z',
       contract_drift: [],
     })
-    const rendered = renderAt(`${PAGE}?activate=2`, {
+    const rendered = renderAt(`${DESIGN}&activate=2`, {
       [`GET /api/workflows/${WF_ID}`]: () =>
         json({
           ...SHOW,
@@ -820,7 +839,7 @@ describe('Workflow detail', () => {
   })
 
   it('says a linked version does not exist instead of opening another one', async () => {
-    renderAt(`${PAGE}?activate=9`)
+    renderAt(`${DESIGN}&activate=9`)
     expect(
       await screen.findByText('Version 9 does not exist, so nothing was opened.'),
     ).toBeInTheDocument()
@@ -828,7 +847,7 @@ describe('Workflow detail', () => {
   })
 
   it('lists every blocking check with its fix when activation is refused', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`POST /api/workflows/${WF_ID}/activation`]: () =>
         json(
           {
@@ -871,7 +890,7 @@ describe('Workflow detail', () => {
 
   it('draws the selected definition everywhere and hints at a newer version', async () => {
     renderAt(
-      PAGE,
+      DESIGN,
       {
         [`GET /api/workflows/${WF_ID}`]: async (req) => {
           const shown = (await OLD_FIRST(req).json()) as Record<string, unknown>
@@ -890,7 +909,7 @@ describe('Workflow detail', () => {
 
   it('tells the owner to review again when the active version changes under the open dialog', async () => {
     let baseline = 'a-1'
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}/readiness`]: () =>
         json({ ...READINESS_RED, current_activation_id: baseline }),
     })
@@ -912,7 +931,7 @@ describe('Workflow detail', () => {
 
   it('recovers from a refused activation when the check is repeated', async () => {
     let refusedBlocker = true
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}/readiness`]: (req) =>
         json(
           new URL(req.url).searchParams.get('probe') === 'true' && !refusedBlocker
@@ -980,7 +999,7 @@ describe('Workflow detail', () => {
 
   it('keeps confirmation off and the retry visible while the repeated live check fails', async () => {
     let probeDown = true
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}/readiness`]: (req) =>
         new URL(req.url).searchParams.get('probe') === 'true'
           ? probeDown
@@ -1005,7 +1024,7 @@ describe('Workflow detail', () => {
   it('keeps confirmation off after a failed live check even when no activation was refused', async () => {
     let fixed = false
     let probeDown = true
-    renderAt(`${PAGE}?activate=2`, {
+    renderAt(`${DESIGN}&activate=2`, {
       [`GET /api/workflows/${WF_ID}/readiness`]: (req) => {
         if (new URL(req.url).searchParams.get('probe') === 'true')
           return probeDown
@@ -1044,7 +1063,7 @@ describe('Workflow detail', () => {
     })
     let held = false
     let answered = 0
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`POST /api/workflows/${WF_ID}/activation`]: refusal,
       [`GET /api/workflows/${WF_ID}/readiness`]: async () => {
         if (held) {
@@ -1067,7 +1086,7 @@ describe('Workflow detail', () => {
 
   it('lets a successful live recheck stand in for a failed local refresh', async () => {
     let localDown = false
-    renderAt(`${PAGE}?activate=2`, {
+    renderAt(`${DESIGN}&activate=2`, {
       [`GET /api/workflows/${WF_ID}/readiness`]: (req) => {
         if (new URL(req.url).searchParams.get('probe') === 'true') return json(READINESS_RED)
         return localDown
@@ -1116,7 +1135,7 @@ describe('Workflow detail', () => {
         },
       })
     }
-    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: shown })
+    renderAt(DESIGN, { [`GET /api/workflows/${WF_ID}`]: shown })
     expect(await screen.findByText('Goal of version 1')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Edit the newest version' }))
     expect((await screen.findAllByText('Goal of version 2')).length).toBeGreaterThan(0)
@@ -1132,7 +1151,7 @@ describe('Workflow detail', () => {
 
   it('keeps the selector and a retry when the chosen definition cannot be loaded', async () => {
     let broken = true
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}`]: (req) =>
         new URL(req.url).searchParams.get('version') === '1' && broken
           ? json({ detail: 'down' }, 500)
@@ -1145,26 +1164,12 @@ describe('Workflow detail', () => {
   })
 
   it('opens both the activation and the designer from one link, and consumes both', async () => {
-    const rendered = renderAt(`${PAGE}?designer=1&activate=2`)
+    const rendered = renderAt(`${DESIGN}&designer=1&activate=2`)
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Activate version 2?')).toBeInTheDocument()
     await waitFor(() => expect(rendered.router.state.location.searchStr).toBe(''))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(await screen.findByRole('dialog', { name: 'Designer' })).toBeInTheDocument()
-  })
-
-  it('says when a run of another version is drawn and drops the run when the version is switched', async () => {
-    const rendered = renderAt(`${PAGE}?run=run-live`, {
-      [`GET /api/workflow-runs/run-live`]: () =>
-        json({
-          ...RUN_LIVE_DETAIL,
-          reduced: false,
-          console: { definition_version: 2, definition: DEFINITION_V2, field_origins: {} },
-        }),
-    })
-    await screen.findByRole('button', { name: 'Show version 2' })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the newest version' }))
-    await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('run='))
   })
 
   it('does not show a ready banner above a failed re-check', async () => {
@@ -1195,7 +1200,7 @@ describe('Workflow detail', () => {
   })
 
   it('keeps a plain diagram when the runs cannot be loaded', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
       [`GET /api/workflows/${WF_ID}/runs`]: () => json({ detail: 'down' }, 500),
     })
@@ -1274,7 +1279,7 @@ describe('Workflow detail', () => {
   })
 
   it('offers activation again when the authority changed under the active version', async () => {
-    renderAt(PAGE, {
+    renderAt(DESIGN, {
       [`GET /api/workflows/${WF_ID}`]: () =>
         json({
           ...SHOW,
@@ -1300,7 +1305,7 @@ describe('Workflow detail', () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/admin/service-workflows/${WF_ID}`),
     )
-    expect(router.state.location.searchStr).toBe('?tab=runs')
+    expect(router.state.location.search).toMatchObject({ tab: 'runs' })
     expect(await screen.findByRole('link', { name: /Service workflows/ })).toHaveAttribute(
       'href',
       '/admin/service-workflows',
@@ -1315,7 +1320,7 @@ describe('Workflow detail', () => {
       json({ ...SHOW, owner_user_id: 'agnes', instance: true, instance_operations: operations })
     const admin = { id: 'u-admin', email: 'admin@example.com' }
     const { unmount } = renderAt(
-      PAGE,
+      DESIGN,
       {
         [`GET /api/workflows/${WF_ID}`]: instance([
           'activate',
@@ -1333,7 +1338,7 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(activateButton).toBeEnabled())
     expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument()
     unmount()
-    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: instance(['pause', 'deactivate']) }, admin)
+    renderAt(DESIGN, { [`GET /api/workflows/${WF_ID}`]: instance(['pause', 'deactivate']) }, admin)
     expect(await screen.findByText('Support watch')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Activate version/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()

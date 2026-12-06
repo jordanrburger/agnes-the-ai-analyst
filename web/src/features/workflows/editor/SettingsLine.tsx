@@ -4,7 +4,9 @@ import { isObj } from '../present'
 import type { Definition } from '../types'
 import { bindingEntries } from './BindingsSection'
 
-export const DEFAULT_MAX_FAILURES = 3
+import { DEFAULT_MAX_FAILURES } from './defaults'
+
+export { DEFAULT_MAX_FAILURES }
 
 const positive = (value: unknown): value is number => typeof value === 'number' && value > 0
 

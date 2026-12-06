@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { clockWords } from '../../patterns/cadence'
 import { SETTLED_TONES } from '../../patterns/statusWords'
-import type { WorkflowConsent } from './types'
+import type { Definition, WorkflowConsent } from './types'
 import {
   activationConsequences,
   activationHeadline,
@@ -105,6 +105,23 @@ describe('step explanations', () => {
   }
   const steps = summarizeSteps(definition as never)
   const find = (path: string) => steps.find((s) => s.path === path)!
+
+  it('says when and to whom a person step escalates', () => {
+    const escalating = (escalate: Record<string, unknown>) =>
+      summarizeSteps({
+        ...definition,
+        bindings: { ...definition.bindings, boss: { person: 'bo@example.com' } },
+        do: [{ ask: { human: '$bindings.reviewer', task: 'fine?', escalate } }],
+      } as never)[0]!.details.find((detail) => detail.label === 'Escalates')
+    const added = escalating({ after_hours: 24, to: 'manager' })
+    expect(added?.text).toContain('24 hours')
+    expect(added?.text).toContain('manager')
+    const passed = escalating({ after_hours: 48, to: '$bindings.boss', mode: 'hand_over' })
+    expect(passed?.text).toContain('48 hours')
+    expect(passed?.text).toContain('bo@example.com')
+    expect(passed?.text).not.toBe(added?.text)
+    expect(escalating({})).toBeUndefined()
+  })
 
   it('says what a person step asks, who answers, where and what the answer holds', () => {
     const ask = find('Ask')
@@ -640,5 +657,18 @@ describe('openRunsWarning', () => {
     expect(warning?.willEnd?.items[0]?.href).toBeNull()
     expect(warning?.willEnd?.items[0]?.title).toContain('another workflow')
     expect(warning?.staysOpen).toBeNull()
+  })
+})
+
+describe('a step that runs an app job', () => {
+  it('is named by the job and the app, not by its id', () => {
+    const definition = {
+      workflow: 'w',
+      trigger: { manual: {} },
+      do: [{ run_job: { call: 'app.run_job', input: { app: 'demo', job: 'sync' } } }],
+    } as unknown as Definition
+    expect(stepTitles(definition, new Map([['demo', 'Workflow demo sync']])).get('run_job')).toBe(
+      'Runs sync of Workflow demo sync',
+    )
   })
 })

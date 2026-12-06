@@ -13,6 +13,8 @@ export interface ValueItem {
   label: string
   reference: string
   separator?: boolean
+  source?: string
+  part?: string
 }
 
 export interface ValueGroup {
@@ -46,6 +48,8 @@ function withFields(
     ...fields.map((field) => ({
       label: `${label}: ${humanize(field).toLowerCase()}`,
       reference: `${reference}.${field}`,
+      source: label,
+      part: humanize(field).toLowerCase(),
     })),
   ]
 }
@@ -115,6 +119,7 @@ const REFERENCE = /\$[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[\d+\])*/g
 export function usesFromGroups(text: string, groups: readonly ValueGroup[] | null): string[] {
   const items = (groups ?? []).flatMap((group) => group.items)
   const out: string[] = []
+  const parts = new Map<string, string[]>()
   for (const match of text.matchAll(REFERENCE)) {
     const reference = match[0]
     const item = items
@@ -122,9 +127,19 @@ export function usesFromGroups(text: string, groups: readonly ValueGroup[] | nul
         (entry) => reference === entry.reference || reference.startsWith(`${entry.reference}.`),
       )
       .sort((a, b) => b.reference.length - a.reference.length)[0]
-    if (item && !out.includes(item.label)) out.push(item.label)
+    if (!item) continue
+    if (item.source !== undefined && item.part !== undefined) {
+      const seen = parts.get(item.source)
+      if (!seen) {
+        parts.set(item.source, [item.part])
+        out.push(item.source)
+      } else if (!seen.includes(item.part)) seen.push(item.part)
+    } else if (!out.includes(item.label)) out.push(item.label)
   }
-  return out
+  return out.map((entry) => {
+    const fields = parts.get(entry)
+    return fields ? `${entry}: ${fields.join(', ')}` : entry
+  })
 }
 
 export function menuItems(
@@ -203,7 +218,7 @@ function RefInput({
   const uses = usesFromGroups(value, groups)
   const usesLine =
     uses.length > 0 ? (
-      <span className="tw:block tw:text-sm tw:text-muted-foreground">Uses: {uses.join(', ')}</span>
+      <span className="tw:block tw:text-sm tw:text-muted-foreground">Uses: {uses.join('; ')}</span>
     ) : null
   return (
     <FieldItem

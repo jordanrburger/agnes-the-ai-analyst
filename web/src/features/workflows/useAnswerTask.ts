@@ -4,6 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
+import { refreshInboxCount } from './inboxCount'
 import { ALL_OF } from './keys'
 import type { WorkflowTask } from './types'
 
@@ -17,6 +18,7 @@ export function useAnswerTask(api: ApiClient, refresh: readonly (readonly unknow
     onSuccess: async (_result, { task }) => {
       setProblems((current) => ({ ...current, [task.id]: '' }))
       toast.success('Answer sent')
+      refreshInboxCount(api, queryClient)
       await Promise.all([
         ...(task.artifact_id
           ? [queryClient.invalidateQueries({ queryKey: ALL_OF(task.artifact_id) })]

@@ -127,7 +127,7 @@ describe('A read-only step panel', () => {
         selector: '.form-page__readonly-value, .form-page__readonly-value *',
       })
     expect(value('Title')).toHaveTextContent('Draft summary')
-    expect(value('Agent')).toHaveTextContent('Writer (default)')
+    expect(value('Agent')).toHaveTextContent('Default (writer)')
     expect(value('Task')).toHaveTextContent('Draft it')
     expect(within(panel).getByText(/Read Linear comments/)).toBeInTheDocument()
     expect(within(panel).queryByRole('checkbox')).toBeNull()

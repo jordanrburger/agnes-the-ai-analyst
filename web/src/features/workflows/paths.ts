@@ -8,10 +8,10 @@ export function workflowRunHref(id: string, runId: string, instance?: boolean | 
   return `${workflowPage(id, instance)}?tab=runs&run=${encodeURIComponent(runId)}`
 }
 
-export function workflowRunDiagramHref(
-  id: string,
-  runId: string,
-  instance?: boolean | null,
-): string {
-  return `${workflowPage(id, instance)}?tab=diagram&run=${encodeURIComponent(runId)}`
+export function workflowRunsHref(id: string, instance?: boolean | null): string {
+  return `${workflowPage(id, instance)}?tab=runs&all=1`
+}
+
+export function workflowVersionsHref(id: string, instance?: boolean | null): string {
+  return `${workflowPage(id, instance)}?tab=definition`
 }

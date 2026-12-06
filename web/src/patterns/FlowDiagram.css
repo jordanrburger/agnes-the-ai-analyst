@@ -45,6 +45,86 @@
   border-radius: var(--ds-radius-lg);
 }
 
+.flow-diagram__canvas .react-flow.flow-diagram__pane {
+  width: calc(100% - var(--flow-gutter, 0px)) !important;
+}
+
+.flow-diagram__zoom {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px calc(8px + var(--voice-mode-room, 0px));
+  border-left: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+  width: 48px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.flow-diagram__zoom--map {
+  width: 144px;
+}
+
+.flow-diagram__zoom > *,
+.flow-diagram__zoom .flow-diagram__minimap {
+  pointer-events: auto;
+}
+
+.flow-diagram__canvas:has(.flow-diagram__card) .react-flow {
+  z-index: 7;
+}
+
+.flow-diagram__zoom button {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface);
+}
+
+.flow-diagram__fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 36px;
+  background: linear-gradient(to right, transparent, var(--ds-surface-sunken));
+  pointer-events: none;
+  z-index: 5;
+}
+
+.flow-diagram__zoom ~ .flow-diagram__fade {
+  right: 48px;
+}
+
+.flow-diagram__zoom--map ~ .flow-diagram__fade {
+  right: 144px;
+}
+
+.flow-diagram__zoom .flow-diagram__minimap {
+  position: static;
+  box-sizing: border-box;
+  flex: none;
+  width: 120px;
+  height: 64px;
+  margin: 8px 0 0;
+  overflow: hidden;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-sm);
+  --xy-minimap-background-color: var(--ds-surface);
+  --xy-minimap-mask-background-color: color-mix(in oklab, var(--ds-text-primary) 10%, transparent);
+  --xy-minimap-mask-stroke-color: var(--ds-text-primary);
+}
+
 .flow-diagram__canvas .react-flow__attribution {
   display: none;
 }
@@ -267,17 +347,27 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__group-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: break-word;
 }
 
 .flow-diagram__group-detail {
+  flex: 0 1000 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--ds-text-muted);
   font-weight: var(--fw-500, 500);
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.flow-diagram__group-detail[data-cut] {
+  visibility: hidden;
 }
 
 .flow-diagram__badge {
@@ -448,6 +538,79 @@ a.flow-diagram__node:focus-visible {
   font-weight: var(--fw-500, 500);
 }
 
+.flow-diagram__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 0 8px;
+}
+
+.flow-diagram__bar:empty {
+  display: none;
+}
+
+.flow-diagram__bar .flow-diagram__legend {
+  margin: 0;
+}
+
+.react-flow__node-lane {
+  pointer-events: none !important;
+}
+
+.flow-diagram__lane {
+  width: 100%;
+  height: 100%;
+  border-bottom: 1px solid var(--ds-border);
+  box-sizing: border-box;
+}
+
+.flow-diagram__lane-label {
+  pointer-events: auto;
+  display: flex;
+  height: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  color: var(--ds-text-primary);
+}
+
+.flow-diagram__lane-label[data-pinned] {
+  background: var(--ds-surface);
+}
+
+.flow-diagram__lane .flow-diagram__lane-label[data-narrow] {
+  justify-content: center;
+  padding: 0;
+}
+
+.flow-diagram__lane-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.flow-diagram__lane-name {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-600, 600);
+  line-height: 1.25;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.flow-diagram__lane-subtitle {
+  overflow: hidden;
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-12, 12px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .flow-diagram__legend-item {
   display: inline-flex;
   align-items: center;
@@ -575,4 +738,324 @@ a.flow-diagram__node:focus-visible {
 .flow-diagram__slot[data-drop='active'] {
   background: var(--ds-state-selected-bg);
   box-shadow: 0 0 0 3px var(--ds-state-selected-line);
+}
+
+.flow-diagram__card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 440px;
+  max-width: calc(100vw - 48px);
+  max-height: min(760px, calc(100vh - 120px));
+  overflow: auto;
+  padding: 16px 20px 20px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-radius-card);
+  font-size: var(--fs-13, 13px);
+  background: var(--ds-surface-float, var(--ds-surface));
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
+}
+
+.flow-diagram__card[data-grows] {
+  max-height: none;
+  overflow: visible;
+}
+
+.flow-diagram__card [data-card-footer] {
+  bottom: -20px;
+  margin-right: -20px;
+  margin-bottom: -20px;
+  margin-left: -20px;
+  padding-right: 20px;
+  padding-bottom: 20px;
+  padding-left: 20px;
+  background: var(--ds-surface-float, var(--ds-surface));
+}
+
+.flow-diagram__card[data-grows] [data-card-footer] {
+  position: static;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+.flow-diagram__chip {
+  --chip-ink: var(--ds-text-secondary);
+  --chip-line: var(--ds-border-strong);
+  --chip-fill: var(--ds-surface);
+  gap: 5px;
+  padding: 0 6px;
+  border: 1.5px solid var(--chip-line);
+  border-radius: var(--ds-radius-md);
+  background: var(--chip-fill);
+  box-shadow: none;
+}
+
+.flow-diagram__chip[data-state='done'] {
+  --chip-ink: var(--ds-accent-success-ink);
+}
+
+.flow-diagram__chip[data-state='done'][data-lane] {
+  --chip-line: color-mix(in oklab, var(--lane-main) 40%, var(--ds-surface));
+  --chip-fill: color-mix(in oklab, var(--lane-main) 9%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='running'] {
+  --chip-ink: var(--ds-accent-info-ink);
+  --chip-line: color-mix(in oklab, var(--ds-accent-info-ink) 55%, var(--ds-surface));
+  --chip-fill: color-mix(in oklab, var(--ds-accent-info-ink) 7%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='running'][data-lane] {
+  --chip-line: var(--lane-main);
+  --chip-fill: color-mix(in oklab, var(--lane-main) 16%, var(--ds-surface));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--lane-main) 18%, transparent);
+}
+
+.flow-diagram__chip[data-state='waiting'] {
+  --chip-ink: var(--ds-accent-info-ink);
+  --chip-line: color-mix(in oklab, var(--ds-accent-info-ink) 55%, var(--ds-surface));
+  --chip-fill: color-mix(in oklab, var(--ds-accent-info-ink) 7%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='failed'] {
+  --chip-ink: var(--ds-accent-danger-ink);
+  --chip-line: var(--ds-accent-danger-ink);
+  --chip-fill: color-mix(in oklab, var(--ds-accent-danger-ink) 9%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='needs'] {
+  --chip-ink: var(--ds-accent-warn-ink);
+  --chip-line: var(--ds-accent-warn-ink);
+  --chip-fill: color-mix(in oklab, var(--ds-accent-warn-ink) 10%, var(--ds-surface));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ds-accent-warn-ink) 16%, transparent);
+}
+
+.flow-diagram__chip[data-state='rejected'] {
+  --chip-ink: var(--ds-text-primary);
+  --chip-line: var(--ds-text-secondary);
+  --chip-fill: var(--ds-surface-dim);
+  border-width: 2px;
+}
+
+.flow-diagram__chip[data-state='pending'] {
+  --chip-ink: var(--ds-text-muted);
+  border-style: dashed;
+  background: transparent;
+  color: var(--ds-text-secondary);
+}
+
+.flow-diagram__chip[data-selected] {
+  border-color: var(--chip-line);
+  background: var(--chip-fill);
+  outline: 2px solid var(--ds-text-primary);
+  outline-offset: 2px;
+}
+
+.flow-diagram__chip-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--chip-ink);
+}
+
+.flow-diagram__chip-title {
+  display: -webkit-box;
+  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  line-height: 14px;
+  font-weight: var(--fw-500, 500);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.flow-diagram__spin {
+  animation: flow-diagram-spin 1s linear infinite;
+}
+
+@keyframes flow-diagram-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-diagram__spin {
+    animation: none;
+  }
+}
+
+.flow-diagram__dot {
+  justify-content: center;
+  align-self: center;
+  gap: 0;
+  padding: 0;
+  border: 1.5px solid var(--ds-text-secondary);
+  border-radius: 50%;
+  background: var(--ds-surface);
+  box-shadow: none;
+  color: var(--ds-text-secondary);
+}
+
+.flow-diagram__node--end.flow-diagram__dot {
+  border-width: 3px;
+}
+
+.flow-diagram__dot[data-state='pending'] {
+  border-style: dashed;
+  border-width: 1.5px;
+  color: var(--ds-text-muted);
+}
+
+.flow-diagram__canvas[data-banded] {
+  background: color-mix(in oklab, var(--ds-text-primary) 5%, transparent);
+}
+
+.flow-diagram__chip-lane {
+  border-bottom-color: var(--ds-border);
+}
+
+.flow-diagram__chip-lane .flow-diagram__lane-name {
+  font-size: 12.5px;
+}
+
+.flow-diagram__chip-lane .flow-diagram__lane-subtitle {
+  font-size: var(--fs-11, 11px);
+}
+
+.flow-diagram__states {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-left: auto;
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
+}
+
+.flow-diagram__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flow-diagram__state-swatch {
+  width: 14px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ds-text-muted);
+  border-radius: 3px;
+}
+
+.flow-diagram__state[data-state='done'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-success-ink);
+}
+
+.flow-diagram__state[data-state='running'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-info-ink);
+}
+
+.flow-diagram__state[data-state='waiting'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-info-ink);
+}
+
+.flow-diagram__state[data-state='failed'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-danger-ink);
+}
+
+.flow-diagram__state[data-state='needs'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-warn-ink);
+}
+
+.flow-diagram__state[data-state='rejected'] .flow-diagram__state-swatch {
+  border-width: 2px;
+  border-color: var(--ds-text-secondary);
+  background: var(--ds-surface-dim);
+}
+
+.flow-diagram__state[data-state='pending'] .flow-diagram__state-swatch {
+  border-style: dashed;
+}
+
+.flow-diagram__canvas[data-floating] {
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+}
+
+.flow-diagram__canvas[data-floating] .react-flow,
+.flow-diagram__canvas[data-floating] .react-flow__renderer,
+.flow-diagram__canvas[data-floating] .react-flow__viewport {
+  overflow: visible !important;
+}
+
+.flow-diagram__canvas[data-floating] {
+  z-index: 3;
+}
+
+.flow-diagram__canvas[data-floating] .react-flow__node-toolbar {
+  z-index: 10;
+}
+
+.flow-diagram__canvas[data-floating] .flow-diagram__card {
+  box-shadow: var(--ds-shadow-lg);
+}
+
+.flow-diagram__legend-tile[data-large] {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ds-radius-md);
+}
+
+.flow-diagram__chip-lane .flow-diagram__lane-label {
+  gap: 9px;
+  padding: 0 10px 0 14px;
+}
+
+.flow-diagram__chip[data-state='plain'][data-lane] {
+  --chip-ink: var(--lane-ink);
+}
+
+:root[data-theme='dark'] .flow-diagram__chip[data-state='plain'][data-lane] {
+  --chip-ink: var(--lane-ink-dark);
+}
+
+.flow-diagram__chip[data-menu] {
+  padding-right: 6px;
+}
+
+.flow-diagram__chip[data-selected] ~ .flow-diagram__menu {
+  display: none;
+}
+
+.flow-diagram__chip ~ .flow-diagram__menu {
+  top: -11px;
+  right: -11px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface);
+  box-shadow: 0 0 0 1px var(--ds-border-strong);
+}
+
+.flow-diagram__chip ~ .flow-diagram__menu button {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--ds-radius-pill);
+}
+
+@media (hover: hover) {
+  .react-flow__node:not(:hover, :focus-within)
+    .flow-diagram__chip:not([data-selected])
+    ~ .flow-diagram__menu {
+    opacity: 0;
+  }
+}
+
+.flow-diagram__chip ~ .flow-diagram__problem {
+  top: -9px;
+  left: 8px;
 }

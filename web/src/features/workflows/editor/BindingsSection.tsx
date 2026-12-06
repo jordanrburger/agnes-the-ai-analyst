@@ -1153,6 +1153,11 @@ export function BindingsSection({
               key={entry.name}
               title={label}
               sub={`${bindingKindLabel(entry.kind)}: ${shown || 'not set'}`}
+              aria-label={
+                tools
+                  ? `${label}, ${bindingKindLabel(entry.kind)}: ${shown || 'not set'}`
+                  : undefined
+              }
               tooltip={
                 named
                   ? shown !== named

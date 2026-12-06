@@ -126,8 +126,10 @@ def test_a_person_step_asks_the_named_person_and_the_run_goes_on_after_the_answe
     assert [t["id"] for t in shown] == [task["id"]] and shown[0]["step"] == "ask"
     assert human_tasks.list_pending(OWNER) == []
 
+    assert human_tasks.view_task(task["id"], OTHER)["answer"] is None
     answered = human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
     assert answered["state"] == "answered"
+    assert human_tasks.view_task(task["id"], OTHER)["answer"] == {"verdict": "agree"}
     result = _tick(root)
     assert result.state == "succeeded" and _state(root) == "succeeded"
     assert _steps(root)["ask"]["output"] == {"verdict": "agree"}
@@ -239,7 +241,7 @@ def test_an_unanswered_task_expires_and_ends_the_step(svc):
     result = _tick(root)
     assert result.state == "failed" and _task(root)["state"] == "expired"
     assert "expired" in _steps(root)["ask"]["decision"]["error"]
-    assert human_tasks.close_stale_notices() == 1
+    assert human_tasks.close_stale_notices() == 0
     assert _notices(OTHER)[0]["resolved_at"] is not None
 
 

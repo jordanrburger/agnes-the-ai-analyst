@@ -59,6 +59,8 @@ export interface FlowLane {
   label: string
   color?: IdentityName
   glyph?: FlowGlyph
+  subtitle?: string
+  avatar?: string
 }
 
 export interface FlowInsert {
@@ -80,6 +82,7 @@ export interface FlowStatus {
   label: string
   finished?: boolean
   skipped?: boolean
+  rejected?: boolean
 }
 
 export interface FlowProblem {
@@ -113,6 +116,12 @@ export interface PlacedEdge {
   labelAt: Point | null
 }
 
+export interface PlacedLane {
+  id: string
+  y: number
+  height: number
+}
+
 export interface FlowLayout {
   nodes: PlacedNode[]
   edges: PlacedEdge[]
@@ -120,6 +129,8 @@ export interface FlowLayout {
   height: number
   vertical: boolean
   wrapped: boolean
+  lanes?: PlacedLane[]
+  labelWidth?: number
 }
 
 export const NARROW_PX = 640
@@ -138,8 +149,31 @@ const TRACK = 8
 const LABEL_TRACK = 26
 const FOLD_SLACK = 1.2
 const FOLD_EDGE = FOLD_MARGIN + JOG + TRACK
+export const LANE_LABEL_WIDTH = 176
+const LANE_PAD = 14
+const LANE_GAP = 44
+const LANE_TURN = 12
+export const COMPACT_CARD: readonly [number, number] = [84, 40]
+export const COMPACT_CARD_MAX = 160
+const CHIP_CHROME = 34
+const CHIP_CHAR = 6.3
+const CHIP_WRAP = 1.2
+const CHIP_STEP = 4
+export const COMPACT_DOT = 24
+const COMPACT_GROUP_MIN = 200
+const COMPACT_LANE = { label: 160, pad: 7, gap: 14 } as const
+export const NARROW_LANE_LABEL = 48
 
-const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
+const GROUP_PADDING = '[top=46,left=16,bottom=14,right=16]'
+const COMPACT_GROUP_FIT = 136
+const COMPACT_GROUP_MAX = 280
+const GROUP_TITLE_CHAR = 6.6
+const GROUP_TITLE_CHROME = 76
+
+function groupFit(title: string | undefined): number {
+  const wanted = Math.ceil((title ?? '').length * GROUP_TITLE_CHAR + GROUP_TITLE_CHROME)
+  return Math.min(COMPACT_GROUP_MAX, Math.max(COMPACT_GROUP_FIT, wanted))
+}
 const EMPTY_GROUP = { width: 200, height: 84 }
 
 export const CARD_TYPE = {
@@ -171,10 +205,32 @@ export function cardHeight(spec: Pick<FlowNodeSpec, 'kindLabel' | 'detail' | 'no
   return frame + t.titleLine * t.titleLines + kind + detail + note
 }
 
+export function chipWidth(title: string | undefined): number {
+  const line = ((title ?? '').trim().length * CHIP_CHAR * CHIP_WRAP) / 2
+  const longest = Math.max(
+    0,
+    ...(title ?? '')
+      .trim()
+      .split(/\s+/)
+      .map((word) => word.length),
+  )
+  const word = longest * CHIP_CHAR + CHIP_CHROME + CHIP_STEP
+  const wanted = Math.ceil(Math.max(line + CHIP_CHROME, word) / CHIP_STEP) * CHIP_STEP
+  return Math.min(COMPACT_CARD_MAX, Math.max(COMPACT_CARD[0], wanted))
+}
+
 export function nodeSize(
-  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail' | 'note'>,
+  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail' | 'note'> & {
+    tone?: FlowTone
+    title?: string
+    id?: string
+    unit?: string
+  },
   narrow: boolean,
+  compact = false,
 ): [number, number] {
+  if (compact && spec.shape !== 'slot' && spec.shape !== 'group')
+    return isDot(spec) ? [COMPACT_DOT, COMPACT_DOT] : [chipWidth(spec.title), COMPACT_CARD[1]]
   switch (spec.shape) {
     case 'pill':
       return [narrow ? 150 : 176, 38]
@@ -185,6 +241,20 @@ export function nodeSize(
     default:
       return [narrow ? 200 : 212, cardHeight(spec)]
   }
+}
+
+export function isDot(
+  spec: Pick<FlowNodeSpec, 'shape'> & {
+    tone?: FlowTone
+    id?: string
+    unit?: string
+  },
+): boolean {
+  return (
+    spec.shape === 'end' ||
+    spec.tone === 'trigger' ||
+    (spec.shape === 'pill' && spec.unit !== undefined && spec.unit !== spec.id)
+  )
 }
 
 export function shortLabel(text: string, narrow: boolean): string {
@@ -213,19 +283,21 @@ export function wrapWidth(availableWidth: number): number {
   return Math.max(WRAP_STEP, Math.floor(room / WRAP_STEP) * WRAP_STEP)
 }
 
-export function elkOptions(vertical: boolean, narrow: boolean): LayoutOptions {
+export function elkOptions(vertical: boolean, narrow: boolean, compact = false): LayoutOptions {
   return {
     'elk.algorithm': 'layered',
     'elk.direction': vertical ? 'DOWN' : 'RIGHT',
     'elk.edgeRouting': 'ORTHOGONAL',
-    'elk.layered.spacing.nodeNodeBetweenLayers': vertical ? '34' : '40',
-    'elk.spacing.nodeNode': narrow ? '22' : '26',
-    'elk.spacing.edgeLabel': '4',
+    'elk.layered.spacing.nodeNodeBetweenLayers': compact ? '16' : vertical ? '34' : '40',
+    'elk.spacing.nodeNode': compact ? '14' : narrow ? '22' : '26',
+    'elk.spacing.edgeLabel': '8',
+    'elk.spacing.edgeNode': '12',
     'elk.layered.spacing.edgeNodeBetweenLayers': '16',
     'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
     'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
     'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
     'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+    'elk.layered.cycleBreaking.strategy': 'MODEL_ORDER',
     'elk.edgeLabels.placement': 'CENTER',
   }
 }
@@ -240,6 +312,7 @@ export function buildElkGraph(
   edges: readonly FlowEdgeSpec[],
   vertical: boolean,
   narrow: boolean,
+  compact = false,
 ): ElkNode {
   const byParent = new Map<string, FlowNodeSpec[]>()
   for (const node of nodes) {
@@ -254,17 +327,19 @@ export function buildElkGraph(
         layoutOptions: {
           'elk.padding': GROUP_PADDING,
           'elk.direction': vertical ? 'DOWN' : 'RIGHT',
+          'elk.nodeSize.constraints': 'MINIMUM_SIZE',
+          'elk.nodeSize.minimum': `(${compact ? groupFit(node.title) : COMPACT_GROUP_MIN}, 0)`,
         },
         children: kids.map(build),
       }
     }
     if (node.shape === 'group') return { id: node.id, ...EMPTY_GROUP }
-    const [width, height] = nodeSize(node, narrow)
+    const [width, height] = nodeSize(node, narrow, compact)
     return { id: node.id, width, height }
   }
   return {
     id: 'root',
-    layoutOptions: elkOptions(vertical, narrow),
+    layoutOptions: elkOptions(vertical, narrow, compact),
     children: (byParent.get('') ?? []).map(build),
     edges: [
       ...edges.map((edge, index) => ({
@@ -303,6 +378,24 @@ export function readElkResult(
   wrapped = false,
 ): FlowLayout {
   const placed: PlacedNode[] = []
+  const linked = new Set(
+    edges.flatMap((edge) => [`${edge.from}>${edge.to}`, `${edge.to}>${edge.from}`]),
+  )
+  const columnOf = (item: ElkNode): ElkNode[] => {
+    const kids = item.children ?? []
+    const parallel =
+      !vertical &&
+      kids.length > 1 &&
+      kids.every(
+        (kid) =>
+          !kid.children &&
+          kids.every((other) => other === kid || !linked.has(`${kid.id}>${other.id}`)),
+      )
+    if (!parallel) return kids
+    const widest = Math.max(...kids.map((kid) => kid.width ?? 0))
+    const left = Math.max(0, ((item.width ?? 0) - widest) / 2)
+    return kids.map((kid) => ({ ...kid, x: left }))
+  }
   const walk = (list: readonly ElkNode[], parent: string | undefined) => {
     for (const item of list) {
       const spec = nodes.find((node) => node.id === item.id)
@@ -316,7 +409,7 @@ export function readElkResult(
         group: spec?.shape === 'group',
         unit: spec?.unit,
       })
-      if (item.children) walk(item.children, item.id)
+      if (item.children) walk(columnOf(item), item.id)
     }
   }
   walk(result.children ?? [], undefined)
@@ -345,12 +438,131 @@ export function readElkResult(
   })
   return {
     nodes: placed,
-    edges: routed,
+    edges: spreadLabels(routed, placed, vertical),
     width: result.width ?? 0,
     height: result.height ?? 0,
     vertical,
     wrapped,
   }
+}
+
+interface LabelBox {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+const LABEL_GAP = 4
+const BESIDE_GAP = 2
+const LANE_CLEAR = 4
+const BADGE_ROOM = 10
+const HEADER_BAND = 30
+const LABEL_STOPS = [0.5, 0.3, 0.7, 0.15, 0.85, 0.4, 0.6, 0.22, 0.78] as const
+
+function labelBox(at: Point, text: string): LabelBox {
+  const [width, height] = labelSize(text)
+  return {
+    left: at.x - width / 2 - LABEL_GAP,
+    right: at.x + width / 2 + LABEL_GAP,
+    top: at.y - height / 2 - LABEL_GAP,
+    bottom: at.y + height / 2 + LABEL_GAP,
+  }
+}
+
+const clashes = (a: LabelBox, b: LabelBox): boolean =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+function besideSpots(edge: PlacedEdge, edges: readonly PlacedEdge[], width: number): Point[] {
+  const upright = (points: readonly Point[]) =>
+    points.slice(1).flatMap((point, i) => {
+      const a = points[i] as Point
+      return a.x === point.x && a.y !== point.y ? [{ a, b: point }] : []
+    })
+  const others = edges
+    .filter((other) => other.id !== edge.id && other.from === edge.from)
+    .flatMap((other) => upright(other.points).map((segment) => segment.a.x))
+  return upright(edge.points)
+    .sort((one, two) => Math.abs(two.b.y - two.a.y) - Math.abs(one.b.y - one.a.y))
+    .flatMap(({ a, b }) => {
+      const side = others.some((x) => x > a.x) ? -1 : 1
+      const x = a.x + side * (width / 2 + LABEL_GAP + BESIDE_GAP)
+      return LABEL_STOPS.map((stop) => ({ x, y: a.y + (b.y - a.y) * stop }))
+    })
+}
+
+export function spreadLabels(
+  edges: readonly PlacedEdge[],
+  nodes: readonly PlacedNode[],
+  vertical = false,
+): PlacedEdge[] {
+  const cards: LabelBox[] = absolutize(nodes)
+    .filter((node) => !node.group)
+    .map((node) => ({
+      left: node.x,
+      right: node.x + node.width,
+      top: node.y,
+      bottom: node.y + node.height,
+    }))
+  const headers: LabelBox[] = absolutize(nodes)
+    .filter((node) => node.group)
+    .map((node) => ({
+      left: node.x,
+      right: node.x + node.width,
+      top: node.y,
+      bottom: node.y + HEADER_BAND,
+    }))
+  const taken: LabelBox[] = []
+  const free = (box: LabelBox) => !taken.some((other) => clashes(box, other))
+  const lines = edges.flatMap((edge) =>
+    edge.points.slice(1).map((point, i) => {
+      const a = edge.points[i] as Point
+      return {
+        id: edge.id,
+        box: {
+          left: Math.min(a.x, point.x),
+          right: Math.max(a.x, point.x),
+          top: Math.min(a.y, point.y),
+          bottom: Math.max(a.y, point.y),
+        },
+      }
+    }),
+  )
+  return edges.map((edge) => {
+    if (!edge.label || !edge.labelAt || edge.points.length < 2) return edge
+    const text = edge.label
+    const clearOfLines = (box: LabelBox) =>
+      !lines.some((line) => line.id !== edge.id && clashes(box, line.box))
+    const fits = (at: Point) => {
+      const box = labelBox(at, text)
+      return free(box) && clearOfLines(box) && !headers.some((header) => clashes(box, header))
+    }
+    const beside = vertical
+      ? besideSpots(edge, edges, labelSize(text)[0]).find(
+          (spot) => fits(spot) && !cards.some((card) => clashes(labelBox(spot, text), card)),
+        )
+      : undefined
+    let at = beside ?? edge.labelAt
+    if (!beside && !fits(at)) {
+      const segments: Segment[] = []
+      for (let i = 1; i < edge.points.length; i++) {
+        const a = edge.points[i - 1] as Point
+        const b = edge.points[i] as Point
+        segments.push({ a, b, length: Math.abs(b.x - a.x) + Math.abs(b.y - a.y) })
+      }
+      const spots = [...segments]
+        .sort((one, two) => two.length - one.length)
+        .flatMap((segment) =>
+          LABEL_STOPS.map((stop) => ({
+            x: segment.a.x + (segment.b.x - segment.a.x) * stop,
+            y: segment.a.y + (segment.b.y - segment.a.y) * stop,
+          })),
+        )
+      at = spots.find(fits) ?? spots.find((spot) => free(labelBox(spot, text))) ?? edge.labelAt
+    }
+    taken.push(labelBox(at, text))
+    return at === edge.labelAt ? edge : { ...edge, labelAt: at }
+  })
 }
 
 let elk: Promise<ElkApi> | undefined
@@ -365,33 +577,444 @@ function engine(): Promise<ElkApi> {
   return elk
 }
 
+export function drawableEdges(
+  nodes: readonly FlowNodeSpec[],
+  edges: readonly FlowEdgeSpec[],
+): { kept: FlowEdgeSpec[]; keptAt: number[]; dropped: FlowEdgeSpec[] } {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const reachable = (node: FlowNodeSpec): boolean => {
+    const seen = new Set<string>()
+    for (let at = node.parent; at !== undefined; at = byId.get(at)?.parent) {
+      if (seen.has(at) || byId.get(at)?.shape !== 'group') return false
+      seen.add(at)
+    }
+    return true
+  }
+  const drawn = new Set(nodes.filter(reachable).map((node) => node.id))
+  const kept: FlowEdgeSpec[] = []
+  const keptAt: number[] = []
+  const dropped: FlowEdgeSpec[] = []
+  edges.forEach((edge, index) => {
+    if (drawn.has(edge.from) && drawn.has(edge.to)) {
+      kept.push(edge)
+      keptAt.push(index)
+    } else dropped.push(edge)
+  })
+  return { kept, keptAt, dropped }
+}
+
 export async function layoutFlow(
   nodes: readonly FlowNodeSpec[],
   edges: readonly FlowEdgeSpec[],
   vertical: boolean,
   narrow: boolean,
   available?: number,
+  rows?: readonly string[],
+  compact = false,
+): Promise<FlowLayout> {
+  const { kept, keptAt, dropped } = drawableEdges(nodes, edges)
+  if (dropped.length === 0)
+    return layoutDrawable(nodes, edges, vertical, narrow, available, rows, compact)
+  console.warn(
+    'Flow diagram: dropped edges that point at nodes it does not draw',
+    dropped.map((edge) => `${edge.from} > ${edge.to}`),
+  )
+  const layout = await layoutDrawable(nodes, kept, vertical, narrow, available, rows, compact)
+  const byOriginal = new Map(keptAt.map((original, at) => [original, layout.edges[at]]))
+  return {
+    ...layout,
+    edges: edges.map((edge, index) => {
+      const placed = byOriginal.get(index)
+      return placed
+        ? { ...placed, id: `e${index}` }
+        : {
+            id: `e${index}`,
+            from: edge.from,
+            to: edge.to,
+            label: undefined,
+            title: edge.title || edge.label,
+            points: [],
+            labelAt: null,
+          }
+    }),
+  }
+}
+
+async function layoutDrawable(
+  nodes: readonly FlowNodeSpec[],
+  edges: readonly FlowEdgeSpec[],
+  vertical: boolean,
+  narrow: boolean,
+  available?: number,
+  rows?: readonly string[],
+  compact = false,
 ): Promise<FlowLayout> {
   const elk = await engine()
-  const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow))
+  if (rows && rows.length > 0 && supportsLaneRows(nodes)) {
+    const flow = edges.filter((edge) => !edge.reference)
+    const flat = await elk.layout(buildElkGraph(nodes, flow, false, narrow, compact))
+    const placed = readElkResult(flat, nodes, flow, false, narrow)
+    return laneRows(
+      { ...placed, edges: unrouted(edges, narrow) },
+      nodes,
+      edges,
+      rows,
+      compact,
+      narrow,
+    )
+  }
+  const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow, compact))
   const row = readElkResult(result, nodes, edges, vertical, narrow)
   if (vertical || available === undefined) return row
   const target = wrapWidth(available)
-  const folded = foldRows(row, target)
+  const folded = respread(foldRows(row, target))
   if (folded.width <= target * FOLD_SLACK) return folded
-  const tall = await elk.layout(buildElkGraph(nodes, edges, true, narrow))
+  const tall = await elk.layout(buildElkGraph(nodes, edges, true, narrow, compact))
   const stacked = readElkResult(tall, nodes, edges, true, narrow)
   return viewScale(stacked, available) > viewScale(folded, available) ? stacked : folded
 }
 
-export function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
+function respread(layout: FlowLayout): FlowLayout {
+  return { ...layout, edges: spreadLabels(layout.edges, layout.nodes) }
+}
+
+export function supportsLaneRows(nodes: readonly FlowNodeSpec[]): boolean {
+  return nodes.every((node) => node.shape !== 'group' && node.parent === undefined)
+}
+
+function unrouted(edges: readonly FlowEdgeSpec[], narrow: boolean): PlacedEdge[] {
+  return edges.map((edge, index) => ({
+    id: `e${index}`,
+    from: edge.from,
+    to: edge.to,
+    label: edge.label ? shortLabel(edge.label, narrow) : undefined,
+    title: edge.title || edge.label,
+    points: [],
+    labelAt: null,
+  }))
+}
+
+interface Seat {
+  lane: number
+  track: number
+}
+
+function freeTrack(rights: readonly number[], reach: number, preferred: readonly number[]): number {
+  const fits = (track: number) => (rights[track] ?? -Infinity) <= reach
+  const own = preferred.find(fits)
+  if (own !== undefined) return own
+  const first = rights.findIndex((_, index) => fits(index))
+  return first < 0 ? rights.length : first
+}
+
+export function laneRows(
+  row: FlowLayout,
+  nodes: readonly FlowNodeSpec[],
+  edges: readonly FlowEdgeSpec[],
+  order: readonly string[],
+  compact = false,
+  narrow = false,
+): FlowLayout {
+  if (order.length === 0) return row
+  const labelWidth = narrow ? NARROW_LANE_LABEL : compact ? COMPACT_LANE.label : LANE_LABEL_WIDTH
+  const pad = compact ? COMPACT_LANE.pad : LANE_PAD
+  const gap = compact ? COMPACT_LANE.gap : LANE_GAP
+  const laneOf = new Map(nodes.map((node) => [node.id, node.lane]))
+  const rowOf = (id: string) => Math.max(0, order.indexOf(laneOf.get(id) ?? ''))
+  const index = new Map(nodes.map((node, at) => [node.id, at]))
+  const layers: PlacedNode[][] = []
+  let reach = -Infinity
+  for (const node of [...row.nodes].filter((n) => !n.group).sort((a, b) => a.x - b.x)) {
+    if (node.x < reach) {
+      ;(layers[layers.length - 1] as PlacedNode[]).push(node)
+      reach = Math.max(reach, node.x + node.width)
+    } else {
+      layers.push([node])
+      reach = node.x + node.width
+    }
+  }
+  const layerOf = new Map<string, PlacedNode[]>()
+  const layerLeft = new Map<string, number>()
+  for (const layer of layers) {
+    const start = Math.min(...layer.map((n) => n.x))
+    for (const node of layer) {
+      layerOf.set(node.id, layer)
+      layerLeft.set(node.id, start)
+    }
+  }
+  const left = (node: PlacedNode): number => layerLeft.get(node.id) ?? node.x
+  const cell = Math.max(0, ...row.nodes.map((node) => node.height))
+  const before = new Map<string, string[]>()
+  for (const edge of edges) {
+    if (!edge.reference) before.set(edge.to, [...(before.get(edge.to) ?? []), edge.from])
+  }
+  const widths = new Map(row.nodes.map((node) => [node.id, node.width]))
+  const xs = new Map<string, number>()
+  const seats = new Map<string, Seat>()
+  const tracks: number[][] = order.map(() => [])
+  const reading = (a: PlacedNode, b: PlacedNode) =>
+    (index.get(a.id) ?? 0) - (index.get(b.id) ?? 0) || a.y - b.y
+  const queue = [...row.nodes].sort(
+    (a, b) => left(a) - left(b) || (a.group ? -1 : 0) - (b.group ? -1 : 0) || reading(a, b),
+  )
+  const start = (node: PlacedNode): number => {
+    let x = left(node) + labelWidth
+    for (const from of before.get(node.id) ?? []) {
+      const at = xs.get(from)
+      if (at !== undefined) x = Math.max(x, at + (widths.get(from) ?? 0) + gap)
+    }
+    return x
+  }
+  const common = new Map<PlacedNode[], number>()
+  for (const node of queue) {
+    const lane = rowOf(node.id)
+    const layer = layerOf.get(node.id)
+    let x = start(node)
+    if (layer) {
+      let shared = common.get(layer)
+      if (shared === undefined) {
+        shared = Math.max(...layer.map(start))
+        common.set(layer, shared)
+      }
+      x = shared
+    }
+    const sources = before.get(node.id) ?? []
+    const rights = tracks[lane] as number[]
+    const track = freeTrack(
+      rights,
+      x - gap,
+      sources.flatMap((from) => {
+        const seat = seats.get(from)
+        return seat && seat.lane === lane ? [seat.track] : []
+      }),
+    )
+    rights[track] = x + node.width
+    xs.set(node.id, x)
+    seats.set(node.id, { lane, track })
+  }
+  const natural = tracks.map((rights) => {
+    const count = Math.max(1, rights.length)
+    return count * cell + (count + 1) * pad
+  })
+  const heights = natural.map((h) => Math.max(h, LANE_MIN_HEIGHT))
+  const slack = heights.map((h, index) => (h - (natural[index] as number)) / 2)
+  const tops = heights.map((_, index) => heights.slice(0, index).reduce((sum, h) => sum + h, 0))
+  const trackTop = (seat: Seat) =>
+    (tops[seat.lane] as number) + (slack[seat.lane] as number) + pad + seat.track * (cell + pad)
+  const placed = new Map<string, PlacedNode>()
+  for (const node of row.nodes) {
+    const seat = seats.get(node.id)
+    const x = xs.get(node.id)
+    if (!seat || x === undefined) continue
+    placed.set(node.id, { ...node, x, y: trackTop(seat) + (cell - node.height) / 2 })
+  }
+  const sameRow = (a: string, b: string) => {
+    const one = seats.get(a)
+    const two = seats.get(b)
+    return (
+      one !== undefined && two !== undefined && one.lane === two.lane && one.track === two.track
+    )
+  }
+  const route = (from: string, to: string): Point[] => {
+    const a = placed.get(from)
+    const b = placed.get(to)
+    const seat = seats.get(from)
+    if (!a || !b || !seat) return []
+    const s = { x: a.x + a.width, y: a.y + a.height / 2 }
+    const t = { x: b.x, y: b.y + b.height / 2 }
+    const between = [...placed.values()].some(
+      (n) =>
+        n.id !== a.id && n.id !== b.id && sameRow(n.id, a.id) && n.x >= s.x && n.x + n.width <= t.x,
+    )
+    if (t.x - s.x >= gap && !(between && sameRow(a.id, b.id))) {
+      if (s.y === t.y) return [s, t]
+      const top = Math.min(s.y, t.y)
+      const bottom = Math.max(s.y, t.y)
+      const solid = [...placed.values()].filter((n) => !n.group)
+      const clear = (x: number) =>
+        !solid.some(
+          (n) =>
+            n.x - LANE_CLEAR < x &&
+            x < n.x + n.width + LANE_CLEAR &&
+            n.y < bottom &&
+            top < n.y + n.height,
+        )
+      const stops = [
+        s.x + gap / 2,
+        ...solid.map((n) => n.x + n.width + gap / 2).sort((x, y) => x - y),
+      ].filter((x) => x >= s.x + gap / 2 && x <= t.x - gap / 2)
+      const mid = stops.find(clear) ?? s.x + gap / 2
+      return [s, { x: mid, y: s.y }, { x: mid, y: t.y }, t]
+    }
+    const gutter = trackTop(seat) - pad / 2
+    return [
+      s,
+      { x: s.x + LANE_TURN, y: s.y },
+      { x: s.x + LANE_TURN, y: gutter },
+      { x: t.x - LANE_TURN, y: gutter },
+      { x: t.x - LANE_TURN, y: t.y },
+      t,
+    ]
+  }
+  const cards: LabelBox[] = [...placed.values()]
+    .filter((node) => !node.group)
+    .map((node) => ({
+      left: node.x - BADGE_ROOM,
+      right: node.x + node.width + BADGE_ROOM,
+      top: node.y - BADGE_ROOM,
+      bottom: node.y + node.height + BADGE_ROOM,
+    }))
+  const routed = row.edges.map((edge) => {
+    const points = route(edge.from, edge.to)
+    const first = edge.label && points.length >= 2 ? labelOnPath(points) : null
+    if (!edge.label || !first) return { ...edge, points, labelAt: first }
+    const text = edge.label
+    const clear = (at: Point) => !cards.some((card) => clashes(labelBox(at, text), card))
+    if (clear(first)) return { ...edge, points, labelAt: first }
+    const spots: Point[] = []
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1] as Point
+      const b = points[i] as Point
+      for (const stop of LABEL_STOPS)
+        spots.push({ x: a.x + (b.x - a.x) * stop, y: a.y + (b.y - a.y) * stop })
+    }
+    return { ...edge, points, labelAt: spots.find(clear) ?? first }
+  })
+  const right = Math.max(
+    0,
+    ...[...placed.values()].map((node) => node.x + node.width),
+    ...routed.flatMap((edge) => edge.points.map((point) => point.x)),
+  )
+  return {
+    nodes: row.nodes.map((node) => placed.get(node.id) ?? node),
+    edges: routed,
+    width: right + gap / 2,
+    height: heights.reduce((sum, h) => sum + h, 0),
+    vertical: false,
+    wrapped: false,
+    lanes: order.map((id, index) => ({
+      id,
+      y: tops[index] as number,
+      height: heights[index] as number,
+    })),
+    labelWidth,
+  }
+}
+
+export const LANE_MIN_ZOOM = 0.85
+export const FIT_FLOOR = 0.5
+export const FIT_LONG_ZOOM = 0.85
+export const LANE_MIN_FRAME = 140
+export const ZOOM_BUTTON_SIZE = 32
+export const ZOOM_GAP = 4
+export const MAP_MARGIN = 8
+export const MAP_WIDTH = 120
+export const MAP_HEIGHT = 64
+export const ZOOM_PAD_BOTTOM = 8
+export const VOICE_ROOM = 72
+export const LANE_CONTROLS_FRAME =
+  3 * ZOOM_BUTTON_SIZE + 3 * ZOOM_GAP + MAP_MARGIN + MAP_HEIGHT + ZOOM_PAD_BOTTOM + VOICE_ROOM
+export const LANE_MIN_HEIGHT = 72
+
+export const laneZoom = (layout: Pick<FlowLayout, 'width'>, width: number): number =>
+  Math.max(LANE_MIN_ZOOM, Math.min(1, width / Math.max(layout.width, 1)))
+
+export function readableFit(
+  bounds: { x: number; y: number; width: number; height: number },
+  width: number,
+  height: number,
+  pad = FIT_PADDING,
+): { x: number; y: number; zoom: number } {
+  const scale = 1 + pad
+  const whole = Math.min(
+    1,
+    width / Math.max(1, bounds.width * scale),
+    height / Math.max(1, bounds.height * scale),
+  )
+  if (whole >= FIT_FLOOR) {
+    return {
+      zoom: whole,
+      x: (width - bounds.width * whole) / 2 - bounds.x * whole,
+      y: (height - bounds.height * whole) / 2 - bounds.y * whole,
+    }
+  }
+  const byHeight = height / Math.max(1, bounds.height * scale)
+  const zoom = Math.min(FIT_LONG_ZOOM, Math.max(FIT_FLOOR, byHeight))
+  const room = Math.max(0, (height - bounds.height * zoom) / 2)
+  return { zoom, x: -bounds.x * zoom + 16, y: room - bounds.y * zoom }
+}
+
+export const LANE_FIT_GAP = 16
+
+export function laneFit(
+  bounds: { x: number; y: number; width: number; height: number },
+  width: number,
+  height: number,
+): { x: number; y: number; zoom: number } {
+  const whole = width / Math.max(1, bounds.width + 2 * LANE_FIT_GAP)
+  if (whole >= FIT_FLOOR) {
+    const zoom = Math.min(1, whole)
+    return { x: (width - bounds.width * zoom) / 2 - bounds.x * zoom, y: 0 - bounds.y * zoom, zoom }
+  }
+  const byHeight = height / Math.max(1, bounds.height)
+  const zoom = Math.min(FIT_LONG_ZOOM, Math.max(FIT_FLOOR, byHeight))
+  return { x: -bounds.x * zoom + LANE_FIT_GAP, y: 0 - bounds.y * zoom, zoom }
+}
+
+export function scrollToShow(input: {
+  cardTop: number
+  footerBottom: number
+  viewBottom: number
+  gap: number
+  keepTop: number
+}): number {
+  const below = input.footerBottom + input.gap - input.viewBottom
+  if (below <= 0) return 0
+  return Math.max(0, Math.min(below, input.cardTop - input.keepTop))
+}
+
+export function cardSide(
+  left: number,
+  right: number,
+  width: number,
+  card: number,
+  edge: number,
+): 'start' | 'center' | 'end' {
+  const over = (x: number) => Math.max(0, -x) + Math.max(0, x + card + edge - width)
+  const sides = [
+    ['start', left],
+    ['end', right - card],
+    ['center', (left + right - card) / 2],
+  ] as const
+  return sides.reduce((best, side) => (over(side[1]) < over(best[1]) ? side : best))[0]
+}
+
+export function frameHeight(
+  layout: FlowLayout,
+  width: number,
+  narrow: boolean,
+  compact = false,
+): number {
   const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
+  if (compact && !narrow && layout.lanes)
+    return Math.max(
+      LANE_MIN_FRAME,
+      LANE_CONTROLS_FRAME,
+      Math.ceil(layout.height * laneZoom(layout, width)),
+    )
+  if (compact && !narrow)
+    return Math.ceil(
+      Math.min(
+        layout.height * Math.min(1, (width - 40) / Math.max(layout.width, 1)) + 40,
+        MAX_FRAME,
+      ),
+    )
   return Math.round(
     narrow
       ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), MAX_FRAME)
       : Math.min(
           Math.max(260, layout.height * fit + 64),
-          layout.vertical || layout.wrapped ? MAX_FRAME : 640,
+          layout.vertical || layout.wrapped || layout.lanes ? MAX_FRAME : 640,
         ),
   )
 }
@@ -427,19 +1050,33 @@ function columnsOf(roots: readonly PlacedNode[]): { right: number; ids: string[]
 
 type Column = { left: number; right: number; ids: string[] }
 
-function keepUnitsWhole(columns: Column[], roots: readonly PlacedNode[]): Column[] {
+function keepUnitsWhole(
+  columns: Column[],
+  roots: readonly PlacedNode[],
+  edges: readonly PlacedEdge[] = [],
+  room = Infinity,
+): Column[] {
   const unitOf = new Map(
     roots.flatMap((node) => (node.unit ? [[node.id, node.unit] as const] : [])),
   )
   const reach = new Map<string, [number, number]>()
+  const columnOfId = new Map<string, number>()
   columns.forEach((column, index) => {
     for (const id of column.ids) {
+      columnOfId.set(id, index)
       const unit = unitOf.get(id)
       if (!unit) continue
       const [lo, hi] = reach.get(unit) ?? [index, index]
       reach.set(unit, [Math.min(lo, index), Math.max(hi, index)])
     }
   })
+  for (const edge of edges) {
+    const from = columnOfId.get(edge.from)
+    const to = columnOfId.get(edge.to)
+    if (from === undefined || to === undefined || to >= from) continue
+    const span = (columns[from] as Column).right - (columns[to] as Column).left
+    if (span <= room) reach.set(`back:${edge.id}`, [to, from])
+  }
   const out: Column[] = []
   for (let i = 0; i < columns.length; i++) {
     let end = i
@@ -469,7 +1106,7 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
   const room = width - 2 * FOLD_EDGE
   const bands: Band[] = []
   const bandOf = new Map<string, number>()
-  for (const column of keepUnitsWhole(columnsOf(roots), roots)) {
+  for (const column of keepUnitsWhole(columnsOf(roots), roots, row.edges, room)) {
     const current = bands[bands.length - 1]
     if (current && column.right - current.left <= room) current.right = column.right
     else
@@ -500,6 +1137,7 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
   const gapsOf = (edge: PlacedEdge): number[] => {
     const from = bandOf.get(edge.from) as number
     const to = bandOf.get(edge.to) as number
+    if (to < from) return [from, Math.max(0, to - 1)]
     return to > from + 1 ? [from, to - 1] : [Math.max(0, to - 1)]
   }
   const tracks = new Map<number, PlacedEdge[]>()
@@ -521,7 +1159,8 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
     band.dy = cursor - band.top
     cursor = band.bottom + band.dy + gapHeight(index)
   })
-  const height = cursor - gapHeight(bands.length - 1) + FOLD_MARGIN
+  const height =
+    cursor - (tracks.has(bands.length - 1) ? 0 : gapHeight(bands.length - 1)) + FOLD_MARGIN
   const shift = (index: number, point: Point): Point => {
     const band = bands[index] as Band
     return { x: point.x - band.left + FOLD_EDGE, y: point.y + band.dy }
@@ -585,7 +1224,7 @@ export function layoutKey(nodes: readonly FlowNodeSpec[], edges: readonly FlowEd
     nodes
       .map(
         (n) =>
-          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.branches ? 1 : 0}|${n.scope ?? ''}|${n.unit ?? ''}|${nodeSize(n, false)[1]}`,
+          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.branches ? 1 : 0}|${n.scope ?? ''}|${n.unit ?? ''}|${nodeSize(n, false)[1]}|${chipWidth(n.title)}`,
       )
       .join(';'),
     edges.map((e) => `${e.from}>${e.to}|${e.label ?? ''}`).join(';'),
@@ -696,7 +1335,8 @@ export function narrowViewport(
     return { x: Math.max(12, (availableWidth - layout.width * zoom) / 2), y: 24, zoom }
   }
   const centred = availableWidth / 2 - (focus.x + focus.width / 2) * zoom
-  const lowest = 12 - focus.x * zoom
+  const inset = layout.lanes ? (layout.labelWidth ?? 0) * zoom : 0
+  const lowest = 12 + inset - focus.x * zoom
   const highest = availableWidth - 12 - (focus.x + focus.width) * zoom
   return { x: Math.min(highest, Math.max(lowest, centred)), y: 24, zoom }
 }

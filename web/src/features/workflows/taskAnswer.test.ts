@@ -4,6 +4,7 @@ import {
   decisionAnswer,
   choiceLabels,
   decisionOf,
+  personAnswer,
   taskFields,
   taskPartsOf,
   withLineBreaks,
@@ -32,6 +33,49 @@ describe('a person step that asks for a decision', () => {
       kind: 'boolean',
       choices: [],
       note: 'note',
+      noteRequired: false,
+      noteLabel: 'Note',
+    })
+  })
+
+  it('keeps Approve and Reject when the note is required, and says the note is needed', () => {
+    const noted = taskFields({
+      type: 'object',
+      properties: { note: { type: 'string' }, approved: { type: 'boolean' } },
+      required: ['note', 'approved'],
+    })
+    expect(decisionOf(noted)).toEqual({
+      field: 'approved',
+      kind: 'boolean',
+      choices: [],
+      note: 'note',
+      noteRequired: true,
+      noteLabel: 'Note',
+    })
+  })
+
+  it('keeps the plain fields when the note is required but the yes-or-no field is not', () => {
+    const noteOnly = taskFields({
+      type: 'object',
+      properties: { approved: { type: 'boolean' }, note: { type: 'string' } },
+      required: ['note'],
+    })
+    expect(decisionOf(noteOnly)).toBeUndefined()
+  })
+
+  it('sends a required note as written and an optional one trimmed', () => {
+    const required = taskFields({
+      type: 'object',
+      properties: { approved: { type: 'boolean' }, note: { type: 'string' } },
+      required: ['approved', 'note'],
+    })
+    expect(decisionAnswer(decisionOf(required)!, true, '  At the listed price ')).toEqual({
+      approved: true,
+      note: '  At the listed price ',
+    })
+    expect(decisionAnswer(decisionOf(flagged)!, false, '  Too dear ')).toEqual({
+      approved: false,
+      note: 'Too dear',
     })
   })
 
@@ -46,6 +90,8 @@ describe('a person step that asks for a decision', () => {
       kind: 'choice',
       choices: ['pass on', 'stop'],
       note: 'note',
+      noteRequired: false,
+      noteLabel: 'Note',
     })
     const optional = taskFields({
       type: 'object',
@@ -56,15 +102,34 @@ describe('a person step that asks for a decision', () => {
 
   it('is a step without an answer shape whose name says approve or OK', () => {
     const decision = decisionOf(free, 'ok_intake')
-    expect(decision).toEqual({ field: 'answer', kind: 'named', choices: [], note: undefined })
+    expect(decision).toMatchObject({
+      field: 'answer',
+      kind: 'named',
+      choices: [],
+      note: undefined,
+      noteRequired: false,
+    })
     expect(decisionOf(free, 'approveReply')?.kind).toBe('named')
     expect(decisionOf(free, 'book_flight')).toBeUndefined()
     expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'Approved' })
     expect(decisionAnswer(decision!, false, 'Wrong car')).toEqual({ answer: 'Rejected: Wrong car' })
+    const schema = { type: 'object', properties: { answer: { type: 'string' } } }
+    expect(
+      personAnswer(
+        { answer: 'Rejected: Wrong car' },
+        { step_path: 'approveReply', answer_schema: schema },
+      ),
+    ).toEqual({ verdict: 'Rejected', note: 'Wrong car' })
   })
 
   it('answers in the shape its schema asks for', () => {
-    const flag = { field: 'approved', kind: 'boolean', choices: [], note: 'note' } as const
+    const flag = {
+      field: 'approved',
+      kind: 'boolean',
+      choices: [],
+      note: 'note',
+      noteRequired: false,
+    } as const
     expect(decisionAnswer(flag, false, 'Wrong price')).toEqual({
       approved: false,
       note: 'Wrong price',

@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { cancelNeedsAsk } from './discardAsk'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import {
@@ -23,6 +24,7 @@ import {
   type NoteItem,
 } from '../../../patterns'
 import { useFormSections } from '../../../patterns/FormPage'
+import { LeaveGuard, type GuardedLocation } from '../../../patterns/leaveGuard'
 import { PaneHostContext } from '../../../patterns/PaneHost'
 import { toast } from '../../../patterns/toast'
 import { useElementWidth } from '../../../patterns/useElementWidth'
@@ -45,7 +47,13 @@ import { agentToolProviders, toolGaps, toolIssues, unboundProviders } from './ag
 import { notYetTouched, placeIssues, problemMarks, sentence, settingsIssue } from './problems'
 import { SaveVersionDialog } from './SaveVersionDialog'
 import { readinessByStep, withReadinessMarks } from './readinessMarks'
-import { StepPanel, targetKey, type PanelTarget } from './StepPanel'
+import { StepFields } from './StepFields'
+import { StepPanel, stepKindWords, targetKey, type PanelTarget } from './StepPanel'
+import { DesignStepCard } from './DesignStepCard'
+import { CardSave } from '../StepSettingsTab'
+import { headingOf } from './StepFields'
+import { LaneSwitch } from '../LaneSwitch'
+import { AGENT_NAMES_KEY, agentNames, runLanes, useLaneMode, viewerOf } from '../runLanes'
 import { AGENT_ANSWERS_KEY, agentAnswerCosts } from './stepBudget'
 import { useStructure } from './StructureSection'
 import { useDesignerBridge, type DesignerBridge } from './useDesignerBridge'
@@ -60,6 +68,13 @@ const FlowDiagram = lazy(() =>
 )
 
 const DIRTY_ID = 'workflow-diagram-editor'
+const EDITED_THIS_VISIT = new Set<string>()
+const EDITOR_TABS = new Set([undefined, 'diagram', 'runs'])
+
+function sameWorkflowEditor(current: GuardedLocation, next: GuardedLocation): boolean {
+  const tab = (next.search as Record<string, unknown>).tab
+  return current.pathname === next.pathname && EDITOR_TABS.has(tab as string | undefined)
+}
 const WIDE_MIN = 900
 const FULL_ROW_MIN = 560
 const SHORT_ROW_MIN = 360
@@ -114,7 +129,41 @@ export interface DiagramEditorView {
   onDesignerMessage: DesignerBridge['onMessage']
   dock: DesignerDock | null
   focusStep: DesignerAbout | null
+  selectStep: (name: string) => void
   actions: ReadonlyMap<string, ActionInfo>
+  stepEdit: StepEdit
+}
+
+export interface StepEdit {
+  ready: boolean
+  newest: number
+  has: (name: string) => boolean
+  fields: (name: string) => ReactNode
+  watch: (name: string | null) => void
+  dirty: boolean
+  blocked: string | null
+  saving: boolean
+  savedVersion: number | null
+  savedStep: string | null
+  activator: string
+  save: () => void
+  cancel: (name: string) => void
+  discardNow: () => void
+}
+
+function alignInScroller(element: Element) {
+  let parent = element.parentElement
+  while (parent) {
+    const { overflowY } = getComputedStyle(parent)
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      parent.scrollHeight > parent.clientHeight
+    ) {
+      parent.scrollTop += element.getBoundingClientRect().top - parent.getBoundingClientRect().top
+      return
+    }
+    parent = parent.parentElement
+  }
 }
 
 export function useDiagramEditor({
@@ -123,6 +172,7 @@ export function useDiagramEditor({
   head,
   shown,
   editing,
+  cardEdit = false,
   mayEdit,
   isOwner,
   canActivate,
@@ -133,12 +183,14 @@ export function useDiagramEditor({
   designing = false,
   onDesignerProposed,
   onDesignerSaved,
+  backdrop,
 }: {
   api: ApiClient
   show: WorkflowShow
   head: number | null
   shown: ShownVersion | null
   editing: boolean
+  cardEdit?: boolean
   mayEdit: boolean
   isOwner: boolean
   canActivate: boolean
@@ -148,6 +200,7 @@ export function useDiagramEditor({
   clearedStep?: string | null
   designing?: boolean
   onDesignerProposed?: () => void
+  backdrop?: ReactNode
   onDesignerSaved?: (version: number | null) => void
 }): DiagramEditorView {
   const beside = useDesignerBeside()
@@ -158,6 +211,8 @@ export function useDiagramEditor({
   const id = show.artifact_id
   const instance = show.instance === true
   const [target, setTarget] = useState<PanelTarget | null>(null)
+  const [fieldStep, setFieldStep] = useState<string | null>(null)
+  const [justSaved, setJustSaved] = useState<{ version: number; step: string | null } | null>(null)
   const router = useRouter()
   const wantsSettings = useRouterState({
     select: (state) => (state.location.search as Record<string, unknown>).panel === 'settings',
@@ -167,7 +222,6 @@ export function useDiagramEditor({
   const width = useElementWidth(frame)
   const fold = foldAt(width)
   const stacked = width > 0 && width < WIDE_MIN
-  useDesignerCover(!stacked && target !== null ? PANEL_COVER : 0)
   const panelBox = useRef<HTMLDivElement | null>(null)
   const [paneHost, setPaneHost] = useState<HTMLDivElement | null>(null)
   const host = useMemo(() => ({ element: paneHost }), [paneHost])
@@ -189,8 +243,11 @@ export function useDiagramEditor({
     return () => watch.disconnect()
   }, [paneHost])
   const [dock, setDock] = useState<DesignerDock | null>(null)
+  const [laneMode, pickLaneMode] = useLaneMode()
   const opened = target ? targetKey(target) : null
-  const overlaid = !stacked && opened !== null
+  const inCard = !stacked && target !== null && target.kind !== 'settings'
+  const overlaid = !stacked && opened !== null && !inCard
+  useDesignerCover(overlaid ? PANEL_COVER : 0)
   useEffect(() => {
     if (!frame) {
       setDock(null)
@@ -217,15 +274,26 @@ export function useDiagramEditor({
     client,
     id,
     start,
-    scopeFor: target?.kind === 'step' ? [target.name] : [],
-    enabled: editing || designing,
+    scopeFor: [
+      ...new Set(
+        [target?.kind === 'step' ? target.name : null, fieldStep].filter(
+          (name): name is string => name !== null,
+        ),
+      ),
+    ],
+    enabled: editing || designing || cardEdit,
     persist: id,
   })
-  const restoredCopy = editor.restored
+  const restoredCopy = editor.restored && !editor.handedOver
   useEffect(() => {
-    if (restoredCopy) toast.info('Your unsaved changes are back from before the page reloaded.')
-  }, [restoredCopy])
+    if (editor.dirty) EDITED_THIS_VISIT.add(id)
+  }, [editor.dirty, id])
+  useEffect(() => {
+    if (restoredCopy && !EDITED_THIS_VISIT.has(id))
+      toast.info('Your unsaved changes are back from before the page reloaded.')
+  }, [restoredCopy, id])
   const live = editing || editor.dirty
+  const working = live || cardEdit
   useReportWorkingCopy(id, editor.dirty)
   const { rebase, flush, restart } = editor
   const handOver = useCallback(
@@ -281,14 +349,14 @@ export function useDiagramEditor({
   const preview = editor.preview
   const fresh = preview !== null && preview.base_version === editor.base
   const savedHere = shown !== null && !editor.dirty && shown.version === editor.base
-  const definition: Definition | undefined = !live
+  const definition: Definition | undefined = !working
     ? shown?.definition
     : fresh && (!editor.checking || editor.dirty)
       ? (preview.definition as Definition)
       : savedHere
         ? shown.definition
         : (preview?.definition as Definition | undefined)
-  const fromPreview = live && preview !== null && definition === preview.definition
+  const fromPreview = working && preview !== null && definition === preview.definition
   const scope = fresh ? preview.scope : undefined
   const nextRuns = fresh ? preview.next_runs : undefined
   const panelPreview = useMemo(
@@ -326,15 +394,16 @@ export function useDiagramEditor({
     [definition, live, appNames, actions],
   )
   const steps = useMemo(() => stepsOf(definition), [definition])
-  const openBody = target?.kind === 'step' ? steps.get(target.name) : undefined
+  const activeName = fieldStep ?? (target?.kind === 'step' ? target.name : null)
+  const openBody = activeName !== null ? steps.get(activeName) : undefined
   const jobApp =
-    live && openBody?.call === APP_JOB
+    working && openBody?.call === APP_JOB
       ? isObj(openBody.input) && typeof openBody.input.app === 'string'
         ? openBody.input.app
         : ''
       : null
   const appJobs = useAppJobChoices(client, show, jobApp)
-  const connectionTools = useConnectionTools(client, definition, live && !instance)
+  const connectionTools = useConnectionTools(client, definition, working && !instance)
   const openCall =
     openBody !== undefined ? contracts.get(str(openBody.call) || str(openBody.action)) : undefined
   const readsData =
@@ -346,7 +415,7 @@ export function useDiagramEditor({
       )) ||
       (openCall?.inputs ?? []).some((input) => input.control === 'code'))
   const dataSources = useAgentDataChoices(api, readsData)
-  const checksTools = live && !instance && isOwner
+  const checksTools = working && !instance && isOwner
   const toolProviders = useMemo(
     () => agentToolProviders(catalogue, contracts),
     [catalogue, contracts],
@@ -381,6 +450,7 @@ export function useDiagramEditor({
   const unsaved = editor.dirty
   useEffect(() => {
     if (!unsaved) setSaveTried(false)
+    else setJustSaved(null)
   }, [unsaved])
   const held = useMemo(
     () => notYetTouched(found, saveTried ? new Set<string>() : editor.ownInserts, editor.laterOps),
@@ -390,7 +460,7 @@ export function useDiagramEditor({
     () => (held.size === 0 ? found : found.filter((entry) => !held.has(entry.id))),
     [found, held],
   )
-  const readinessVersion = live ? editor.base : (shown?.version ?? null)
+  const readinessVersion = working ? editor.base : (shown?.version ?? null)
   const readiness = useQuery({
     queryKey: READINESS_KEY(id, false, readinessVersion),
     queryFn: () => client.readiness(id, false, readinessVersion),
@@ -426,12 +496,36 @@ export function useDiagramEditor({
     if (target?.kind === 'step' && definition && !steps.has(target.name)) setTarget(null)
   }, [target, definition, steps])
   const settled = model !== null
+  const backToSettings = useRef(false)
+  const openKind = useRef(target?.kind)
+  useEffect(() => {
+    if (openKind.current === 'settings' && target === null && backToSettings.current) {
+      backToSettings.current = false
+      const { pathname, searchStr } = router.state.location
+      const params = new URLSearchParams(searchStr)
+      params.set('tab', 'settings')
+      params.delete('from')
+      void router.navigate({ href: `${pathname}?${params.toString()}`, replace: true })
+    }
+    openKind.current = target?.kind
+  }, [target, router])
   useEffect(() => {
     if (!wantsSettings || !settled) return
     setTarget({ kind: 'settings' })
     const { pathname, searchStr } = router.state.location
     const params = new URLSearchParams(searchStr)
+    if (params.get('from') === 'settings') backToSettings.current = true
+    const section = params.get('section')
+    if (section) {
+      const reach = (left: number) => {
+        const group = document.querySelector(`[data-settings-group="${CSS.escape(section)}"]`)
+        if (group) alignInScroller(group)
+        else if (left > 0) window.setTimeout(() => reach(left - 1), 120)
+      }
+      window.setTimeout(() => reach(8), 60)
+    }
     params.delete('panel')
+    params.delete('section')
     const rest = params.toString()
     void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
   }, [wantsSettings, settled, router])
@@ -494,6 +588,7 @@ export function useDiagramEditor({
       toast.success(savedText(saved.version_number, show.active_version, canActivate))
       refresh()
       setSaving(false)
+      setJustSaved({ version: saved.version_number, step: fieldStep })
       restart({ head: saved.version_number, from: saved.version_number })
       onSaved(saved.version_number, activate && onActivate !== undefined)
       if (activate) onActivate?.(saved.version_number)
@@ -539,9 +634,47 @@ export function useDiagramEditor({
             : null
 
   const titles = editor.titles
+  const namedAgents = useQuery({
+    queryKey: AGENT_NAMES_KEY,
+    queryFn: () => agentNames(api),
+    enabled: !instance,
+    staleTime: 60_000,
+    retry: false,
+  }).data
+  const laned = useMemo(
+    () =>
+      model && definition && !instance
+        ? runLanes({
+            mode: beside ? 'none' : laneMode,
+            model,
+            definition,
+            viewer: viewerOf(),
+            design: true,
+            loops: 'back',
+            agentNames: namedAgents,
+          })
+        : null,
+    [model, definition, instance, laneMode, beside, namedAgents],
+  )
+  const whoLanes = useMemo(() => {
+    if (!model || !definition || instance) return null
+    const who =
+      laneMode === 'who' && laned?.rows
+        ? laned
+        : runLanes({
+            mode: 'who',
+            model,
+            definition,
+            viewer: viewerOf(),
+            design: true,
+            agentNames: namedAgents,
+          })
+    const byId = new Map(who.lanes.map((lane) => [lane.id, lane]))
+    return new Map(who.nodes.map((node) => [node.id, node.lane ? byId.get(node.lane) : undefined]))
+  }, [model, definition, instance, laneMode, laned, namedAgents])
   const panelMin = useRef(0)
-  if (opened !== null) panelMin.current = Math.max(PANEL_CANVAS_MIN, viewport - PANEL_CANVAS_CHROME)
-  const canvasMin = Math.max(CANVAS_MIN, panelMin.current)
+  if (overlaid) panelMin.current = Math.max(PANEL_CANVAS_MIN, viewport - PANEL_CANVAS_CHROME)
+  const canvasMin = panelMin.current > 0 ? Math.max(CANVAS_MIN, panelMin.current) : 0
   const items: NoteItem[] = []
   if (editor.replayed) {
     const count = editor.conflicts.length
@@ -607,13 +740,32 @@ export function useDiagramEditor({
     })
   }
 
-  const discard = () => restart({ head: editor.base, from: editor.base })
+  const discard = () => {
+    restart({ head: editor.base, from: editor.base })
+    if (target?.kind === 'settings') setTarget(null)
+  }
   const cancel = () => {
-    if (editor.dirty) setDiscarding(true)
+    if (cancelNeedsAsk(editor.dirty, unchanged)) setDiscarding(true)
     else discard()
   }
+  const discardNow = () => {
+    setDiscarding(false)
+    onDirtyChange(DIRTY_ID, false)
+    discard()
+  }
   const startsOlder = editor.from < editor.base
-  const changing = live && (editor.dirty || editor.canRedo)
+  const requestSave = () => {
+    if (held.size > 0) {
+      setSaveTried(true)
+      toast.warning(
+        `Nothing was saved: the steps you added still have ${pluralize(held.size, 'problem')}. ${pluralWord(held.size, 'It is', 'They are')} marked now.`,
+      )
+      return
+    }
+    setSaveError(undefined)
+    setSaving(true)
+  }
+  const changing = live && !cardEdit && (editor.dirty || editor.canRedo)
   let body: ReactNode
   if (!model) {
     body = editor.failure ? (
@@ -630,16 +782,93 @@ export function useDiagramEditor({
       <StateView state="loading" message="Preparing the workflow for editing…" />
     )
   } else {
+    const fieldsOf = (shownTarget: PanelTarget) => ({
+      target: shownTarget,
+      editor: {
+        preview: panelPreview,
+        revision: editor.revision,
+        apply: editor.apply,
+        applyGroup: editor.applyGroup,
+        applyTogether: editor.applyTogether,
+      },
+      catalogue,
+      contracts,
+      placed,
+      forms,
+      structure: live ? structure.panel(shownTarget) : undefined,
+      catalogueState: (dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready') as
+        | 'pending'
+        | 'failed'
+        | 'ready',
+      onRetryCatalogue: () => void dsl.refetch(),
+      onEditAsYaml: live ? yaml.editAsYaml : undefined,
+      bindings: live ? bindingEditor.tools : undefined,
+      readOnly: !live,
+      instance,
+      appJobs,
+      problemChecks: shownTarget.kind === 'step' ? readinessSteps.get(shownTarget.name) : undefined,
+      onOpenSettings: () => select({ kind: 'settings' }),
+      connectionTools,
+      toolGaps: toolGapsNow,
+      agentAnswers: agentAnswers.data,
+      dataSources: readsData ? dataSources : undefined,
+      boundNames,
+    })
+    const cardBody =
+      inCard && target && selectedNode
+        ? target.kind === 'step'
+          ? steps.get(target.name)
+          : (definition as Record<string, unknown> | undefined)
+        : undefined
+    const card =
+      inCard && target && selectedNode && cardBody
+        ? {
+            label: headingOf(target, cardBody),
+            onClose: () => select(null),
+            render: () => (
+              <DesignStepCard
+                kindLabel={stepKindWords(target, cardBody, catalogue, contracts)}
+                title={headingOf(target, cardBody)}
+                lane={whoLanes?.get(selectedNode)}
+                menu={
+                  live && target.kind === 'step' ? structure.stepActions(target.name) : undefined
+                }
+                onClose={() => select(null)}
+                footer={
+                  live ? (
+                    <CardSave
+                      dirty={editor.dirty}
+                      saving={save.isPending}
+                      blocked={saveBlocked}
+                      activator={canActivate ? 'you' : 'the owner'}
+                      runVersion={null}
+                      onSave={requestSave}
+                      onCancel={cancel}
+                    />
+                  ) : undefined
+                }
+              >
+                <StepFields {...fieldsOf(target)} />
+              </DesignStepCard>
+            ),
+          }
+        : undefined
     const diagram = (
       <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
         <FlowDiagram
           label="Workflow diagram"
-          nodes={model.nodes}
-          edges={model.edges}
-          lanes={instance ? undefined : WORKFLOW_LANES}
+          nodes={laned?.nodes ?? model.nodes}
+          edges={laned ? laned.edges : model.edges}
+          lanes={instance ? undefined : laned?.rows ? laned.lanes : WORKFLOW_LANES}
+          laneRows={laned?.rows === true}
+          compact
+          legendSlot={
+            instance || beside ? undefined : <LaneSwitch mode={laneMode} onPick={pickLaneMode} />
+          }
           wrap
           stack={beside}
           selectedId={selectedNode}
+          selectedCard={card}
           onOpen={open}
           insertMenu={live ? structure.insertMenu : undefined}
           cardMenu={live ? structure.cardMenu : undefined}
@@ -648,55 +877,47 @@ export function useDiagramEditor({
           problems={live || readinessSteps.size > 0 ? marks : undefined}
           highlighted={live ? highlighted : undefined}
           coveredRight={overlaid ? PANEL_COVER : 0}
-          onBackgroundClick={overlaid ? () => select(null) : undefined}
+          onBackgroundClick={overlaid || inCard ? () => select(null) : undefined}
           minHeight={stacked ? 0 : canvasMin}
         />
       </Suspense>
     )
-    const panel = target ? (
-      <StepPanel
-        key={targetKey(target)}
-        overlay={!stacked}
-        target={target}
-        editor={{
-          preview: panelPreview,
-          revision: editor.revision,
-          apply: editor.apply,
-          applyGroup: editor.applyGroup,
-          applyTogether: editor.applyTogether,
-        }}
-        catalogue={catalogue}
-        contracts={contracts}
-        placed={placed}
-        forms={forms}
-        structure={live ? structure.panel(target) : undefined}
-        menu={live && target.kind === 'step' ? structure.stepActions(target.name) : undefined}
-        catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
-        onRetryCatalogue={() => void dsl.refetch()}
-        onClose={() => setTarget(null)}
-        onEditAsYaml={live ? yaml.editAsYaml : undefined}
-        bindings={live ? bindingEditor.tools : undefined}
-        readOnly={!live}
-        instance={instance}
-        appJobs={appJobs}
-        problemChecks={target.kind === 'step' ? readinessSteps.get(target.name) : undefined}
-        onOpenSettings={() => select({ kind: 'settings' })}
-        connectionTools={connectionTools}
-        toolGaps={toolGapsNow}
-        agentAnswers={agentAnswers.data}
-        dataSources={readsData ? dataSources : undefined}
-        boundNames={boundNames}
-      />
-    ) : null
+    const panel =
+      target && !inCard ? (
+        <StepPanel
+          key={targetKey(target)}
+          overlay={!stacked}
+          {...fieldsOf(target)}
+          menu={live && target.kind === 'step' ? structure.stepActions(target.name) : undefined}
+          footer={
+            live && editor.dirty && target.kind === 'settings' ? (
+              <CardSave
+                dirty
+                saving={save.isPending}
+                blocked={saveBlocked}
+                activator={canActivate ? 'you' : 'the owner'}
+                runVersion={null}
+                onSave={requestSave}
+                onCancel={cancel}
+              />
+            ) : undefined
+          }
+          onClose={() => setTarget(null)}
+        />
+      ) : null
     body = (
       <PaneHostContext.Provider value={stacked ? null : host}>
         <div
           ref={stacked ? undefined : setPaneHost}
           className={
-            stacked ? 'tw:flex tw:flex-col tw:gap-4' : 'tw:relative tw:min-w-0 tw:overflow-clip'
+            stacked
+              ? 'tw:flex tw:flex-col tw:gap-4'
+              : overlaid
+                ? 'tw:relative tw:min-w-0 tw:overflow-clip'
+                : 'tw:relative tw:min-w-0'
           }
         >
-          <div className="tw:min-w-0">{diagram}</div>
+          <div className="tw:min-w-0">{backdrop ?? diagram}</div>
           {stacked ? (
             panel ? (
               <div ref={panelBox} className="tw:min-w-0">
@@ -723,17 +944,8 @@ export function useDiagramEditor({
       onRedo={editor.redo}
       onCancel={cancel}
       onSettings={() => select({ kind: 'settings' })}
-      onSave={() => {
-        if (held.size > 0) {
-          setSaveTried(true)
-          toast.warning(
-            `Nothing was saved: the steps you added still have ${pluralize(held.size, 'problem')}. ${pluralWord(held.size, 'It is', 'They are')} marked now.`,
-          )
-          return
-        }
-        setSaveError(undefined)
-        setSaving(true)
-      }}
+      onSave={requestSave}
+      commit={!inCard && !(live && editor.dirty && target?.kind === 'settings')}
     />
   )
 
@@ -742,20 +954,17 @@ export function useDiagramEditor({
         title: startsOlder
           ? `Starting from version ${editor.from}`
           : `Changes to version ${editor.base}`,
-        badges:
-          errors > 0 || (editor.checking && preview) ? (
-            <>
-              {errors > 0 ? (
-                <StatusMark tone="failed" label={pluralize(errors, 'problem')} />
-              ) : null}
-              {editor.checking && preview ? (
-                <StatusMark tone="running" label="Checking your changes…" />
-              ) : null}
-            </>
-          ) : undefined,
+        badges: (
+          <span className="tw:inline-flex tw:min-h-6 tw:items-center tw:gap-2">
+            {errors > 0 ? <StatusMark tone="failed" label={pluralize(errors, 'problem')} /> : null}
+            {editor.checking && preview ? (
+              <StatusMark tone="running" label="Checking your changes…" />
+            ) : null}
+          </span>
+        ),
         description: startsOlder
-          ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
-          : `Select a step or the start to change it. Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`,
+          ? `Saving adds a version after version ${editor.base}. ${target?.kind === 'settings' ? 'Change the settings.' : 'Select a step to change it.'}`
+          : `${target?.kind === 'settings' ? 'Change the settings.' : 'Select a step or the start to change it.'} Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`,
         actions: stacked ? undefined : bar,
       }
     : null
@@ -807,16 +1016,71 @@ export function useDiagramEditor({
         busy={false}
         tone="danger"
         onCancel={() => setDiscarding(false)}
-        onConfirm={() => {
-          setDiscarding(false)
-          onDirtyChange(DIRTY_ID, false)
-          discard()
-        }}
+        onConfirm={discardNow}
       />
       {bindingEditor.dialog}
-      {forms.guard}
+      <LeaveGuard dirty={forms.dirty} allows={sameWorkflowEditor} />
     </>
   )
+
+  const cancelStep = (name: string) => {
+    const changes = preview?.changes
+    const outside =
+      !changes || changes.other.length > 0 || changes.steps.some((change) => change.name !== name)
+    if (editor.dirty && outside) setDiscarding(true)
+    else discardNow()
+  }
+  const fieldsFor = (name: string): ReactNode => {
+    const at: PanelTarget = { kind: 'step', name }
+    return (
+      <StepFields
+        key={targetKey(at)}
+        target={at}
+        editor={{
+          preview: panelPreview,
+          revision: editor.revision,
+          apply: editor.apply,
+          applyGroup: editor.applyGroup,
+          applyTogether: editor.applyTogether,
+        }}
+        catalogue={catalogue}
+        contracts={contracts}
+        placed={placed}
+        forms={forms}
+        structure={structure.panel(at)}
+        catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
+        onRetryCatalogue={() => void dsl.refetch()}
+        onEditAsYaml={yaml.editAsYaml}
+        bindings={bindingEditor.tools}
+        instance={instance}
+        appJobs={appJobs}
+        problemChecks={readinessSteps.get(name)}
+        connectionTools={connectionTools}
+        toolGaps={toolGapsNow}
+        agentAnswers={agentAnswers.data}
+        dataSources={readsData ? dataSources : undefined}
+      />
+    )
+  }
+  const watch = useCallback((name: string | null) => {
+    setFieldStep(name)
+  }, [])
+  const stepEdit: StepEdit = {
+    ready: cardEdit && definition !== undefined,
+    newest: editor.base,
+    has: (name) => steps.has(name),
+    fields: fieldsFor,
+    watch,
+    dirty: editor.dirty,
+    blocked: saveBlocked,
+    saving: save.isPending,
+    savedVersion: justSaved?.version ?? null,
+    savedStep: justSaved?.step ?? null,
+    activator: canActivate ? 'you' : 'the owner',
+    save: requestSave,
+    cancel: cancelStep,
+    discardNow,
+  }
 
   return {
     frame: setFrame,
@@ -831,6 +1095,8 @@ export function useDiagramEditor({
     onDesignerMessage: bridge.onMessage,
     dock,
     focusStep,
+    selectStep: (name) => select({ kind: 'step', name }),
     actions,
+    stepEdit,
   }
 }
