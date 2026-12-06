@@ -21,6 +21,8 @@ const DEFAULT_STATUSES = ['open', 'awaiting_customer']
 
 const ALL_STATUSES = 'all'
 
+const ACTIVE_STATUSES = 'active'
+
 const CREATED_LABELS: Readonly<Record<IssueCreatedWindow, string>> = {
   '7d': 'Last 7 days',
   '30d': 'Last 30 days',
@@ -57,6 +59,10 @@ export function statusSelection(status: string | undefined): string[] {
   if (status === ALL_STATUSES) return []
   const named = status.split(',')
   return ISSUE_STATUSES.filter((value) => named.includes(value))
+}
+
+export function statusRequest(status: string | undefined): string[] {
+  return status === undefined ? [ACTIVE_STATUSES] : statusSelection(status)
 }
 
 export function statusParam(values: readonly string[] | undefined): string | undefined {

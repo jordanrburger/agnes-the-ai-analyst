@@ -32,6 +32,7 @@ import {
   readStatusParam,
   rememberLabels,
   statusParam,
+  statusRequest,
   statusSelection,
   type IssueFacetLabels,
   type IssueFilterKey,
@@ -136,6 +137,7 @@ export function useIssuesList(config: IssuesListConfig): {
   const { term, setTerm, committed } = useUrlSearchTerm('q', { search })
   const clearing = term === '' && committed !== ''
   const statuses = useMemo(() => statusSelection(search.status), [search.status])
+  const requested = useMemo(() => statusRequest(search.status), [search.status])
   const openId = search.report
   const q = search.q
   const [served, setServed] = useState<{ source: string; keys: readonly IssueFilterKey[] }>()
@@ -146,8 +148,8 @@ export function useIssuesList(config: IssuesListConfig): {
   const openReport = (id: string | null) => update({ report: id ?? undefined })
 
   const list = useInfiniteQuery({
-    queryKey: [...queryBase, 'list', source.key, statuses, q ?? '', filters, order],
-    queryFn: ({ pageParam }) => source.load({ statuses, q, filters, order }, pageParam),
+    queryKey: [...queryBase, 'list', source.key, requested, q ?? '', filters, order],
+    queryFn: ({ pageParam }) => source.load({ statuses: requested, q, filters, order }, pageParam),
     initialPageParam: 0,
     getNextPageParam: (last) => last.nextOffset,
     refetchInterval: LIST_REFRESH_MS,

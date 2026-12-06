@@ -109,7 +109,9 @@ function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
       parked: [{ value: 'parked', count: 0 }],
     }
     const data = [
-      ...(statuses.length === 0 || statuses.includes('open') ? [OPEN_ONE] : []),
+      ...(statuses.length === 0 || statuses.includes('open') || statuses.includes('active')
+        ? [OPEN_ONE]
+        : []),
       ...(statuses.length === 0 || statuses.includes('resolved') ? [RESOLVED_ONE] : []),
     ]
     return json({ data, count: data.length, facets })
@@ -180,7 +182,7 @@ describe('AdminIssuesPage', () => {
         (c) =>
           c.method === 'GET' &&
           c.path === '/api/admin/issues' &&
-          c.query.getAll('status').join() === 'open,awaiting_customer',
+          c.query.getAll('status').join() === 'active',
       ),
     ).toBe(true)
   })
@@ -211,23 +213,17 @@ describe('AdminIssuesPage', () => {
     ).toBeVisible()
   })
 
-  it('offers Parked only while some report is parked or the filter is on', async () => {
-    mount()
-    await screen.findByText('Export button does nothing')
-    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
-    const menu = await screen.findByRole('menu', { name: 'Filter reports' })
-    expect(within(menu).queryByRole('checkbox', { name: /^Parked/ })).toBeNull()
-    await userEvent.keyboard('{Escape}')
-  })
-
-  it('keeps Parked in the menu while it is on, so it can be switched off', async () => {
+  it('offers Parked while it is on, and only then when nothing is parked', async () => {
     mount({}, PILOT + '?f=' + encodeURIComponent(JSON.stringify({ parked: ['parked'] })))
     await screen.findByText('Export button does nothing')
     await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
     const menu = await screen.findByRole('menu', { name: 'Filter reports' })
     await userEvent.click(within(menu).getByRole('checkbox', { name: /^Parked/ }))
-    await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(routed().f).toBeUndefined())
+    await waitFor(() =>
+      expect(within(menu).queryByRole('checkbox', { name: /^Parked/ })).toBeNull(),
+    )
+    await userEvent.keyboard('{Escape}')
   })
 
   it('keeps the report number next to the tracker key once a send has landed', async () => {
@@ -762,7 +758,7 @@ describe('AdminIssuesPage list state', () => {
   it('reads old status links as before', async () => {
     mount({}, PILOT + '?status=active')
     await screen.findByText('Export button does nothing')
-    expect(lastList().getAll('status')).toEqual(['open', 'awaiting_customer'])
+    expect(lastList().getAll('status')).toEqual(['active'])
     expect(
       screen.getByRole('button', { name: /^Edit filter — Status: Open, Waiting on reporter/ }),
     ).toBeVisible()

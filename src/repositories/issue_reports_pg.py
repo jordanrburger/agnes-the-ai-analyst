@@ -283,9 +283,7 @@ class IssueNotExternallyManaged(Exception):
 
 
 def _with_status(where: str, params: dict[str, Any], status: str | Sequence[str] | None) -> tuple[str, dict[str, Any]]:
-    """Narrow a list/count WHERE on one status filter token.
-
-    Shared by ``_list`` and ``_count`` because they answer the same question
+    """Shared by ``_list`` and ``_count`` because they answer the same question
     and must answer it identically: the envelope pairs the rows with the
     count, so a clause that drifted between the two would report a total the
     list cannot contain and mis-set ``truncated``. Both alias the table ``r``

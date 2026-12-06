@@ -121,13 +121,15 @@ const STATUS_FACETS = {
 }
 
 const byDefault = (c: { query: URLSearchParams }) =>
-  c.query.getAll('status').join() === 'open,awaiting_customer'
+  c.query.getAll('status').join() === 'active'
 
 function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
   handlers.set('GET /api/issues/mine', (req) => {
     const statuses = new URL(req.url).searchParams.getAll('status')
     const data = [
-      ...(statuses.length === 0 || statuses.includes('open') ? [OPEN_ONE] : []),
+      ...(statuses.length === 0 || statuses.includes('open') || statuses.includes('active')
+        ? [OPEN_ONE]
+        : []),
       ...(statuses.length === 0 || statuses.includes('resolved') ? [RESOLVED_ONE] : []),
     ]
     return json({ data, count: data.length, categorizes: true, facets: STATUS_FACETS })

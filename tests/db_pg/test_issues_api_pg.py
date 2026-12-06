@@ -342,6 +342,7 @@ def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(
     }
     assert "still open" not in titles("/api/admin/issues?status=awaiting_customer&status=resolved", adm)
     assert c.get("/api/issues/mine?status=open&status=closed", headers=tok).status_code == 400
+    assert c.get("/api/issues/mine?status=all&status=closed", headers=tok).status_code == 400
 
     # `_count` runs the same clause as `_list`, and only `truncated.total` ever
     # surfaces its answer: `_envelope` sets `count` to `len(rows)`

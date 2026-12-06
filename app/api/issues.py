@@ -1648,11 +1648,11 @@ def _queue_page(
 
 def _status_or_400(status: list[str]) -> str | tuple[str, ...] | None:
     tokens = {token for token in status if token}
-    if not tokens or "all" in tokens:
-        return None
-    if not tokens <= {*ISSUE_STATUSES, ISSUE_STATUS_ACTIVE}:
+    if not tokens <= {*ISSUE_STATUSES, ISSUE_STATUS_ACTIVE, "all"}:
         accepted = ", ".join((*ISSUE_STATUSES, ISSUE_STATUS_ACTIVE))
         raise _err(400, "invalid_status", f"status must be one of {accepted} or all")
+    if not tokens or "all" in tokens:
+        return None
     if len(tokens) == 1:
         return next(iter(tokens))
     stored = {s for token in tokens for s in (_ACTIVE_STATUSES if token == ISSUE_STATUS_ACTIVE else (token,))}
