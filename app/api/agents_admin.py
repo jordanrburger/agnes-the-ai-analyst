@@ -1193,6 +1193,14 @@ def _load_agent(
     return row
 
 
+def agent_visible_to(agent_id: str, user: dict) -> bool:
+    try:
+        _load_agent(agent_id, user, None, require_owner=False)
+    except HTTPException:
+        return False
+    return True
+
+
 @router.post("", status_code=201)
 async def create_agent(
     payload: CreateAgentRequest,
@@ -2080,9 +2088,10 @@ def get_agent(
         admin_reach(user["id"], conn) and admin_reaches_item(row.get("owner_user_id"), user["id"], conn)
     ):
         out["scope"] = scope_rows
+        from app.artifacts import access as pub_access
         from src.workflows import exposure
 
-        if exposure.surfaces_on_for(user):
+        if use_pg() and pub_access.artifacts_enabled() and exposure.surfaces_on_for(user):
             from src.workflows.agent_use import workflows_using_agent
 
             out["workflows_using"] = workflows_using_agent(user, row["id"])

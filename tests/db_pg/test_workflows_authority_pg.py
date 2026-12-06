@@ -2114,6 +2114,14 @@ def test_an_agent_edit_marks_the_workflows_that_use_it_stopped_until_they_are_ac
     assert workflows_using_agent(owner, "wfa-agent")["data"][0]["stopped"] is True
     assert [c["step"] for c in agent_changes(activation)] == ["read", "assess"]
     assert stopped_artifacts([aid]) == {aid}
+    from app.api.agents_admin import agent_visible_to
+
+    assert agent_visible_to("wfa-agent", owner) and not agent_visible_to("wfa-agent", {"id": STRANGER})
+    hidden = agent_changes(activation, lambda agent_id: False)
+    assert [(c["step"], c["agent_id"], c["agent_name"]) for c in hidden] == [
+        ("read", None, None),
+        ("assess", None, None),
+    ]
 
     again = _activate(aid)
     assert stopped_artifacts([aid]) == set()

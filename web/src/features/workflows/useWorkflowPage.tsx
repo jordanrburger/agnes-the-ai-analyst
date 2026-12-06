@@ -426,12 +426,18 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                     <AgentChangedDetail
                       id={id}
                       instance={workflow.instance}
+                      version={workflow.active_version ?? null}
                       changes={workflow.agent_changes ?? []}
                     />
                   ),
                   action:
-                    controls.canActivate && mayOperate(workflow, role, 'activate')
-                      ? { label: controls.activateLabel, onClick: () => controls.activate() }
+                    controls.canActivate &&
+                    mayOperate(workflow, role, 'activate') &&
+                    workflow.active_version != null
+                      ? {
+                          label: `Activate version ${workflow.active_version} again`,
+                          onClick: () => controls.activate(workflow.active_version ?? undefined),
+                        }
                       : undefined,
                 },
               ]

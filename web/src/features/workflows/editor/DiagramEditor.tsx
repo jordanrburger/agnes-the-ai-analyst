@@ -168,6 +168,12 @@ export function useDiagramEditor({
       return typeof step === 'string' && step !== '' ? step : null
     },
   })
+  const wantsVersion = useRouterState({
+    select: (state) => {
+      const version = (state.location.search as Record<string, unknown>).diagramVersion
+      return typeof version === 'string' && /^\d+$/.test(version) ? Number(version) : null
+    },
+  })
   const viewport = useViewportHeight()
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const width = useElementWidth(frame)
@@ -432,15 +438,19 @@ export function useDiagramEditor({
     if (target?.kind === 'step' && definition && !steps.has(target.name)) setTarget(null)
   }, [target, definition, steps])
   const settled = model !== null
+  const shownVersion = shown?.version ?? null
+  const editorDirty = editor.dirty
   useEffect(() => {
     if (!wantsStep || !settled) return
+    if (wantsVersion !== null && shownVersion !== wantsVersion && !editorDirty) return
     if (steps.has(wantsStep)) setTarget({ kind: 'step', name: wantsStep })
     const { pathname, searchStr } = router.state.location
     const params = new URLSearchParams(searchStr)
     params.delete('step')
+    params.delete('diagramVersion')
     const rest = params.toString()
     void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
-  }, [wantsStep, settled, steps, router])
+  }, [wantsStep, wantsVersion, shownVersion, editorDirty, settled, steps, router])
   useEffect(() => {
     if (!wantsSettings || !settled) return
     setTarget({ kind: 'settings' })

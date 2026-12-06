@@ -338,7 +338,9 @@ class WorkflowJobGrantShown(BaseModel):
 
 class WorkflowAgentChange(BaseModel):
     step: str
-    agent_id: str
+    agent_id: str | None = Field(
+        default=None, description="Null for a viewer who neither manages the workflow nor may see that agent."
+    )
     agent_name: str | None = None
     agent_gone: bool = False
     step_title: str | None = Field(default=None, description="The step's Title in the active version, when it has one.")
@@ -785,6 +787,18 @@ def _mark_untestable_versions(user: Any, artifact_id: str, versions: list[dict[s
         version["test_refusal"] = f"{reason[:1].upper()}{reason[1:]}." if reason else None
 
 
+def _may_name_agent(user: Any, level: Any):
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if pub_access.at_least(level, "manage"):
+        return lambda agent_id: True
+    if isinstance(user, PRINCIPAL_TYPES):
+        return lambda agent_id: False
+    from app.api.agents_admin import agent_visible_to
+
+    return lambda agent_id: agent_visible_to(agent_id, user)
+
+
 @router.get("/{artifact_id}", response_model=WorkflowShow)
 def show_workflow(
     version: int | None = Query(default=None, ge=1, description="A version number; the latest when omitted."),
@@ -821,7 +835,7 @@ def show_workflow(
         "active_authority_epoch": active_epoch,
         "active_activation_id": active["id"] if active else None,
         "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
-        "agent_changes": agent_use.agent_changes(active) if level is not None else [],
+        "agent_changes": (agent_use.agent_changes(active, _may_name_agent(user, level)) if level is not None else []),
         "can_manage": level is not None and pub_access.at_least(level, "manage"),
         "can_test_versions": level is not None
         and pub_access.at_least(level, "manage")

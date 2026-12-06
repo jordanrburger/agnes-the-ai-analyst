@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,9 @@ def stopped_artifacts(artifact_ids: list[str]) -> set[str]:
     return {aid for aid, snaps in pins.items() if any(not pinned_agent_matches(s, found) for s in snaps)}
 
 
-def agent_changes(activation: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+def agent_changes(
+    activation: Mapping[str, Any] | None, may_name: Callable[[str], bool] | None = None
+) -> list[dict[str, Any]]:
     if activation is None:
         return []
     from src.repositories import agents_repo
@@ -55,11 +57,12 @@ def agent_changes(activation: Mapping[str, Any] | None) -> list[dict[str, Any]]:
         if pinned_agent_matches(snap):
             continue
         agent = agents.get(str(snap["agent_id"])) or {}
+        named = may_name is None or may_name(str(snap["agent_id"]))
         out.append(
             {
                 "step": step,
-                "agent_id": str(snap["agent_id"]),
-                "agent_name": agent.get("name") or snap.get("slug"),
+                "agent_id": str(snap["agent_id"]) if named else None,
+                "agent_name": (agent.get("name") or snap.get("slug")) if named else None,
                 "agent_gone": not agent or agent.get("deleted_at") is not None,
                 "step_title": None,
             }

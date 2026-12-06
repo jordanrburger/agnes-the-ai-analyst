@@ -58366,7 +58366,7 @@ export interface components {
         };
         WorkflowAgentChange: {
             agent_gone: boolean;
-            agent_id: string;
+            agent_id?: string | null;
             agent_name?: string | null;
             step: string;
             step_title?: string | null;

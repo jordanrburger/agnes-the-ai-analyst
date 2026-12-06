@@ -193749,8 +193749,16 @@
             "type": "boolean"
           },
           "agent_id": {
-            "title": "Agent Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a viewer who neither manages the workflow nor may see that agent.",
+            "title": "Agent Id"
           },
           "agent_name": {
             "anyOf": [
@@ -193781,8 +193789,7 @@
           }
         },
         "required": [
-          "step",
-          "agent_id"
+          "step"
         ],
         "title": "WorkflowAgentChange",
         "type": "object"

@@ -189,6 +189,25 @@ export function DiagramTab({
   })
   const dirty = surface.dirty
   useEffect(() => setHeld(dirty), [dirty])
+  const wantsVersion =
+    typeof search.diagramVersion === 'string' && /^\d+$/.test(search.diagramVersion)
+      ? Number(search.diagramVersion)
+      : null
+  const wantsStep = typeof search.step === 'string' && search.step !== ''
+  useEffect(() => {
+    if (wantsVersion === null || dirty) return
+    setPick({ version: wantsVersion, basis })
+    setSelected(null)
+  }, [wantsVersion, dirty, basis])
+  const shownVersion = shown?.version ?? null
+  useEffect(() => {
+    if (wantsVersion === null || wantsStep || shownVersion !== wantsVersion) return
+    const { pathname, searchStr } = router.state.location
+    const params = new URLSearchParams(searchStr)
+    params.delete('diagramVersion')
+    const rest = params.toString()
+    void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
+  }, [wantsVersion, wantsStep, shownVersion, router])
   const focusStep = surface.focusStep
   useEffect(() => {
     if (clearedStep !== null && focusStep?.name !== clearedStep) setClearedStep(null)
