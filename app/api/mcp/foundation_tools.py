@@ -23835,7 +23835,7 @@ def register_foundation_tools(
 
         Returns ``{"data": [{"artifact_id", "title", "owner_user_id", "owner_name", "owner_email",
         "latest_version", "active_version", "paused_reason", "updated_at", "last_run", "next_run_at", "trigger_kind",
-        "steps", "step_count", "schedule", "timezone", "viewer_is_deputy", "needs_reactivation"}], "truncated": bool, "note"}``;
+        "steps", "step_count", "schedule", "timezone", "viewer_is_deputy", "needs_reactivation", "agent_stopped"}], "truncated": bool, "note"}``;
         ``steps`` outlines the first top-level steps (name, title, kind, call) of the active version, else the latest;
         ``truncated`` is true when the list may be incomplete (the limit or the scan budget was reached), and
         ``note`` says when your credential leaves workflows out and why; pass it on. Mirrors

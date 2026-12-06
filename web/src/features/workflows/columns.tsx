@@ -10,7 +10,7 @@ import {
 } from '../../patterns'
 import { whenShort } from '../agents-list/when'
 import { workflowPage, workflowRunHref } from './paths'
-import { personLabel, workflowState } from './present'
+import { listState, personLabel, workflowState } from './present'
 import { rejectedWord, runMark } from './runs'
 import { useWaitingRunIds } from './waitingRuns'
 import type { Viewer, WorkflowListItem } from './types'
@@ -165,13 +165,19 @@ export function workflowColumns(): Column<WorkflowListItem>[] {
       id: 'workflow',
       header: 'Workflow',
       cell: (row) => {
-        const state = workflowState(row)
+        const state = listState(row)
         const title = workflowTitle(row)
         return (
           <TitleCell
             href={workflowHref(row)}
             title={state.kind === 'draft' ? <span className={QUIET}>{title}</span> : title}
-            badge={state.kind === 'paused' ? <StatusMark {...state} quiet /> : undefined}
+            badge={
+              state.kind === 'paused' ? (
+                <StatusMark {...state} quiet />
+              ) : row.agent_stopped && state.kind === 'active' ? (
+                <StatusMark tone={state.tone} label={state.label} quiet />
+              ) : undefined
+            }
           />
         )
       },

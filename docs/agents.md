@@ -515,6 +515,8 @@ the agent panel as clients, and run one-shot with
   apps' conversations keep the card. Only the card is skipped: the target runs under the
   same caller, access and approvals as before.
 
+**Editing an agent a workflow uses.** An active workflow pins each agent step's agent at activation, so an edit stops that workflow until it is activated again. The agent's response lists the active workflows that use it (`workflows_using`) and the workflow's response names the stopped steps (`agent_changes`); see [workflows](workflows.md).
+
 ## Inbound triggers
 
 A **trigger** lets an external system start one run of an agent by sending it

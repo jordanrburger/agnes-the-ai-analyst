@@ -194220,6 +194220,59 @@
         "title": "WorkflowActivationOut",
         "type": "object"
       },
+      "WorkflowAgentChange": {
+        "properties": {
+          "agent_gone": {
+            "default": false,
+            "title": "Agent Gone",
+            "type": "boolean"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a viewer who neither manages the workflow nor may see that agent.",
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "step_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step's Title in the active version, when it has one.",
+            "title": "Step Title"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "title": "WorkflowAgentChange",
+        "type": "object"
+      },
       "WorkflowAskLendersBody": {
         "properties": {
           "version": {
@@ -196868,6 +196921,12 @@
             ],
             "title": "Active Version"
           },
+          "agent_stopped": {
+            "default": false,
+            "description": "True when an agent the active version pins was edited or deleted since activation, so its runs stop there until it is activated again.",
+            "title": "Agent Stopped",
+            "type": "boolean"
+          },
           "artifact_id": {
             "title": "Artifact Id",
             "type": "string"
@@ -197658,6 +197717,14 @@
               }
             ],
             "title": "Active Version"
+          },
+          "agent_changes": {
+            "description": "Steps of the active version whose pinned agent was edited, replaced or deleted since activation; those steps stop until the version is activated again.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAgentChange"
+            },
+            "title": "Agent Changes",
+            "type": "array"
           },
           "artifact_id": {
             "title": "Artifact Id",

@@ -263,11 +263,23 @@ export function DiagramTab({
   const selectStep = surface.selectStep
   const stepKnown = stepParam !== null && steps.some((step) => step.name === stepParam)
   const [stepTaken, setStepTaken] = useState<string | null>(null)
+  const shownVersion = shown?.version ?? null
   useEffect(() => {
-    if (!stepKnown || stepParam === null || !editing || stepTaken === stepParam) return
+    if (!stepKnown || stepParam === null || stepTaken === stepParam) return
+    if (runPicked || yamlStart !== null) return
+    if (askedVersion !== null && shownVersion !== askedVersion) return
     setStepTaken(stepParam)
     selectStep(stepParam)
-  }, [stepKnown, stepParam, editing, selectStep, stepTaken])
+  }, [
+    stepKnown,
+    stepParam,
+    runPicked,
+    yamlStart,
+    askedVersion,
+    shownVersion,
+    selectStep,
+    stepTaken,
+  ])
   const plain = useMemo(
     () => (definition ? diagramModel(definition, { actions, appNames }) : null),
     [definition, actions, appNames],

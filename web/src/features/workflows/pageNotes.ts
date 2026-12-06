@@ -80,6 +80,8 @@ export function failedRunAsk(streak: FailedStreak, failure: RunFailure | null): 
   ].join(' ')
 }
 
+export const AGENT_CHANGED_TITLE = 'Stopped by an edit to an agent'
+
 export const SHOWN_CHECKS = 2
 
 export function moreChecksTitle(count: number): string {

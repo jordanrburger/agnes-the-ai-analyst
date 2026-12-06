@@ -58430,6 +58430,13 @@ export interface components {
             state: string;
             version_number: number;
         };
+        WorkflowAgentChange: {
+            agent_gone: boolean;
+            agent_id?: string | null;
+            agent_name?: string | null;
+            step: string;
+            step_title?: string | null;
+        };
         WorkflowAskLendersBody: {
             version?: number | null;
         };
@@ -58810,6 +58817,7 @@ export interface components {
         };
         WorkflowListItem: {
             active_version?: number | null;
+            agent_stopped: boolean;
             artifact_id: string;
             created_at?: string | null;
             instance: boolean;
@@ -58917,6 +58925,7 @@ export interface components {
             active_activation_id?: string | null;
             active_authority_epoch?: number | null;
             active_version?: number | null;
+            agent_changes?: components["schemas"]["WorkflowAgentChange"][];
             artifact_id: string;
             artifact_status?: string | null;
             authority_epoch: number;

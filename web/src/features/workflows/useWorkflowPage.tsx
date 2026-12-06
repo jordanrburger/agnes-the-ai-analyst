@@ -46,6 +46,7 @@ import {
   designerFixText,
   type FailedStreak,
   failedRunAsk,
+  AGENT_CHANGED_TITLE,
   failedStreak,
   failedStreakTitle,
   JOB_NOT_GRANTED,
@@ -59,6 +60,7 @@ import {
   noteRow,
   SHOWN_CHECKS,
 } from './pageNotes'
+import { AgentChangedDetail } from './AgentChangedDetail'
 import { useWorkingCopyChanged } from './workingCopy'
 import { useVersionTest } from './useVersionTest'
 import { useWaiting } from './useWaiting'
@@ -314,7 +316,8 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     mayOperate(show, role, 'start_run') &&
     show?.active_version != null &&
     state.kind === 'active' &&
-    show?.needs_reactivation !== true
+    show?.needs_reactivation !== true &&
+    (show?.agent_changes?.length ?? 0) === 0
   const startForm = useStartForm(client, show, runNowAvailable)
   const startsFromForm = startForm.form !== undefined
   const startProblem = startCheckProblem(startForm)
@@ -776,6 +779,32 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                         href: `${workflowPage(id, workflow.instance)}?tab=settings&grant=change#workflow-job-grant`,
                       }
                     : undefined,
+                },
+              ]
+            : []),
+          ...((workflow.agent_changes?.length ?? 0) > 0 && !text
+            ? [
+                {
+                  id: 'agent-changed',
+                  tone: 'warn' as const,
+                  title: AGENT_CHANGED_TITLE,
+                  detail: (
+                    <AgentChangedDetail
+                      id={id}
+                      instance={workflow.instance}
+                      version={workflow.active_version ?? null}
+                      changes={workflow.agent_changes ?? []}
+                    />
+                  ),
+                  action:
+                    controls.canActivate &&
+                    mayOperate(workflow, role, 'activate') &&
+                    workflow.active_version != null
+                      ? {
+                          label: `Activate version ${workflow.active_version} again`,
+                          onClick: () => controls.activate(workflow.active_version ?? undefined),
+                        }
+                      : undefined,
                 },
               ]
             : []),
