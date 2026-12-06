@@ -15015,16 +15015,17 @@ class ChatManager:
         # still gets its stale tickets cleared. (Devin review on #849.)
         try:
             if not fixed_retired:
-                self._revoke_native_tickets(chat_id)
+                await asyncio.to_thread(self._revoke_native_tickets, chat_id)
         except Exception:
             logger.warning("broker ticket revocation failed for %s on kill (non-fatal)", chat_id)
+
         # Wave 3C Q4 (spec §7): SessionEnd hard cap on any `data-app-preview:*`
         # grants minted during this chat — best-effort, alongside the ticket
         # revoke above. The 30-minute `expires_at` on the token itself is the
         # real backstop (a failure here just means the window stays open a
         # little longer, never a hang or an error surfaced to the caller).
-        try:
-            session_for_preview = self._repo.get_session(chat_id) if revoke_preview_tokens else None
+        def revoke_previews() -> None:
+            session_for_preview = self._repo.get_session(chat_id)
             if session_for_preview is not None:
                 from app.api.data_apps import revoke_preview_tokens_for_user
                 from src.repositories import users_repo
@@ -15032,6 +15033,10 @@ class ChatManager:
                 owner = users_repo().get_by_email(session_for_preview.user_email)
                 if owner:
                     revoke_preview_tokens_for_user(owner["id"])
+
+        try:
+            if revoke_preview_tokens:
+                await asyncio.to_thread(revoke_previews)
         except Exception:
             logger.warning("preview-token revocation failed for %s on kill (non-fatal)", chat_id)
         live = self._live.pop(chat_id, None)
@@ -15068,7 +15073,7 @@ class ChatManager:
         elif self._durable.active(live):
             await self._durable.clear_refs(live)
         elif not live.fenced:
-            self._repo.clear_sandbox_ref(chat_id)
+            await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
         await self._durable.release_chat(chat_id)
         await asyncio.to_thread(
             write_audit,
@@ -15585,13 +15590,14 @@ class ChatManager:
         session_lock = self._get_session_lock(session.id)
         live = self._live.get(session.id)
         if session_lock.locked() or (
-            live is not None and (live.state != SessionState.PAUSED or live._resume_lock.locked() or live.sinks)
+            live is not None
+            and (live.state != SessionState.PAUSED or live._resume_lock.locked() or _approval_attended(live))
         ):
             return False
         async with session_lock:
             async with live._resume_lock if live is not None else contextlib.nullcontext():
                 if self._live.get(session.id) is not live or (
-                    live is not None and (live.state != SessionState.PAUSED or live.sinks)
+                    live is not None and (live.state != SessionState.PAUSED or _approval_attended(live))
                 ):
                     return False
                 gateway_id = routing.this_gateway_id()
@@ -15615,7 +15621,12 @@ class ChatManager:
                     if live is None:
                         await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
                     else:
-                        await self._kill_locked(session.id, reason="computer_runner_cap", sandbox_destroyed=True)
+                        await self._kill_locked(
+                            session.id,
+                            reason="computer_runner_cap",
+                            sandbox_destroyed=True,
+                            revoke_preview_tokens=False,
+                        )
                     ended = True
                     return True
                 finally:
