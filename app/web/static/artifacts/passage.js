@@ -122,8 +122,8 @@
     if (flat.length <= LINK_CTX) { return flat; }
     var cut = fromEnd ? flat.slice(-LINK_CTX) : flat.slice(0, LINK_CTX);
     var gap = fromEnd ? cut.indexOf(" ") : cut.lastIndexOf(" ");
-    if (gap <= 0) { return cut; }
-    return fromEnd ? cut.slice(gap) : cut.slice(0, gap + 1);
+    if (gap > 0) { cut = fromEnd ? cut.slice(gap) : cut.slice(0, gap + 1); }
+    return cut.replace(/^[\udc00-\udfff]/, "").replace(/[\ud800-\udbff]$/, "");
   }
 
   function linkSelector(text, start, end) {
@@ -145,7 +145,7 @@
 
   function encoded(spec) {
     var exact = piece(spec.exact);
-    if (!spec.prefix && !spec.suffix) { return KEY + exact; }
+    if (!spec.prefix && !spec.suffix && !/^%7B/i.test(exact)) { return KEY + exact; }
     return KEY + piece(spec.prefix) + "~" + exact + "~" + piece(spec.suffix);
   }
 

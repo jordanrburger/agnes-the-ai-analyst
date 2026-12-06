@@ -103,3 +103,10 @@ def test_a_copied_passage_link_carries_context_only_when_the_text_repeats():
     assert run_passage("P.locate(text, spec)", text=text, spec=spec)["start"] == text.index("Simple pricing.")
     tilde = run_passage("P.split(P.withPassage('', {exact: 'a~b', prefix: '', suffix: ''})).spec")
     assert tilde == {"exact": "a~b", "prefix": "", "suffix": ""}
+    emoji = "ABC" + "a" + "\U0001f600" * 15 + "ABC"
+    assert run_passage("P.withPassage('', P.linkSelector(text, 0, 3)).startsWith('#agnes-passage=')", text=emoji)
+    braces = 'x {"exact":"foo","prefix":"x"} foo y'
+    start, end = braces.index("{"), braces.index("}") + 1
+    built = run_passage("P.withPassage('', P.linkSelector(text, start, end))", text=braces, start=start, end=end)
+    spec = run_passage("P.split(hash).spec", hash=built)
+    assert run_passage("P.locate(text, spec)", text=braces, spec=spec) == {"start": start, "end": end, "tied": False}
