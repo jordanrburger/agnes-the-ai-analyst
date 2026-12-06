@@ -147,7 +147,8 @@ provider. You may still return it: a `secrets` `yes` from you counts as a `yes`
 even when the scan found nothing, while your `no` never overrides a `yes` from
 the scan. The stored entry's `by` says who said yes: `rule` (the scan, also on
 a `no`), `provider` or `both`. With the action `off`, a `secrets` key you
-return is ignored. You may return more
+return is ignored. The built-in provider's own `secrets` score never counts:
+only an external provider's answer is merged. You may return more
 categories: a `yes` on a category the instance has no action for restricts the
 session. A `no` never restricts anything.
 

@@ -35,6 +35,7 @@ from src.session_sensitivity.policy import (
 )
 
 logger = logging.getLogger(__name__)
+BUILTIN_PROVIDER = "builtin"
 
 KIND = "session-sensitivity-rate"
 CHAT = "chat"
@@ -290,7 +291,8 @@ class _Run:
             self.error(row, _no_progress(job))
             return
         provided = {name: value for name, value in rating.categories.items() if name not in RULE_CATEGORIES}
-        rules = with_provided(rule_categories(events[:covered], self.config.actions), rating.categories)
+        answered = {} if self.provider.name == BUILTIN_PROVIDER else rating.categories
+        rules = with_provided(rule_categories(events[:covered], self.config.actions), answered)
         categories = {**provided, **{name: value for name, (value, _by) in rules.items()}}
         previous_decision = row["decision"] if row["rated_at"] is not None else None
         legacy = previous_decision is not None and stored_categories(row["categories"])[1]

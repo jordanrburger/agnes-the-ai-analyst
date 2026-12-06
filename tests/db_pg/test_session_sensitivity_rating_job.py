@@ -368,6 +368,19 @@ def test_a_rule_made_secrets_yes_follows_the_configured_action_on_redecide(job):
 STRICT = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "restrict"}
 
 
+def test_the_builtin_providers_own_secrets_score_never_replaces_the_scan(job, monkeypatch):
+    _append(job.engine, "s-builtin", ["a", "b"], ENDED)
+    _received(job.engine, "s-builtin", ENDED)
+    monkeypatch.setattr(job.provider, "name", "builtin")
+    job.provider.extra = {"secrets": CategoryResult(score=95.0, decision="yes")}
+    job.run(actions=STRICT)
+    row = job.row("s-builtin")
+    assert (row["decision"], row["categories"]["secrets"]) == (
+        "normal",
+        {"score": 0.0, "decision": "no", "by": "rule"},
+    )
+
+
 def test_a_providers_secrets_yes_restricts_when_the_scan_finds_nothing(job):
     _append(job.engine, "s-pyes", ["a", "b"], ENDED)
     _received(job.engine, "s-pyes", ENDED)
