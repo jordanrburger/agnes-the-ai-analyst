@@ -59,6 +59,19 @@ class SessionClassification(Base):
             "thread_id",
             postgresql_where=text("content_seen_at IS NULL OR status = 'error'"),
         ),
+        Index(
+            "ix_session_classification_actions",
+            text("(versions ->> 'actions')"),
+            "source",
+            "thread_id",
+            postgresql_where=text("purged_at IS NULL AND rated_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_session_classification_erase_due",
+            "erase_due_at",
+            "thread_id",
+            postgresql_where=text("purged_at IS NULL AND erase_due_at IS NOT NULL"),
+        ),
     )
 
 

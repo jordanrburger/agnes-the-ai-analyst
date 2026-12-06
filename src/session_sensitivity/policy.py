@@ -94,6 +94,8 @@ class SensitivityConfig:
     min_tail_chars: int = 500
     error_after_attempts: int = 24
     concurrency: int = 8
+    redecide_max_per_run: int = 50_000
+    redecide_pause_ms: int = 0
     builtin_categories: Mapping[str, BuiltinCategory] = field(default_factory=lambda: dict(DEFAULT_BUILTIN_CATEGORIES))
     builtin_questions_version: int = 1
     builtin_scorer: Literal["llm", "decision_model"] = "llm"
