@@ -92,6 +92,7 @@ from src.issue_triage import (
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
+    ISSUE_STATUSES_ACTIVE,
     ISSUE_STATUSES,
     MAX_UPLOADS_PER_COMMENT,
     WIRE_UPLOAD_MAX_BYTES,
@@ -1646,22 +1647,19 @@ def _queue_page(
     return envelope
 
 
-def _status_or_400(status: str | None) -> str | None:
-    """One filter token in, a repository filter out.
-
-    ``all`` is no filter. ``active`` is every status that is not ``resolved``,
-    which is what the Open tab and the CLI defaults send: the repository
-    filters on exact equality, so ``open`` alone would hide a report the
-    tracker moved to ``awaiting_customer`` from the view its reporter reads.
-    Both are filters rather than stored values, so neither is in
-    ``ISSUE_STATUSES`` and both have to be named here.
-    """
-    if status in (None, "", "all"):
-        return None
-    if status != ISSUE_STATUS_ACTIVE and status not in ISSUE_STATUSES:
+def _status_or_400(status: list[str]) -> str | tuple[str, ...] | None:
+    tokens = {token for token in status if token}
+    if not tokens <= {*ISSUE_STATUSES, ISSUE_STATUS_ACTIVE, "all"}:
         accepted = ", ".join((*ISSUE_STATUSES, ISSUE_STATUS_ACTIVE))
         raise _err(400, "invalid_status", f"status must be one of {accepted} or all")
-    return status
+    if not tokens or "all" in tokens:
+        return None
+    if len(tokens) == 1:
+        return next(iter(tokens))
+    stored = {s for token in tokens for s in (ISSUE_STATUSES_ACTIVE if token == ISSUE_STATUS_ACTIVE else (token,))}
+    if stored >= set(ISSUE_STATUSES):
+        return None
+    return tuple(s for s in ISSUE_STATUSES if s in stored)
 
 
 @router.post("/api/issues", status_code=201)
@@ -2393,7 +2391,7 @@ def view_linked_screenshot(issue_id: str, expires: str, signature: str) -> FileR
 
 @router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
-    status: str | None = None,
+    status: list[str] = Query(default=[]),
     limit: int = Query(default=50, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
@@ -2438,7 +2436,7 @@ async def list_my_issues(
 
 @router.get("/api/issues/shared", response_model=IssueSharedQueueEnvelope)
 def list_shared_issues(
-    status: str | None = None,
+    status: list[str] = Query(default=[]),
     limit: int = Query(default=50, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
@@ -2486,7 +2484,7 @@ def list_shared_issues(
 
 @router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
 async def list_assigned_issues(
-    status: str | None = None,
+    status: list[str] = Query(default=[]),
     limit: int = Query(default=100, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
@@ -3064,7 +3062,7 @@ async def after_comment(
 
 @router.get("/api/admin/issues", response_model=IssueStaffQueueEnvelope)
 async def list_issue_queue(
-    status: str | None = None,
+    status: list[str] = Query(default=[]),
     limit: int = Query(default=100, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
@@ -3076,7 +3074,8 @@ async def list_issue_queue(
 
     `q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also
     matches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and
-    combined with AND across filters and OR within one: `team` (a responder id, `~triage` for the reports
+    combined with AND across filters and OR within one: `status` (`open`, `awaiting_customer`, `resolved`,
+    `active` for every status but resolved, or `all`; none is all), `team` (a responder id, `~triage` for the reports
     waiting for triage or `~none` for those triage never saw or that were resolved while they waited; ignored
     while triage is off), `category` (`~none` for reports with no category), `reporter` (a user id),
     `parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`, `90d` or `365d`).

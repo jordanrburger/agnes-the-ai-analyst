@@ -204,7 +204,7 @@ function DuplicateTarget({ original }: { original: IssueDetail }) {
         {'#' + original.number + ' · ' + original.title}
       </span>
       <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
-        <StatusMark {...issueStatus(original, true)} />
+        <StatusMark {...issueStatus(original, 'admin')} />
         {team ? <span className="tw:text-muted-foreground">{'Team: ' + team}</span> : null}
       </span>
     </div>

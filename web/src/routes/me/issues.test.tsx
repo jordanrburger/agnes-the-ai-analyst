@@ -111,13 +111,27 @@ const DETAIL_HANDLERS: Record<string, Handler> = {
   'GET /api/issues/i1': () => json(DETAIL),
 }
 
+const STATUS_FACETS = {
+  status: [
+    { value: 'open', count: 1 },
+    { value: 'awaiting_customer', count: 1 },
+    { value: 'resolved', count: 1 },
+  ],
+  category: [{ value: 'performance', count: 1 }],
+}
+
+const byDefault = (c: { query: URLSearchParams }) => c.query.getAll('status').join() === 'active'
+
 function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
   handlers.set('GET /api/issues/mine', (req) => {
-    const status = new URL(req.url).searchParams.get('status')
-    if (status === 'resolved') return json({ data: [RESOLVED_ONE], count: 1, categorizes: true })
-    if (status === 'all')
-      return json({ data: [OPEN_ONE, RESOLVED_ONE], count: 2, categorizes: true })
-    return json({ data: [OPEN_ONE], count: 1, categorizes: true })
+    const statuses = new URL(req.url).searchParams.getAll('status')
+    const data = [
+      ...(statuses.length === 0 || statuses.includes('open') || statuses.includes('active')
+        ? [OPEN_ONE]
+        : []),
+      ...(statuses.length === 0 || statuses.includes('resolved') ? [RESOLVED_ONE] : []),
+    ]
+    return json({ data, count: data.length, categorizes: true, facets: STATUS_FACETS })
   })
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
@@ -157,17 +171,21 @@ async function pickFilter(group: string, value: string) {
   await userEvent.keyboard('{Escape}')
 }
 
+async function onlyStatus(value: string) {
+  await userEvent.click(screen.getByRole('button', { name: 'Clear Status filter' }))
+  await pickFilter('Status', value)
+}
+
 describe('MyIssuesPage', () => {
   it('loads the open reports by default and renders one row per report', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    expect(screen.getByRole('button', { name: /^Edit filter — Status: Open/ })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /^Edit filter — Status: Open, Waiting for your reply/ }),
+    ).toBeInTheDocument()
     expect(screen.getByText('#42')).toBeInTheDocument()
     expect(
-      calls.some(
-        (c) =>
-          c.method === 'GET' && c.path === '/api/issues/mine' && c.query.get('status') === 'active',
-      ),
+      calls.some((c) => c.method === 'GET' && c.path === '/api/issues/mine' && byDefault(c)),
     ).toBe(true)
   })
 
@@ -181,17 +199,16 @@ describe('MyIssuesPage', () => {
   it('filters by status and refetches', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    await pickFilter('Status', 'Resolved')
-    await screen.findByText('Dashboard is slow')
+    await onlyStatus('Resolved')
+    await waitFor(() => expect(screen.queryByText('Export button does nothing')).toBeNull())
+    expect(screen.getByText('Dashboard is slow')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Edit filter — Status: Resolved/ })).toBeVisible()
     expect(
-      calls.some(
-        (c) =>
-          c.method === 'GET' &&
-          c.path === '/api/issues/mine' &&
-          c.query.get('status') === 'resolved',
-      ),
-    ).toBe(true)
+      calls
+        .filter((c) => c.path === '/api/issues/mine')
+        .at(-1)!
+        .query.getAll('status'),
+    ).toEqual(['resolved'])
   })
 
   it('links the title to its own ?report= deep link', async () => {
@@ -229,10 +246,9 @@ describe('MyIssuesPage', () => {
     mount()
     await screen.findByText('Export button does nothing')
     expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
-    await pickFilter('Status', 'Resolved')
-    await screen.findByText('Dashboard is slow')
+    await onlyStatus('Resolved')
+    await waitFor(() => expect(screen.queryByText('Export button does nothing')).toBeNull())
     expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
-    expect(calls.some((c) => c.query.get('status') === 'all')).toBe(false)
   })
 
   it('hides the Category column when the instance does not categorize', async () => {
@@ -246,13 +262,9 @@ describe('MyIssuesPage', () => {
   it('refetches the list after the report dialog files a report', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    const before = calls.filter((c) => c.query.get('status') === 'active').length
+    const before = calls.filter(byDefault).length
     window.dispatchEvent(new CustomEvent('agnes:issue-reported', { detail: { id: 'i9' } }))
-    await waitFor(() =>
-      expect(calls.filter((c) => c.query.get('status') === 'active').length).toBeGreaterThan(
-        before,
-      ),
-    )
+    await waitFor(() => expect(calls.filter(byDefault).length).toBeGreaterThan(before))
   })
 
   it('tells the reporter a waiting report is waiting for them', async () => {
@@ -285,13 +297,9 @@ describe('MyIssuesPage', () => {
     try {
       mount()
       await screen.findByText('Export button does nothing')
-      const before = calls.filter((c) => c.query.get('status') === 'active').length
+      const before = calls.filter(byDefault).length
       await vi.advanceTimersByTimeAsync(30_000)
-      await waitFor(() =>
-        expect(calls.filter((c) => c.query.get('status') === 'active').length).toBeGreaterThan(
-          before,
-        ),
-      )
+      await waitFor(() => expect(calls.filter(byDefault).length).toBeGreaterThan(before))
     } finally {
       vi.useRealTimers()
     }
@@ -1470,13 +1478,24 @@ describe('Shared with me', () => {
     mount(
       {
         'GET /api/issues/mine': () => json({ data: [], count: 0 }),
-        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1 }),
+        'GET /api/issues/shared': () =>
+          json({
+            data: [{ ...OPEN_ONE, status: 'awaiting_customer' }],
+            count: 1,
+            facets: STATUS_FACETS,
+          }),
       },
       PILOT + '?scope=shared',
     )
     await screen.findByText('Export button does nothing')
     expect(screen.getByRole('link', { name: 'Shared with me' })).toBeInTheDocument()
     expect(calls.some((c) => c.path === '/api/issues/shared')).toBe(true)
+    const row = rowOf('Export button does nothing')
+    expect(within(row).getByText('Waiting on reporter')).toBeInTheDocument()
+    expect(within(row).queryByText('Waiting for your reply')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: /^Edit filter — Status: Open, Waiting on reporter/ }),
+    ).toBeInTheDocument()
   })
 
   it('finds someone by name, adds them and removes someone after a confirmation', async () => {
@@ -1556,22 +1575,22 @@ describe('MyIssuesPage list state and paging', () => {
       calls
         .filter((c) => c.path === '/api/issues/mine')
         .at(-1)!
-        .query.get('status'),
-    ).toBe('all')
+        .query.getAll('status'),
+    ).toEqual([])
     await pickFilter('Status', 'Open')
     await waitFor(() =>
       expect(
         calls
           .filter((c) => c.path === '/api/issues/mine')
           .at(-1)!
-          .query.get('status'),
-      ).toBe('active'),
+          .query.getAll('status'),
+      ).toEqual(['open']),
     )
     expect(
       within(rowOf('Export button does nothing')).getByRole('link', {
         name: 'Export button does nothing',
       }),
-    ).toHaveAttribute('href', '/me/issues?order=created&report=i1')
+    ).toHaveAttribute('href', '/me/issues?status=open&order=created&report=i1')
   })
 
   it('counts every matching report, loads the rest and keeps them through a refresh', async () => {

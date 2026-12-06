@@ -49,10 +49,10 @@ or an email address.
 - [Issue reports](/admin/issues), for admins: every report, its conversation,
   its status and who holds it, searched by title, message, reporter or
   number (`#42`). The number beside the title counts the reports that match.
-  **Filter** narrows it by status (open reports unless you change it), team
+  **Filter** narrows it by status (each alone or together, anything not resolved by default), team
   (while triage is on, including **Waiting for triage** and **No team** for
   reports filed while it was off), category (with **No category**), reporter,
-  **Parked** (the send to the support tracker failed) or when it was created,
+  **Parked** (while a send to the support tracker has failed) or when it was created,
   each choice showing how many reports it would leave, **Display** orders it by
   last activity or by when it was created, and the page address keeps both. The
   Team column reads **Waiting for triage** while triage is still choosing. After a reporter or commenter’s account is deleted, their

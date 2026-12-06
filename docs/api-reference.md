@@ -6852,18 +6852,19 @@ lists the newest reports first instead of the most recent activity
 (`order=activity`, the default). `facets=true` adds `facets` to the first page
 (`offset` 0): for each filter the list offers, every value with the number of
 reports it would show with the other filters, the search and the withheld
-reports applied the same way as the list (`{"status": [{"value": "active",
-"count": n}, {"value": "resolved", "count": n}], "team": [{"value", "label",
-"count"}], ...}`); a list leaves out the filters that mean nothing to it.
+reports applied the same way as the list (`{"status": [{"value": "open",
+"count": n}, {"value": "awaiting_customer", "count": n}, {"value": "resolved",
+"count": n}], "team": [{"value", "label", "count"}], ...}`); a list leaves out the filters that mean nothing to it.
 `reporter` holds the 100 reporters with the most reports, plus any picked.
 
 `GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=&offset=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is
-no filter, and `active` is everything not `resolved`, which is what the web
-page's Open tab and the CLI default send so a report the support tracker moved
-to `awaiting_customer` cannot drop out of the view its reporter reads. Anything
-else answers `400 invalid_status`. Response: `{"data": [...], "count": n, "truncated":
+no filter, and `active` is everything not `resolved`, which is what the CLI
+default sends so a report the support tracker moved to `awaiting_customer`
+cannot drop out of the view its reporter reads. `status` repeats on all four
+lists, keeping the reports in any of the named statuses. Anything else answers
+`400 invalid_status`. Response: `{"data": [...], "count": n, "truncated":
 {"limit", "total"} | null}`. `GET /api/issues/{issue_id}` returns one report
 plus its comment thread (`{...row, "comments": [...]}`); `issue_id` accepts
 the `iss_…` id or the bare/`#`-prefixed number. Someone else's report answers

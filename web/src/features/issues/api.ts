@@ -7,7 +7,6 @@ import type {
   IssueDuplicateResult,
   IssueParticipantAdded,
   IssueQueueRow,
-  IssueQueueStatus,
   IssueReassignResult,
 } from './types'
 
@@ -35,7 +34,7 @@ export interface IssueQueueFilters {
 }
 
 export interface IssueQueueRequest {
-  status: IssueQueueStatus
+  statuses: readonly string[]
   q?: string
   filters: IssueQueueFilters
   order: IssueQueueOrder
@@ -89,10 +88,10 @@ const toPage =
     }
   }
 
-const queueQuery = ({ status, q, filters, order }: IssueQueueRequest, offset: number) => ({
+const queueQuery = ({ statuses, q, filters, order }: IssueQueueRequest, offset: number) => ({
   params: {
     query: {
-      status,
+      ...(statuses.length > 0 ? { status: [...statuses] } : {}),
       limit: ISSUES_PAGE_SIZE,
       ...(offset > 0 ? { offset } : { facets: true }),
       ...withSearch(q),

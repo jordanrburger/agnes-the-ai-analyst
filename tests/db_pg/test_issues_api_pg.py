@@ -326,6 +326,21 @@ def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(
     assert titles("/api/issues/mine?status=open", tok) == {"still open"}
     assert titles("/api/issues/mine?status=awaiting_customer", tok) == {"parked on the reporter"}
     assert titles("/api/issues/mine?status=all", tok) == {"still open", "parked on the reporter", "done"}
+    assert titles("/api/issues/mine?status=open&status=awaiting_customer", tok) == {
+        "still open",
+        "parked on the reporter",
+    }
+    assert titles("/api/issues/mine?status=open&status=resolved", tok) == {"still open", "done"}
+    assert titles("/api/issues/mine?status=active&status=resolved", tok) == {
+        "still open",
+        "parked on the reporter",
+        "done",
+    }
+    waiting_or_done = titles("/api/admin/issues?status=awaiting_customer&status=resolved", adm)
+    assert waiting_or_done >= {"parked on the reporter", "done"}
+    assert "still open" not in waiting_or_done
+    assert c.get("/api/issues/mine?status=open&status=closed", headers=tok).status_code == 400
+    assert c.get("/api/issues/mine?status=all&status=closed", headers=tok).status_code == 400
 
     # `_count` runs the same clause as `_list`, and only `truncated.total` ever
     # surfaces its answer: `_envelope` sets `count` to `len(rows)`
@@ -1279,7 +1294,7 @@ def test_list_filters_order_and_counts_follow_the_same_reports_as_the_list(state
     assert ids(queue, admin, status="all")[0] == old
 
     counted = facets(queue, admin, status="active")
-    assert counted["status"] == {"active": 3, "resolved": 1}
+    assert counted["status"] == {"open": 3, "awaiting_customer": 0, "resolved": 1}
     assert counted["category"] == {"Billing": 1, "~none": 2}
     assert set(ids(queue, admin, category="~none")) == set(ids(queue, admin)) - {billing}
     assert counted["parked"] == {"parked": 1}
@@ -1294,13 +1309,20 @@ def test_list_filters_order_and_counts_follow_the_same_reports_as_the_list(state
     monkeypatch.setattr("src.repositories.issue_reports_pg._REPORTER_FACET_LIMIT", 1)
     assert len(facets(queue, admin, status="active", reporter="other-user")["reporter"]) == 2
     narrowed = facets(queue, admin, status="all", category="Billing")
-    assert narrowed["category"] == {"Billing": 1, "~none": 3} and narrowed["status"] == {"active": 1, "resolved": 0}
+    assert narrowed["category"] == {"Billing": 1, "~none": 3} and narrowed["status"] == {
+        "open": 1,
+        "awaiting_customer": 0,
+        "resolved": 0,
+    }
     assert c.get(queue, headers=admin).json()["facets"] is None
     assert c.get(queue, headers=admin, params={"facets": "true", "offset": 1}).json()["facets"] is None
 
     mine = facets("/api/issues/mine", analyst, status="active")
     assert set(mine) == {"status", "category", "created"}
-    assert mine["status"] == {"active": 2, "resolved": 0} and mine["category"] == {"Billing": 1, "~none": 1}
+    assert mine["status"] == {"open": 2, "awaiting_customer": 0, "resolved": 0} and mine["category"] == {
+        "Billing": 1,
+        "~none": 1,
+    }
     assert set(ids("/api/issues/mine", analyst, reporter="other-user")) == set()
 
     assert ids(queue, admin, team="data") == ids(queue, admin)

@@ -162,12 +162,13 @@ function MyIssuesRoute() {
     searchPlaceholder: 'Title, message or #number…',
     table: {
       basePath: scopeHref(current, search),
-      viewer: onAssigned ? 'admin' : 'reporter',
+      viewer: onAssigned ? 'admin' : current === 'shared' ? 'participant' : 'reporter',
       showTeam: onAssigned,
     },
     messages: { loading: 'Loading…', empty: EMPTY[current] },
     panel: {
-      viewer: (detail) => (detail?.triage ? 'admin' : 'reporter'),
+      viewer: (detail) =>
+        detail?.triage ? 'admin' : current === 'shared' ? 'participant' : 'reporter',
       actions: (_detail, responderPanel) => responderPanel,
       responder: { onReassigned: () => update({ report: undefined }) },
       sheet: {
