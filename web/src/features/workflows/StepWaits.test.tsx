@@ -100,7 +100,10 @@ describe('A step that waits on the run page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
     expect(screen.getByText(/needs a note with your answer/)).toBeInTheDocument()
     expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(0)
-    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Go ahead' } })
+    const note = screen.getByRole('textbox', { name: 'Note' })
+    expect(note).toHaveAttribute('aria-required', 'true')
+    expect(screen.queryByText('Note (optional)')).not.toBeInTheDocument()
+    fireEvent.change(note, { target: { value: 'Go ahead' } })
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     await waitFor(() =>
       expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(1),

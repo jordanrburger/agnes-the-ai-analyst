@@ -154,7 +154,10 @@ function DecisionForm({
     >
       {takesNote(decision) && noting && (
         <FormGroup state={missing ? 'error' : undefined}>
-          <Label htmlFor={noteId}>{noteLabelOf(decision)}</Label>
+          <Label htmlFor={noteId}>
+            {noteLabelOf(decision)}
+            {decision.noteRequired && <Label.Required />}
+          </Label>
           <Textarea
             id={noteId}
             value={note}
@@ -162,6 +165,7 @@ function DecisionForm({
             maxLength={10000}
             autoFocus={asked}
             state={missing ? 'error' : undefined}
+            aria-required={decision.noteRequired ? true : undefined}
             aria-invalid={missing ? true : undefined}
             onValueChange={(next) => {
               setNote(next)
