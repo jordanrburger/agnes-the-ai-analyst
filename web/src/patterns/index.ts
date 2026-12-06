@@ -541,6 +541,7 @@ export { SignInStatus } from './SignInStatus'
 export { TITLE_ACRONYMS, keepAcronyms } from './titleText'
 export {
   FINISHED_WORD,
+  DONE_WORD,
   isMutedTone,
   RUN_FILTER_WORDS,
   runStatus,

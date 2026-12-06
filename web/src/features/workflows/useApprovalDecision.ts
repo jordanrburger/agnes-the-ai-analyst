@@ -4,6 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
+import { refreshInboxCount } from './inboxCount'
 import { ALL_OF } from './keys'
 import type { ApprovalAnswer, WorkflowApproval } from './types'
 
@@ -34,11 +35,13 @@ export function useApprovalDecision(
     setProblem(undefined)
     setReason('')
   }, [])
-  const refetch = (artifactId?: string | null) =>
-    Promise.all([
+  const refetch = (artifactId?: string | null) => {
+    refreshInboxCount(api, queryClient)
+    return Promise.all([
       ...(artifactId ? [queryClient.invalidateQueries({ queryKey: ALL_OF(artifactId) })] : []),
       ...refresh.map((key) => queryClient.invalidateQueries({ queryKey: key })),
     ])
+  }
   const mutation = useMutation({
     mutationFn: (picked: Choice) =>
       client.decideApproval(

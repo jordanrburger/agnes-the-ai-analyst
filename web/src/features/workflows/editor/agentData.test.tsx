@@ -225,7 +225,7 @@ describe('the data of an agent step', () => {
       CHOICES,
     )
     expect(rows.map((row) => [row.title, row.sub])).toEqual([
-      ['Axentra parts', 'Table · axentra_parts'],
+      ['Axentra parts', 'Table'],
       ['gone', 'Table'],
       ['Manuals', 'Collection'],
       ['col_raw', 'Not a collection binding of this workflow'],
@@ -254,7 +254,7 @@ describe('Agnes data in the step panel', () => {
     const group = screen.getByRole('region', { name: 'What the agent may use' })
     expect(within(group).getByRole('group', { name: 'Agnes data' })).toBeInTheDocument()
     expect(within(group).getByText('Axentra parts')).toBeInTheDocument()
-    expect(within(group).getByText('Table · axentra_parts')).toBeInTheDocument()
+    expect(within(group).queryByText('Table · axentra_parts')).toBeNull()
     expect(within(group).getByRole('textbox', { name: /Queries/ })).toHaveValue('30')
     const rows = within(group).getByRole('textbox', { name: /Rows/ })
     expect(rows).toHaveValue('')

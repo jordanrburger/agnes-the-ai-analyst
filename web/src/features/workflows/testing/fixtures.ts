@@ -168,6 +168,39 @@ export const READINESS_RED: WorkflowReadiness = {
   readiness_state: 'ready_to_activate',
   authority_epoch: 1,
   current_activation_id: 'a-1',
+  activation_impact: {
+    activation_id: 'a-1',
+    version_number: 1,
+    capped: false,
+    runs: [
+      {
+        id: 'run-open-1',
+        mode: 'live',
+        state: 'running',
+        trigger_kind: 'manual',
+        initiator_user_id: 'u1',
+        initiator_name: 'Dana',
+        created_at: '2026-12-05T09:00:00Z',
+        unsettled: false,
+        nested: false,
+        calling_workflow: null,
+        waits_for: [],
+      },
+      {
+        id: 'run-open-2',
+        mode: 'test',
+        state: 'running',
+        trigger_kind: 'manual',
+        initiator_user_id: 'u1',
+        initiator_name: 'Dana',
+        created_at: '2026-12-05T09:05:00Z',
+        unsettled: false,
+        nested: false,
+        calling_workflow: null,
+        waits_for: [],
+      },
+    ],
+  },
   changes: {
     against_version: 1,
     against_activation_id: 'a-1',
@@ -428,7 +461,7 @@ export const APPROVAL_DETAIL = {
   ...APPROVAL,
   state: 'pending',
   workflow_title: 'Support alerts',
-  workflow_url: `/workflows/${WF_ID}?tab=approvals`,
+  workflow_url: `/workflows/${WF_ID}?tab=runs&run=run-live`,
 }
 
 export const APPROVAL_UNVERIFIED = { ...APPROVAL, id: 'ap-3', content: null }

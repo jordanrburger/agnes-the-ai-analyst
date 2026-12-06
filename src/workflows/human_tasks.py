@@ -132,10 +132,9 @@ def escalation_target(
 
 
 def _person_name(user_id: str) -> str:
-    from src.repositories import users_repo
+    from src.workflows.step_waits import person_names
 
-    user = users_repo().get_by_id(user_id) or {}
-    return str(user.get("name") or user.get("email") or "someone")
+    return person_names([user_id]).get(user_id) or "someone"
 
 
 def assignee_for(ctx: StepContext) -> tuple[str | None, str | None]:
@@ -338,21 +337,39 @@ class HumanStepExecutor:
 
 
 def notice_text(ctx: StepContext, step_name: str) -> str:
-    from src.workflows.approvals import notice_context
+    from src.workflows.approvals import notice_context, step_title
 
-    context = notice_context(getattr(ctx, "artifact_id", None), step_name)
+    context = notice_context(getattr(ctx, "artifact_id", None), step_name, step_title(getattr(ctx, "body", None)))
     return context or f"Step {humanise_step(str(step_name))}"
+
+
+def _task_title_and_body(ctx: StepContext, task: Mapping[str, Any], label: str) -> tuple[str, str]:
+    from src.workflows.approvals import step_title
+    from src.workflows.notify import workflow_title
+
+    named = step_title(getattr(ctx, "body", None))
+    if not named:
+        return f"A workflow step waits for your answer{label}", notice_text(ctx, task["step_name"])
+    artifact_id = getattr(ctx, "artifact_id", None)
+    workflow = workflow_title(str(artifact_id)) if artifact_id else None
+    body = f"{workflow} \u00b7 waits for your answer" if workflow else "Waits for your answer"
+    return f"{named}{label}", body
 
 
 def notice_payload(ctx: StepContext, task: Mapping[str, Any], body: str | None = None) -> dict[str, Any]:
     label = " (test run)" if ctx.mode == "test" else ""
     message = task["state"] == "delivered"
+    if message:
+        title = f"A workflow sent you a message{label}"
+        text = body if body is not None else notice_text(ctx, task["step_name"])
+    else:
+        title, text = _task_title_and_body(ctx, task, label)
+        if body is not None:
+            text = body
     return {
         "kind": MESSAGE_KIND if message else TASK_KIND,
-        "title": f"A workflow sent you a message{label}"
-        if message
-        else f"A workflow step waits for your answer{label}",
-        "body": body if body is not None else notice_text(ctx, task["step_name"]),
+        "title": title,
+        "body": text,
         "url": f"/workflow-tasks/{task['id']}",
         "event_key": f"workflow-task:{task['id']}:{task['state']}",
         "target_type": TASK_TARGET,
@@ -455,7 +472,11 @@ def escalation_view(row: Mapping[str, Any], viewer_id: str | None) -> dict[str, 
 
 
 def item_view(
-    row: Mapping[str, Any], workflow_title: str | None = None, viewer_id: str | None = None
+    row: Mapping[str, Any],
+    workflow_title: str | None = None,
+    step_title: str | None = None,
+    final_step: bool = False,
+    viewer_id: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories.workflow_human_tasks_pg import may_answer
 
@@ -463,6 +484,8 @@ def item_view(
         "id": row["id"],
         "artifact_id": row.get("artifact_id"),
         "workflow_title": workflow_title,
+        "step_title": step_title,
+        "final_step": final_step,
         "state": row["state"],
         "run_id": row["run_id"],
         "step": row["step_name"],
@@ -492,7 +515,69 @@ def list_pending(
         rows = [r for r in rows if all(t in fold(f"{humanise_step(r['step_name'])} {r['task']}") for t in terms)]
     rows = rows[:limit]
     artifacts = artifacts_repo().get_many(sorted({str(r["artifact_id"]) for r in rows if r.get("artifact_id")}))
-    return [item_view(r, (artifacts.get(str(r.get("artifact_id"))) or {}).get("title"), user_id) for r in rows]
+    titles = step_titles(rows)
+    finals = final_steps(rows)
+    return [
+        item_view(
+            r,
+            (artifacts.get(str(r.get("artifact_id"))) or {}).get("title"),
+            titles.get(str(r["id"])),
+            finals.get(str(r["id"]), False),
+            user_id,
+        )
+        for r in rows
+    ]
+
+
+def final_steps(rows: list[Mapping[str, Any]]) -> dict[str, bool]:
+    from src.repositories import workflow_engine_repo, workflow_runs_repo
+
+    definitions: dict[str, dict[str, Any]] = {}
+    found: dict[str, bool] = {}
+    for row in rows:
+        run_id = str(row["run_id"])
+        if run_id not in definitions:
+            run = workflow_runs_repo().get(run_id) or {}
+            pinned = workflow_engine_repo().definition_for(run["activation_id"]) if run.get("activation_id") else None
+            definitions[run_id] = (pinned or {}).get("definition") or {}
+        steps = definitions[run_id].get("do")
+        leaf = str(row["step_name"]).rsplit("/", 1)[-1]
+        last = steps[-1] if isinstance(steps, list) and steps else None
+        found[str(row["id"])] = isinstance(last, dict) and list(last.keys()) == [leaf]
+    return found
+
+
+def step_titles(rows: list[Mapping[str, Any]]) -> dict[str, str | None]:
+    from src.repositories import workflow_engine_repo, workflow_runs_repo
+    from src.workflows.approvals import step_title
+    from src.workflows.definition_view import step_body
+
+    definitions: dict[str, dict[str, Any]] = {}
+    found: dict[str, str | None] = {}
+    for row in rows:
+        run_id = str(row["run_id"])
+        if run_id not in definitions:
+            run = workflow_runs_repo().get(run_id) or {}
+            pinned = workflow_engine_repo().definition_for(run["activation_id"]) if run.get("activation_id") else None
+            definitions[run_id] = (pinned or {}).get("definition") or {}
+        leaf = str(row["step_name"]).rsplit("/", 1)[-1]
+        found[str(row["id"])] = step_title(step_body(definitions[run_id], leaf))
+    return found
+
+
+def run_url(user: Any, user_id: str, row: Mapping[str, Any]) -> str | None:
+    from urllib.parse import quote
+
+    from src.workflows.engine.runs import RunRefused, authorize_run, run_for
+    from src.workflows.exposure import is_instance_owner
+
+    try:
+        root = run_for(str(row["root_run_id"]))
+        authorize_run(user, root, user_id, deputy_may_view=True)
+    except RunRefused:
+        return None
+    page = "/admin/service-workflows" if is_instance_owner(root["owner_user_id"]) else "/workflows"
+    return f"{page}/{quote(str(root['artifact_id']), safe='')}?tab=runs&run={quote(str(root['id']), safe='')}"
 
 
 def fold(text: str) -> str:
@@ -504,7 +589,41 @@ def humanise_step(name: str) -> str:
     return name.replace("_", " ").replace("-", " ")
 
 
-def view_task(task_id: str, user_id: str) -> dict[str, Any]:
+def workflow_url(user: Any, user_id: str, artifact_id: str | None) -> str | None:
+    from urllib.parse import quote
+
+    from app.artifacts.access import at_least, effective_level
+    from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+    from src.workflows.exposure import is_instance_owner
+
+    artifact = artifacts_repo().get(artifact_id) if artifact_id else None
+    if artifact is None or artifact_id is None:
+        return None
+    level = effective_level(user, artifact)
+    readable = level is not None and at_least(level, "read")
+    deputy = artifact.get("status") != "trashed" and workflow_authority_repo().is_active_deputy(
+        artifact_id, user_id, _now()
+    )
+    if not (readable or deputy):
+        return None
+    owner = (workflows_repo().get(artifact_id) or {}).get("owner_user_id")
+    page = "/admin/service-workflows" if owner and is_instance_owner(owner) else "/workflows"
+    return f"{page}/{quote(artifact_id, safe='')}"
+
+
+def given_answer(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    if row.get("state") != "answered":
+        return None
+    given = row.get("answer")
+    if isinstance(given, str):
+        try:
+            given = json.loads(given)
+        except ValueError:
+            return None
+    return given if isinstance(given, dict) else None
+
+
+def view_task(task_id: str, user_id: str, user: Any = None) -> dict[str, Any]:
     from src.repositories import artifacts_repo, workflow_human_tasks_repo
     from src.repositories.workflow_human_tasks_pg import may_view
 
@@ -514,7 +633,17 @@ def view_task(task_id: str, user_id: str) -> dict[str, Any]:
         raise NotEligible("no such task")
     context = repo.context_for(task_id) or {}
     artifact = artifacts_repo().get(context["artifact_id"]) if context.get("artifact_id") else None
-    return item_view({**row, **context}, (artifact or {}).get("title"), user_id)
+    view = item_view(
+        {**row, **context},
+        (artifact or {}).get("title"),
+        step_titles([row]).get(str(row["id"])),
+        final_steps([row]).get(str(row["id"]), False),
+        user_id,
+    )
+    view["run_url"] = run_url(user, user_id, row) if user is not None else None
+    view["workflow_url"] = workflow_url(user, user_id, context.get("artifact_id")) if user is not None else None
+    view["answer"] = given_answer(row)
+    return view
 
 
 def answer_problems(task: Mapping[str, Any], answer: Any) -> list[str]:

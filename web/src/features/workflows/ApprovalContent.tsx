@@ -103,13 +103,22 @@ function StringValue({ name, text }: { name: string; text: string }) {
 
 const MARKDOWN_LINES = 16
 
-type MarkdownView = 'preview' | 'exact'
+export type MarkdownView = 'preview' | 'exact'
 
 const LINK_OR_IMAGE = /\]\(|\]\[|<https?:|^[ \t]*\[[^\]\n]{1,200}\]:/m
 const HTML_TAG = /<\/?[a-z][a-z0-9-]{0,30}[\s/>]/i
 
-function MarkdownValue({ name, text }: { name: string; text: string }) {
-  const [view, setView] = useState<MarkdownView>('preview')
+export function MarkdownValue({
+  name,
+  text,
+  shown,
+}: {
+  name: string
+  text: string
+  shown?: MarkdownView
+}) {
+  const [picked, setView] = useState<MarkdownView>('preview')
+  const view = shown ?? picked
   const label = humanize(name)
   return (
     <Flagged
@@ -117,16 +126,18 @@ function MarkdownValue({ name, text }: { name: string; text: string }) {
       codes={<Text text={text} label={`${label} with codes`} transform={escapeHidden} />}
     >
       <div className="tw:flex tw:flex-col tw:gap-2">
-        <Segmented
-          type="single"
-          size="small"
-          aria-label={`Show ${label} as`}
-          value={view}
-          onValueChange={(next: string) => next && setView(next as MarkdownView)}
-        >
-          <Segmented.Item value="preview">Preview</Segmented.Item>
-          <Segmented.Item value="exact">Exact text</Segmented.Item>
-        </Segmented>
+        {shown === undefined && (
+          <Segmented
+            type="single"
+            size="small"
+            aria-label={`Show ${label} as`}
+            value={view}
+            onValueChange={(next: string) => next && setView(next as MarkdownView)}
+          >
+            <Segmented.Item value="preview">Preview</Segmented.Item>
+            <Segmented.Item value="exact">Exact text</Segmented.Item>
+          </Segmented>
+        )}
         {view === 'preview' ? (
           <>
             <ReadMore lines={MARKDOWN_LINES}>

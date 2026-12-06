@@ -1,5 +1,6 @@
 import { Button, ButtonInline, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note, pluralize } from '../../patterns'
@@ -11,6 +12,7 @@ import { ACTIVATION_VERSION_KEY, ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY 
 import {
   activationConsequences,
   activationHeadline,
+  openRunsWarning,
   otherChangesText,
   stepChangeText,
 } from './activationCopy'
@@ -128,6 +130,7 @@ export function useWorkflowControls(
   role: Role,
 ): WorkflowControls {
   const client = useMemo(() => workflowsApi(api), [api])
+  const router = useRouter()
   const queryClient = useQueryClient()
   const id = show?.artifact_id ?? ''
   const [activating, setActivating] = useState(false)
@@ -156,8 +159,8 @@ export function useWorkflowControls(
     enabled: (activating || mayOperate(show, role, 'activate')) && id !== '' && latest !== null,
   })
   const dialogReadiness = useQuery({
-    queryKey: READINESS_KEY(id, false, target),
-    queryFn: () => client.readiness(id, false, target),
+    queryKey: [...READINESS_KEY(id, false, target), 'impact'] as const,
+    queryFn: () => client.readiness(id, false, target, [], true),
     enabled: activating && id !== '' && target !== null,
   })
   const targetShown = target !== null && show?.version?.version_number === target
@@ -179,6 +182,7 @@ export function useWorkflowControls(
   const activeDefinition = activeShown
     ? show?.version?.definition
     : activeFetched.data?.version?.definition
+  const openWarning = openRunsWarning(dialogReadiness.data?.activation_impact, id, show?.instance)
   const baseline = dialogReadiness.data
     ? (dialogReadiness.data.current_activation_id ?? null)
     : undefined
@@ -235,11 +239,13 @@ export function useWorkflowControls(
   const readinessFailed = watching && readiness.isError
   const activateBlockedReason = !watching
     ? undefined
-    : readiness.isError
-      ? 'Could not check readiness - try again'
-      : blockingCount > 0
-        ? checksNeedAttention(blockingCount)
-        : undefined
+    : state.kind === 'paused'
+      ? 'The workflow is paused. Resume it first, then activate the version.'
+      : readiness.isError
+        ? 'Could not check readiness - try again'
+        : blockingCount > 0
+          ? checksNeedAttention(blockingCount)
+          : undefined
   const recheck = () => {
     void queryClient.invalidateQueries({ queryKey: READINESS_ALL(id) })
   }
@@ -304,7 +310,6 @@ export function useWorkflowControls(
   const canActivate =
     mayOperate(show, role, 'activate') &&
     hasVersion &&
-    !paused &&
     (show?.active_version !== latest || show?.needs_reactivation === true)
   const canDeactivate = mayOperate(show, role, 'deactivate') && show?.active_version != null
   const canPause = (role === 'deputy' || mayOperate(show, role, 'pause')) && state.kind === 'active'
@@ -497,6 +502,32 @@ export function useWorkflowControls(
               </ul>
             )}
           </div>
+        )}
+        {[openWarning?.willEnd, openWarning?.staysOpen].map(
+          (block) =>
+            block && (
+              <Note
+                key={block.heading}
+                heading={block.heading}
+                items={block.items.map((item) => ({
+                  id: item.id,
+                  tone: item.tone,
+                  title: item.title,
+                  detail: item.detail,
+                  action: item.href
+                    ? {
+                        label: item.label,
+                        onClick: () => {
+                          close()
+                          void router.navigate({ href: item.href as string })
+                        },
+                      }
+                    : undefined,
+                }))}
+              >
+                {block.footer}
+              </Note>
+            ),
         )}
         {consequencesLoading ? (
           <p className="tw:m-0 tw:text-sm">Checking what changes…</p>

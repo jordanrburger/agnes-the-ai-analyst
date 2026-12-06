@@ -30408,6 +30408,12 @@ export interface components {
             actions: components["schemas"]["ActionDeclaration"][];
             version?: number | null;
         };
+        ActivationImpactOut: {
+            activation_id: string;
+            capped: boolean;
+            runs: components["schemas"]["ImpactRunOut"][];
+            version_number: number;
+        };
         ActivityClaudeAccounts: {
             enterprise_org: number;
             no_account: number;
@@ -31523,6 +31529,12 @@ export interface components {
             data: components["schemas"]["AgentRunOut"][];
             since: string;
         };
+        AgentRunRefOut: {
+            agent_id: string;
+            agent_name?: string | null;
+            agent_run_id: string;
+            agent_slug?: string | null;
+        };
         AgentRunReviewOut: {
             cost_usd: number;
             duration_ms: number;
@@ -32029,6 +32041,7 @@ export interface components {
             } | null;
             contract?: string | null;
             created_at: string;
+            decision_reason?: string | null;
             destination_titles?: {
                 [key: string]: string;
             } | null;
@@ -32046,6 +32059,7 @@ export interface components {
             stage: number;
             state: string;
             step?: string | null;
+            step_title?: string | null;
             workflow_title?: string | null;
             workflow_url?: string | null;
         };
@@ -37499,7 +37513,7 @@ export interface components {
             read_only: boolean;
         };
         ConnectionToolsOut: {
-            source: components["schemas"]["ConnectionSourceOut"];
+            source: components["schemas"]["ConnectionSourceOut"] | null;
             tools: components["schemas"]["ConnectionToolOut"][];
         };
         ConnectorAck: {
@@ -43159,6 +43173,10 @@ export interface components {
             snapshot_dropped: boolean;
             user_id: string;
         };
+        ImpactCallingWorkflowOut: {
+            id: string;
+            title: string;
+        };
         ImpactComparisonOut: {
             basis: "same_topics" | "all_conversations";
             unattributed_conversations: number;
@@ -43187,6 +43205,25 @@ export interface components {
             share_verified: number | null;
             themes: components["schemas"]["NodeImpactOut"][];
             topics: components["schemas"]["NodeImpactOut"][];
+        };
+        ImpactRunOut: {
+            calling_workflow?: components["schemas"]["ImpactCallingWorkflowOut"] | null;
+            created_at: string;
+            id: string;
+            initiator_name?: string | null;
+            initiator_user_id?: string | null;
+            mode: "live" | "test";
+            nested: boolean;
+            state: string;
+            trigger_kind: string;
+            unsettled: boolean;
+            waits_for: components["schemas"]["ImpactWaitOut"][];
+        };
+        ImpactWaitOut: {
+            kind: "question" | "approval";
+            name?: string | null;
+            who: "person" | "owner" | "agent";
+            you: boolean;
         };
         ImportApplyRequest: {
             accept?: string[];
@@ -51600,6 +51637,9 @@ export interface components {
         RunConsoleDetailOut: {
             activity: components["schemas"]["ActivityOut"][];
             activity_truncated: boolean;
+            agent_runs?: {
+                [key: string]: components["schemas"]["AgentRunRefOut"];
+            };
             blocked_checks?: components["schemas"]["WorkflowCheckOut"][];
             cost: components["schemas"]["RunCostOut"];
             definition?: {
@@ -51672,13 +51712,39 @@ export interface components {
                 [key: string]: unknown;
             };
             reduced: boolean;
-            run: components["schemas"]["RunOut"];
+            run: components["schemas"]["RunDetailRunOut"];
             runs: {
                 [key: string]: unknown;
             }[];
             steps: {
                 [key: string]: unknown;
             }[];
+        };
+        RunDetailRunOut: {
+            activation_id: string;
+            artifact_id: string;
+            cancel_requested_at?: string | null;
+            created?: boolean | null;
+            created_at: string;
+            definition_version?: number | null;
+            error?: string | null;
+            error_code?: string | null;
+            finished_at?: string | null;
+            id: string;
+            initiator_user_id?: string | null;
+            mode: string;
+            owner_user_id: string;
+            parent_run_id?: string | null;
+            replay_context?: {
+                [key: string]: unknown;
+            } | null;
+            replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
+            seeded_from_run_id?: string | null;
+            started_at?: string | null;
+            started_from?: "jira" | null;
+            state: string;
+            trigger_kind: string;
         };
         RunEnd: {
             api_error_status?: number | null;
@@ -58752,6 +58818,7 @@ export interface components {
         WorkflowLastRun: {
             finished_at?: string | null;
             id: string;
+            reason?: string | null;
             started_at?: string | null;
             status: string;
         };
@@ -58802,6 +58869,7 @@ export interface components {
             paused_reason?: string | null;
         };
         WorkflowReadinessOut: {
+            activation_impact?: components["schemas"]["ActivationImpactOut"] | null;
             artifact_id: string;
             authority_epoch?: number | null;
             blocking_count: number;
@@ -58920,6 +58988,9 @@ export interface components {
             yours: boolean;
         };
         WorkflowTaskItem: {
+            answer?: {
+                [key: string]: unknown;
+            } | null;
             answer_schema: {
                 [key: string]: unknown;
             };
@@ -58928,14 +58999,18 @@ export interface components {
             created_at: string;
             escalation?: components["schemas"]["WorkflowTaskEscalation"] | null;
             expires_at: string;
+            final_step: boolean;
             id: string;
             run_id: string;
+            run_url?: string | null;
             state: string;
             step: string;
+            step_title?: string | null;
             task: string;
             task_parts?: components["schemas"]["WorkflowTaskPart"][] | null;
             test_run: boolean;
             workflow_title?: string | null;
+            workflow_url?: string | null;
         };
         WorkflowTaskList: {
             data: components["schemas"]["WorkflowTaskItem"][];
@@ -72442,6 +72517,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                offset?: number;
                 q?: string | null;
             };
             header?: {
@@ -115366,6 +115442,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                offset?: number;
                 q?: string | null;
             };
             header?: {
@@ -115411,6 +115488,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                offset?: number;
                 q?: string | null;
             };
             header?: {
@@ -115456,6 +115534,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                offset?: number;
                 q?: string | null;
             };
             header?: {
@@ -154101,6 +154180,7 @@ export interface operations {
         parameters: {
             query: {
                 connection: string;
+                probe?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -155452,6 +155532,7 @@ export interface operations {
             query?: {
                 version?: number | null;
                 probe?: boolean;
+                impact?: boolean;
                 acknowledged?: string[] | null;
             };
             header?: {

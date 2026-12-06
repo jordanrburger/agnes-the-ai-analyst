@@ -16,7 +16,7 @@ describe('Workflow approval page', () => {
     renderAt(PAGE, { [DETAIL]: () => json(APPROVAL_DETAIL) })
     expect(await screen.findByText(/Two customers cannot log in/)).toBeInTheDocument()
     expect(screen.getByText('Support alerts')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open the workflow' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open the run' })).toBeInTheDocument()
   })
 
   it('names the action in plain words without its contract id', async () => {
@@ -42,7 +42,7 @@ describe('Workflow approval page', () => {
   it('offers no link to a workflow the reader cannot open', async () => {
     renderAt(PAGE, { [DETAIL]: () => json({ ...APPROVAL_DETAIL, workflow_url: null }) })
     expect(await screen.findByText(/Two customers cannot log in/)).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Open the workflow' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open the run' })).toBeNull()
   })
 
   it('refetches after a refusal and drops the dialog and buttons once the approval is closed', async () => {

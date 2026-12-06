@@ -215,7 +215,13 @@ export function InboxPane({
               message="This notification is not in your Inbox any more, or it is further down the list."
             />
           ) : nativeHref ? (
-            <div style={{ padding: fullScreen ? '16px 0' : '20px 24px' }}>
+            <div
+              style={{
+                padding: fullScreen
+                  ? '16px max(16px, env(safe-area-inset-left, 0px))'
+                  : '20px 24px',
+              }}
+            >
               <PaneHostContext.Provider value={host}>
                 <NativePage
                   href={nativeHref}

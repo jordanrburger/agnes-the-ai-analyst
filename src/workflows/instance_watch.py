@@ -241,20 +241,27 @@ def report_job_failure(job_run_id: str, problems: list[Any]) -> bool:
     with workflow_watch_repo().evaluation_lock(artifact_id):
         if _open_keys(artifact_id):
             return False
-        _report(OUTAGE_SOURCE, artifact_id, [problem], {"title": artifact.get("title")}, complete=False)
+        state = {"title": artifact.get("title"), "run_id": root["id"]}
+        _report(OUTAGE_SOURCE, artifact_id, [problem], state, complete=False)
     return True
 
 
 def _report(
     source: str, artifact_id: str, problems: list[Any], state: dict[str, Any], *, complete: bool = True
 ) -> None:
+    from urllib.parse import quote
+
     from app.services.service_problems import report_problems
 
     title = " ".join(str(state.get("title") or "workflow").split())[:120]
+    url = f"/admin/service-workflows/{quote(artifact_id, safe='')}"
+    run_id = state.get("run_id")
+    if source == OUTAGE_SOURCE and run_id:
+        url += f"?tab=runs&run={quote(str(run_id), safe='')}"
     report_problems(
         f"{source}:{artifact_id}",
         problems,
         complete=complete,
         label=f"Service workflow {title}",
-        url=f"/admin/service-workflows/{artifact_id}",
+        url=url,
     )

@@ -21,6 +21,38 @@ SUMMARY_WINDOW_DEFAULT = timedelta(days=30)
 SUMMARY_WINDOW_MAX = timedelta(days=366)
 
 
+NESTED_REJECTION = "An approval in a nested workflow was refused."
+
+
+def rejection_reasons(rejected: dict[str, str], user: Any) -> dict[str, str]:
+    from app.artifacts.access import at_least
+    from src.repositories import workflow_approvals_repo
+    from src.workflows.engine.runs import _level
+
+    if not rejected:
+        return {}
+    editor: dict[str, bool] = {}
+    reasons: dict[str, str] = {}
+    for run_id, rows in workflow_approvals_repo().decisions_for_roots(list(rejected)).items():
+        denied = [r for r in rows if r["state"] == "denied" and (r.get("decision_reason") or "").strip()]
+        if not denied:
+            continue
+        row = denied[-1]
+        child = row.get("run_artifact_id")
+        if child and child != rejected.get(run_id):
+            if child not in editor:
+                editor[child] = at_least(_level(user, child), "manage")
+            if not editor[child]:
+                reasons[run_id] = NESTED_REJECTION
+                continue
+        reasons[run_id] = str(row["decision_reason"]).strip()
+    return reasons
+
+
+def rejection_reason(run_id: str, artifact_id: str, user: Any) -> str | None:
+    return rejection_reasons({run_id: artifact_id}, user).get(run_id)
+
+
 def initiator_names(user_ids: list[str | None]) -> dict[str, str]:
     from src.repositories import users_repo
 
@@ -119,13 +151,14 @@ def trigger_kind_of(trigger: Any) -> str | None:
     return None
 
 
-def list_summaries(artifact_ids: list[str], now: datetime | None = None) -> dict[str, dict[str, Any]]:
+def list_summaries(artifact_ids: list[str], user: Any, now: datetime | None = None) -> dict[str, dict[str, Any]]:
     from src.repositories import workflow_runs_repo
 
     moment = now or datetime.now(UTC)
     runs = workflow_runs_repo()
     latest = runs.latest_live_runs(artifact_ids)
     overview = runs.live_overview(artifact_ids)
+    reasons = rejection_reasons({run["id"]: aid for aid, run in latest.items() if run["state"] == "rejected"}, user)
     out: dict[str, dict[str, Any]] = {
         aid: {
             "last_run": (
@@ -134,6 +167,7 @@ def list_summaries(artifact_ids: list[str], now: datetime | None = None) -> dict
                     "status": run["state"],
                     "started_at": run["started_at"],
                     "finished_at": run["finished_at"],
+                    "reason": reasons.get(run["id"]),
                 }
                 if (run := latest.get(aid))
                 else None
@@ -356,6 +390,7 @@ def detail_view(
         "definition": definition.get("definition"),
         "field_origins": _field_origins(definition.get("definition")),
         "job_runs": _job_runs(str(root.get("root_run_id") or root["id"]), steps),
+        "agent_runs": _agent_runs(steps),
         **_version_test(root, definition),
     }
 
@@ -386,6 +421,36 @@ def _job_runs(root_run_id: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
             "summary": str(run.get("summary") or "") if run else None,
             "exit_code": run.get("exit_code") if run else None,
             "href": f"/apps/detail/{quote(slug, safe='')}{'?' + query if query else ''}#jobs",
+        }
+    return found
+
+
+def _agent_runs(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    from src.repositories import agent_runs_repo, agents_repo
+
+    with_run = [s for s in steps if s.get("agent_run_id")]
+    if not with_run:
+        return {}
+    rows = {}
+    for step in with_run:
+        run_id = str(step["agent_run_id"])
+        if run_id not in rows:
+            rows[run_id] = agent_runs_repo().get(run_id)
+    agents = agents_repo().get_by_ids(
+        [str(r["agent_id"]) for r in rows.values() if r and r.get("agent_id")], include_managed=True
+    )
+    found: dict[str, Any] = {}
+    for step in with_run:
+        run_id = str(step["agent_run_id"])
+        row = rows.get(run_id)
+        if not row or not row.get("agent_id"):
+            continue
+        agent = agents.get(str(row["agent_id"])) or {}
+        found[str(step["id"])] = {
+            "agent_run_id": run_id,
+            "agent_id": str(row["agent_id"]),
+            "agent_slug": agent.get("slug"),
+            "agent_name": agent.get("name"),
         }
     return found
 

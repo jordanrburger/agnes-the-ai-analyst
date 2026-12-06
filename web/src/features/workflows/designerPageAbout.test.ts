@@ -51,8 +51,16 @@ describe('designer page context', () => {
 
   it('names the open run, the runs list or the tab in the chip', () => {
     const base = { runs: undefined, version: null, head: 5 }
-    const run = pageAbout({ ...base, tab: 'runs', runId: 'wfr_f353', run: FAILED })
-    expect(run?.about.title).toBe('run wfr_f353 (failed)')
+    const run = pageAbout({
+      ...base,
+      tab: 'runs',
+      runId: 'wfr_f353',
+      run: FAILED,
+      now: new Date('2026-11-23T12:00:00Z'),
+    })
+    expect(run?.about.title).toMatch(/^live run · .+ \(failed\)$/)
+    expect(run?.about.title).not.toContain('wfr_f353')
+    expect(run?.about.hint).toBeUndefined()
     expect(run?.context).toMatchObject({ tab: 'runs', run_id: 'wfr_f353' })
     expect(pageAbout({ ...base, tab: 'runs', runId: null, run: undefined })?.about.title).toBe(
       'runs',
@@ -60,7 +68,9 @@ describe('designer page context', () => {
     expect(
       pageAbout({ ...base, tab: 'definition', runId: null, run: undefined })?.about.title,
     ).toBe('version 5')
-    expect(pageAbout({ ...base, tab: 'diagram', runId: null, run: undefined })).toBeNull()
+    expect(pageAbout({ ...base, tab: 'diagram', runId: null, run: undefined })?.about.title).toBe(
+      'the design',
+    )
   })
 
   it('says which version the Versions tab shows, not always the newest', () => {
@@ -92,5 +102,36 @@ describe('designer page context', () => {
       summary: 'x',
     })
     expect(copy({ tab: 'inbox' })?.page).toBeUndefined()
+  })
+})
+
+describe('a run that waits for someone else', () => {
+  const waiting = (you: boolean) =>
+    ({
+      run: { id: 'wfr_w1', mode: 'live', state: 'running', started_at: '2026-11-23T10:00:00Z' },
+      steps: [
+        {
+          id: 'st-1',
+          step_path: 'ask',
+          state: 'running',
+          waits_for: { kind: 'question', who: 'person', name: 'Bo Lindqvist', you },
+        },
+      ],
+      invocations: [],
+    }) as unknown as WorkflowRunDetail
+  const title = (you: boolean) =>
+    pageAbout({
+      runs: undefined,
+      version: null,
+      head: 5,
+      tab: 'runs',
+      runId: 'wfr_w1',
+      run: waiting(you),
+      now: new Date('2026-11-23T12:00:00Z'),
+    })?.about.title
+
+  it('names whom it waits for, and says you only when it waits for the viewer', () => {
+    expect(title(false)).toMatch(/\(waiting for Bo Lindqvist\)$/)
+    expect(title(true)).toMatch(/\(waiting for you\)$/)
   })
 })
