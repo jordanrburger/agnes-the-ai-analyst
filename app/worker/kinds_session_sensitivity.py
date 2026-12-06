@@ -147,10 +147,15 @@ class _Run:
         self.answers: dict[Hashable, Any] = {}
 
     def redecide_on_actions(self, deadline: float) -> None:
-        after = None
+        after = self.repo.redecide_cursor(self.digest)
         erase_after = erase_delay(self.config)
-        while time.monotonic() < deadline:
-            rows = self.repo.actions_stale_page(self.digest, REDECIDE_PAGE, after)
+        cap = self.config.redecide_max_per_run
+        pause = self.config.redecide_pause_ms / 1000
+        seen = 0
+        while time.monotonic() < deadline and (cap == 0 or seen < cap):
+            page = REDECIDE_PAGE if cap == 0 else min(REDECIDE_PAGE, cap - seen)
+            rows = self.repo.actions_stale_page(self.digest, page, after)
+            seen += len(rows)
             now = datetime.now(UTC)
             for row in rows:
                 try:
@@ -159,9 +164,13 @@ class _Run:
                     logger.warning(
                         "session sensitivity: re-deciding %s failed: %s", row["thread_id"], type(exc).__name__
                     )
-            if len(rows) < REDECIDE_PAGE:
+            if len(rows) < page:
+                self.repo.save_redecide_cursor(self.digest, None)
                 return
             after = (rows[-1]["source"], rows[-1]["thread_id"])
+            self.repo.save_redecide_cursor(self.digest, after)
+            if pause:
+                time.sleep(min(pause, max(0.0, deadline - time.monotonic())))
 
     def redecide_row(self, row: Mapping[str, Any], now: datetime, erase_after: timedelta) -> None:
         if missing_rule(stored_categories(row["categories"])[0], self.config.actions):

@@ -306,6 +306,33 @@ def test_changed_actions_redecide_stored_ratings_without_the_provider(job):
     assert job.row("s7")["decision"] == "erase"
 
 
+def _three_rated_and_actions_changed(job):
+    for thread_id in ("cap-1", "cap-2", "cap-3"):
+        _append(job.engine, thread_id, ["a", "b"], ENDED)
+        _received(job.engine, thread_id, ENDED)
+    job.run()
+    return {"personal": "restrict", "pii_high": "erase", "mnpi": "restrict"}
+
+
+def test_a_capped_run_redecides_up_to_the_cap_and_the_next_run_continues(job):
+    changed = _three_rated_and_actions_changed(job)
+    job.run(actions=changed, redecide_max_per_run=2)
+    assert len(_stale_for(job, changed)) == 1
+    job.run(actions=changed, redecide_max_per_run=2)
+    assert _stale_for(job, changed) == []
+
+
+def test_the_redecide_wave_pauses_between_pages(job, monkeypatch):
+    from app.worker import kinds_session_sensitivity
+
+    pauses = []
+    monkeypatch.setattr(kinds_session_sensitivity, "REDECIDE_PAGE", 1)
+    monkeypatch.setattr(kinds_session_sensitivity.time, "sleep", pauses.append)
+    changed = _three_rated_and_actions_changed(job)
+    job.run(actions=changed, redecide_pause_ms=50)
+    assert (pauses, _stale_for(job, changed)) == ([0.05] * 3, [])
+
+
 def test_a_providers_secrets_answer_is_ignored_while_the_action_is_off(job):
     _append(job.engine, "s-prov", ["a", "b"], ENDED)
     _received(job.engine, "s-prov", ENDED)

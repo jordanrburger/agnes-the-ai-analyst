@@ -1859,6 +1859,20 @@ current ones: it waits until the rating run and the threshold re-decide have
 caught up, which the next sweep after a rating run does. A rating without these
 stamps, and a session with an admin override, is erased as before.
 
+**How fast a changed action reaches stored ratings.** One rating run
+re-decides or scans at most `session_analysis.sensitivity.redecide.max_per_run`
+stored ratings (default 50000; 0 means no limit), in pages of 200 with
+`redecide.pause_ms` milliseconds between pages (default 0), and stops at the
+run's time budget either way. The next run continues where the last one
+stopped and starts over from the beginning once it has passed the end. The
+`secrets` scan is the costly part: it reads and masks each session's checked
+text, about 30 000 sessions of 40 KB a minute on one worker core, and adds
+about 600 MB of table and rating history per million sessions. Until a session is
+re-decided under the current actions, retention does not erase it, so while a
+wave over a large instance runs, erasure of the sessions it has not reached yet
+is deferred. Both keys are read on every run, so an admin can slow a wave down
+or speed it up while it runs.
+
 **Who reads what.** In this order:
 
 | # | Situation | Who reads the content |

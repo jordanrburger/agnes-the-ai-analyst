@@ -519,6 +519,9 @@ auth:
 #       min_tail_chars: 500
 #     error_after_attempts: 24
 #     concurrency: 8
+#     redecide:            # after an action changes, stored ratings are decided again
+#       max_per_run: 50000 # per rating run; the next run continues; 0 = no limit
+#       pause_ms: 0        # pause between pages of 200
 #     builtin:
 #       questions_version: 1
 #       categories:

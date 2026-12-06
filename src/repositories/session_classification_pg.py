@@ -30,6 +30,10 @@ _HISTORY = SessionClassificationHistory.__table__
 _ANSWERS = SessionSensitivityAnswer.__table__
 _STATE = SessionSensitivityState.__table__
 ENABLED_SINCE_KEY = "enabled_since"
+REDECIDE_CURSOR_KEY = "redecide_cursor"
+STALE_PROBE = 1000
+STALE_INDEX = "ix_session_classification_actions"
+_VALID_INDEX = sa.text("SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass(:name) AND indisvalid)")
 ANALYST_SOURCE = "analyst"
 CHAT_SOURCE = "chat"
 SOURCES = (ANALYST_SOURCE, CHAT_SOURCE)
@@ -488,6 +492,26 @@ class SessionClassificationPgRepository:
             )
         return result.rowcount or 0
 
+    def redecide_cursor(self, digest: str) -> tuple[str, str] | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(sa.select(_STATE.c.value).where(_STATE.c.key == REDECIDE_CURSOR_KEY)).scalar()
+        if not isinstance(value, dict) or value.get("digest") != digest:
+            return None
+        after = value.get("after")
+        if not isinstance(after, list) or len(after) != 2 or not all(isinstance(part, str) for part in after):
+            return None
+        return after[0], after[1]
+
+    def save_redecide_cursor(self, digest: str, after: tuple[str, str] | None) -> None:
+        value = {"digest": digest, "after": list(after) if after is not None else None}
+        stmt = pg_insert(_STATE).values(key=REDECIDE_CURSOR_KEY, value=value, updated_at=sa.func.now())
+        with self._engine.begin() as conn:
+            conn.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["key"], set_={"value": stmt.excluded.value, "updated_at": stmt.excluded.updated_at}
+                )
+            )
+
     def enabled_since(self) -> datetime:
         return self.record_enabled_since(datetime.now(UTC))
 
@@ -565,20 +589,46 @@ class SessionClassificationPgRepository:
         return result.rowcount > 0
 
     def actions_stale_page(self, digest: str, limit: int, after: tuple[str, str] | None = None) -> list[dict[str, Any]]:
+        stamped = _TABLE.c.versions["actions"].astext
+        rated = [_TABLE.c.purged_at.is_(None), _TABLE.c.rated_at.is_not(None)]
+        key = sa.tuple_(_TABLE.c.source, _TABLE.c.thread_id)
+        probes = [
+            sa.select(_TABLE.c.source, _TABLE.c.thread_id).where(*rated, where).order_by(*order).limit(STALE_PROBE)
+            for where, order in (
+                (stamped < digest, (stamped.desc(),)),
+                (stamped > digest, (stamped,)),
+                (stamped.is_(None), (stamped,)),
+            )
+        ]
         received = sa.case(
             (_TABLE.c.source == CHAT_SOURCE, _chat_activity(_TABLE.c.thread_id)),
             else_=_received_at(_TABLE.c.thread_id),
         )
-        conditions = [
-            _TABLE.c.purged_at.is_(None),
-            _TABLE.c.rated_at.is_not(None),
-            _TABLE.c.versions["actions"].astext.is_distinct_from(digest),
-        ]
-        if after is not None:
-            conditions.append(sa.tuple_(_TABLE.c.source, _TABLE.c.thread_id) > sa.tuple_(after[0], after[1]))
+        conditions = [*rated, stamped.is_distinct_from(digest)]
+        source: Any = _TABLE
         with self._engine.connect() as conn:
+            if conn.execute(_VALID_INDEX, {"name": STALE_INDEX}).scalar():
+                found = [tuple(row) for probe in probes for row in conn.execute(probe).all()]
+                if len(found) < STALE_PROBE:
+                    if not found:
+                        return []
+                    keys = (
+                        sa.func.unnest(
+                            sa.bindparam("sources", [pair[0] for pair in found], type_=ARRAY(sa.String)),
+                            sa.bindparam("threads", [pair[1] for pair in found], type_=ARRAY(sa.String)),
+                        )
+                        .table_valued("source", "thread_id")
+                        .render_derived(name="stale")
+                    )
+                    source = _TABLE.join(
+                        keys, sa.and_(_TABLE.c.source == keys.c.source, _TABLE.c.thread_id == keys.c.thread_id)
+                    )
+                    key = sa.tuple_(keys.c.source, keys.c.thread_id)
+            if after is not None:
+                conditions.append(key > sa.tuple_(after[0], after[1]))
             rows = conn.execute(
                 sa.select(_TABLE, sa.func.greatest(_TABLE.c.last_event_at, received).label("active_at"))
+                .select_from(source)
                 .where(*conditions)
                 .order_by(_TABLE.c.source, _TABLE.c.thread_id)
                 .limit(limit)
