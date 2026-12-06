@@ -70,7 +70,8 @@ it only removes copies.
 - **Helpers.** Delete a fixture or helper your deletions left unused, and nothing else.
 - **References.** `git grep` the deleted test's name across the repo: docs, runbooks and other tests
   sometimes cite it.
-- `.test_durations` refreshes itself (`update-test-durations.yml`); leave it alone.
+- Leave `.test_durations` alone: an entry of a deleted test is ignored, and the CI shards pack with
+  weights built from the merge queue's own runs (`shard-weights.yml`).
 
 ## 6. In the same PR as the change
 
