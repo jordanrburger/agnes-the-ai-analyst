@@ -10,8 +10,9 @@
   the exit code is 3.
 - The result holds the tests the newest full run collected, so a renamed or
   removed test drops out. A test's weight is the median of its time over the
-  full runs it passed in; a test that never passed (skipped, failed) keeps its
-  `--previous` weight, or gets none.
+  full runs it passed in at the first attempt: a test reported more than once in
+  a run was rerun there, and that run gives it no sample. A test without a
+  sample (skipped, failed, rerun) keeps its `--previous` weight, or gets none.
 - `check FILE` exits 1 unless FILE is a non-empty mapping of test ids to finite,
   non-negative seconds.
 """
@@ -24,6 +25,7 @@ import math
 import statistics
 import sys
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -60,6 +62,7 @@ def node_id(classname: str, name: str, files: set[str]) -> str | None:
 
 def read_run(run_dir: Path, files: set[str]) -> Run:
     run = Run(run_dir.name)
+    attempts: Counter[str] = Counter()
     for report in sorted(run_dir.glob(REPORT_GLOB)):
         run.reports += 1
         for case in ET.parse(report).iter("testcase"):
@@ -67,9 +70,13 @@ def read_run(run_dir: Path, files: set[str]) -> Run:
             if node is None:
                 continue
             run.collected.add(node)
+            attempts[node] += 1
             if any(case.find(tag) is not None for tag in NOT_PASSED):
                 continue
-            run.passed[node] = max(run.passed.get(node, 0.0), float(case.get("time") or 0))
+            run.passed[node] = float(case.get("time") or 0)
+    for node, count in attempts.items():
+        if count > 1:
+            run.passed.pop(node, None)
     return run
 
 

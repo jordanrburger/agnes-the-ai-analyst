@@ -43,7 +43,11 @@ def test_weights_are_the_median_over_full_runs_of_the_tests_the_newest_run_colle
     (tree / "previous.json").write_text(
         json.dumps({"tests/test_a.py::test_skipped": 4.0, "tests/test_a.py::test_gone": 9.0})
     )
-    for run, a_time, extra in (("101", 1.0, "test_gone"), ("102", 5.0, "test_gone"), ("103", 2.0, "test_new")):
+    for run, a_time, extra, p_cases in (
+        ("101", 1.0, "test_gone", [_case("tests.db_pg.test_p", "test_p", 3.0)]),
+        ("102", 5.0, "test_gone", [_case("tests.db_pg.test_p", "test_p", 7.0)]),
+        ("103", 2.0, "test_new", [_case("tests.db_pg.test_p", "test_p", t) for t in (60.0, 4.0)]),
+    ):
         _report(
             runs,
             run,
@@ -57,7 +61,7 @@ def test_weights_are_the_median_over_full_runs_of_the_tests_the_newest_run_colle
                 _case("tests.test_b", "test_b", 1.0),
             ],
         )
-        _report(runs, run, "ci-results-test-pg-1", [_case("tests.db_pg.test_p", "test_p", 7.0)])
+        _report(runs, run, "ci-results-test-pg-1", p_cases)
     _report(runs, "104", "ci-results-test-shard-1", [_case("tests.test_a", "test_one[x]", 100.0)])
     _report(runs, "105", "ci-results-test-pg-1", [_case("tests.db_pg.test_p", "test_p", 100.0)])
     _report(runs, "105", "ci-results-test-shard-1", [_case("tests.test_a", "test_one[x]", 100.0)])
@@ -66,7 +70,7 @@ def test_weights_are_the_median_over_full_runs_of_the_tests_the_newest_run_colle
 
     assert code == 0
     assert weights == {
-        "tests/db_pg/test_p.py::test_p": 7.0,
+        "tests/db_pg/test_p.py::test_p": 5.0,
         "tests/test_a.py::TestGroup::test_in_class": 0.5,
         "tests/test_a.py::test_new": 3.0,
         "tests/test_a.py::test_one[x]": 2.0,
