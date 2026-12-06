@@ -206,7 +206,7 @@ export function openRunsWarning(
     endNotes.push(`A test run of version ${version} ends too.`)
   if (ending.some((run) => run.nested))
     endNotes.push(
-      'A run of another workflow that waits inside this one fails as "the nested workflow changed" at its next check. That failure counts toward pausing that other workflow.',
+      'A run of another workflow that waits inside this one fails at its next check, because this workflow is no longer active at the version that workflow was activated with. That failure counts toward pausing that other workflow.',
     )
   endNotes.push('Tests of other saved versions are not affected.')
   const atLeast = impact.capped ? 'at least ' : ''
