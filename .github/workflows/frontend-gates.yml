@@ -115,6 +115,9 @@ jobs:
     if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.mode != 'none' }}
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-2cpu' || 'ubuntu-latest' }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
@@ -205,7 +208,7 @@ jobs:
           fi
 
       - name: Run client-navigation smoke
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.start_agnes.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.start_agnes.outcome == 'success' && (github.event_name != 'merge_group' || !failure()) }}
         working-directory: web
         env:
           CI: "1"
@@ -228,6 +231,14 @@ jobs:
             web/gates/output/uvicorn-*.log
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
 
   frontend-gates:
     needs: [decide, gates]
