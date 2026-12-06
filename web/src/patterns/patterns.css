@@ -2029,7 +2029,7 @@ tr.is-expired,
 }
 .fbar-chip__edit:focus-visible {
   outline: var(--ds-focus-outline);
-  outline-offset: var(--ds-focus-outline-offset);
+  outline-offset: calc(var(--ds-focus-outline-offset) - 2.5px);
   border-radius: 4px;
 }
 .fbar-chip__label {
