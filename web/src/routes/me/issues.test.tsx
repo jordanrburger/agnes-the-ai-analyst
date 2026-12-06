@@ -120,8 +120,7 @@ const STATUS_FACETS = {
   category: [{ value: 'performance', count: 1 }],
 }
 
-const byDefault = (c: { query: URLSearchParams }) =>
-  c.query.getAll('status').join() === 'active'
+const byDefault = (c: { query: URLSearchParams }) => c.query.getAll('status').join() === 'active'
 
 function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
   handlers.set('GET /api/issues/mine', (req) => {
