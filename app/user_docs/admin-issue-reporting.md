@@ -48,7 +48,8 @@ or an email address.
   and when its reporter replies.
 - [Issue reports](/admin/issues), for admins: every report, its conversation,
   its status and who holds it, searched by title, message, reporter or
-  number (`#42`). After a reporter or commenter’s account is deleted, their
+  number (`#42`). The number beside the title counts the reports that match,
+  and the page address keeps the Open, Resolved or All choice. After a reporter or commenter’s account is deleted, their
   reports and comments show **Deleted user**. The recorded addresses are
   kept in the report history.
 - [Issue triage](/admin/issues/triage), for admins: each team's open reports

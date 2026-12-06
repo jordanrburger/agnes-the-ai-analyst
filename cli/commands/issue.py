@@ -271,7 +271,10 @@ def list_issues(
         )
     truncated = body.get("truncated")
     if truncated:
-        typer.echo(f"… showing {truncated['limit']} of {truncated['total']} — raise --limit")
+        typer.echo(
+            f"… showing {truncated['limit']} of {truncated['total']}: --limit reads at most 500, "
+            "narrow the rest with --search or --status"
+        )
 
 
 @issue_app.command("show")
@@ -387,7 +390,10 @@ def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str, s
         )
     truncated = body.get("truncated")
     if truncated:
-        typer.echo(f"… showing {truncated['limit']} of {truncated['total']} — raise --limit")
+        typer.echo(
+            f"… showing {truncated['limit']} of {truncated['total']}: --limit reads at most 500, "
+            "narrow the rest with --search or --status"
+        )
 
 
 @issue_app.command("resolve")
