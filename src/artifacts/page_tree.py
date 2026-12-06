@@ -5,7 +5,7 @@ from typing import Any
 
 from src.artifacts.errors import ArtifactError
 
-MAX_DEPTH = 11
+MAX_DEPTH = 30
 SWITCH = "confluence_import"
 
 

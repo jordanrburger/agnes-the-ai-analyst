@@ -914,6 +914,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
+    "/api/me/sessions/ratings/history": ("sessions ratings", "session_ratings"),
+    "/api/me/sessions/ratings/{source}/{thread_id}/report": ("sessions report", "session_rating_report"),
     "/api/admin/session-analysis/sensitivity/backfill/estimate": (
         "admin sensitivity-backfill",
         "admin_session_sensitivity_backfill_estimate",
@@ -1731,6 +1733,14 @@ _EXCHANGE_POLICY_REASON = (
     "No MCP tool: the agent's side is `/api/v1/own-sharing-rules`, set only from a chat the owner types"
 )
 
+_KNOWLEDGE_IMPORT_REASON = (
+    "Admin browser flow connecting Confluence for a knowledge import and reading what it holds: OAuth consent "
+    "and callback, a write-only API token and client-secret store, the read-only inventory run, its cancel and "
+    "report, and closing the import. No analyst CLI/MCP analogue: vault writes and credential connects are "
+    "never MCP-exposed, and the inventory reads one organisation-wide Confluence under an admin's own "
+    "Atlassian credential; admins use the Artifacts page panel."
+)
+
 _CHANNEL_CONTEXT_REASON = (
     "contributed channel context: what a person lends into a channel, the guard rails on it, and the owner's "
     "approvals and blocks. Listing, reading, adding and withdrawing one's own contributions and reading the "
@@ -2430,6 +2440,11 @@ _EXEMPT: dict[str, str] = {
         "every session's sensitivity scores for a super admin; reachable from the CLI as `agnes sessions ratings "
         "--all`, but no MCP tool, because an agent must not be able to list which sessions hold restricted content "
         "and how they scored (the `session_ratings` tool covers the caller's own)"
+    ),
+    "/api/admin/session-analysis/sensitivity/history": (
+        "earlier ratings of sessions for a super admin; reachable from the CLI as `agnes sessions ratings "
+        "--history --all`, but no MCP tool, because an agent must not be able to list how every session scored over "
+        "time (the `session_ratings` tool with `history` covers the caller's own)"
     ),
     "/api/admin/session-analysis/sensitivity/backfill": (
         "queues paid sensitivity rating over a date range; reachable from the web page and `agnes admin "
@@ -4556,6 +4571,12 @@ _EXEMPT: dict[str, str] = {
         "telemetry web-journeys`. No MCP tool: an agent has no business "
         "reading every caller's page-load/first-token timings."
     ),
+    "/api/admin/telemetry/web-events": (
+        "admin-only read of browser activity telemetry (pages, errors, actions, "
+        "load times, one person's timeline), same reasoning as web-journeys above. "
+        "CLI surface `agnes admin telemetry web-events`. No MCP tool: an agent has "
+        "no business reading what a person did in the browser."
+    ),
     "/api/admin/processes/restart": (
         "admin-only request to restart Agnes's own processes (spec 2026-09-29). "
         "CLI surface `agnes admin process restart`. No MCP tool: an operator "
@@ -4584,6 +4605,13 @@ _EXEMPT: dict[str, str] = {
         "measure long tasks or layout shift on) and no MCP tool for the same "
         "reason an agent has no browser to instrument. The admin-facing "
         "aggregate read is the triple-surface-classified sibling right above."
+    ),
+    "/api/telemetry/web-events": (
+        "the browser's automatic report of pageviews, actions, errors and timings "
+        "— browser instrumentation fired by client_diag.js, never a user- or "
+        "agent-invoked action. No CLI surface (a terminal has no page) and no MCP "
+        "tool (an agent has no browser). The admin read is the classified sibling "
+        "`/api/admin/telemetry/web-events`."
     ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/source": _PROMPTS_REASON,
@@ -4625,6 +4653,22 @@ _EXEMPT: dict[str, str] = {
         "(Keboola token, BigQuery SA JSON). Write-only, no analyst CLI/MCP analogue — "
         "instance admins set these once via the /admin/datasource-credentials UI."
     ),
+    "/api/knowledge-imports": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/token": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/confluence/callback": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/confluence/client-secret": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/close": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/inventory": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/cancel": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/report": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/plans": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/plans/{plan_id}": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/runs": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/runs/{run_id}": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/runs/{run_id}/cancel": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/runs/{run_id}/evidence": _KNOWLEDGE_IMPORT_REASON,
+    "/api/knowledge-imports/{import_id}/verifications": _KNOWLEDGE_IMPORT_REASON,
     "/api/admin/validate-gws-credentials": (
         "Admin-only format check for the GWS OAuth client_id used by the "
         "/admin/datasource-credentials UI 'Test' button. No network call, no "

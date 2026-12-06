@@ -1269,6 +1269,28 @@ class ArtifactsPgRepository:
             },
         )
 
+    def mark_imported(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        *,
+        origin: str,
+        imported_from: dict[str, Any],
+        progress: dict[str, Any],
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET origin = :origin, imported_from = CAST(:imported AS jsonb), "
+                "import_progress = CAST(:progress AS jsonb) WHERE id = :id AND import_state IS NULL"
+            ),
+            {
+                "id": artifact_id,
+                "origin": origin,
+                "imported": json.dumps(imported_from),
+                "progress": json.dumps(progress),
+            },
+        )
+
     def set_import_cover(self, conn: Connection, artifact_id: str, key: str, sha256: str) -> None:
         conn.execute(
             sa.text(

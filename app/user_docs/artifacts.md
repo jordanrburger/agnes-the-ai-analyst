@@ -1580,6 +1580,97 @@ The person named first (the local author or recorder) is whoever imported the
 artifact. While an import is running, or after it failed, the artifact is not
 visible anywhere, not even to its owner.
 
+## Connecting Confluence for a knowledge import
+
+Where your administrator has turned on the Confluence import, an admin finds **Import knowledge**
+in the **⋯** menu of the [Artifacts](/artifacts) page header. It opens a panel that connects
+Confluence Cloud, shows what it holds and imports one Space, in four steps: **Connect**,
+**Inventory**, **Report** and **Import**.
+
+- **Connect with Atlassian.** You are sent to Atlassian to approve read-only access, then
+  returned to the page. The panel shows who is connected and to which site. It needs the
+  Confluence OAuth client id in Instance settings under Integrations, the client secret (saved from the panel) and
+  the public URL; the panel names whichever is missing.
+- **API token.** The fallback, under **Use an API token instead**: the site, the email of the Atlassian account
+  and an API token. It is checked with one read before it is stored.
+- **One site only.** An instance connects only to the site named in Instance settings under Integrations, as
+  **Allowed Confluence site**; with it empty every connection is refused.
+- **Inventory.** **Start the inventory** reads the structure of Confluence and counts it:
+  spaces (also archived ones), pages, folders, whiteboards and databases that have pages under them, and attachments. Page
+  restrictions are read later, in the permissions step, for the spaces you select. It copies no page content. It can take a while on a large
+  site, shows how far it is, can be cancelled, and picks up where it stopped when you start
+  it again. If Atlassian asks it to slow down it waits and continues by itself.
+- **Report.** What the inventory found, as the connected account sees it: totals, a table of
+  spaces with their pages, attachments and who can read them, how old the
+  pages are, the largest files, and groups an administrator asked to flag. Anything it could not
+  read (a space or page Atlassian refused, or a part the Atlassian approval does not cover) is
+  listed under **Coverage** and marks the report incomplete. If the connection to Atlassian drops, the inventory waits a minute and tries again; it stops only after ten failures in a row.
+- **Import.** Pick one Space from the list (with its pages, files and size) and choose **Check the plan**.
+  {{ brand }} reads the Space and shows what it would create: how many Spaces, artifacts and pages, what is left out,
+  and the tree of Spaces with their sizes. Nothing is created until you choose **Confirm and start the import**;
+  if the Space changed in Confluence in between, the import stops and you check the plan again. The Confluence
+  Space becomes a Space in Artifacts, with its home page as the Space's own artifact. Each page under it with up
+  to 100 pages in all becomes one artifact with a page tree; a page with more pages under it becomes a nested
+  Space (up to three levels), and a folder is grouped the same way. Everything is owner-only, with every
+  version of every page, the comments and replies, the original authors and dates, the files with their own
+  names, and Confluence as its Origin. A Space only groups artifacts for reading and lists what is inside it; it
+  does not share them, and sharing is a later step. The panel shows
+  "Importing artifact 3 of 12" and, when it ends, links to the top Space and the artifacts and a list of what was left out and why.
+  A page or folder with a restriction in Confluence, and everything under it, is never imported; neither is
+  anything whose restrictions could not be read. A page whose content Confluence returns too large to read even one
+  version at a time makes its whole artifact fail, with the reason in the list; the other artifacts still import.
+  When something was left out, text that Confluence builds from
+  other pages (page lists, includes, Jira) is replaced by a link to the page. A Child pages list becomes a list of links to the child pages imported into the same artifact, wherever it was in the page. A mention of a person becomes
+  the text @ and their name (or @user: and their account id when the name cannot be read), a link to a known
+  Confluence screen with nothing to open in {{ brand }} (a profile, a label, create page, search, a Space overview)
+  keeps its text without the link, and links in comments are rewritten like links in pages. A link by page title
+  (/display/) or to a blog post points to that page or post. A Confluence interface icon becomes its alt text;
+  without one, expand and collapse arrows are left out and any other icon becomes its file name in brackets, such
+  as [accept], which **Verify** lists as a difference. Any other link to Confluence stays a link.
+  Stop the import at any time; run it again for the same Space to retry what failed:
+  what is already imported is skipped. A slow or failed Confluence request is tried again a few times. If
+  Confluence still cannot be reached, the import or a **Verify** check waits a minute and continues; after ten
+  such outages in a row with no artifact or page finished in between, it stops with the reason unreachable
+  (Confluence did not answer) or upstream_error (Confluence answered with a server error). A link between imported pages opens the imported page in {{ brand }}, also
+  across Spaces and when the target Space is imported later; a page that was not imported shows a short notice
+  with a link to the original while the allowed site is set. When every artifact imported from a Space is in the
+  trash, **Import again** imports the Space as new artifacts. A new import of a Space whose earlier imported
+  artifacts are in the trash stops before it creates anything: restore them, or delete them from the trash for
+  good, and run the import again. With Sheets turned on, a Confluence database becomes
+  a Sheet in the same Space: one header row with the column names, then one row per entry, people by name and
+  numbers as numbers. Its page in the imported artifact links to the Sheet, and links to the database from other
+  pages open that page. A Confluence link inside a cell becomes a link to the imported page in {{ brand }}. Files and
+  links to other entries in a cell cannot be kept and are shown as their id. A database with more cells than a Sheet
+  can hold, one Confluence will not list, or one imported with Sheets turned off stays a page that only links to
+  Confluence, and the import reports it. Personal Spaces are not imported. It needs knowledge spaces and the Space
+  reader turned on.
+- **Verify.** Once a Space has been imported, **Verify** checks that nothing was lost before you switch
+  Confluence off. It reads the Space in Confluence again, independently of the import, and compares it with what
+  {{ brand }} stored: every page, every version (title, date, author and version message), the visible text, numbers,
+  links, images, tables and code blocks of each version, every file version byte for byte, every comment and reply
+  with its author, date and resolution, and every link between pages. It changes nothing. The verdict is
+  **Nothing lost** only when Confluence returned every list completely and every item matches; anything it could
+  not check counts against the verdict. A database converted into a Sheet is read again and compared cell by cell
+  with the Sheet readers see; one that was not converted, a cell with a file or an entry link, a link in a cell to
+  a page that is not imported, and a database page that does not link to its Sheet count against the verdict. Blog posts, whiteboards,
+  embeds and comments on files are not imported, so a Space that has them is never ready. A content change made in Confluence after the import is
+  marked as such, also when it happens while the check runs: before the verdict {{ brand }} reads every page's comments
+  and files again and rereads what it stored. Only links to Confluence itself count against the verdict; links
+  to Jira or Service Desk on the same site do not. A link to a page in another Space that is not imported yet is
+  listed under its own heading with that Space's key; a link to a page that no longer exists in Confluence is
+  missing. The panel lists what needs attention by kind (up to 200 of each) and
+  offers the full check results as a download. A check is shown only for the Space's latest import; after a new
+  import, verify again. Folders, whiteboards, databases and embeds are also looked up through Confluence's search of
+  the Space; when the search fails, that part counts as not read completely. The check covers only the content the
+  connected Confluence account can see, and a Space that keeps changing during the check should be frozen in
+  Confluence first.
+- **End import.** Disconnects Confluence and wipes the stored credentials for good. An import also closes by itself
+  14 days after it was connected, whatever happened in between, so a forgotten connection
+  does not keep access.
+
+Stored credentials are never shown again, not even to admins.
+
+
 ## Exporting an artifact
 
 An Editor (or an admin) can download a whole artifact as one ZIP file. Unzip it

@@ -10,7 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.api.admin_session_taxonomy_health import window_since
 from app.auth.access import require_admin
 from app.auth.session_sensitivity import actor_reaches_restricted
-from app.api.session_sensitivity_models import RatingsPage, rating_out
+from app.api.session_sensitivity_models import (
+    RatingHistoryPage,
+    RatingsPage,
+    history_after,
+    rating_history_page,
+    rating_out,
+)
 from app.auth.super_admin import SUPER_ADMIN_REQUIRED, require_super_admin, require_transcript_access
 from app.cursor import MAX_OFFSET
 from app.instance_config import get_session_sensitivity_config, get_session_sensitivity_hold_days
@@ -185,8 +191,8 @@ def require_rating_store() -> Any:
     return session_classification_repo()
 
 
-def ratings_page(user_id: str | None, limit: int, offset: int) -> RatingsPage:
-    total, rows = session_classification_repo().ratings_page(user_id=user_id, limit=limit, offset=offset)
+def ratings_page(user_id: str | None, limit: int, offset: int, q: str | None = None) -> RatingsPage:
+    total, rows = session_classification_repo().ratings_page(user_id=user_id, limit=limit, offset=offset, q=q)
     return RatingsPage(total=total, offset=offset, limit=limit, rows=[rating_out(row) for row in rows])
 
 
@@ -199,12 +205,33 @@ def _require_restricted_reach(user: dict) -> None:
 def all_ratings(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    q: str | None = Query(None, max_length=200, description="Only thread ids that contain this text."),
     user: dict = Depends(require_super_admin),
 ) -> RatingsPage:
     """Every stored rating with its scores, newest first. Super admins only, in super admin mode."""
     _require_restricted_reach(user)
     sensitivity_config()
-    return ratings_page(None, limit, offset)
+    return ratings_page(None, limit, offset, q)
+
+
+@router.get("/history", response_model=RatingHistoryPage)
+def rating_history(
+    source: Literal["analyst", "chat"] | None = Query(None),
+    thread_id: str | None = Query(None, min_length=1),
+    limit: int = Query(50, ge=1, le=200),
+    cursor: str | None = Query(None, description="`next_cursor` of the previous page."),
+    user: dict = Depends(require_super_admin),
+) -> RatingHistoryPage:
+    """Earlier ratings of sessions, newest first. The current rating is in `/ratings`. Super admins only, in super admin mode."""
+    _require_restricted_reach(user)
+    sensitivity_config()
+    if thread_id is not None and source is None:
+        raise HTTPException(status_code=422, detail="thread_id needs source")
+    after = history_after(cursor)
+    rows, more = session_classification_repo().history_page(
+        source=source, thread_id=thread_id, limit=limit, after=after
+    )
+    return rating_history_page(rows, more, limit)
 
 
 @router.post("/backfill/estimate", response_model=BackfillEstimateOut)

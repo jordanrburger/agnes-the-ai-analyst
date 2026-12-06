@@ -249,7 +249,7 @@ def test_worker_loop_default_spawns_heavy_light_and_agent_but_not_extraction(wor
     names = asyncio.run(_lane_task_names(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert sum(n.startswith("worker-heavy-") for n in names) == 1
-    assert sum(n.startswith("worker-light-") for n in names) == 2
+    assert sum(n.startswith("worker-light-") for n in names) == 16
     assert sum(n.startswith("worker-agent-") for n in names) == 4
     assert sum(n.startswith("worker-extraction-") for n in names) == 0
     assert sum(n.startswith("worker-interactive-") for n in names) == 0
@@ -314,7 +314,7 @@ def test_worker_executor_is_shut_down_when_the_loop_exits(worker_db, monkeypatch
     asyncio.run(_run_and_cancel(runtime.worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert len(created) == 1
-    assert created[0]._max_workers == 2 + runtime._MAX_WORKFLOW_SLOTS + runtime._PERSON_CONCURRENCY
+    assert created[0]._max_workers == runtime._MAX_LIGHT_CONCURRENCY + runtime._MAX_WORKFLOW_SLOTS + runtime._PERSON_CONCURRENCY
     assert created[0]._shutdown
 
 
@@ -337,7 +337,7 @@ def test_worker_loop_spawns_all_three_lanes_when_selected(worker_db, monkeypatch
     names = asyncio.run(_lane_task_names(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert sum(n.startswith("worker-heavy-") for n in names) == 1
-    assert sum(n.startswith("worker-light-") for n in names) == 2
+    assert sum(n.startswith("worker-light-") for n in names) == 16
     assert sum(n.startswith("worker-extraction-") for n in names) == 1
 
 
@@ -351,7 +351,7 @@ def test_worker_loop_spawns_configured_extraction_slot_count(worker_db, monkeypa
     names = asyncio.run(_lane_task_names(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert sum(n.startswith("worker-heavy-") for n in names) == 1
-    assert sum(n.startswith("worker-light-") for n in names) == 2
+    assert sum(n.startswith("worker-light-") for n in names) == 16
     assert sum(n.startswith("worker-extraction-") for n in names) == 3
 
 
@@ -1896,6 +1896,16 @@ def test_workflow_runs_get_a_lane_of_their_own_with_live_slots(monkeypatch):
     assert [runtime._slot_open(WORKFLOW_LANE, i) for i in range(4)] == [True, True, True, False]
     slots["value"] = 1
     assert [runtime._slot_open(WORKFLOW_LANE, i) for i in range(2)] == [True, False]
+
+
+@pytest.mark.parametrize(("configured", "open_slots"), [(5, 5), ("many", 2), (40, 16), (None, 2)])
+def test_the_light_lane_claims_with_as_many_slots_as_configured_now(monkeypatch, configured, open_slots):
+    from app.worker import runtime
+    from app.worker.registry import LIGHT_LANE
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda section, key, default=None: configured)
+    opened = [runtime._slot_open(LIGHT_LANE, i) for i in range(runtime._MAX_LIGHT_CONCURRENCY)]
+    assert sum(opened) == open_slots and opened == sorted(opened, reverse=True)
 
 
 def test_filtered_runs_get_a_lane_of_their_own_next_to_light():

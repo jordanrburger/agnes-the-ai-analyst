@@ -1027,6 +1027,7 @@ async def delete_user(
             raise
         raise _owned_content_conflict(owned) from None
     _resolve_deleted_offer_notices(offer_ids)
+    await run_in_threadpool(_erase_browser_events, target["id"])
     _audit(conn, user["id"], "user.delete", user_id, {"email": target_email})
 
     if hard:
@@ -1035,6 +1036,17 @@ async def delete_user(
         await run_in_threadpool(
             _purge_user_chat_data, conn, request, target_email, actor_id=user["id"], target_user_id=target["id"]
         )
+
+
+def _erase_browser_events(user_id: str) -> None:
+    from src.repositories import RequiresPostgresBackend, web_journeys_repo
+
+    try:
+        web_journeys_repo().delete_events_for_user(user_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("user delete: browser events of %s could not be erased", user_id)
 
 
 @router.post("/{user_id}/reset-password", response_model=ResetPasswordResponse)

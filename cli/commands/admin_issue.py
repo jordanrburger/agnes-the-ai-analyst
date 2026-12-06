@@ -128,7 +128,10 @@ def list_queue(
         )
     truncated = body.get("truncated")
     if truncated:
-        typer.echo(f"… showing {truncated['limit']} of {truncated['total']} — raise --limit")
+        typer.echo(
+            f"… showing {truncated['limit']} of {truncated['total']}: --limit reads at most 500, "
+            "narrow the rest with --search or --status"
+        )
 
 
 @admin_issue_app.command("show")

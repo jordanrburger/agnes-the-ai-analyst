@@ -650,7 +650,8 @@ person assigns it to a group they alone are in.
 
 **The queue.** `/me/issues` gets a second scope, **Assigned to my teams**, for
 anyone who responds to at least one responder (`GET /api/issues/assigned`;
-`/api/issues/mine` says whether to offer it, as `responder_queue`). It lists
+`/api/issues/mine` and `/api/issues/shared` say whether to offer it, as
+`responder_queue`). It lists
 the reports currently assigned to the caller's responders, with the same
 restricted-report rights filter the admin queue applies, so a member without
 the matching right does not see a report filed from a restricted page. A

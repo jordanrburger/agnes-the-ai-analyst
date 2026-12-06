@@ -480,6 +480,10 @@ A page within an Artifact, with a stable reader link and its own version history
 Where an Artifact came from, fixed when it is created and never changed: a person, an agent, or an outside system whose content was imported (Confluence, Notion). It travels with the Artifact through an export and import, and the Artifacts list can be narrowed to one Origin. Not a data Source, and not the Artifact's `imported_from` claim about an earlier Agnes export.
 _Avoid_: Source (a Source is a data connection), provenance, creator
 
+**Import Verification**:
+A read-only check of one imported Confluence Space: Agnes reads the Space in Confluence again and compares every page, version, file, comment and link with what the import stored. Its verdict is "Nothing lost" only when Confluence returned everything completely and nothing needs attention; it covers only what the connected account can see. The action is **Verify**; the downloadable list of every checked item is its **check results**. A check shown on a Space belongs to that Space's latest import.
+_Avoid_: audit, validation, reconciliation
+
 **Backlink**:
 A link to a Page of an Artifact from another Page, or the Home Page, of the same Artifact, seen from the Page it points to. It follows the revision readers see now, so a trashed or unpublished Page is not a source for readers.
 _Avoid_: Incoming reference, referrer
@@ -1508,7 +1512,7 @@ What rates a session's sensitivity for Agnes: the built-in provider, which asks 
 _Avoid_: Classifier, scorer, sensitivity engine
 
 **Sensitivity Rating**:
-One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, and the provider and versions it was made with. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet.
+One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, and the provider and versions it was made with. It also holds the `secrets` category, which Agnes adds from its own secret scan. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet.
 _Avoid_: Classification, verdict, backfill (for rating earlier sessions)
 
 ## Agent Wallet

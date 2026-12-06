@@ -2490,6 +2490,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
         "hidden": "tuning",
     },
+    "session_analysis.sensitivity.actions.secrets": {
+        "label": "What happens to keys and tokens",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
     "session_analysis.sensitivity.erase_hold_days": {
         "label": "Days before an erased session's content is removed",
         "area": "knowledge",
@@ -2775,6 +2783,103 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The largest share of an agent's failures one person may account for before an Instruction Proposal is considered; above it, the behaviour is that person's preference. 0.05 to 0.333; never above a third.",
         "hidden": "tuning",
+    },
+    "knowledge_import.confluence.client_id": {
+        "label": "Confluence OAuth client id",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Client id of the Atlassian OAuth 2.0 app used to connect Confluence for a knowledge import. "
+        "Its callback URL is the public URL plus /api/knowledge-imports/confluence/callback.",
+    },
+    "knowledge_import.confluence.allowed_site": {
+        "label": "Allowed Confluence site",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The one Confluence Cloud site this instance may connect to, such as name.atlassian.net. "
+        "Empty refuses every connection.",
+    },
+    "knowledge_import.credential_max_age_days": {
+        "label": "Close an import after",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Days after connecting at which an import is closed and its Confluence credentials wiped.",
+    },
+    "knowledge_import.retention_days": {
+        "label": "Keep a closed import for",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Days a closed import is kept before it is deleted.",
+    },
+    "knowledge_import.max_items": {
+        "label": "Largest Confluence inventory",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "items",
+        "help": "The most items one inventory stores. At the limit it stops and its report says it is incomplete.",
+    },
+    "knowledge_import.inventory_budget_hours": {
+        "label": "Longest Confluence inventory",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Hours an inventory may run in total, rate-limit waits included, before it stops and keeps what it found.",
+    },
+    "knowledge_import.run_budget_hours": {
+        "label": "Longest Confluence Space import",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Hours one Space import may run in total, rate-limit waits included, before it stops and a new run continues.",
+    },
+    "knowledge_import.concurrency": {
+        "label": "Artifacts imported at once from a Space",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "artifacts",
+        "help": "How many artifacts one Confluence Space import reads and hands over at the same time, and how many "
+        "page checks and page-tree children reads its plan runs at once, 1 to 16 and "
+        "never more than the instance's artifact imports at once. A long Confluence rate-limit wait halves it for the "
+        "next part of the import.",
+    },
+    "knowledge_import.page_tree_max_nodes": {
+        "label": "Pages in the reader page tree",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "pages",
+        "help": "The most pages the reader's page tree sidebar lists at once; a larger tree keeps the open page, its ancestors and its children and links to the full list.",
+    },
+    "knowledge_import.artifact_max_pages": {
+        "label": "Pages in one imported artifact",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "pages",
+        "help": "The most pages one imported Confluence artifact holds. A page with more pages under it becomes a nested Space and its children are placed by the same rule.",
+    },
+    "knowledge_import.space_max_depth": {
+        "label": "Nesting of imported Spaces",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "How deep imported Spaces nest, the top Space counting as 1. At the limit a large subtree stays one artifact.",
+    },
+    "knowledge_import.review_group_patterns": {
+        "label": "Groups to flag in the inventory report",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Words matched anywhere in a Confluence group name, ignoring case. A matching group is flagged for review in the report. Empty flags nothing.",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
@@ -6492,6 +6597,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Google sign-in keys. Not editable here, and they are most likely set through the server environment.",
         "hidden": "locked",
     },
+    "worker.light_concurrency": {
+        "label": "Light background jobs at once",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "unit": "jobs",
+        "help": "How many light background jobs, such as artifact imports and Confluence Space imports, the worker runs "
+        "at the same time, 1 to 16. Read each time a light job is claimed.",
+    },
     "server.public_url": {
         "label": "Public address",
         "area": "server",
@@ -6527,6 +6641,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The address the server binds to. Nothing reads it live, so changing it currently has no effect.",
         "hidden": "unused",
+    },
+    "security.ssrf_allowed_hosts": {
+        "label": "Hosts allowed on a private network",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Host names {brand} may reach on a private network address, such as an internal git server "
+        "or MCP server. Covers admin URLs, SSO issuers and MCP sign-in. Loopback and cloud metadata "
+        "addresses stay refused. Applies without a restart.",
     },
     "theme.*": {
         "label": "Custom brand colors and fonts",
@@ -8996,6 +9120,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("chat.copilot.choice.models",), {"key": "features.copilot_conversations", "values": [True]}),
     (("chat.llm.gateway.",), {"key": "chat.llm.provider", "values": ["gateway"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
+    (("knowledge_import.",), {"key": "features.confluence_import", "values": [True]}),
     (
         (
             "push.apns.",

@@ -20,6 +20,7 @@ from src.models.session_classification import (
 from src.models.session_classification_chunk import SessionClassificationChunk
 from src.models.session_sensitivity_answer import SessionSensitivityAnswer
 from src.session_telemetry.clients import STORED_CLIENTS
+from src.term_search import escape_like
 
 _TABLE = SessionClassification.__table__
 _CHUNKS = SessionClassificationChunk.__table__
@@ -256,6 +257,7 @@ class SessionClassificationPgRepository:
                     sa.insert(_HISTORY).values(
                         source=source,
                         thread_id=thread_id,
+                        user_id=previous["user_id"],
                         rated_at=previous["rated_at"],
                         provider=previous["provider"],
                         status=previous["status"],
@@ -322,7 +324,10 @@ class SessionClassificationPgRepository:
         stmt = stmt.on_conflict_do_update(
             index_elements=["source", "thread_id"],
             set_={
-                "user_id": sa.func.coalesce(stmt.excluded.user_id, _TABLE.c.user_id),
+                "user_id": sa.case(
+                    (_TABLE.c.rated_at.is_not(None), _TABLE.c.user_id),
+                    else_=sa.func.coalesce(stmt.excluded.user_id, _TABLE.c.user_id),
+                ),
                 "provider": stmt.excluded.provider,
                 "status": "error",
                 "error": stmt.excluded.error,
@@ -935,10 +940,14 @@ class SessionClassificationPgRepository:
             per_session = conn.execute(_CHUNKS_PER_SESSION, {"sources": list(SOURCES)}).scalar()
         return {"sessions": int(sessions), "chunks_per_session": float(per_session or 1.0)}
 
-    def ratings_page(self, *, user_id: str | None, limit: int, offset: int) -> tuple[int, list[dict[str, Any]]]:
+    def ratings_page(
+        self, *, user_id: str | None, limit: int, offset: int, q: str | None = None
+    ) -> tuple[int, list[dict[str, Any]]]:
         conditions = [_TABLE.c.rated_at.is_not(None)]
         if user_id is not None:
             conditions.append(_TABLE.c.user_id == user_id)
+        if q:
+            conditions.append(_TABLE.c.thread_id.ilike(f"%{escape_like(q)}%", escape="\\"))
         with self._engine.connect() as conn:
             total = conn.execute(sa.select(sa.func.count()).select_from(_TABLE).where(*conditions)).scalar_one()
             rows = conn.execute(
@@ -959,6 +968,51 @@ class SessionClassificationPgRepository:
                 .offset(offset)
             ).mappings()
             return int(total), [dict(row) for row in rows]
+
+    def history_page(
+        self,
+        *,
+        source: str | None,
+        thread_id: str | None,
+        limit: int,
+        after: tuple[datetime, int] | None = None,
+        user_id: str | None = None,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Earlier ratings, the newest rating first, resuming after the `(rated_at, id)` of `after`.
+
+        Returns the page and whether more rows follow. Keyset, not offset: a deep page costs no more than the first.
+        """
+        conditions = []
+        if user_id is not None:
+            conditions.append(_HISTORY.c.user_id == user_id)
+        if source is not None:
+            conditions.append(_HISTORY.c.source == source)
+        if thread_id is not None:
+            conditions.append(_HISTORY.c.thread_id == thread_id)
+        if after is not None:
+            conditions.append(sa.tuple_(_HISTORY.c.rated_at, _HISTORY.c.id) < sa.tuple_(*after))
+        with self._engine.connect() as conn:
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    sa.select(
+                        _HISTORY.c.id,
+                        _HISTORY.c.source,
+                        _HISTORY.c.thread_id,
+                        _HISTORY.c.user_id,
+                        _HISTORY.c.rated_at,
+                        _HISTORY.c.provider,
+                        _HISTORY.c.status,
+                        _HISTORY.c.decision,
+                        _HISTORY.c.categories,
+                        _HISTORY.c.versions,
+                    )
+                    .where(*conditions)
+                    .order_by(_HISTORY.c.rated_at.desc(), _HISTORY.c.id.desc())
+                    .limit(limit + 1)
+                ).mappings()
+            ]
+            return rows[:limit], len(rows) > limit
 
     def restrict_chat(self, chat_id: str) -> bool:
         with self._engine.begin() as conn:

@@ -35,6 +35,7 @@ from app.api.admin_sharepoint import facts_graph_counts
 from app.api.admin import get_data_sources_overview
 from app.api.admin_source_connections import list_connections
 from app.api.broker import require_broker_ticket
+from app.api.me_session_ratings import report_rating
 from app.api.catalog import (
     get_metric,
     get_table_profile,
@@ -125,6 +126,7 @@ def test_require_resource_access_inner_dep_is_not_a_coroutine_function():
 # offloading it to the thread pool. A revert to ``async def`` would put the
 # blocking work back on the single event loop and stall concurrent requests.
 _OFFLOADED_API_HANDLERS = [
+    report_rating,
     get_my_stack,
     toggle_curated,
     list_stack,
