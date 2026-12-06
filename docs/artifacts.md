@@ -7071,8 +7071,12 @@ Selecting text in the document shows a small bar next to the selection (`.pubchi
 reader unless the author hid `copy_link`, never in view-as or while presenting. A generated
 Space index has no selection bar. **Copy link** copies a passage link: the reader URL of the version being read, always
 pinned (`/p/{s}/v/{n}`, `/p/{s}/pages/{p}/v/{n}`, keeping the validated space context), with
-the fragment `#agnes-passage=<encoded JSON {exact, prefix, suffix}>` (exact at most 300
-characters, prefix and suffix 32, the whole envelope at most 4,000 encoded characters, and
+the fragment `#agnes-passage=<exact>`, or `#agnes-passage=<prefix>~<exact>~<suffix>` when the
+exact text occurs more than once in the document, each part percent-encoded with `~` written as
+`%7E` (exact at most 300 characters; prefix and suffix whitespace-collapsed and cut at a word
+boundary to at most 20 characters; a link carrying context is matched on whitespace-collapsed
+text; the older encoded-JSON `{exact, prefix, suffix}` form, prefix and suffix up to 32, still
+opens; the whole envelope at most 4,000 encoded characters, and
 `exact` shortened until the fragment also fits the sign-in and unlock carry below: 3,900
 characters once re-encoded with a 128-character share id). An authored fragment present when
 the link was copied is kept in front of it, `#<authored>&agnes-passage=…`, when it is at most
