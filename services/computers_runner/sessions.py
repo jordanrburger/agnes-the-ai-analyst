@@ -150,7 +150,8 @@ print(json.dumps(rows))
 TREE_SIGNAL_SCRIPT = r"""
 import os, signal, sys, time
 
-QUIESCE_SECONDS = 10
+QUIESCE_SECONDS = 5
+KILL_WAIT_SECONDS = 5
 
 mode = sys.argv[1]
 root = int(sys.argv[2])
@@ -191,12 +192,28 @@ def tree():
     return found
 
 
+def task_state(path):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read().rsplit(b")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return None
+
+
 def halted(pid):
     try:
-        with open("/proc/%d/stat" % pid, "rb") as handle:
-            return handle.read().rsplit(b")", 1)[1].split()[0] in (b"T", b"t", b"Z", b"X")
-    except (OSError, IndexError):
+        tasks = os.listdir("/proc/%d/task" % pid)
+    except OSError:
         return True
+    for tid in tasks:
+        state = task_state("/proc/%d/task/%s/stat" % (pid, tid))
+        if state is not None and state not in (b"T", b"t", b"Z", b"X"):
+            return False
+    return True
+
+
+def dead(pid):
+    return task_state("/proc/%d/stat" % pid) in (None, b"Z", b"X")
 
 
 def send(pids, signum):
@@ -219,7 +236,7 @@ while True:
         send(pids, signal.SIGSTOP)
         seen.update(pids)
         continue
-    if all(halted(pid) for pid in seen):
+    if mode == "kill" or all(halted(pid) for pid in seen):
         if not [pid for pid in tree() if pid not in seen]:
             quiet = True
             break
@@ -228,9 +245,19 @@ while True:
         break
     time.sleep(0.01)
 if mode == "kill":
-    send(seen, signal.SIGKILL)
+    deadline = time.monotonic() + KILL_WAIT_SECONDS
+    while True:
+        seen.update(pid for pid in tree() if not dead(pid))
+        alive = [pid for pid in seen if not dead(pid)]
+        if not alive:
+            sys.exit(0)
+        if time.monotonic() > deadline:
+            sys.exit(2)
+        send(alive, signal.SIGKILL)
+        time.sleep(0.05)
 sys.exit(0 if quiet else 2)
 """
+TREE_SIGNAL_TIMEOUT = 2
 TREE_SIGNAL_MODES = {SIGNALS["STOP"]: "stop", SIGNALS["CONT"]: "cont", SIGNALS["KILL"]: "kill"}
 
 FOLLOW_SCRIPT = r"""
@@ -273,6 +300,10 @@ class ComputerNotReady(Exception):
 
 
 class SessionExited(Exception):
+    pass
+
+
+class SignalTimeout(Exception):
     pass
 
 
@@ -411,6 +442,8 @@ class SessionRegistry:
         else:
             argv = [KILL, f"-{signum}", str(state.pid)]
         code, _, _ = await incus.run(name, argv)
+        if code == TREE_SIGNAL_TIMEOUT and signum in TREE_SIGNAL_MODES:
+            raise SignalTimeout(state.session_id)
         if code != 0:
             raise SessionExited(state.session_id)
 
