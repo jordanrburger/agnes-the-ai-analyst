@@ -561,6 +561,34 @@ summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
 
+### The package cache of the lock install
+
+`ci.yml` jobs that run `scripts/ci/install-from-lock.sh` download and unpack
+the whole pinned set on every run: the script passes `--no-cache` to uv, which
+is right for the image (a cache in a layer only makes it larger) and leaves
+`setup-uv`'s cache empty in CI. The repository variable `CI_LOCK_INSTALL_CACHE`
+changes that for `test-shard`, `test-pg`, `queue-guards`, `guards`,
+`docs-tests`, `docker-e2e` and `mypy`:
+
+| Value | The lock install |
+|---|---|
+| unset or anything but `true` | downloads every package, as before; no cache is restored or saved |
+| `true` | sets `INSTALL_UV_CACHE` for the script, which then drops `--no-cache`, and restores the uv cache keyed by `uv.lock` and `pyproject.toml`; a miss downloads as before |
+
+Only `lock-install-cache` writes that cache, and it runs only for a `push` to
+`main` or the nightly `schedule`, so the packages in it were installed by code
+already on `main`. Every other job, pull requests and merge-queue entries
+included, restores with `save-cache: false`. GitHub also scopes a cache to the
+ref that saved it: a pull request can read `main`'s caches but nothing it saves
+is visible to the merge queue or to `main`. A key is never overwritten once
+saved.
+
+Set it with `gh variable set CI_LOCK_INSTALL_CACHE --body true`; the next push
+to `main` fills the cache and later runs read it. Compare the `Install uv` and
+`Install dependencies` step durations of the merge-queue shards before and
+after; if the restore costs more than the download did, delete the variable
+(`gh variable delete CI_LOCK_INSTALL_CACHE`).
+
 ### The merge queue's test set
 
 By default a `merge_group` run runs the full suite, as it always has. The

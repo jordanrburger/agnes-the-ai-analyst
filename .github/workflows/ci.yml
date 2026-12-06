@@ -245,10 +245,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Sync-map check
@@ -285,10 +288,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Sync-map check
@@ -343,10 +349,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Guards lane
@@ -384,10 +393,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
@@ -551,10 +563,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
@@ -869,6 +884,35 @@ jobs:
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
+  lock-install-cache:
+    if: vars.CI_LOCK_INSTALL_CACHE == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        id: uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+          cache-suffix: lock-install
+          save-cache: true
+
+      - name: Fill the package cache with the set uv.lock pins
+        if: steps.uv.outputs.cache-hit != 'true'
+        env:
+          INSTALL_UV_CACHE: "1"
+        run: scripts/ci/install-from-lock.sh dev server extraction session-analysis
+
   feature-coverage:
     needs: [decide, test-shard, test-pg]
     if: needs.decide.outputs.scope == 'full' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
@@ -1137,10 +1181,13 @@ jobs:
 
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install the dependencies uv.lock pins
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction session-analysis
 
       - name: mypy over the clean packages
@@ -1541,10 +1588,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Pull the chat-sandbox stand-in image
