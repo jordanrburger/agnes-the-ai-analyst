@@ -9,6 +9,7 @@ from src.session_sensitivity.policy import SensitivityConfig, erase_delay
 
 logger = logging.getLogger(__name__)
 
+REDECIDE_ATTEMPTS = 3
 PURGE_PAGE = 200
 ANALYST_SOURCE = "analyst"
 CHAT_SOURCE = "chat"
@@ -58,49 +59,64 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
     digest = thresholds_digest(config.builtin_categories)
     erase_after = erase_delay(config)
     held: list[tuple[str, str]] = []
+
+    def redecide_one(row: dict[str, Any]) -> tuple[str] | bool | None:
+        versions = row["versions"] or {}
+        if versions.get("thresholds") == digest:
+            return None
+        chunks = repo.chunk_details(row["source"], row["thread_id"])
+        rated = aggregate(
+            [(chunk["chars"], (chunk["details"] or {}).get("scores")) for chunk in chunks],
+            config.builtin_categories,
+        )
+        if rated is None or missing_required(rated, config.actions):
+            return None
+        stored, legacy = stored_categories(row["categories"])
+        builtin = {name: value for name, value in rated.items() if name not in RULE_CATEGORIES}
+        rated = {**builtin, **{name: stored[name] for name in RULE_CATEGORIES if name in stored}}
+        decision = never_looser(
+            row["decision"],
+            decide(rated, config.actions),
+            running=_running(row["last_event_at"], config.quiet_minutes, now)
+            or row["content_seen_at"] is None
+            or legacy,
+        )
+        if repo.redecide(
+            row["source"],
+            row["thread_id"],
+            decision=decision,
+            was_decision=row["decision"],
+            was_rated_at=row["rated_at"],
+            erase_after=erase_after,
+            categories={
+                **{name: category_entry(name, value) for name, value in builtin.items()},
+                **{name: entry for name, entry in (row["categories"] or {}).items() if name in RULE_CATEGORIES},
+            },
+            versions={**versions, "thresholds": digest},
+            was_categories=row["categories"] or {},
+            was_versions=versions,
+        ):
+            return (decision,)
+        return False
+
     after = None
     while True:
         rows = repo.scored_page(PURGE_PAGE, after)
         for row in rows:
             result["checked"] += 1
-            versions = row["versions"] or {}
-            if versions.get("thresholds") == digest:
-                continue
-            chunks = repo.chunk_details(row["source"], row["thread_id"])
-            rated = aggregate(
-                [(chunk["chars"], (chunk["details"] or {}).get("scores")) for chunk in chunks],
-                config.builtin_categories,
-            )
-            if rated is None or missing_required(rated, config.actions):
-                continue
-            stored, legacy = stored_categories(row["categories"])
-            builtin = {name: value for name, value in rated.items() if name not in RULE_CATEGORIES}
-            rated = {**builtin, **{name: stored[name] for name in RULE_CATEGORIES if name in stored}}
-            decision = never_looser(
-                row["decision"],
-                decide(rated, config.actions),
-                running=_running(row["last_event_at"], config.quiet_minutes, now)
-                or row["content_seen_at"] is None
-                or legacy,
-            )
-            if repo.redecide(
-                row["source"],
-                row["thread_id"],
-                decision=decision,
-                was_decision=row["decision"],
-                was_rated_at=row["rated_at"],
-                erase_after=erase_after,
-                categories={
-                    **{name: category_entry(name, value) for name, value in builtin.items()},
-                    **{name: entry for name, entry in (row["categories"] or {}).items() if name in RULE_CATEGORIES},
-                },
-                versions={**versions, "thresholds": digest},
-                was_categories=row["categories"] or {},
-                was_versions=versions,
-            ):
-                result["changed"] += int(decision != row["decision"])
-                if decision not in (NORMAL, row["decision"]):
-                    held.append((row["source"], row["thread_id"]))
+            for _attempt in range(REDECIDE_ATTEMPTS):
+                outcome = redecide_one(row)
+                if outcome is None:
+                    break
+                if outcome:
+                    decision = outcome[0]
+                    result["changed"] += int(decision != row["decision"])
+                    if decision not in (NORMAL, row["decision"]):
+                        held.append((row["source"], row["thread_id"]))
+                    break
+                row = repo.get(row["source"], row["thread_id"])
+                if row is None or row["purged_at"] is not None or row["override_decision"] is not None:
+                    break
         if len(rows) < PURGE_PAGE:
             break
         after = (rows[-1]["source"], rows[-1]["thread_id"])

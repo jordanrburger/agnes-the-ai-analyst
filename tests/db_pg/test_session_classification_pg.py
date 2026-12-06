@@ -503,6 +503,31 @@ def test_redecide_leaves_other_providers_rows_alone(pg_engine_at_head, monkeypat
     assert repo.get("analyst", "http-row")["decision"] == "normal"
 
 
+def test_a_redecide_that_loses_a_race_is_retried_on_the_fresh_row(pg_engine_at_head, monkeypatch):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "racing", "normal", categories=SCORED, chunks=SCORED_CHUNKS)
+    real = repo.redecide
+    calls = []
+
+    def racing(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            with pg_engine_at_head.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "update session_classification set versions = coalesce(versions, '{}'::jsonb) "
+                        "|| '{\"actions\": \"changed\"}'::jsonb where thread_id = 'racing'"
+                    )
+                )
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(repo, "redecide", racing)
+    result = _redecide(repo, monkeypatch, _stricter_mnpi())
+    assert len(calls) == 2
+    assert result["changed"] == 1
+    assert repo.get("analyst", "racing")["decision"] == "restrict"
+
+
 def _redecide(repo, monkeypatch, config):
     from app import instance_config
     from src import session_purge, session_sensitivity_purge
