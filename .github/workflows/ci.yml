@@ -1402,8 +1402,17 @@ jobs:
           compose_files=(-f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml)
           touch .env
           { awk 'toupper($1)=="FROM"{print $2}' Dockerfile; docker compose "${compose_files[@]}" config --images; } \
-            | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
-            | while read -r image; do pull "$image"; done
+            | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u > "$RUNNER_TEMP/docker-hub-images.txt"
+          pulls=()
+          while read -r image; do
+            pull "$image" &
+            pulls+=("$!")
+          done < "$RUNNER_TEMP/docker-hub-images.txt"
+          failed=0
+          for pid in "${pulls[@]}"; do
+            wait "$pid" || failed=1
+          done
+          exit "$failed"
 
       - name: Log in to GHCR for the layer cache
         continue-on-error: true
