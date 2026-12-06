@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from src.artifacts import row_cap
+from src.artifacts import query_timing, row_cap
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.missing_columns import qualified
 
@@ -21,6 +21,18 @@ ERROR_MESSAGES: dict[str, str] = {
 _POLICY_PREFIX = "an access policy on this query's data could not be applied"
 _SOURCE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _ACTIVE_JOB_STATUSES = ("queued", "running")
+
+SCOPE_SHARED = "shared"
+SCOPE_PERSONAL = "personal"
+SCOPE_NONE = "none"
+REASON_NO_LIVE_DATA = "no_live_data"
+REASON_HELD = "held"
+REASON_NOT_OBSERVABLE = "not_observable_to_this_credential"
+REASON_NEVER_RUN = "never_run"
+REASON_NO_KEPT_RESULT = "no_kept_result"
+REASON_VERSION_NOT_CURRENT = "version_not_current"
+REASON_COMPUTED_ON_READ = "computed_on_read"
+QUERY_COMPUTED_ON_READ = "computed_on_read"
 
 FRAME_CONNECTED = "connected"
 FRAME_DISCONNECTED = "disconnected"
@@ -72,6 +84,9 @@ def _numbers(manifest: dict) -> dict[str, Any]:
         name = _text(query.get("name")) or ""
         refreshed = query.get("refreshed_at")
         refused = isinstance(query.get("refusal"), dict)
+        if query.get("withheld"):
+            withheld.append(name)
+            continue
         if not refreshed:
             (withheld if query.get("last_error") or refused else not_computed).append(name)
             continue
@@ -105,6 +120,8 @@ def summarise(manifest: dict) -> dict[str, Any]:
     refusals: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     for query in manifest.get("queries") or []:
+        if query.get("withheld"):
+            continue
         refusal = query.get("refusal") if isinstance(query.get("refusal"), dict) else None
         if query.get("complete") is False and refusal is None:
             incomplete = True
@@ -158,7 +175,9 @@ def summarise(manifest: dict) -> dict[str, Any]:
 def last_attempt(manifest: dict, at: str | None) -> dict[str, Any] | None:
     if at is None:
         return None
-    tried = [q for q in manifest.get("queries") or [] if str(q.get("last_attempt_at") or "") == at]
+    tried = [
+        q for q in manifest.get("queries") or [] if not q.get("withheld") and str(q.get("last_attempt_at") or "") == at
+    ]
     failed = any(q.get("last_error") for q in tried)
     return {"at": at, "outcome": "failed" if failed else "succeeded"}
 
@@ -205,8 +224,101 @@ def _contact(artifact: dict) -> dict[str, Any]:
     }
 
 
+def _query_state(query: dict) -> str:
+    refusal = query.get("refusal")
+    if isinstance(refusal, dict) and refusal.get("kind"):
+        return "refused"
+    if query.get("withheld"):
+        return "withheld"
+    if query.get("refreshed_at"):
+        return "ready"
+    if query.get("last_error") or query.get("last_attempt_at"):
+        return "failed"
+    return "not_run"
+
+
+def query_states(manifest: dict) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for query in manifest.get("queries") or []:
+        refusal = query.get("refusal") if isinstance(query.get("refusal"), dict) else {}
+        out.append(
+            {
+                "name": _text(query.get("name")) or "",
+                "state": _query_state(query),
+                "row_count": (
+                    query.get("row_count")
+                    if isinstance(query.get("row_count"), int) and not query.get("withheld")
+                    else None
+                ),
+                "refreshed_at": query.get("refreshed_at") or None,
+                "stale_seconds": query.get("stale_seconds") if isinstance(query.get("stale_seconds"), int) else None,
+                "last_attempt_at": query.get("last_attempt_at") or None,
+                **query_timing.of(query),
+                "error": safe_error(query.get("last_error"), query.get("error_code")),
+                "refusal_kind": _text(refusal.get("kind"), 64),
+            }
+        )
+    return out
+
+
+def scope_of(out: dict[str, Any], caller: Caller) -> tuple[str, str | None]:
+    mode = out.get("mode") or "none"
+    if mode == "none":
+        return SCOPE_NONE, REASON_NO_LIVE_DATA
+    if out.get("held"):
+        return SCOPE_NONE, REASON_HELD
+    if mode == "viewer" and not (caller.kind == READER_SELF and caller.person is not None):
+        return SCOPE_NONE, REASON_NOT_OBSERVABLE
+    scope = SCOPE_SHARED if mode == "shared" else SCOPE_PERSONAL
+    if any(q["state"] != "not_run" for q in out.get("queries") or []):
+        return scope, None
+    return scope, REASON_NEVER_RUN if scope == SCOPE_SHARED else REASON_NO_KEPT_RESULT
+
+
+def agent_status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
+    from src.artifacts.code_review import reader_view
+
+    reader_pub = reader_view(artifact)
+    mode = reader_pub.get("data_mode") or "none"
+    served = reader_pub.get("head_version")
+    if mode != "none" and served is not None and int(served) != int(version):
+        from src.artifacts.audience import require_audience
+
+        require_audience(reader_pub, reader=reader)
+        hold = _hold(reader_pub, version)
+        return {
+            "mode": mode,
+            "version": version,
+            "reader": caller.kind,
+            "held": {"state": hold["state"], "message": hold["message"]} if hold else None,
+            "queries": [],
+            "scope": SCOPE_NONE,
+            "reason": REASON_HELD if hold else REASON_VERSION_NOT_CURRENT,
+            "served_version": int(served),
+        }
+    from src.artifacts.agent_access import computes_on_read
+
+    on_read = computes_on_read(live, reader_pub)
+    out = status_for(live, artifact, version, caller, reader=reader, with_queries=True, on_read=on_read)
+    out.setdefault("queries", [])
+    out["scope"], out["reason"] = scope_of(out, caller)
+    if on_read and out["scope"] == SCOPE_PERSONAL:
+        out["reason"] = REASON_COMPUTED_ON_READ
+    out["served_version"] = int(served) if served is not None else None
+    return out
+
+
 @read_once_per_request
-def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
+def status_for(
+    live: Any,
+    artifact: dict,
+    version: int,
+    caller: Caller,
+    *,
+    reader: Any,
+    with_queries: bool = False,
+    on_read: bool = False,
+) -> dict[str, Any]:
     from app.artifacts.access import at_least
     from app.observability.metrics import artifact_live_phase
     from src.artifacts.code_review import reader_view, readers_message
@@ -223,6 +335,8 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
     with artifact_live_phase("hold"):
         hold = _hold(reader_pub, version)
     own = caller.kind == READER_SELF and caller.person is not None
+    if on_read and mode == "viewer":
+        return _computed_on_read(live, artifact, reader_pub, version, caller, hold, own=own, listed=with_queries)
     if mode == "viewer":
         viewer = caller.person if own and hold is None else None
     else:
@@ -249,6 +363,8 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
     summary = summarise(manifest) if per_reader else summarise({"queries": []})
     out.update(summary)
     out["last_attempt"] = last_attempt(manifest, summary["last_attempt_at"]) if per_reader else None
+    if with_queries:
+        out["queries"] = query_states(manifest) if per_reader else []
     if mode == "shared":
         with artifact_live_phase("refresh_state"):
             out["refresh"] = {"state": shared_refresh_state(str(artifact["id"]))}
@@ -259,6 +375,29 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
         out["refresh"] = {"state": "unobservable"}
     else:
         out["refresh"] = {"state": "idle"}
+    return out
+
+
+def _computed_on_read(
+    live: Any, artifact: dict, reader_pub: dict, version: int, caller: Caller, hold: Any, *, own: bool, listed: bool
+) -> dict[str, Any]:
+    from app.artifacts.access import at_least
+    from src.artifacts.code_review import readers_message
+
+    out: dict[str, Any] = {"mode": "viewer", "version": version, "reader": caller.kind}
+    out["held"] = {"state": hold["state"], "message": hold["message"]} if hold else None
+    out["readers_note"] = (
+        readers_message(artifact, version, hold["state"] if hold else None)
+        if at_least(caller.level, "manage")
+        else None
+    )
+    out["contact"] = _contact(artifact) if hold else None
+    out["can_refresh"] = False
+    out["has_fetches"] = False
+    if listed:
+        shown = own and hold is None
+        names = [query.name for query in live.manifest(reader_pub).queries] if shown else []
+        out["queries"] = [{"name": name, "state": QUERY_COMPUTED_ON_READ} for name in names]
     return out
 
 

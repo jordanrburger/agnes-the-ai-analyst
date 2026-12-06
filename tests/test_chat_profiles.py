@@ -45,15 +45,6 @@ def test_every_profile_is_well_formed(slug):
     assert "/api/" in p.skill_body
 
 
-def test_agent_builder_profile_registered():
-    p = get_profile("agent-builder")
-    assert p is not None
-    assert p.skill_name == "agnes-agent-builder"
-    assert "builder_patch" in p.claude_md  # the trailer contract lives in the persona
-    assert "AskUserQuestion" in p.claude_md  # when to ask, and when not to
-    assert p.skill_body.startswith("---\n")
-
-
 def test_artifact_discuss_profile_is_registered_and_takes_context():
     from app.chat.profile_context import profile_takes_context
     from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
@@ -112,7 +103,3 @@ def test_the_artifact_personas_cite_by_title_and_link_never_by_bare_id():
             assert "`title`" in text and "`url`" in text, f"{slug}: does not name the result fields"
 
 
-def test_builder_prompt_scripts_the_connection_request():
-    prompt = get_profile("agent-builder").claude_md
-    assert "cannot attach connections from this chat" in prompt
-    assert 'Capabilities, then "Add a plugin, skill or connection"' in prompt

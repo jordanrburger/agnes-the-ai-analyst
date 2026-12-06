@@ -449,7 +449,11 @@ export function EditableRows<R>({
                   const name = rowLabel(row)
                   return (
                     <Table.Row key={key}>
-                      {describe && <Table.Cell>{describe.cell(row)}</Table.Cell>}
+                      {describe && (
+                        <Table.Cell data-label={describe.header} data-kind="describe">
+                          {describe.cell(row)}
+                        </Table.Cell>
+                      )}
                       {columns.map((column) => {
                         const enabled = cellEnabled(column, cells)
                         const value = cells.values[column.id] ?? ''
@@ -457,7 +461,12 @@ export function EditableRows<R>({
                         const cellDisabled = !enabled || locked
                         if (column.kind === 'choice')
                           return (
-                            <Table.Cell key={column.id}>
+                            <Table.Cell
+                              key={column.id}
+                              data-label={column.header}
+                              data-kind={column.kind}
+                              data-off={enabled ? undefined : true}
+                            >
                               <Segmented
                                 type="single"
                                 size="small"
@@ -478,7 +487,12 @@ export function EditableRows<R>({
                           )
                         if (column.kind === 'toggle')
                           return (
-                            <Table.Cell key={column.id}>
+                            <Table.Cell
+                              key={column.id}
+                              data-label={column.header}
+                              data-kind={column.kind}
+                              data-off={enabled ? undefined : true}
+                            >
                               <Checkbox
                                 aria-label={cellLabel}
                                 checked={enabled && value === TOGGLE_ON}
@@ -503,7 +517,12 @@ export function EditableRows<R>({
                         )
                         if (column.kind === 'multi') {
                           return (
-                            <Table.Cell key={column.id}>
+                            <Table.Cell
+                              key={column.id}
+                              data-label={column.header}
+                              data-kind={column.kind}
+                              data-off={enabled ? undefined : true}
+                            >
                               <MultiCombobox<string>
                                 {...multiPicker(column.options)}
                                 aria-label={cellLabel}
@@ -526,7 +545,12 @@ export function EditableRows<R>({
                         if (column.kind === 'select') {
                           const options = optionsOf(column, cells.values)
                           return (
-                            <Table.Cell key={column.id}>
+                            <Table.Cell
+                              key={column.id}
+                              data-label={column.header}
+                              data-kind={column.kind}
+                              data-off={enabled ? undefined : true}
+                            >
                               <Combobox<EditableChoice>
                                 aria-label={cellLabel}
                                 aria-invalid={error ? true : undefined}
@@ -553,7 +577,12 @@ export function EditableRows<R>({
                           )
                         }
                         return (
-                          <Table.Cell key={column.id}>
+                          <Table.Cell
+                            key={column.id}
+                            data-label={column.header}
+                            data-kind={column.kind}
+                            data-off={enabled ? undefined : true}
+                          >
                             <TextInput
                               aria-label={cellLabel}
                               aria-invalid={error ? true : undefined}
@@ -569,7 +598,7 @@ export function EditableRows<R>({
                         )
                       })}
                       {rowActions && (
-                        <Table.Cell>
+                        <Table.Cell data-kind="actions">
                           {typeof rowActions === 'function' ? (
                             rowActions(row)
                           ) : (
@@ -578,7 +607,7 @@ export function EditableRows<R>({
                         </Table.Cell>
                       )}
                       {removable && (
-                        <Table.Cell>
+                        <Table.Cell data-kind="remove">
                           <Button
                             type="button"
                             variant="danger"

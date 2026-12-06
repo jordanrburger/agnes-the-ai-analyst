@@ -82,10 +82,11 @@ def describe(version: dict[str, Any], action: dict[str, Any], reader: dict) -> d
 
 def payload_allowed(artifact: dict, reader: dict, http_request: Any = None, agent_id: str | None = None) -> bool:
     from src.artifacts.audience import with_agent_owner
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
     from src.source_access.refusals import SourceAccessRefusal
 
-    live = live_data_service()
+    live = attribute(live_data_service(), "action_inputs")
     mode = artifact.get("data_mode") or "none"
     try:
         if mode == "viewer":
@@ -214,6 +215,7 @@ def prepare(
 
 
 def certified_inputs_allowed(artifact: dict, reader: dict, run: dict[str, Any]) -> bool:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
     from src.artifacts.queries import parse_manifest
 
@@ -223,7 +225,7 @@ def certified_inputs_allowed(artifact: dict, reader: dict, run: dict[str, Any]) 
     if not inputs or recorded == {}:
         return True
     try:
-        live = live_data_service()
+        live = attribute(live_data_service(), "action_inputs")
         seen = {**artifact, "head_version": int(run["version_number"])}
         version = live._head_version(seen)
         if version is not None and not version.get("queries_key"):
@@ -246,6 +248,7 @@ def certified_inputs_allowed(artifact: dict, reader: dict, run: dict[str, Any]) 
 
 
 def _recheck_entitlements(artifact: dict, reader: dict, run: dict[str, Any]) -> None:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
     bindings = (run.get("frozen_payload") or {}).get("bindings")
@@ -255,7 +258,7 @@ def _recheck_entitlements(artifact: dict, reader: dict, run: dict[str, Any]) -> 
         if not isinstance(bindings, dict) or set(bindings) != aliases:
             denial = "your access to this data could not be verified"
         else:
-            live = live_data_service()
+            live = attribute(live_data_service(), "action_inputs")
             denial = next((d for d in (live.entitlement_denial(reader, b) for b in bindings.values()) if d), None)
     if denial or not certified_inputs_allowed(artifact, reader, run):
         raise _refuse(

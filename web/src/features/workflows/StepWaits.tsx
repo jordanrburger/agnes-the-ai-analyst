@@ -102,6 +102,8 @@ export function waitHeading(wait: StepWait): string {
 
 function waitBody(wait: StepWait): string {
   if (wait.who === 'agent') return 'Nothing is sent unless the agent allows it.'
+  if (wait.kind === 'question' && wait.either)
+    return 'Either of them can answer it; the first answer counts. The run goes on once one of them does.'
   if (wait.kind === 'question') return 'Only they can answer it. The run goes on once they do.'
   return 'Only they can approve or reject it. Nothing is sent until then.'
 }
@@ -114,6 +116,9 @@ export function StepWaits({
   answering,
   problem,
   titles,
+  showButtons = true,
+  buttonsFirst = false,
+  final = false,
   onAnswer,
   onDecide,
 }: {
@@ -124,6 +129,9 @@ export function StepWaits({
   answering: boolean
   problem: string | undefined
   titles: StepTitles
+  showButtons?: boolean
+  buttonsFirst?: boolean
+  final?: boolean
   onAnswer: (task: WorkflowTask, answer: Record<string, unknown>) => void
   onDecide: (choice: Choice) => void
 }) {
@@ -134,13 +142,23 @@ export function StepWaits({
         task={task}
         busy={answering}
         problem={problem}
+        answerFirst={buttonsFirst}
+        final={final}
         onAnswer={(answer) => onAnswer(task, answer)}
       />
     )
   }
   if (wait.you && approval) {
     if (approval.approver_unavailable) return null
-    return <ApprovalDetail approval={approval} onDecide={onDecide} titles={titles} />
+    return (
+      <ApprovalDetail
+        approval={approval}
+        onDecide={onDecide}
+        titles={titles}
+        showButtons={showButtons}
+        buttonsFirst={buttonsFirst}
+      />
+    )
   }
   if (wait.you && sent) {
     return (

@@ -20,10 +20,8 @@ export type ChatSettings = Pick<
   | 'sendWhileAnswering'
   | 'voice'
   | 'agentPanel'
-  | 'agentFirstPrompts'
   | 'agentChatSetup'
-  | 'agentOpensReady'
-  | 'quickChoices'
+  | 'agentTopics'
   | 'questionOffers'
   | 'adminChanges'
   | 'decisionOffers'
@@ -50,10 +48,8 @@ export const chatSettings = (bootstrap: Bootstrap): ChatSettings => {
     sendWhileAnswering: bootstrap.chat_merge_follow_ups === true,
     voice: bootstrap.voice,
     agentPanel: bootstrap.flags?.guards.agent_panel === true,
-    agentFirstPrompts: bootstrap.switches?.agent_first_prompts === true,
     agentChatSetup: bootstrap.switches?.agent_chat_setup === true,
-    agentOpensReady: bootstrap.switches?.agent_opens_ready === true,
-    quickChoices: bootstrap.chat_quick_choices === true,
+    agentTopics: bootstrap.switches?.agent_topics === true,
     questionOffers: bootstrap.chat_question_offers === true,
     adminChanges: bootstrap.flags?.guards.chat_admin_writes === true,
     decisionOffers: bootstrap.chat_decision_offers === true,

@@ -51,13 +51,13 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 from sqlalchemy.engine import Connection
@@ -69,6 +69,7 @@ from src.artifacts import (
     comment_images,
     covers,
     ids,
+    lifecycle,
     original_dates,
     previews,
     thumbs,
@@ -76,6 +77,7 @@ from src.artifacts import (
 )
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
+from src.artifacts.brain import BrainResult
 from src.artifacts.asset_refs import MediaLookup
 from src.artifacts.builder import (
     BuildError,
@@ -153,6 +155,7 @@ from src.models.artifacts import (
     ARTIFACT_AUDIENCES,
     ARTIFACT_CONTENT_KINDS,
     ARTIFACT_VISIBILITIES,
+    COMMENT_REACTIONS,
     COMMENT_STATUSES,
     HEAD_MODES,
 )
@@ -285,6 +288,8 @@ _SETTINGS_FIELDS = frozenset(
         # issue #2983): a short list an Editor writes for readers.
         "chat_suggested_questions",
         "live_cursors",
+        "brain",
+        "brain_description",
     }
 )
 
@@ -371,6 +376,16 @@ OPEN_AS_MODES = ("viewer", "full_page")
 #: ``trashed_at`` — a patch that set one without the other would produce a
 #: artifact that is in the bin with no record of when it got there.
 _SETTABLE_STATUSES = ("draft", "final")
+
+_LIFECYCLE_SETTINGS = ("expires_at", "expiry_reminder_days", "expiry_remind_editors", "expiry_reminder_agent_id")
+
+
+def _lifecycle_fields(fields: Mapping[str, Any]) -> list[str]:
+    names = [name for name in _LIFECYCLE_SETTINGS if name in fields]
+    if "status" in fields and fields["status"] != "trashed":
+        names.append("status")
+    return names
+
 
 #: ``"<ds_id>@<n>"`` — an id (or slug) and an immutable version number.
 _DS_REF_RE = re.compile(r"^(?P<ref>[A-Za-z0-9_-]{1,64})@(?P<number>\d{1,9})$")
@@ -546,6 +561,46 @@ def _one_of(name: str, value: Any, allowed: tuple[str, ...]) -> str:
     if value not in allowed:
         raise InvalidContent(f"{name} must be one of {', '.join(allowed)}")
     return str(value)
+
+
+@dataclass
+class _BrainStep:
+    outcome: str | None = None
+    changed: bool = False
+    state: str | None = None
+    description: str | None = None
+    reroute: bool = False
+
+    @property
+    def active(self) -> bool:
+        return self.outcome is not None
+
+
+def _brain_intent(fields: Mapping[str, Any]) -> dict[str, Any] | None:
+    if "brain" not in fields and "brain_description" not in fields:
+        return None
+    from src.artifacts import brain as brain_rules
+
+    if not brain_rules.available():
+        raise ArtifactError(
+            "brain_unavailable", 409, "adding an artifact to the Brain is not available on this instance"
+        )
+    want = fields.get("brain")
+    if want is not None and not isinstance(want, bool):
+        raise InvalidContent("brain must be true or false")
+    description = fields.get("brain_description")
+    if description is not None:
+        if not isinstance(description, str):
+            raise InvalidContent("brain_description must be text")
+        description = description.strip()
+        if len(description) > brain_rules.DESCRIPTION_LIMIT:
+            raise ArtifactError(
+                "brain_description_too_long",
+                422,
+                f"the description is over {brain_rules.DESCRIPTION_LIMIT} characters",
+                hint="one or two sentences is what search shows",
+            )
+    return {"brain": want, "description": description}
 
 
 def parse_expiry(value: str) -> datetime:
@@ -1140,6 +1195,7 @@ class ArtifactsService:
                 inherit_keywords=inherit_keywords,
                 publish_token=publish_token,
                 properties=properties,
+                summary_source=summary_source,
             )
 
         try:  # upload
@@ -2026,6 +2082,7 @@ class ArtifactsService:
         section_source_kind: str | None = None,
         check_row_cap: bool = True,
         data_reader: Any = None,
+        summary_source: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -2178,6 +2235,7 @@ class ArtifactsService:
             queries=manifest,
             actions=sealed_actions,
             summary=checked["summary"],
+            summary_source=summary_source,
             keywords=keywords,
             inherit_keywords=keywords is None,
             rename_to=title.strip() if title is not None else None,
@@ -2373,6 +2431,7 @@ class ArtifactsService:
         artifact_id: str,
         end_changes: list[dict[str, Any]] | None = None,
         widening_cleared: bool = False,
+        brain_results: list[BrainResult] | None = None,
         **fields: Any,
     ) -> dict:
         """Patch the non-content settings: title, status, comment toggles, reader menu.
@@ -2387,9 +2446,13 @@ class ArtifactsService:
             raise InvalidContent(f"not a settings field: {', '.join(sorted(unknown))}")
         if not fields:
             return self._decorated(artifact)
+        lifecycle.refuse_if_disabled(_lifecycle_fields(fields))
+        brain_intent = _brain_intent(fields)
         patch: dict[str, Any] = {}
         everyone_end: dict[access_ends.Key, Any] = {}
         for name, value in fields.items():
+            if name in ("brain", "brain_description"):
+                continue
             if name == "everyone_ends_at":
                 everyone_end[(access_ends.EVERYONE, "")] = (
                     None if value is None else access_ends.parse_access_end(value)
@@ -2532,8 +2595,9 @@ class ArtifactsService:
                         hint="ask an Editor to set it; the agent must be one they own",
                     )
                 patch["chat_agent_id"] = None if value is None else self._resolve_chat_agent(actor, value)
+        brain_args = {"brain": brain_intent, "brain_out": brain_results}
         if "instance_audience" not in patch and not everyone_end:
-            written = self._write_settings(artifact_id, patch, bump=False, actor=actor)
+            written = self._write_settings(artifact_id, patch, bump=False, actor=actor, **brain_args)
         else:
             # A change of reach: same per-artifact lock as sharing and the data
             # settings, re-reading the row the rule is checked against.
@@ -2557,7 +2621,9 @@ class ArtifactsService:
                     if outcome.changes and not widened:
                         self.repo.bump_share_generation(conn, artifact_id)
 
-                written = self._write_settings(artifact_id, patch, bump=widened, actor=actor, in_txn=write_ends)
+                written = self._write_settings(
+                    artifact_id, patch, bump=widened, actor=actor, in_txn=write_ends, **brain_args
+                )
                 if end_changes is not None and outcomes:
                     end_changes.extend(outcomes[0].audit())
         if patch.get("chat_agent_id"):
@@ -2723,6 +2789,8 @@ class ArtifactsService:
         in_txn: Callable[[Connection], None] | None = None,
         guard: Callable[[dict, Connection], None] | None = None,
         on_commit: Callable[[], None] | None = None,
+        brain: dict[str, Any] | None = None,
+        brain_out: list[BrainResult] | None = None,
     ) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
@@ -2749,15 +2817,17 @@ class ArtifactsService:
         event so it carries identity exactly as every other hook does (only
         for a signed-in person, only with ``include_identity`` on).
         """
-        if "status" in patch or "expires_at" in patch or "expiry_reminder_days" in patch:
+        if "status" in patch or "expires_at" in patch or "expiry_reminder_days" in patch or brain is not None:
             from app.switches import switch_value
             from src.artifacts import ownership_offers
 
             closed_offers: list[str] = []
+            step = _BrainStep()
             with self.repo.engine.begin() as conn:
                 current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
                 if guard is not None:
                     guard(current, conn)
+                lifecycle.refuse_if_disabled(_lifecycle_fields(patch))
                 resulting_status = patch.get("status", current.get("status"))
                 became_final = (
                     patch.get("status") == "final"
@@ -2775,6 +2845,7 @@ class ArtifactsService:
                     )
                 if resulting_status != "final":
                     patch["expires_at"] = None
+                step = self._brain_step(brain, current, resulting_status, actor)
                 revision_bump = (
                     ("status" in patch and (current.get("status") == "final") != (resulting_status == "final"))
                     or ("expires_at" in patch and patch["expires_at"] != current.get("expires_at"))
@@ -2784,6 +2855,14 @@ class ArtifactsService:
                     )
                 )
                 self.repo.update_settings_in(conn, artifact_id, **patch)
+                if step.changed:
+                    self.repo.set_brain_in(
+                        conn,
+                        artifact_id,
+                        state=step.state,
+                        by=self._user_id(actor, required=False),
+                        domain_id=None,
+                    )
                 if resulting_status == "trashed" and current.get("status") != "trashed":
                     closed_offers = ownership_offers.cancel_pending_in(conn, artifact_id, "trashed")
                 if in_txn is not None:
@@ -2824,6 +2903,10 @@ class ArtifactsService:
                 except Exception:
                     log.exception("artifacts: could not enqueue final webhooks for artifact=%s", artifact_id)
             self._events_committed()
+            if step.active:
+                finished = self._brain_finish(artifact_id, step, current, actor)
+                if brain_out is not None and finished is not None:
+                    brain_out.append(finished)
             if revision_bump:
                 _resolve_expiry_notices(artifact_id, _expiry_outcome(resulting_status, patch))
             if resulting_status == "trashed":
@@ -2832,9 +2915,13 @@ class ArtifactsService:
             if closed_offers:
                 ownership_offers.settle_closed(closed_offers, "trashed", artifact_id=artifact_id)
             return self._require(artifact_id)
-        if not bump and in_txn is None:
+        lifecycle_fields = _lifecycle_fields(patch)
+        if not bump and in_txn is None and not lifecycle_fields:
             return self.repo.update_settings(artifact_id, **patch)
         with self.repo.engine.begin() as conn:
+            if lifecycle_fields:
+                self.repo.get_in(conn, artifact_id, for_update=True)
+                lifecycle.refuse_if_disabled(lifecycle_fields)
             self.repo.update_settings_in(conn, artifact_id, **patch)
             if in_txn is not None:
                 in_txn(conn)
@@ -2842,9 +2929,191 @@ class ArtifactsService:
                 self.repo.bump_share_generation(conn, artifact_id)
         return self._require(artifact_id)
 
+    def _owner_or_admin(self, actor: Any, artifact: dict) -> bool:
+        if self._restricted(actor):
+            return False
+        from app.artifacts.access import at_least
+
+        fresh = {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
+        return at_least(self._level(fresh, artifact), "owner")
+
+    def _owns_brain_domain(self, actor: Any, artifact: dict) -> bool:
+        domain_id = artifact.get("brain_domain_id")
+        user_id = self._user_id(actor, required=False)
+        if not domain_id or not user_id or self._restricted(actor):
+            return False
+        from src.corporate_memory.curation import explicit_curated_domain_ids
+
+        return str(domain_id) in explicit_curated_domain_ids({"id": user_id})
+
+    def _brain_step(
+        self,
+        intent: dict[str, Any] | None,
+        current: dict,
+        resulting_status: str | None,
+        actor: Any,
+        *,
+        trusted: bool = False,
+    ) -> _BrainStep:
+        state = current.get("brain_state")
+        step = _BrainStep()
+        leaving = current.get("status") == "final" and resulting_status != "final"
+        if intent is not None and resulting_status != "final":
+            raise ArtifactError(
+                "brain_requires_final",
+                422,
+                "only a Final artifact can be added to the Brain",
+                hint='set status to "final" in the same request',
+            )
+        if leaving and state == "added":
+            step.outcome, step.changed, step.state = "removed", True, None
+        if intent is None:
+            return step
+        want, description = intent["brain"], intent["description"]
+        if want is None:
+            if state != "added":
+                raise ArtifactError(
+                    "brain_description_requires_brain",
+                    422,
+                    "a Brain description needs brain=true or an artifact already in the Brain",
+                )
+            want = True
+        if not (trusted or self._owner_or_admin(actor, current)):
+            step.outcome = "owner_only"
+            return step
+        if want:
+            step.description = description
+            if state == "added":
+                step.outcome = "added" if description is not None else "unchanged"
+                step.reroute = description is not None
+            else:
+                step.outcome, step.changed, step.state = "added", True, "added"
+        elif state == "added":
+            step.outcome, step.changed, step.state = "removed", True, "declined"
+        elif state == "declined":
+            step.outcome = "unchanged"
+        else:
+            step.outcome, step.changed, step.state = "declined", True, "declined"
+        return step
+
+    def _brain_result(self, artifact_id: str, outcome: str, sharing: Any = None) -> BrainResult:
+        from src.artifacts import brain as brain_rules
+        from src.brain_pages.brain_artifacts import listed_on_brain_page
+        from src.corporate_memory.sharing import DomainSharing
+
+        row = self._require(artifact_id)
+        state = row.get("brain_state")
+        added = state == "added"
+        domain_id = row.get("brain_domain_id") if added else None
+        result = BrainResult(
+            state=state,
+            result=cast(Any, outcome),
+            domain_id=domain_id,
+            domain_label=brain_rules.domain_label(domain_id),
+            listed_on_brain_page=added and listed_on_brain_page(row, sharing or DomainSharing.load()),
+            description=self.repo.brain_description(artifact_id) if added else None,
+            message="",
+        )
+        result.message = brain_rules.message(result, artifact_id)
+        return result
+
+    def _brain_finish(
+        self,
+        artifact_id: str,
+        step: _BrainStep,
+        current: dict,
+        actor: Any,
+        *,
+        by: str | None = None,
+        profiles: Any = None,
+        sharing: Any = None,
+    ) -> BrainResult:
+        from src.artifacts import brain as brain_rules
+
+        user_id = by or self._user_id(actor, required=False)
+        outcome = str(step.outcome)
+        if outcome == "added" and (step.changed or step.reroute):
+            if step.description is not None and current.get("head_version") is not None:
+                self.set_version_summary(
+                    actor=actor,
+                    artifact_id=artifact_id,
+                    number=int(current["head_version"]),
+                    summary=step.description,
+                )
+            domain_id = brain_rules.route(
+                str(self._require(artifact_id).get("title") or ""),
+                self.repo.brain_description(artifact_id),
+                profiles,
+            )
+            with self.repo.engine.begin() as conn:
+                row = self.repo.get_in(conn, artifact_id, for_update=True) or {}
+                if row.get("brain_state") == "added":
+                    self.repo.set_brain_in(conn, artifact_id, state="added", by=user_id, domain_id=domain_id)
+            log_safe(
+                user_id=self._user_id(actor, required=False),
+                action="artifact.brain.add",
+                resource=artifact_id,
+                params={"domain_id": domain_id, "described": bool(step.description), "by": user_id},
+            )
+        elif outcome == "removed":
+            log_safe(
+                user_id=self._user_id(actor, required=False),
+                action="artifact.brain.remove",
+                resource=artifact_id,
+                params={},
+            )
+        return self._brain_result(artifact_id, outcome, sharing)
+
+    def set_brain(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        added: bool,
+        description: str | None = None,
+        backfill: bool = False,
+        profiles: Any = None,
+        sharing: Any = None,
+    ) -> BrainResult:
+        artifact = self._require(artifact_id)
+        if not backfill:
+            self._refuse_if_trashed(artifact)
+        intent = _brain_intent({"brain": added, "brain_description": description}) or {}
+        by = "backfill" if backfill else None
+        with self.repo.engine.begin() as conn:
+            current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
+            if backfill and (current.get("status") != "final" or current.get("brain_state") is not None):
+                return self._brain_result(artifact_id, "skipped", sharing)
+            step = self._brain_set_step(intent, current, actor, backfill)
+            if step.changed:
+                self.repo.set_brain_in(
+                    conn,
+                    artifact_id,
+                    state=step.state,
+                    by=by or self._user_id(actor, required=False),
+                    domain_id=None,
+                )
+        return self._brain_finish(artifact_id, step, current, actor, by=by, profiles=profiles, sharing=sharing)
+
+    def _brain_set_step(self, intent: dict[str, Any], current: dict, actor: Any, backfill: bool) -> _BrainStep:
+        if current.get("status") != "final":
+            raise ArtifactError("brain_requires_final", 422, "only a Final artifact can be added to the Brain")
+        if intent["brain"] is False and current.get("brain_state") == "added":
+            allowed = self._owner_or_admin(actor, current) or self._owns_brain_domain(actor, current)
+            if not allowed:
+                raise InsufficientLevel("only the owner, an admin or a Domain Owner can remove it from the Brain")
+            return _BrainStep(outcome="removed", changed=True, state="declined")
+        return self._brain_step(intent, current, "final", actor, trusted=backfill)
+
     # ------------------------------------------------------------------
     # live data (wave 2, spec §2.1)
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def reattribute_merged_author(conn: Connection, merged_id: str, survivor_id: str) -> int:
+        from src.repositories import artifacts_repo
+
+        return int(artifacts_repo().reattribute_author(conn, merged_id, survivor_id))
 
     def data_settings(self, artifact_id: str) -> dict:
         """What the artifact currently does with live data."""
@@ -3297,7 +3566,8 @@ class ArtifactsService:
                 409,
                 f"the backing account {name} cannot read: {', '.join(missing)}",
                 hint="ask an admin to give the account access to these tables (a data package granted to "
-                "one of its groups), or pick another account",
+                "one of its groups) and to register any table that is not in the table catalog, "
+                "or pick another account",
                 extra={"tables": missing},
             )
 
@@ -4035,7 +4305,7 @@ class ArtifactsService:
             )
             counts = self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded, **author)
         return {
-            "data": self._with_author_names(rows),
+            "data": self._with_author_names(rows, viewer=self._comment_author_id(actor)),
             "scope": scope,
             "counts": counts,
             "may_comment": open_for_you,
@@ -4104,7 +4374,44 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
-        return self._with_author_names([thread])[0]
+        return self._with_author_names([thread], viewer=self._comment_author_id(actor))[0]
+
+    def react(self, *, actor: Any, artifact_id: str, thread_id: str, comment_id: str, reaction: str | None) -> dict:
+        """Set the caller's one reaction on a thread's opening comment or one
+        of its replies, or take it back with ``None``. Whoever may reply may
+        react, never to their own comment; taking back one's own Reaction
+        needs only a visible thread. Answers the whole thread."""
+        if reaction is not None:
+            _one_of("reaction", reaction, COMMENT_REACTIONS)
+        if isinstance(actor, dict) and actor.get("pat_kind") == "agent_pat":
+            raise InsufficientLevel(
+                "a Reaction is a person's own signal: an agent acting for that person cannot cast it in their name"
+            )
+        artifact = self._require(artifact_id)
+        self._refuse_if_trashed(artifact)
+        user_id = None if guest_of(actor) is not None else self._comment_author_id(actor)
+        if not user_id:
+            raise InsufficientLevel("a reaction needs a signed-in person")
+        thread = self._require_thread(artifact_id, thread_id)
+        self._require_thread_visible(actor, artifact, thread)
+        if comment_id == thread_id:
+            target: dict | None = thread
+        else:
+            target = next((r for r in thread.get("replies") or [] if r.get("id") == comment_id), None)
+        if target is None:
+            raise NotFound("no such comment")
+        given = target.get("reactions") or {}
+        mine = next((key for key, people in given.items() if user_id in (people or [])), None)
+        if reaction is not None or mine is None:
+            self._require_comment_authority(actor, artifact)
+        if reaction is not None and target.get("author_user_id") == user_id:
+            raise InsufficientLevel("you cannot react to your own comment")
+        try:
+            self.comments.set_reaction(thread_id=thread_id, target_id=comment_id, user_id=user_id, reaction=reaction)
+        except KeyError as exc:
+            raise NotFound("no such comment") from exc
+        updated = self._require_thread(artifact_id, thread_id)
+        return self._with_author_names([updated], viewer=user_id)[0]
 
     def reply(
         self, *, actor: Any, artifact_id: str, thread_id: str, body: str, mentions: list[str] | None = None
@@ -4283,7 +4590,7 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.comment.action": f"status.{status}"},
         )
-        return self._with_author_names([updated])[0]
+        return self._with_author_names([updated], viewer=self._comment_author_id(actor))[0]
 
     def delete_thread(self, *, actor: Any, artifact_id: str, thread_id: str) -> None:
         """Delete a thread and its replies (cascade) — an Editor, or the
@@ -4308,12 +4615,13 @@ class ArtifactsService:
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
 
     @staticmethod
-    def _with_author_names(threads: list[dict]) -> list[dict]:
+    def _with_author_names(threads: list[dict], *, viewer: str | None = None) -> list[dict]:
         """Stamp ``author_name`` on every thread and reply — the author's
         current display name, "former guest" for a row written by a guest
         before guest invitations were retired. One lookup per distinct user,
         and a lookup failure labels the row "a reader" rather than failing
-        the list."""
+        the list. Also turns each comment's reactions into counts, the names
+        of who reacted and ``viewer``'s own reaction."""
         cache: dict[str, str] = {}
         guest_names = guest_labels(
             row.get("author_guest_id") for thread in threads for row in [thread, *(thread.get("replies") or [])]
@@ -4341,6 +4649,15 @@ class ArtifactsService:
         def labelled(row: dict) -> None:
             if "mentions" in row:
                 row["mentions"] = [{"user_id": m["user_id"], "name": name(m["user_id"])} for m in row["mentions"]]
+            raw = row.get("reactions")
+            if isinstance(raw, dict) and "counts" in raw:
+                return
+            by_reaction = raw if isinstance(raw, dict) else {}
+            row["reactions"] = {
+                "counts": {r: len(by_reaction.get(r) or []) for r in COMMENT_REACTIONS},
+                "names": {r: [name(u) for u in by_reaction.get(r) or []] for r in COMMENT_REACTIONS},
+                "mine": next((r for r in COMMENT_REACTIONS if viewer and viewer in (by_reaction.get(r) or [])), None),
+            }
 
         for thread in threads:
             if "id" in thread:
@@ -4836,6 +5153,8 @@ class ArtifactsService:
             if switch_value("artifact_settings_redesign")
             else tuple(event for event in WEBHOOK_EVENTS if event != "final")
         )
+        if isinstance(events, list) and all(e in WEBHOOK_EVENTS for e in events):
+            lifecycle.refuse_status_events(events)
         if not events or not isinstance(events, list) or any(e not in allowed_events for e in events):
             raise InvalidContent(f"events must be a non-empty subset of {', '.join(allowed_events)}")
         try:
@@ -5035,7 +5354,7 @@ class ArtifactsService:
         if kind == "final":
             from app.switches import switch_value
 
-            if not switch_value("artifact_settings_redesign"):
+            if not switch_value("artifact_settings_redesign") or not lifecycle.status_enabled():
                 return
         else:
             self._fan_out_watches(artifact_id, kind, comment_author=comment_author)
@@ -5156,6 +5475,8 @@ class ArtifactsService:
         if row is None or row.get("artifact_id") != artifact_id or row.get("user_id") != user_id:
             raise NotFound("no such watch")
         held = set(row.get("events") or [])
+        if isinstance(events, list) and all(e in WATCH_EVENTS for e in events):
+            lifecycle.refuse_status_events(set(events) - held)
         allowed = set(allowed_events(may_manage(level))) | held
         if not isinstance(events, list) or not events or any(e not in WATCH_EVENTS or e not in allowed for e in events):
             raise InvalidContent(
@@ -5666,7 +5987,7 @@ class ArtifactsService:
         if "chat_agent_id" in row:
             row["chat_agent_id"] = row["chat_agent_id"] or None
             row["chat_agent_name"] = self._chat_agent_name(row["chat_agent_id"])
-        return row
+        return lifecycle.project(row)
 
     @staticmethod
     def _chat_agent_name(agent_id: str | None) -> str | None:
@@ -5988,9 +6309,7 @@ class ArtifactsService:
 
     @staticmethod
     def _refuse_if_finalized(artifact: dict) -> None:
-        from app.switches import switch_value
-
-        if artifact["status"] == "final" and not switch_value("artifact_settings_redesign"):
+        if lifecycle.content_frozen(artifact):
             raise Finalized(
                 "this artifact is final: versions and content are frozen",
                 hint="set status back to draft to reopen it",

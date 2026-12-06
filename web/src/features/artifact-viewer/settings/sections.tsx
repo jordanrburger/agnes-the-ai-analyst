@@ -9,6 +9,8 @@ import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
 import { artifactDetailApi, type SharedGroup } from '../../artifact-detail/api'
 import { ROLE_LEGEND, groupAudience, roleLabel } from '../../artifact-detail/access'
+import { detailTarget } from '../../artifact-brain/types'
+import { useMarkFinal } from '../../artifact-brain/useMarkFinal'
 import { SelectRow, SwitchRow, TextRow, useArtifactSave } from './autosave'
 import {
   hiddenKeys,
@@ -22,6 +24,7 @@ import {
 } from './model'
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
+import { useBrand } from '../../../brand'
 
 interface SaveProps {
   api: ApiClient
@@ -131,7 +134,7 @@ export function ReachSection({
 }
 
 export function CommentRulesSection({ api, id, a, editable }: SaveProps & { editable: boolean }) {
-  const save = useArtifactSave(api, id)
+  const save = useArtifactSave(api, id, 'Comment settings saved.')
   const open = a.comments_open === true
   const visible = a.comments_visible === true
   if (!editable)
@@ -198,7 +201,9 @@ export function LifecycleSection({
   lastValidDay?: boolean
   agentProfiles?: boolean
 }) {
-  const save = useArtifactSave(api, id)
+  const save = useArtifactSave(api, id, 'Lifecycle settings saved.')
+  const [statusKey, setStatusKey] = useState(0)
+  const markFinal = useMarkFinal(api, { onCancel: () => setStatusKey((n) => n + 1) })
   const agents = useQuery({
     queryKey: ['artifact-detail', id, 'reminder-agents'],
     queryFn: () => artifactDetailApi(api).reminderAgents(),
@@ -226,13 +231,17 @@ export function LifecycleSection({
       <div id="lifecycle">
         <SettingGroup>
           <SelectRow
+            key={statusKey}
             label="Status"
             value={status}
             items={[
               { value: 'draft', label: 'Draft' },
               { value: 'final', label: 'Final' },
             ]}
-            save={(next) => save({ status: next })}
+            save={async (next) => {
+              if (next !== 'final') return save({ status: next })
+              markFinal.open([detailTarget(id, a, ctx.reach.who.text)])
+            }}
           />
           <TextRow
             label="Valid until"
@@ -250,7 +259,7 @@ export function LifecycleSection({
                   ? String(a.expires_at).slice(0, 10)
                   : ''
             }
-            save={(next) => save({ status: 'final', expires_at: next || null })}
+            save={(next) => save({ status, expires_at: next || null })}
           />
           <TextRow
             label="Remind before it expires (days)"
@@ -301,12 +310,13 @@ export function LifecycleSection({
           />
         </SettingGroup>
       </div>
+      {markFinal.element}
     </SidePanelSection>
   )
 }
 
-const OPENS_IN: { value: string; label: string }[] = [
-  { value: 'viewer', label: 'Inside Agnes' },
+const opensIn = (brand: string): { value: string; label: string }[] => [
+  { value: 'viewer', label: `Inside ${brand}` },
   { value: 'full_page', label: 'Full page' },
 ]
 
@@ -319,11 +329,11 @@ const PRESENTATION: { value: Presentation; label: string }[] = [
 function openedAs(id: string, next: string) {
   const standalone = document.documentElement.hasAttribute('data-standalone')
   if ((next === 'full_page') === standalone) {
-    toast.success('Saved')
+    toast.success('Reader view saved.')
     return
   }
   const href = `/artifacts/${encodeURIComponent(id)}${next === 'full_page' ? '?standalone=1' : ''}`
-  toast.success('Saved', {
+  toast.success('Reader view saved.', {
     action: { label: 'Open it that way now', onClick: () => window.location.assign(href) },
   })
 }
@@ -344,7 +354,8 @@ function ReaderMenuPreview() {
 }
 
 export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsContext }) {
-  const save = useArtifactSave(api, id)
+  const brand = useBrand()
+  const save = useArtifactSave(api, id, 'Reader view saved.')
   const [saving, setSaving] = useState(false)
   const apply = async (body: Record<string, unknown>, onSaved?: () => void) => {
     setSaving(true)
@@ -377,10 +388,10 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
       <SettingGroup>
         <SelectRow
           label="Opens in"
-          description="Full page shows it without the Agnes sidebar, for apps and mockups that need the whole window. People can still comment, share and go back to Artifacts. Applies the next time someone opens it."
+          description={`Full page shows it without the ${brand.full} sidebar, for apps and mockups that need the whole window. People can still comment, share and go back to Artifacts. Applies the next time someone opens it.`}
           layout="stacked"
           value={a.open_as === 'full_page' ? 'full_page' : 'viewer'}
-          items={OPENS_IN}
+          items={opensIn(brand.full)}
           save={(next) => apply({ open_as: next }, () => openedAs(id, next))}
         />
         <SelectRow
@@ -465,17 +476,23 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
   )
 }
 
-export function ChatSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsContext }) {
-  const save = useArtifactSave(api, id)
+export function ChatSection({
+  api,
+  id,
+  a,
+  ctx,
+  brand,
+}: SaveProps & { ctx: SettingsContext; brand: string }) {
+  const save = useArtifactSave(api, id, `Ask ${brand} settings saved.`)
   if (!ctx.chat_switch) return null
   return (
     <SidePanelSection
-      title="Ask Agnes"
-      description="A companion chat beside the document. Turning it on adds “Ask Agnes” to the reader menu and to this page."
+      title={`Ask ${brand}`}
+      description={`A companion chat beside the document. Turning it on adds “Ask ${brand}” to the reader menu and to this page.`}
     >
       <SettingGroup>
         <SwitchRow
-          label="Ask Agnes on this document"
+          label={`Ask ${brand} on this document`}
           description="Readers can ask questions about the document, side by side with it."
           checked={a.chat_enabled === true}
           save={(chat_enabled) => save({ chat_enabled })}

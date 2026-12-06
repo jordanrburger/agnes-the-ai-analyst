@@ -1,6 +1,6 @@
 ---
 title: "Admin guide: service workflows"
-summary: Run one service app job on a schedule as the Agnes identity, operated by admins, even while people do not see workflows.
+summary: Run one service app job on a schedule as the {{ brand }} identity, operated by admins, even while people do not see workflows.
 section: For admins
 order: 45
 audience: admin
@@ -9,7 +9,7 @@ requires: agent_workflows_engine
 
 A service workflow keeps the instance itself working, for example a
 synchronization that a service app runs every few minutes. No person owns it:
-it runs as the Agnes identity, and admins operate it.
+it runs as the {{ brand }} identity, and admins operate it.
 
 - **What it may do.** Start the one service app job you grant it, nothing
   else. Its definition holds only `app.run_job` steps, starts on a schedule or
@@ -21,7 +21,7 @@ it runs as the Agnes identity, and admins operate it.
   it, save new versions and settle a run whose result is not known. A person
   who is not an admin does not see it. Activating it checks its job grant,
   the job and the service account first.
-- **What is recorded.** The workflow runs as Agnes. Its activation records
+- **What is recorded.** The workflow runs as {{ brand }}. Its activation records
   the admin who activated it, and the audit log records every admin who
   changed it later.
 - **When it stops.** It keeps running when the admin who activated it leaves.
@@ -52,7 +52,7 @@ for the whole instance, in two parts:
   can tell them apart where they appear beside people's workflows and runs.
 - **Built-in jobs**: the jobs {{ brand }} runs on its own schedule, such as
   data refresh, knowledge packaging, the memory loop and the nightly prunes.
-  It is a table below the workflows, with its own search and Filter. The section starts collapsed; its header says how many jobs there are and,
+  It is a table below the workflows. The search above narrows it too, so the page has one search and one Filter; the section starts collapsed; its header says how many jobs there are and,
   when any last run failed, how many failed. Inside, the jobs are grouped by
   area; the Maintenance group (prunes, the health check, cleanups) comes last
   and starts collapsed.
@@ -126,7 +126,7 @@ name under **Started by**, linked to its run, for readers who may open that
 run; anyone else sees "A workflow". The next scheduled run of a job is in
 your own time and says so; the schedule itself is in UTC.
 
-A service workflow's page has no **Waiting for you** tab and no **Consents**
+A service workflow's page has no note about what waits for you and no **Consents**
 under Settings: it has no steps for a person, nothing waits for an approval,
 and it runs as {{ brand }}, so nobody lends it a connection.
 
@@ -202,7 +202,7 @@ workflow, and **Grant job**, **Change job** and **Revoke** under
 **Settings → Job grant**. With the `agent_workflows_engine` switch off the
 page offers only Pause and Deactivate.
 You cannot hand a service workflow to a person, name deputies or lend
-it a connection, and you cannot hand a person's workflow to Agnes: create a
+it a connection, and you cannot hand a person's workflow to {{ brand }}: create a
 new service workflow instead.
 
 ## Showing workflows only to admins

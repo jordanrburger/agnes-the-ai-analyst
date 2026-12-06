@@ -5,15 +5,24 @@ import { matchesAllTerms } from '../../patterns/quickFilter'
 import { DEFAULT_LEVELS, MAX_LEVELS, MIN_LEVELS } from './chartLevels'
 import { GroupsControls } from './GroupsControls'
 import { flattenUnits, unitParam, type UnitNode } from './model'
-import { effectiveHighlight, includeAgents } from './peopleScope'
 import {
-  DEFAULT_PEOPLE_WHO,
+  HIGHLIGHT_LABELS,
+  chartScope,
+  effectiveHighlights,
+  forcesAgents,
+  includeAgents,
+  isLit,
+  type MineUnit,
+  type PeopleTabId,
+} from './peopleScope'
+import {
   NOT_IN_DIRECTORY,
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_HIGHLIGHTS,
+  agentsShown,
+  toggleHighlight,
   type PeopleHighlight,
   type PeopleSearch,
-  type PeopleViewId,
 } from './peopleView'
 import type { GroupsLayer } from './useGroupsLayer'
 
@@ -24,29 +33,29 @@ interface HighlightOption {
 }
 
 const HIGHLIGHT_OPTIONS: Record<PeopleHighlight, HighlightOption> = {
-  leads: { label: 'Leads', help: 'Everyone someone reports to.' },
+  leads: { label: HIGHLIGHT_LABELS.leads, help: 'Everyone someone reports to.' },
   agents: {
-    label: 'Agents',
+    label: HIGHLIGHT_LABELS.agents,
     help: 'The agents you can see, each under the person who answers for it.',
   },
   groups: {
-    label: 'Groups',
+    label: HIGHLIGHT_LABELS.groups,
     help: 'Colour people by the groups they belong to.',
   },
   questions: {
-    label: 'Agent questions',
+    label: HIGHLIGHT_LABELS.questions,
     help: 'People agents asked something in the last 7 days; a stronger tint means more.',
   },
   gaps: {
-    label: 'Coverage gaps',
+    label: HIGHLIGHT_LABELS.gaps,
     help: 'Where nobody can step in: an agent with no backup or no active owner, a person whose Responsibilities have no backup, a topic only one person holds.',
   },
   away: {
-    label: 'Away',
+    label: HIGHLIGHT_LABELS.away,
     help: 'People who are away today, from the absences the directory imports.',
   },
   fixing: {
-    label: 'Needs fixing',
+    label: HIGHLIGHT_LABELS.fixing,
     help: 'People whose place in the directory needs fixing: no manager, a manager the directory does not list, a loop of managers, or an account that is deactivated or no longer reported.',
     adminOnly: true,
   },
@@ -73,29 +82,74 @@ function whoLabel(search: PeopleSearch): string {
   return 'Whole company'
 }
 
-function displaySummary(search: PeopleSearch, isAdmin: boolean): string {
-  const hl = effectiveHighlight(search, isAdmin)
-  return [whoLabel(search), hl ? HIGHLIGHT_OPTIONS[hl].label : undefined]
-    .filter(Boolean)
-    .join(' · ')
+const SUMMARY_NAMES_MAX = 3
+
+export function displaySummary(search: PeopleSearch, isAdmin: boolean): string {
+  const lit = effectiveHighlights(search, isAdmin)
+  const named =
+    lit.length === 0
+      ? undefined
+      : lit.length > SUMMARY_NAMES_MAX
+        ? `${lit.length} lit`
+        : lit.map((hl) => HIGHLIGHT_OPTIONS[hl].label).join(', ')
+  return [whoLabel(search), named].filter(Boolean).join(' · ')
 }
 
-export function displayChanged(search: PeopleSearch, isAdmin: boolean, chart: boolean): boolean {
+export function displayChanged(
+  search: PeopleSearch,
+  isAdmin: boolean,
+  tab: PeopleTabId,
+  levelsOffered = false,
+): boolean {
+  if (search.agents === false) return true
+  if (tab === 'team') return false
   return (
-    search.who !== DEFAULT_PEOPLE_WHO ||
-    search.agents === false ||
-    effectiveHighlight(search, isAdmin) !== undefined ||
-    (chart && (search.levels ?? DEFAULT_LEVELS) !== DEFAULT_LEVELS)
+    search.who !== undefined ||
+    effectiveHighlights(search, isAdmin).length > 0 ||
+    (levelsOffered && (search.levels ?? DEFAULT_LEVELS) !== DEFAULT_LEVELS)
   )
 }
 
 export const DISPLAY_DEFAULTS: Partial<PeopleSearch> = {
-  who: DEFAULT_PEOPLE_WHO,
+  who: undefined,
   unit: undefined,
   agents: undefined,
   hl: undefined,
   groups: undefined,
-  levels: undefined,
+}
+
+const NO_UNIT_OF_MINE: MineUnit = { path: undefined, pending: false }
+
+export function levelsApply(
+  search: PeopleSearch,
+  isAdmin: boolean,
+  tab: PeopleTabId,
+  coloured: readonly string[],
+): boolean {
+  if (tab !== 'tree') return false
+  const scope = chartScope(search, { isAdmin, mine: NO_UNIT_OF_MINE, coloured })
+  return scope.groups.length === 0 && !scope.unit
+}
+
+function AgentsSwitch({
+  checked,
+  forced,
+  onChange,
+}: {
+  checked: boolean
+  forced: boolean
+  onChange: (next: Partial<PeopleSearch>) => void
+}) {
+  return (
+    <Switch
+      checked={checked}
+      disabled={forced}
+      description={forced ? AGENTS_FORCED : undefined}
+      onCheckedChange={(on: boolean) => onChange({ agents: on ? undefined : false })}
+    >
+      Include agents
+    </Switch>
+  )
 }
 
 function WhoSection({
@@ -129,11 +183,12 @@ function WhoSection({
   const selected = current
     ? (options.find((option) => option.value === current) ?? { value: current, label: current })
     : null
-  const forced = search.hl === 'agents' || search.hl === 'gaps'
+  const forced = forcesAgents(search)
   return (
     <>
       <RadioGroup<WhoChoice>
         aria-label="Whose cards or rows to show"
+        orientation="vertical"
         value={chosen}
         onValueChange={(next) => {
           if (next === 'unit') {
@@ -171,14 +226,7 @@ function WhoSection({
           }}
         />
       )}
-      <Switch
-        checked={includeAgents(search)}
-        disabled={forced}
-        description={forced ? AGENTS_FORCED : undefined}
-        onCheckedChange={(on: boolean) => onChange({ agents: on ? undefined : false })}
-      >
-        Include agents
-      </Switch>
+      <AgentsSwitch checked={includeAgents(search)} forced={forced} onChange={onChange} />
     </>
   )
 }
@@ -194,72 +242,93 @@ function LightUpSection({
   layer: GroupsLayer
   onChange: (next: Partial<PeopleSearch>) => void
 }) {
-  const hl = effectiveHighlight(search, isAdmin)
   return (
     <>
       {PEOPLE_HIGHLIGHTS.filter((option) => isAdmin || !HIGHLIGHT_OPTIONS[option].adminOnly).map(
-        (option) => (
-          <Fragment key={option}>
-            <Switch
-              checked={hl === option}
-              description={hl === option ? HIGHLIGHT_OPTIONS[option].help : undefined}
-              onCheckedChange={(on: boolean) =>
-                onChange({ hl: on ? option : undefined, groups: undefined })
-              }
-            >
-              {HIGHLIGHT_OPTIONS[option].label}
-            </Switch>
-            {option === 'groups' && hl === 'groups' && <GroupsControls layer={layer} />}
-          </Fragment>
-        ),
+        (option) => {
+          const on = isLit(search, isAdmin, option)
+          return (
+            <Fragment key={option}>
+              <Switch
+                checked={on}
+                description={on ? HIGHLIGHT_OPTIONS[option].help : undefined}
+                onCheckedChange={() => {
+                  const next = toggleHighlight(search, option)
+                  onChange({ hl: next.hl, groups: next.groups })
+                }}
+              >
+                {HIGHLIGHT_OPTIONS[option].label}
+              </Switch>
+              {option === 'groups' && on && <GroupsControls layer={layer} />}
+            </Fragment>
+          )
+        },
       )}
     </>
   )
 }
 
 export function PeopleDisplay({
-  view,
+  tab,
   search,
   isAdmin,
   units,
   layer,
   onChange,
 }: {
-  view: PeopleViewId
+  tab: PeopleTabId
   search: PeopleSearch
   isAdmin: boolean
   units: readonly UnitNode[]
   layer: GroupsLayer
   onChange: (next: Partial<PeopleSearch>) => void
 }) {
-  const chart = view === 'chart'
+  const team = tab === 'team'
+  const levelsShown = levelsApply(search, isAdmin, tab, layer.coloured)
   const levels = search.levels ?? DEFAULT_LEVELS
   return (
     <DisplayMenu
-      summary={displaySummary(search, isAdmin)}
-      sections={[
-        {
-          key: 'who',
-          label: 'Who',
-          content: (
-            <WhoSection
-              search={search}
-              units={units}
-              outsideOption={view === 'list'}
-              onChange={onChange}
-            />
-          ),
-        },
-        {
-          key: 'light',
-          label: 'Light up',
-          content: (
-            <LightUpSection search={search} isAdmin={isAdmin} layer={layer} onChange={onChange} />
-          ),
-        },
-      ]}
+      summary={team ? undefined : displaySummary(search, isAdmin)}
+      sections={
+        team
+          ? [
+              {
+                key: 'who',
+                label: 'Who',
+                content: (
+                  <AgentsSwitch checked={agentsShown(search)} forced={false} onChange={onChange} />
+                ),
+              },
+            ]
+          : [
+              {
+                key: 'who',
+                label: 'Who',
+                content: (
+                  <WhoSection
+                    search={search}
+                    units={units}
+                    outsideOption={tab === 'list'}
+                    onChange={onChange}
+                  />
+                ),
+              },
+              {
+                key: 'light',
+                label: 'Light up',
+                content: (
+                  <LightUpSection
+                    search={search}
+                    isAdmin={isAdmin}
+                    layer={layer}
+                    onChange={onChange}
+                  />
+                ),
+              },
+            ]
+      }
       grouping={
-        chart
+        levelsShown
           ? {
               label: 'Levels shown',
               items: LEVEL_CHOICES,
@@ -271,8 +340,14 @@ export function PeopleDisplay({
             }
           : undefined
       }
-      changed={displayChanged(search, isAdmin, chart)}
-      onReset={() => onChange(DISPLAY_DEFAULTS)}
+      changed={displayChanged(search, isAdmin, tab, levelsShown)}
+      onReset={() =>
+        onChange(
+          team
+            ? { agents: undefined }
+            : { ...DISPLAY_DEFAULTS, ...(levelsShown && { levels: undefined }) },
+        )
+      }
     />
   )
 }

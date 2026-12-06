@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import { AppLink, ViewerPage } from '../../patterns'
@@ -30,17 +30,33 @@ import { accessChip } from '../../features/data-app-view/accessSummary'
 import { ownerLabel, unavailableView } from '../../features/data-app-view/unavailable'
 import { UnavailableState } from '../../features/data-app-view/UnavailableState'
 import { useAnswering, useFrameGrace } from '../../features/data-app-view/useAnswering'
+import { openEngineSetup } from '../../features/chat/errorCopy'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
 import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
-import { AskPill, AskSheet, ResumeBar } from '../../features/data-app-view/AskSheet'
+import { AskSheet, NEEDS } from '../../features/data-app-view/AskSheet'
 import {
-  FloatingAsk,
-  readAskMode,
-  saveAskMode,
-  type AskMode,
-} from '../../features/data-app-view/FloatingAsk'
-import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
+  DEFAULT_SHARE,
+  MAX_SHARE,
+  MIN_SHARE,
+  readLegacyAskMode,
+  readShare,
+  saveShare,
+} from '../../features/data-app-view/askDockPrefs'
+import {
+  dockEscape,
+  DockLauncher,
+  DockSeam,
+  DockWindow,
+  useDockShortcut,
+} from '../../patterns/AgnesDock'
+import {
+  DOCK_MIN_WIDTH,
+  useDockLayout,
+  useRoomWidth,
+  type DockPlacement,
+  type DockSurface,
+} from '../../patterns/agnesDockLayout'
 import {
   askChatList,
   hasOlderAskChats,
@@ -49,6 +65,7 @@ import {
 import { chatApi } from '../../features/chat/api'
 import { chatsApi } from '../../features/chats/api'
 import {
+  askPlaceholder,
   appAskContext,
   askAvailability,
   askedTab,
@@ -64,8 +81,12 @@ import {
   FRAME_MENU_TYPE,
   FRAME_NAVIGATE_WAIT_MS,
   FRAME_THEME_TYPE,
+  agnesSearch,
   locationFromFrame,
   locationLabel,
+  passKey,
+  passParams,
+  withPass,
   type FrameLocation,
   frameAskAllowed,
   askFromFrame,
@@ -80,6 +101,11 @@ import {
   tabsOf,
 } from '../../features/data-app-view/model'
 import { useAppAsk } from '../../features/data-app-view/useAppAsk'
+import { FlagBar } from '../../features/data-app-view/FlagBar'
+import { TrustBar, TrustStop } from '../../features/data-app-view/TrustNotice'
+import { trustBlockKind, trustView } from '../../features/data-app-view/trustModel'
+import { trustCovers, trustPeriod, useAppTrust } from '../../features/data-app-view/useAppTrust'
+import { PageFlags, usePageFlagCount } from '../../features/data-app-view/PageFlags'
 import { usePageKnown } from '../../features/data-app-view/usePageKnown'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
 import { usePinMenu } from '../../features/nav-pins/usePinMenu'
@@ -89,13 +115,19 @@ import { pageSwitchItems } from '../../features/data-app-view/pageSwitcher'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { brandNames } from '../../brand'
 import { useNarrow, type ComposerHandle } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface ViewSearch {
   tab?: string
   chat?: string
   settings?: AppSheetSection
   ops?: AppOpsTab
+  /** Plain extra parameters (such as `entity` or `period`), kept flat and handed to the app page the tab opens. */
+  [key: string]: string | undefined
 }
+
+const FLAG_ID = /^[A-Za-z0-9_-]{1,64}$/
+const ASK_MAX = 600
 
 export const Route = createFileRoute('/apps/view/$slug')({
   validateSearch: (raw: Record<string, unknown>): ViewSearch => ({
@@ -103,6 +135,12 @@ export const Route = createFileRoute('/apps/view/$slug')({
     ...(typeof raw.chat === 'string' && raw.chat ? { chat: raw.chat.slice(0, 128) } : {}),
     ...(isAppSheetSection(raw.settings) ? { settings: raw.settings } : {}),
     ...(isAppOpsTab(raw.ops) ? { ops: raw.ops } : {}),
+    ...(typeof raw.ask === 'string' && raw.ask.trim()
+      ? { ask: raw.ask.trim().slice(0, ASK_MAX) }
+      : {}),
+    // The flag that brought you here, for the bar above the app (never handed to the app).
+    ...(typeof raw.flag === 'string' && FLAG_ID.test(raw.flag) ? { flag: raw.flag } : {}),
+    ...passParams(raw),
   }),
   remountDeps: ({ params }) => params.slug,
   component: DataAppViewRoute,
@@ -110,6 +148,13 @@ export const Route = createFileRoute('/apps/view/$slug')({
 
 const ASK_PANEL = 'agnes'
 const WAITING_SHARE = 65
+const APP_DOCK: DockSurface = {
+  key: 'apps',
+  defaultPlacement: 'bottom',
+  hostMinWidth: 960,
+  legacyPlacement: () => (readLegacyAskMode() === 'float' ? 'float' : null),
+}
+const RIGHT_TOO_NARROW = 'Needs a wider window, or the app gets too narrow to read'
 
 const ASK_LEAVE_COPY = {
   title: 'Leave without sending your question?',
@@ -134,7 +179,7 @@ function DataAppViewRoute() {
   const client = dataAppDetailApi(api)
   const on = bootstrap.switches?.data_app_viewer === true
   const agentAccessOn = bootstrap.switches?.agent_data_app_access === true
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const pinsOn = agentAccessOn
   const brand = brandNames(bootstrap.instance).short
   const canChat = agentAccessOn && bootstrap.user.can_chat === true
@@ -177,10 +222,15 @@ function DataAppViewRoute() {
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
+  const urlPass = passParams(search)
+  const urlPassKey = passKey(urlPass)
+  const urlPassRef = useRef(urlPass)
+  urlPassRef.current = urlPass
   const sheetHref = (section: AppSheetSection) => {
     const params = new URLSearchParams()
     if (search.tab) params.set('tab', search.tab)
     if (search.chat) params.set('chat', search.chat)
+    Object.entries(urlPass ?? {}).forEach(([key, value]) => params.set(key, value))
     params.set('settings', section)
     return `/apps/view/${encodeURIComponent(slug)}?${params.toString()}`
   }
@@ -204,6 +254,13 @@ function DataAppViewRoute() {
   const startTab = search.tab ? null : (declared.find((tab) => tab.id !== ROOT_TAB) ?? null)
   const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? startTab
   const waitingForTabs = running && agentAccessOn && access.isPending
+  const rootOnly = useRef(false)
+  rootOnly.current = declared.length === 0 && !waitingForTabs
+  const requestedTab = useRef(search.tab)
+  requestedTab.current = search.tab
+  const passFor = useRef((tab: string | null) =>
+    tab === null && requestedTab.current && !rootOnly.current ? undefined : urlPassRef.current,
+  )
   const navigate = Route.useNavigate()
   const startTabId = startTab?.id ?? null
   useEffect(() => {
@@ -216,6 +273,11 @@ function DataAppViewRoute() {
   const activeTabId = activeTab?.id ?? null
   const [frameTabId, setFrameTabId] = useState<string | null>(activeTabId)
   const [frameVisit, setFrameVisit] = useState(0)
+  const [framePass, setFramePass] = useState(
+    search.tab && activeTabId === null ? undefined : urlPass,
+  )
+  const seenPass = useRef({ tab: activeTabId, key: urlPassKey })
+  const mirrored = useRef(new Set<string>())
   const frameTabRef = useRef(activeTabId)
   const frameShows = useRef<string | null>(activeTabId)
   const navigatesInPlace = useRef(false)
@@ -244,9 +306,11 @@ function DataAppViewRoute() {
         setFrameVisit((visit) => visit + 1)
       frameTabRef.current = tab
       frameShows.current = tab
+      setFramePass(passFor.current(tab))
       setFrameTabId(tab)
     }
-    const path = activeTabId === null ? undefined : tabPaths.current.get(activeTabId)
+    const declaredPath = activeTabId === null ? undefined : tabPaths.current.get(activeTabId)
+    const path = declaredPath === undefined ? undefined : withPass(declaredPath, urlPassRef.current)
     const frame = canvasWindow()
     const origin = frameTargetOrigin.current
     if (
@@ -268,6 +332,46 @@ function DataAppViewRoute() {
     reload(activeTabId)
   }, [activeTabId])
   useEffect(() => () => window.clearTimeout(arrivalTimer.current), [])
+  useEffect(() => {
+    const before = seenPass.current
+    seenPass.current = { tab: activeTabId, key: urlPassKey }
+    const own = mirrored.current.delete(`${activeTabId ?? ''}|${urlPassKey}`)
+    if (own || before.tab !== activeTabId || before.key === urlPassKey) return
+    if (activeTabId === null && !rootOnly.current) return
+    mirrored.current.clear()
+    const tab = activeTabId
+    const pass = urlPassRef.current
+    window.clearTimeout(arrivalTimer.current)
+    setLocation(null)
+    const reopen = () => {
+      arriving.current = null
+      navigatesInPlace.current = false
+      frameTabRef.current = tab
+      frameShows.current = tab
+      setFrameTabId(tab)
+      setFramePass(pass)
+      setFrameVisit((visit) => visit + 1)
+    }
+    const declaredPath = tab === null ? undefined : tabPaths.current.get(tab)
+    const frame = canvasWindow()
+    const origin = frameTargetOrigin.current
+    if (
+      navigatesInPlace.current &&
+      tab !== null &&
+      declaredPath !== undefined &&
+      frameShows.current === tab &&
+      frame !== null &&
+      origin !== null
+    ) {
+      arriving.current = tab
+      frame.postMessage(navigateMessage(tab, withPass(declaredPath, pass)), origin)
+      arrivalTimer.current = window.setTimeout(() => {
+        if (arriving.current === tab) reopen()
+      }, FRAME_NAVIGATE_WAIT_MS)
+      return
+    }
+    reopen()
+  }, [activeTabId, urlPassKey])
   const opsOpen = search.ops !== undefined
   useEffect(() => {
     if (!opsOpen) return
@@ -276,6 +380,7 @@ function DataAppViewRoute() {
     navigatesInPlace.current = false
     frameTabRef.current = activeTabId
     frameShows.current = activeTabId
+    setFramePass(passFor.current(activeTabId))
     setFrameTabId(activeTabId)
   }, [opsOpen, activeTabId])
   const frameTab = declared.find((tab) => tab.id === frameTabId && tab.id !== ROOT_TAB) ?? activeTab
@@ -294,6 +399,7 @@ function DataAppViewRoute() {
   const appParams = new URLSearchParams()
   if (search.tab) appParams.set('tab', search.tab)
   if (search.chat) appParams.set('chat', search.chat)
+  Object.entries(urlPass ?? {}).forEach(([key, value]) => appParams.set(key, value))
   const appQuery = appParams.toString()
   const appHref = `/apps/view/${encodeURIComponent(slug)}${appQuery ? `?${appQuery}` : ''}`
   const setOps = (tab: AppOpsTab) =>
@@ -355,12 +461,89 @@ function DataAppViewRoute() {
   const [share, setShare] = useState(readShare)
   const dockShare = askWaiting ? Math.max(share, WAITING_SHARE) : share
   const composer = useRef<ComposerHandle | null>(null)
-  const [askMode, setAskMode] = useState<AskMode>(readAskMode)
+  // A link can carry a question to start here (`?ask=`, for example from an agent flag). It only fills
+  // the Ask composer, never sends it, and leaves the address so a reload or a shared link can't repeat it.
+  const pendingAsk = useRef<string | null>(search.ask ?? null)
+  // The app page's flags: the header chip (wide) or the ⋯ menu (phone) open one panel.
+  const [flagsOpen, setFlagsOpen] = useState(false)
+  const flagTab = activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null
+  const defaultFlagTab = declared.find((tab) => tab.id !== ROOT_TAB)?.id ?? null
+  const trustDecl = access.data?.trust ?? null
+  const reportedMonth = trustPeriod(trustDecl, urlPass)
+  const lastMonth = useRef<{ page: string; month: string } | null>(null)
+  const monthPage = `${slug}:${activeTab?.id ?? ''}`
+  if (reportedMonth) lastMonth.current = { page: monthPage, month: reportedMonth }
+  const trustMonth =
+    reportedMonth ?? (lastMonth.current?.page === monthPage ? lastMonth.current.month : null)
+  const trustCovered = running && app?.state === 'running' && trustCovers(trustDecl, flagTab)
+  const monthKey = `${monthPage}:${trustMonth ?? ''}`
+  const [graceOverFor, setGraceOverFor] = useState<string | null>(null)
+  const waitFrom = useRef<{ key: string; at: number } | null>(null)
+  useEffect(() => {
+    if (!trustCovered) return
+    const before = waitFrom.current
+    const at = before?.key === `${monthPage}:` ? before.at : Date.now()
+    waitFrom.current = { key: monthKey, at }
+    const timer = window.setTimeout(
+      () => setGraceOverFor(monthKey),
+      Math.max(0, at + TRUST_WAIT_MS - Date.now()),
+    )
+    return () => window.clearTimeout(timer)
+  }, [monthKey, monthPage, trustCovered])
+  const trustGraceOver = graceOverFor === monthKey || graceOverFor === `${monthPage}:`
+  const awaitMonth = trustCovered && Boolean(trustDecl?.month_parameter) && trustMonth === null
+  const trustQuery = useAppTrust(
+    api,
+    slug,
+    flagTab,
+    trustMonth,
+    trustCovered && (!awaitMonth || trustGraceOver),
+  )
+  const trust = trustCovered ? trustQuery.data : undefined
+  const trustWaiting = trustCovered && (awaitMonth || trustQuery.isPending)
+  const holdForTrust = trustWaiting && !trustGraceOver
+  const blockKind = trustBlockKind(trust)
+  const anywayKey =
+    trust?.applies && blockKind ? `agnes:trust-anyway:${slug}:${trust.period}:${blockKind}` : null
+  const [anywayHere, setAnywayHere] = useState<string[]>([])
+  const shownAnyway =
+    anywayKey !== null && (anywayHere.includes(anywayKey) || storedAnyway(anywayKey))
+  const trustShown = trustView(trust, { shownAnyway })
+  const trustHref = (tab: string | null | undefined) => {
+    if (!tab) return undefined
+    const params = new URLSearchParams(urlPass ?? {})
+    params.set('tab', tab)
+    return `/apps/view/${encodeURIComponent(slug)}?${params.toString()}`
+  }
+  const trustHrefs = {
+    details: trustHref(trust?.details_tab),
+    sources: trustHref(trust?.sources_tab),
+  }
+  // A close link names its company as `focus`; a statement link as `entity`.
+  // The company on screen: the address's (the app mirrors it there), or the one a close link focused.
+  const flagEntity =
+    urlPass?.entity ?? (frameTabId === activeTabId ? (framePass?.focus ?? null) : null)
+  const pageFlagCount = usePageFlagCount(api, slug, flagTab, flagEntity, defaultFlagTab)
   const narrow = useNarrow()
-  const floating = askMode === 'float' && !narrow
-  const switchAskMode = (mode: AskMode) => {
-    saveAskMode(mode)
-    setAskMode(mode)
+  const askRoom = useRef<HTMLDivElement | null>(null)
+  const besideDock = useRef<HTMLDivElement | null>(null)
+  const [measureAskRoom, askRoomWidth] = useRoomWidth()
+  const attachAskRoom = useCallback(
+    (element: HTMLDivElement | null) => {
+      askRoom.current = element
+      measureAskRoom(element)
+    },
+    [measureAskRoom],
+  )
+  const [dock, dockLayout, setDock] = useDockLayout(APP_DOCK, askRoomWidth)
+  const [dragWidth, setDragWidth] = useState<number | null>(null)
+  const besideWidth = dragWidth ?? dock.width
+  // Follows the drag live, so it stays a runtime style.
+  const besideStyle = { width: besideWidth }
+  const floating = dock.placement === 'float' && !narrow
+  const beside = dock.placement === 'right' && !narrow
+  const placeAsk = (next: DockPlacement) => {
+    setDock({ placement: next })
     setPanel(ASK_PANEL)
     focusLater(() => composer.current)
   }
@@ -430,10 +613,45 @@ function DataAppViewRoute() {
   const resume = useRef<HTMLButtonElement | null>(null)
   const focusLater = (target: () => { focus: () => void } | null) =>
     window.requestAnimationFrame(() => target()?.focus())
+  useEffect(() => {
+    if (search.ask) {
+      void navigate({ search: ({ ask: _done, ...rest }) => rest, replace: true })
+    }
+    if (search.ask) pendingAsk.current = search.ask
+    const text = pendingAsk.current
+    if (!text || !canAsk || !running) return
+    pendingAsk.current = null
+    if (ask.chatId) ask.openChat(null)
+    ask.setValue(text)
+    setPanel(ASK_PANEL)
+    // The composer mounts once the app's tabs are known; keep trying briefly so focus lands in it.
+    let tries = 0
+    const focusComposer = () => {
+      if (composer.current) composer.current.focus()
+      else if (tries++ < 20) window.setTimeout(focusComposer, 150)
+    }
+    // Wait for a closing panel to hand focus back first, so the composer keeps it.
+    window.setTimeout(focusComposer, 350)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the composer can take the question
+  }, [canAsk, running, search.ask])
   const openAsk = () => {
     if (!ask.chatId && latest) ask.openChat(latest.id, latest.agentId ?? null)
     setPanel(ASK_PANEL)
   }
+  const hideAsk = () => {
+    setPanel(null)
+    focusLater(() => resume.current)
+  }
+  const continueAsk = () => {
+    openAsk()
+    focusLater(() => composer.current)
+  }
+  const askSomethingNew = () => {
+    ask.openChat(null)
+    setPanel(ASK_PANEL)
+    focusLater(() => composer.current)
+  }
+  useDockShortcut(canAsk, () => (panel === ASK_PANEL ? hideAsk() : continueAsk()))
   const [openedFromLink, setOpenedFromLink] = useState(false)
   const [linkedChat] = useState(() => search.chat ?? null)
   const linked = useQuery({
@@ -519,10 +737,24 @@ function DataAppViewRoute() {
       window.clearTimeout(arrivalTimer.current)
     }
     setLocation(next)
+    if (next.params !== null && !trustPeriod(trustDecl, next.params)) lastMonth.current = null
     frameShows.current = tab
-    if (tab === null || !knownTabs.current.has(tab) || tab === currentTab.current) return
-    reportedTab.current = tab
-    void navigate({ search: (prev) => ({ ...prev, tab }), replace: true })
+    const root = rootOnly.current
+    if (!root && (tab === null || !knownTabs.current.has(tab))) return
+    const sameTab = root || tab === currentTab.current
+    const have = urlPassRef.current
+    const reported = next.params ?? (sameTab ? (have ?? {}) : {})
+    const want = Object.keys(reported).length > 0 ? reported : undefined
+    if (sameTab && passKey(want) === passKey(have)) return
+    if (!sameTab) reportedTab.current = tab
+    const page = root ? null : tab
+    seenPass.current = { tab: page, key: passKey(want) }
+    if (mirrored.current.size > 20) mirrored.current.clear()
+    mirrored.current.add(`${page ?? ''}|${passKey(want)}`)
+    void navigate({
+      search: (prev) => ({ ...agnesSearch(prev), ...(page ? { tab: page } : {}), ...want }),
+      replace: true,
+    })
   }
   menuShownRef.current = menuShown
   const menuTold = useRef(false)
@@ -622,6 +854,7 @@ function DataAppViewRoute() {
     settingsHref: sheetHref('agents'),
     brand,
     canManage,
+    readOnly: ask.session.state.readOnly,
   })
 
   return (
@@ -635,14 +868,31 @@ function DataAppViewRoute() {
       bar={(entity) => {
         const state = appState(entity)
         const settingsHref = entity.trashed_at ? pageHref : sheetHref('about')
+        // A page of the app that sits in the sidebar's app menu reads as a native Agnes page: the
+        // menu's name above the page's own title, no app chrome, and a status only when something's wrong.
+        const nativePage =
+          menuShown &&
+          activeTab !== null &&
+          inMenu.has(activeTab.id) &&
+          !search.ops &&
+          !entity.trashed_at
+        const healthy = entity.state === 'running' && answering !== false
         return {
-          back: { href: '/apps', label: 'All apps' },
-          lead: <KindTile kind="app" size={20} />,
-          title: pageTitle ? `${entity.name} · ${pageTitle}` : entity.name,
-          titleMenu: pageItems.length > 0,
+          ...(nativePage
+            ? { page: { eyebrow: menuSection?.label ?? entity.name } }
+            : {
+                back: { href: '/apps', label: 'All apps' },
+                lead: <KindTile kind="app" size={20} />,
+              }),
+          title: nativePage
+            ? (pageTitle ?? entity.name)
+            : pageTitle
+              ? `${entity.name} · ${pageTitle}`
+              : entity.name,
+          titleMenu: !nativePage && pageItems.length > 0,
           menuLabel: pageItems.length > 0 ? 'Pages and actions' : undefined,
           marks:
-            entity.kind === 'linked' ? (
+            nativePage && healthy ? undefined : entity.kind === 'linked' ? (
               linkedBadge(entity)
             ) : entity.state === 'running' && answering === false ? (
               <StatusMark tone="failed" label="Not answering" />
@@ -651,38 +901,62 @@ function DataAppViewRoute() {
             ),
           secondaryAction:
             entity.kind === 'hosted' && !entity.is_draft ? (
-              <AccessChip
-                chip={accessChip({
-                  visibility: entity.visibility,
-                  dataIdentity: entity.data_identity,
-                  serviceAccountName: entity.service_account?.name ?? null,
-                  serviceAccountActive: entity.service_account?.active ?? null,
-                  ownerName: ownerLabel(entity.owner_name, entity.owner_email),
-                  isOwner: entity.my_role === 'owner',
-                  canManage: ownsAccess,
-                  canEdit: canManage,
-                  agents: access.data
-                    ? {
-                        enabled: access.data.enabled,
-                        ready: access.data.status === 'ready',
-                        allowed: access.data.allowed_agents
-                          ? access.data.allowed_agents.length
-                          : null,
-                      }
-                    : null,
-                })}
-                href={
-                  ownsAccess
-                    ? sheetHref(
-                        entity.visibility !== 'private' && entity.data_identity === 'owner'
-                          ? 'data'
-                          : 'access',
-                      )
-                    : null
-                }
-              />
+              <span className="tw:flex tw:items-center tw:gap-2">
+                <PageFlags
+                  api={api}
+                  slug={slug}
+                  tab={flagTab}
+                  defaultTab={defaultFlagTab}
+                  tabLabel={pageTitle ?? entity.name}
+                  entity={flagEntity}
+                  // On a phone the app bar has no room for the chip; the ⋯ menu opens the same panel.
+                  chip={!narrow || nativePage}
+                  open={flagsOpen}
+                  onOpenChange={setFlagsOpen}
+                />
+                {nativePage ? null : (
+                  <AccessChip
+                    chip={accessChip({
+                      visibility: entity.visibility,
+                      dataIdentity: entity.data_identity,
+                      serviceAccountName: entity.service_account?.name ?? null,
+                      serviceAccountActive: entity.service_account?.active ?? null,
+                      ownerName: ownerLabel(entity.owner_name, entity.owner_email),
+                      isOwner: entity.my_role === 'owner',
+                      canManage: ownsAccess,
+                      canEdit: canManage,
+                      agents: access.data
+                        ? {
+                            enabled: access.data.enabled,
+                            ready: access.data.status === 'ready',
+                            allowed: access.data.allowed_agents
+                              ? access.data.allowed_agents.length
+                              : null,
+                          }
+                        : null,
+                    })}
+                    href={
+                      ownsAccess
+                        ? sheetHref(
+                            entity.visibility !== 'private' && entity.data_identity === 'owner'
+                              ? 'data'
+                              : 'access',
+                          )
+                        : null
+                    }
+                  />
+                )}
+              </span>
             ) : undefined,
           menu: [
+            ...(narrow && !nativePage && pageFlagCount > 0
+              ? [
+                  {
+                    label: `Flags on this page (${pageFlagCount})`,
+                    onSelect: () => setFlagsOpen(true),
+                  },
+                ]
+              : []),
             ...pageItems,
             ...(canOpenApp(entity)
               ? [
@@ -796,7 +1070,8 @@ function DataAppViewRoute() {
             onDecline={commands.decline}
           />
         ) : null
-        const sheet = (float: boolean) => (
+        const askOpen = panel === ASK_PANEL
+        const sheet = (bottom: boolean) => (
           <AskSheet
             brand={brand}
             title={askTitle}
@@ -823,6 +1098,7 @@ function DataAppViewRoute() {
               composer.current?.focus()
             }}
             onSend={submit}
+            onCardSend={ask.askFromCard}
             onAskAgain={
               askAgainText
                 ? () => {
@@ -831,19 +1107,22 @@ function DataAppViewRoute() {
                   }
                 : null
             }
+            onSetupEngine={bootstrap.user.is_admin ? openEngineSetup : null}
             unavailable={availability.enabled ? null : availability.reason}
-            onNew={() => {
-              ask.openChat(null)
-              focusLater(() => composer.current)
-            }}
-            onClose={() => {
-              setPanel(null)
-              focusLater(() => resume.current ?? composer.current)
-            }}
-            floating={float}
+            onNew={askSomethingNew}
+            onClose={hideAsk}
             backTo={narrow ? entity.name : null}
-            onToggleMode={narrow ? null : () => switchAskMode(float ? 'dock' : 'float')}
-            share={float ? undefined : dockShare}
+            placements={
+              narrow
+                ? null
+                : {
+                    current: dock.placement,
+                    canDockRight: dock.canDockRight,
+                    rightReason: RIGHT_TOO_NARROW,
+                    onPlace: placeAsk,
+                  }
+            }
+            share={bottom && !narrow ? dockShare : undefined}
             empty={{
               about: askContext.label,
               starters: starterQuestions(entity.name, declared),
@@ -851,76 +1130,136 @@ function DataAppViewRoute() {
             footer={askBar}
           />
         )
+        const launcher = (
+          <DockLauncher
+            ref={resume}
+            askLabel={
+              availability.enabled
+                ? askPlaceholder(
+                    brand,
+                    pageTab && pageTab.id !== ROOT_TAB ? pageTab.label : entity.name,
+                  )
+                : availability.reason
+            }
+            onAsk={(text) => {
+              if (resumeTitle !== null) askSomethingNew()
+              else continueAsk()
+              // A letter typed on the bar carries on an unsent draft, never replaces it.
+              if (text) ask.setValue(ask.value + text)
+            }}
+            resume={
+              resumeTitle !== null
+                ? {
+                    title: resumeTitle,
+                    waiting: askWaitingOn ? NEEDS[askWaitingOn] : null,
+                    busy: ask.session.state.turnInFlight,
+                    onOpen: continueAsk,
+                  }
+                : null
+            }
+            note={
+              !availability.enabled && availability.link ? (
+                <AppLink href={availability.link.href}>{availability.link.label}</AppLink>
+              ) : null
+            }
+            shortcut={!narrow}
+          />
+        )
+        const bottomDock = askOpen && !floating && !beside
         const withAsk = (content: ReactNode) =>
           !canAsk ? (
             <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
               {content}
               {confirmBar}
             </div>
-          ) : floating ? (
-            <div
-              ref={splitArea}
-              className="tw:relative tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col"
-            >
-              <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
-                {content}
-              </div>
-              {confirmBar}
-              <FloatingAsk
-                area={() => splitArea.current}
-                expanded={panel === ASK_PANEL}
-                pill={
-                  <AskPill
-                    ref={resume}
-                    brand={brand}
-                    title={resumeTitle}
-                    waiting={askWaitingOn}
-                    onOpen={() => {
-                      openAsk()
-                      focusLater(() => composer.current)
-                    }}
-                  />
-                }
-              >
-                {sheet(true)}
-              </FloatingAsk>
-            </div>
           ) : (
-            <div ref={splitArea} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+            <div ref={attachAskRoom} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1">
               <div
-                className="tw:relative tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
-                inert={narrow && panel === ASK_PANEL}
-                style={{
-                  flex:
-                    panel !== ASK_PANEL ? '1 1 0%' : narrow ? '0 0 0%' : `${100 - dockShare} 1 0%`,
-                }}
+                ref={splitArea}
+                className="tw:relative tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col"
               >
-                {content}
+                <div
+                  className="tw:relative tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
+                  inert={narrow && askOpen}
+                  style={{
+                    flex: !bottomDock ? '1 1 0%' : narrow ? '0 0 0%' : `${100 - dockShare} 1 0%`,
+                  }}
+                >
+                  {content}
+                </div>
+                {confirmBar}
+                {bottomDock ? (
+                  <>
+                    {!narrow && (
+                      <DockSeam
+                        orientation="horizontal"
+                        label="Resize the conversation"
+                        value={dockShare}
+                        min={MIN_SHARE}
+                        max={MAX_SHARE}
+                        step={5}
+                        bigStep={15}
+                        measure={({ clientY }) => {
+                          const box = splitArea.current?.getBoundingClientRect()
+                          return box && box.height > 0
+                            ? ((box.bottom - clientY) / box.height) * 100
+                            : dockShare
+                        }}
+                        onChange={setShare}
+                        onCommit={saveShare}
+                        onReset={() => {
+                          setShare(DEFAULT_SHARE)
+                          saveShare(DEFAULT_SHARE)
+                        }}
+                        className="agnes-dock-seam--overlap"
+                      />
+                    )}
+                    {sheet(true)}
+                  </>
+                ) : askOpen ? null : (
+                  launcher
+                )}
+                {askOpen && floating && (
+                  <DockWindow
+                    label={`${brand} conversation window`}
+                    box={dockLayout.float}
+                    area={() => {
+                      const area = splitArea.current
+                      return area ? { width: area.clientWidth, height: area.clientHeight } : null
+                    }}
+                    onBox={(box) => setDock({ float: box })}
+                    onHide={hideAsk}
+                  >
+                    {sheet(false)}
+                  </DockWindow>
+                )}
               </div>
-              {confirmBar}
-              {panel === ASK_PANEL ? (
-                <>
-                  {!narrow && (
-                    <SplitHandle
-                      share={dockShare}
-                      onChange={setShare}
-                      area={() => splitArea.current}
-                    />
-                  )}
+              {askOpen && beside && (
+                <div
+                  ref={besideDock}
+                  className="tw:relative tw:flex tw:min-h-0 tw:shrink-0 tw:flex-col tw:border-l tw:border-border"
+                  style={besideStyle}
+                  onKeyDown={(event) => dockEscape(event, hideAsk, () => besideDock.current)}
+                >
+                  <DockSeam
+                    orientation="vertical"
+                    label="Resize the conversation"
+                    value={besideWidth}
+                    min={DOCK_MIN_WIDTH}
+                    max={dock.maxWidth}
+                    measure={({ clientX }) => {
+                      const box = askRoom.current?.getBoundingClientRect()
+                      return box ? box.right - clientX : dock.width
+                    }}
+                    onChange={setDragWidth}
+                    onCommit={(width) => {
+                      setDock({ width })
+                      setDragWidth(null)
+                    }}
+                    className="agnes-dock-beside-seam tw:absolute tw:inset-y-0"
+                  />
                   {sheet(false)}
-                </>
-              ) : (
-                <>
-                  {resumeTitle !== null && (
-                    <ResumeBar
-                      ref={resume}
-                      title={resumeTitle}
-                      waiting={askWaitingOn}
-                      onOpen={openAsk}
-                    />
-                  )}
-                  {askBar}
-                </>
+                </div>
               )}
             </div>
           )
@@ -934,6 +1273,7 @@ function DataAppViewRoute() {
             onRetry={() => {
               frameTabRef.current = currentTab.current
               frameShows.current = currentTab.current
+              setFramePass(passFor.current(currentTab.current))
               setFrameTabId(currentTab.current)
               setAttempt((n) => n + 1)
             }}
@@ -958,12 +1298,60 @@ function DataAppViewRoute() {
             </AppLink>
           ) : null
         const canvas = frameTab
-          ? open(frameTab.path, `${entity.name} — ${frameTab.label}`)
-          : open('', entity.name)
+          ? open(withPass(frameTab.path, framePass), `${entity.name} — ${frameTab.label}`)
+          : open(withPass('', framePass), entity.name)
+        const trustCover = holdForTrust ? (
+          <StateView size="page" state="loading" message="Checking the data…" />
+        ) : trustShown.kind === 'stop' ? (
+          <TrustStop
+            view={trustShown}
+            hrefs={trustHrefs}
+            onShowAnyway={() => {
+              if (!anywayKey) return
+              setAnywayHere((keys) => [...keys, anywayKey])
+              focusLater(() => document.querySelector<HTMLElement>('.trust-bar'))
+              try {
+                window.sessionStorage.setItem(anywayKey, '1')
+              } catch {
+                return
+              }
+            }}
+          />
+        ) : null
         return withAsk(
           <>
+            <TrustBar view={trustShown} hrefs={trustHrefs} />
+            {search.flag ? (
+              <FlagBar
+                key={search.flag}
+                api={api}
+                flagId={search.flag}
+                slug={slug}
+                tab={flagTab}
+                defaultTab={defaultFlagTab}
+                onDismissed={() => {
+                  lastMonth.current = null
+                  void navigate({
+                    search: ({ line: _line, month: _month, ...rest }) => rest,
+                    replace: true,
+                  })
+                }}
+                onClose={() => {
+                  void navigate({ search: ({ flag: _shown, ...rest }) => rest, replace: true })
+                  // The close button goes away with the bar; keep focus on the page, not the body.
+                  focusLater(() =>
+                    document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe'),
+                  )
+                }}
+              />
+            ) : null}
             {skipToAsk}
-            {canvas}
+            <div className="trust-host">
+              <div className="trust-host__frame" inert={trustCover !== null}>
+                {canvas}
+              </div>
+              {trustCover ? <div className="trust-cover">{trustCover}</div> : null}
+            </div>
           </>,
         )
       }}
@@ -1001,4 +1389,14 @@ function DataAppViewRoute() {
       {canAsk && <LeaveGuard dirty={ask.value.trim() !== ''} samePage copy={ASK_LEAVE_COPY} />}
     </ViewerPage>
   )
+}
+
+const TRUST_WAIT_MS = 4000
+
+function storedAnyway(key: string): boolean {
+  try {
+    return window.sessionStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
 }

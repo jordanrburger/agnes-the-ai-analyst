@@ -1,21 +1,19 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useMemo, useState } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
-import {
-  BuiltInJobsSection,
-  validateBuiltInJobsSearch,
-  type BuiltInJobsSearch,
-} from '../../features/workflows/BuiltInJobsSection'
+import { BuiltInJobsSection } from '../../features/workflows/BuiltInJobsSection'
 import { InstanceWorkflowDialog } from '../../features/workflows/InstanceWorkflowDialog'
 import { validateWorkflowsSearch, type WorkflowsSearch } from '../../features/workflows/listState'
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
 import { serviceWorkflowsEmpty } from '../../features/workflows/ServiceWorkflows'
 import { SERVICE_WORKFLOWS, WorkflowsList } from '../../features/workflows/WorkflowsList'
+import { useValidatedSearch } from '../../useValidatedSearch'
+import { useBrand } from '../../brand'
 
-type ServiceWorkflowsSearch = WorkflowsSearch & BuiltInJobsSearch
+type ServiceWorkflowsSearch = WorkflowsSearch
 
 function validateSearch(raw: Record<string, unknown>): ServiceWorkflowsSearch {
-  return { ...validateWorkflowsSearch(raw), ...validateBuiltInJobsSearch(raw) }
+  return validateWorkflowsSearch(raw)
 }
 
 export const Route = createFileRoute('/admin/service-workflows')({
@@ -26,8 +24,9 @@ export const Route = createFileRoute('/admin/service-workflows')({
 const OFF = <p>Workflows are off on this server.</p>
 
 function ServiceWorkflowsRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => workflowsApi(api), [api])
   const viewer = useMemo(
@@ -64,8 +63,8 @@ function ServiceWorkflowsRoute() {
       title="Service workflows"
       subtitle={
         workflowsOn
-          ? 'Automation that runs for the whole instance: service workflows admins operate, and the jobs Agnes runs on its own.'
-          : 'The jobs Agnes runs on its own schedule. Workflows are off on this server.'
+          ? `Automation that runs for the whole instance: service workflows admins operate, and the jobs ${brand.full} runs on its own.`
+          : `The jobs ${brand.full} runs on its own schedule. Workflows are off on this server.`
       }
       primaryAction={
         canInstance && workflowsOn
@@ -79,9 +78,7 @@ function ServiceWorkflowsRoute() {
         empty: <p>{serviceWorkflowsEmpty(canInstance, 'New service workflow')}</p>,
         off: workflowsOn ? undefined : OFF,
       }}
-      extraSections={
-        <BuiltInJobsSection api={api} search={search} onSearchChange={onSearchChange} />
-      }
+      extraSections={<BuiltInJobsSection api={api} />}
       dialogs={
         <>
           {canInstance && designable ? (

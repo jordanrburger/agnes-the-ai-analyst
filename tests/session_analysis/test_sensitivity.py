@@ -23,7 +23,7 @@ def test_sensitivity_config_merges_shipped_defaults_and_reads_retired_keys(monke
         },
     )
     assert config.provider == "builtin"
-    assert dict(config.actions) == {"mnpi": "erase", "personal": "erase", "pii_high": "erase"}
+    assert dict(config.actions) == {"mnpi": "erase", "personal": "erase", "pii_high": "erase", "secrets": "record"}
     assert config.erase_hold_days == 3
     assert set(config.builtin_categories) == {"mnpi", "personal", "pii_high", "legal"}
     assert config.builtin_categories["mnpi"].threshold == 55.0
@@ -33,7 +33,12 @@ def test_sensitivity_config_merges_shipped_defaults_and_reads_retired_keys(monke
 
 def test_configured_actions_merge_over_defaults(monkeypatch):
     config = _config(monkeypatch, {("session_analysis", "sensitivity", "actions"): {"personal": "restrict"}})
-    assert dict(config.actions) == {"mnpi": "restrict", "personal": "restrict", "pii_high": "erase"}
+    assert dict(config.actions) == {
+        "mnpi": "restrict",
+        "personal": "restrict",
+        "pii_high": "erase",
+        "secrets": "record",
+    }
 
 
 def test_off_removes_a_default_category(monkeypatch):

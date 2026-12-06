@@ -1123,21 +1123,9 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
     assert roles[(own["id"], "candidate")] == ("regression", "fail")
 
 
-def _early_stop(monkeypatch, on):
-    from app import instance_config
-
-    real = instance_config.get_value
-    monkeypatch.setattr(
-        instance_config,
-        "get_value",
-        lambda *keys, default=None: on if keys == ("corporate_memory_v2", "check_early_stop") else real(*keys, default=default),
-    )
-
-
 def test_early_stop_skips_the_neighbouring_runs_once_the_proposal_cannot_be_verified(world, monkeypatch):
     from src.repositories import memory_checks_repo
 
-    _early_stop(monkeypatch, on=True)
     proposal, item_id = _update_proposal(world)
     checks = memory_checks_repo()
     own = checks.create_check(
@@ -1159,8 +1147,7 @@ def test_early_stop_skips_the_neighbouring_runs_once_the_proposal_cannot_be_veri
 
 
 def test_an_early_stopped_check_that_failed_in_both_arms_is_redrafted_under_auto(world, monkeypatch):
-    _early_stop(monkeypatch, on=True)
-    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True, check_runs_per_arm=3)
+    use_check_config(world, monkeypatch, approval_policy="auto", check_runs_per_arm=3)
     proposal, _ = _update_proposal(world)
     executor = _executor(marker="NEVER-DELIVERED")
     _run(executor)
@@ -1189,8 +1176,7 @@ class _WrongWithIt(RecordedTurnExecutor):
 
 
 def test_an_early_stop_that_proves_nothing_leaves_the_create_for_a_person(world, monkeypatch):
-    _early_stop(monkeypatch, on=True)
-    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    use_check_config(world, monkeypatch, approval_policy="auto")
     proposal = _create_proposal()
     executor = _WrongWithIt(marker="BENCH-NEW", right=RIGHT, wrong=WRONG)
     _run(executor)
@@ -1206,8 +1192,7 @@ def test_an_early_stopped_create_the_assistant_already_answers_closes_as_already
     from src.corporate_memory.review import ALREADY_KNOWN_EARLY_NOTE
     from src.repositories import audit_repo, improvement_proposals_repo
 
-    _early_stop(monkeypatch, on=True)
-    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    use_check_config(world, monkeypatch, approval_policy="auto")
     proposal = _create_proposal()
     executor = _executor(wrong=RIGHT)
     _run(executor)
@@ -1400,11 +1385,8 @@ def test_a_stale_not_checkable_verdict_is_checked_on_the_next_tick(world):
 
 
 def test_a_group_refused_twice_is_checked_once_its_group_has_a_member(world, monkeypatch):
-    from app import switches
     from src.repositories import user_group_members_repo
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and real(name))
     group_id = world.add_group("Finance", [], [])
     proposal = _create_proposal("Group BENCH-NEW statement", scope=f"group:{group_id}")
     _settled(proposal["id"], "audience_not_checkable")
@@ -1792,25 +1774,8 @@ def test_a_redraft_that_yields_nothing_keeps_the_existing_checks(world):
     assert _latest(proposal["id"])["reason"] == "verified"
 
 
-def test_an_already_known_create_closes_as_rejected_by_policy(world, monkeypatch):
-    from src.repositories import audit_repo, improvement_proposals_repo
-
-    _early_stop(monkeypatch, on=False)
-    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
-    proposal = _create_proposal()
-    _run(_executor(wrong=RIGHT))
-    latest = _latest(proposal["id"])
-    decided = improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())
-    assert (latest["reason"], latest["baseline_rate"], latest["candidate_rate"]) == ("no_lift", 1.0, 1.0)
-    assert (decided["status"], decided["policy_decision"], decided["decided_by"]) == ("rejected", "auto", None)
-    rows, _ = audit_repo().query(action="memory.proposal_decide", limit=10)
-    assert [(r["resource"], r["params"]["reason"]) for r in rows] == [
-        (f"improvement_proposal:{proposal['id']}", "already_known")
-    ]
-
-
 def test_an_already_known_update_still_waits_for_a_person(world, monkeypatch):
-    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    use_check_config(world, monkeypatch, approval_policy="auto")
     proposal, _ = _update_proposal(world)
     _run(_executor(wrong=RIGHT))
     assert _status(proposal["id"]) == "unverified"

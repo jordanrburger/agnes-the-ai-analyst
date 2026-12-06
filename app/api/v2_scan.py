@@ -939,12 +939,6 @@ def _databricks_scan_timeout_s() -> float | None:
     A snapshot fetch is a materialize — the analyst expects it to take a while
     — so it gets its own, longer budget, and the byte cap remains the control
     that bounds size.
-
-    `0` disables the deadline, the same meaning the sibling materialize knob
-    `statement_timeout_seconds` carries in `app/api/sync.py` — an operator who
-    sets it wants an unbounded fetch, not a silent snap back to 900. A
-    non-numeric value warns and uses the default: a typo must not be the thing
-    that removes the deadline.
     """
     raw = get_value("data_source", "databricks", "scan_timeout_seconds", default=900)
     try:
@@ -1024,6 +1018,8 @@ def run_scan(
         raise FileNotFoundError(req.table_id)
     if not can_access_table(user, req.table_id, conn):
         raise PermissionError(req.table_id)
+    if row.get("server_only") and job_info is not None:
+        job_info["server_only"] = True
 
     refuse_materialized_bigquery(user, row)
     if _executes_on_bigquery(row):
@@ -1275,6 +1271,8 @@ def scan_endpoint(
         # result was cut short.
         if job_info.get("truncated"):
             response_headers["X-Agnes-Scan-Truncated"] = "1"
+        if job_info.get("server_only"):
+            response_headers["X-Agnes-Server-Only"] = "1"
         policied_ids = job_info.get("policied_table_ids")
         row_scope = row_scope_payload(policied_ids)
         if row_scope is not None:

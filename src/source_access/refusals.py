@@ -74,6 +74,14 @@ MATERIALIZED_BIGQUERY_HINT = (
 _FORBIDDEN_EXTRA = re.compile(r"token|secret|password|authorization|credential", re.IGNORECASE)
 
 _CONNECT_REASONS = frozenset({"credential_missing", "credential_expired"})
+_SERVICE_PATH_REASONS = frozenset(
+    {
+        "passthrough_path_unsupported",
+        "mixed_enforcement_unsupported",
+        "enforcement_unresolvable",
+        "local_copy_forbidden",
+    }
+)
 
 
 def refused_connection(exc: BaseException) -> str | None:
@@ -112,6 +120,15 @@ class SourceAccessRefusal(Exception):
         self.status_code = status_code if status_code is not None else _DEFAULT_STATUS.get(reason, 403)
         self.extra = dict(extra)
 
+    def audit_fields(self, *, bound: bool) -> dict[str, str]:
+        fields: dict[str, str] = {}
+        variant = self.extra.get("variant")
+        if variant:
+            fields["variant"] = str(variant)
+        if bound or self.reason not in _SERVICE_PATH_REASONS or variant == "shared_identity":
+            fields["credential"] = "delegated"
+        return fields
+
     def to_detail(self) -> dict:
         detail: dict = {
             "reason": self.reason,
@@ -143,7 +160,9 @@ class EnforcementUnresolvable(SourceAccessRefusal):
         self.cause = cause
 
 
-def refuse_unsupported_bigquery_path(user: object, *, hint: str, row: dict | None, resolver: object = None) -> None:
+def refuse_unsupported_bigquery_path(
+    user: object, *, hint: str, row: dict | None, resolver: object = None, variant: str | None = None
+) -> None:
     from src.source_access import modes
 
     if not modes.is_bigquery_row(row):
@@ -155,10 +174,15 @@ def refuse_unsupported_bigquery_path(user: object, *, hint: str, row: dict | Non
         return
     from app.auth.session_binding import acting_user_id
 
-    raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user))
+    refusal = SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user))
+    if variant:
+        refusal.extra["variant"] = variant
+    raise refusal
 
 
-def refuse_passthrough_bigquery_sql(user: object, *, hint: str, statements: Iterable[str]) -> None:
+def refuse_passthrough_bigquery_sql(
+    user: object, *, hint: str, statements: Iterable[str], variant: str | None = None
+) -> None:
     from src.source_access import modes
 
     posture = modes.bigquery_read_posture()
@@ -169,7 +193,10 @@ def refuse_passthrough_bigquery_sql(user: object, *, hint: str, statements: Iter
         return
     from app.auth.session_binding import acting_user_id
 
-    raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user))
+    refusal = SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user))
+    if variant:
+        refusal.extra["variant"] = variant
+    raise refusal
 
 
 def refuse_passthrough_statement(user: object, sql: str) -> None:
@@ -220,6 +247,7 @@ def refuse_unregistered_bigquery_paths(user: object, sql: str) -> None:
         "passthrough_path_unsupported",
         hint=UNREGISTERED_PATH_HINT,
         user_id=acting_user_id(user),
+        variant="unregistered_path",
         found=", ".join(found[:5]),
     )
 
@@ -277,6 +305,7 @@ def materialized_bigquery_refusal(user: object = None, *, table: str | None = No
         "passthrough_path_unsupported",
         hint=MATERIALIZED_BIGQUERY_HINT,
         user_id=acting_user_id(user),
+        variant="materialized_copy",
         **extra,
     )
 
@@ -300,5 +329,9 @@ def stored_materialized_refusal(user: object = None, *, table: str | None = None
 
     extra = {"table": table} if table else {}
     return SourceAccessRefusal(
-        "passthrough_path_unsupported", hint=materialized_hint(table), user_id=acting_user_id(user), **extra
+        "passthrough_path_unsupported",
+        hint=materialized_hint(table),
+        user_id=acting_user_id(user),
+        variant="materialized_copy",
+        **extra,
     )

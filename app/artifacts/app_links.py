@@ -50,6 +50,8 @@ BROWSER_PATHS: tuple[str, ...] = (
     "/p/*/meta",
     "/p/*/numbers",
     "/p/*/pages",
+    "/p/*/prepared",
+    "/p/*/prepared/*",
     "/p/*/presence/*",
     "/p/*/raw",
     "/p/*/receipts/*",
@@ -60,6 +62,7 @@ BROWSER_PATHS: tuple[str, ...] = (
     "/p/*/source",
     "/p/*/unlock",
     "/p/*/versions",
+    "/p/confluence/*",
 )
 
 

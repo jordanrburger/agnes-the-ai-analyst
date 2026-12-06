@@ -66,6 +66,10 @@ async def save_table_metadata(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Save column metadata for a table. Admin only."""
+    table = await run_in_threadpool(lambda: table_registry_repo().get(table_id))
+    if not table:
+        raise HTTPException(status_code=404, detail=f"Table not found: {table_id}")
+
     repo = column_metadata_repo()
     for item in body.columns:
         repo.save(

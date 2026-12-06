@@ -106,6 +106,7 @@ export function Marks({
   data,
   designFallback = false,
   space = false,
+  brain,
 }: {
   artifact: ArtifactView
   sharing: boolean
@@ -116,19 +117,25 @@ export function Marks({
   data?: ReactNode
   designFallback?: boolean
   space?: boolean
+  brain?: ReactNode
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
+  const control =
+    status && !reader && (artifact.status === 'draft' || artifact.status === 'final')
+      ? status
+      : undefined
   return (
     <>
-      {space ? null : status && !reader ? (
-        <StatusControl artifact={artifact} actions={status} />
+      {space ? null : control ? (
+        <StatusControl artifact={artifact} actions={control} />
       ) : (
         <>
           {artifact.status === 'draft' && <StatusMark tone="draft" />}
           {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
         </>
       )}
+      {artifact.status === 'final' && brain}
       {designFallback && (
         <TooltipProvider>
           <Tooltip
@@ -292,6 +299,7 @@ export function VersionChip({
   onPick,
   onCompare,
   onAll,
+  onCopyLink,
 }: {
   versions: VersionRow[]
   head: number | null
@@ -301,6 +309,7 @@ export function VersionChip({
   onPick: (n: number) => void
   onCompare: (from: number, to: number) => void
   onAll: () => void
+  onCopyLink?: (n: number) => void
 }) {
   if (showing === null || versions.length < 2) return null
   const sorted = [...versions].sort((a, b) => b.number - a.number)
@@ -343,6 +352,11 @@ export function VersionChip({
           Compare versions…
         </DropdownMenu.Item>
         <DropdownMenu.Item onSelect={onAll}>All versions…</DropdownMenu.Item>
+        {onCopyLink && showing !== head && (
+          <DropdownMenu.Item onSelect={() => onCopyLink(showing)}>
+            {`Copy link to v${showing}`}
+          </DropdownMenu.Item>
+        )}
       </DropdownMenu.Content>
     </DropdownMenu>
   )
@@ -454,8 +468,10 @@ export function Lead({ space = false }: { space?: boolean }) {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  learnedHref?: string
   editInMenu?: boolean
   shownUrl?: string | null
+  versionLink?: { number: number; href: string | null } | null
   newTabHref?: string
   printUrl?: string | null
   chatHref?: string | null
@@ -473,6 +489,7 @@ export interface MenuHandlers {
   versions?: () => void
   status?: OverflowMenuItem
   xlsxVersion?: number | null
+  removeFromBrain?: () => void
   rotate: () => void
   setPassword: () => void
   clearPassword: () => void
@@ -494,7 +511,7 @@ export function ownLink(
   shownUrl?: string | null,
 ): { href: string; own: boolean } {
   const base = String(artifact.url ?? '').replace(/\/+$/, '')
-  const shown = shownUrl || artifact.url || ''
+  const shown = (shownUrl || artifact.url || '').replace(/\/v\/\d+\/?$/, '')
   const own = shown.replace(/\/+$/, '') === base
   return { href: own && artifact.share_url ? artifact.share_url : shown, own }
 }
@@ -522,6 +539,8 @@ export function viewerMenu(
   if (live && on.newTabHref && on.narrow)
     view.push({ label: 'Open full page', href: on.newTabHref, external: true })
   if (live && on.present) view.push({ label: 'Present', onSelect: on.present })
+  if (on.learnedHref && !trashed)
+    view.push({ label: 'What the Brain learned', href: on.learnedHref })
   if (on.versions && !hides.has('versions'))
     view.push({ label: 'All versions…', onSelect: on.versions })
   if (live && on.cursor) view.push(on.cursor)
@@ -551,6 +570,12 @@ export function viewerMenu(
         onSelect: () =>
           link.own ? on.copy(link.href, 'Link', artifact.title) : on.copy(link.href, 'Link'),
       })
+      const pinned = on.versionLink
+      if (pinned?.href)
+        share.push({
+          label: `Copy link to v${pinned.number}`,
+          onSelect: () => on.copy(pinned.href!, `Link to v${pinned.number}`),
+        })
     }
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {
@@ -599,6 +624,8 @@ export function viewerMenu(
       label: on.space.isSpace ? 'Space settings…' : 'Use as space homepage…',
       onSelect: on.space.open,
     })
+  if (!trashed && on.removeFromBrain)
+    manageItems.push({ label: 'Remove from the Brain', onSelect: on.removeFromBrain })
   if (owner && live) {
     const link: OverflowMenuItem[] = [{ label: 'Reset link…', onSelect: on.rotate }]
     if (artifact.has_password) {

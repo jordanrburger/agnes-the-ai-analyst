@@ -66,7 +66,7 @@ A declared `data_package` scope row stands for its member tables, and a
 declared `collection` row stands for the tables derived from it, both expanded
 LIVE per request, so a package edit or a new upload reaches every agent scoped
 to it without a re-save. A declared row only counts when the agent resolves it
-(its granter holds it, or an admin granted it). The `/agents` builder only ever
+(its granter holds it, or an admin granted it). The agent panel and the agent's chat only ever
 declares packages, memory domains and collections — never bare table ids — so
 an app-owned table reaches a `'selected'` agent only through a package.
 
@@ -98,14 +98,15 @@ table for the visibility half, and forks in two for the row half:
   `agnes_turns`) = unchanged and independent of the grant: a non-admin sees
   only their own rows, an admin on a full-surface credential sees the
   unscoped table. There is no "grantee sees everyone" tier — granting the
-  package never widens row scope. Everyone's sessions live in a separate
-  table, `agnes_sessions_everyone`, which exists only while the
-  `usage_visible_to_everyone` rollout switch is on: every signed-in person
-  reads every session there except the ones another person marked private,
-  while `agnes_sessions` keeps its own-rows scope (never `agnes_telemetry`,
-  `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
-  principals get 403 on it and service accounts and system identities read
-  only their own sessions in it ([`feature-flags.md`](feature-flags.md)).
+  package never widens row scope. Everyone's usage lives in two separate
+  tables, `agnes_sessions_everyone` and `agnes_telemetry_everyone`, which
+  exist only while the `usage_visible_to_everyone` rollout switch is on:
+  every signed-in person reads every session and event there except those
+  of a session another person marked private, while `agnes_sessions` and
+  `agnes_telemetry` keep their own-rows scope (never `agnes_turns`,
+  `agnes_llm_calls`, `agnes_audit` or the issue tables); principals get 403
+  on them and service accounts and system identities read only their own
+  rows in them ([`feature-flags.md`](feature-flags.md)).
 - **Sensitive sessions.** While the `session_sensitivity` switch is on, a rated
   session (analyst sessions and chats) is read by people other than its
   participants only under its decision: `normal` up to its checked part, by
@@ -437,6 +438,11 @@ Who sets it: an admin with `POST /api/admin/grants` / `PUT
 everyone-scoped grant is always `read`. On the DuckDB app-state backend the
 column does not exist: every grant is `read`, owners and admins keep edit, and
 asking for `edit` answers the typed `501`.
+
+A grant on an individual Document makes it discoverable in the Library and
+in document search. Collection listings, folder browsing and collection Stack
+membership still require access to the collection. Document-mode SharePoint
+permissions and audience-class text gates also apply to search.
 
 ### Auto-share for admin uploads (opt-in)
 
@@ -889,6 +895,12 @@ backend and a vault key; anything else gets today's refusal and no record.
 
 #### Trusted sources, taint and the value check
 
+All of this runs only while `chat_admin_trust.enabled` (Instance settings →
+Chat → **Check content from untrusted sources**, switch
+`chat_admin_outside_content`) is on. It is off by default: then nothing is
+classified or recorded, no banner shows, and the category policy, the
+own-reach floor and the other `ask` reasons alone decide.
+
 Everything the model reads is classified where it passes the broker's model
 leg (`app/chat/outside_observer.py`, `app/chat/outside_content.py`). Trusted:
 Agnes's own data and tools, the person's own messages and uploads, connectors
@@ -914,7 +926,16 @@ for the residual risks.
 #### The card, the trace and the routes
 
 An `ask` answers the chat `202` with `X-Agnes-Admin-Change: <id>` and holds the
-exact request, encrypted, for `chat.approval_timeout_seconds` (default 300). The
+exact request, encrypted. In a web conversation on the Copilot engine
+(`parks_on_card` in `app/chat/admin_changes.py`) the hold has no expiry and the
+turn parks the way a parked tool approval does: the manager sends
+`admin_change_park` to the runner, which stops the turn (`local_cause`
+`awaiting_approval`), and once the change is decided and has run, the manager
+starts a resume turn whose message carries the outcome note. Its Inbox item
+(`admin_change_request`) shows after the same grace as a tool approval's
+(`card_inbox.GRACE_S`) and is resolved when the change is run, declined, fails
+or expires. Everywhere else the hold lasts `chat.approval_timeout_seconds`
+(default 300). The
 card is rendered on the server and decided only by the person's browser session
 (`POST /api/chat/admin-changes/{id}/decision` with the shown digest: **Run it**
 or **Don't run**). A decision on a stale digest is 409, a second **Run it** is
@@ -927,10 +948,11 @@ The chat's clients answer the agent at once and do not hold the call while the
 card waits, so no engine's per-call limit (`chat.per_tool_call_seconds`, which
 the Copilot engine applies to every MCP call and the sandbox applies to every
 command) can cut a change the person has not decided yet. A foundation tool
-answers `409 admin_change_waiting_on_card` with the request id and tells the
-agent to follow it with `admin_change_wait` (one wait of up to 25 seconds per
-call); the `agnes` CLI exits `2` with the same id and `agnes chat admin-change
-wait <id>` waits up to 50 seconds. When the person decides after the agent
+answers `409 admin_change_waiting_on_card` with the request id. For a parked
+hold (`parks: true` in the pending body) it tells the agent to end its turn;
+otherwise it tells the agent to follow it with `admin_change_wait` (one wait of
+up to 25 seconds per call). The `agnes` CLI exits `2` with the same id and the
+same advice, and `agnes chat admin-change wait <id>` waits up to 50 seconds. When the person decides after the agent
 stopped checking, its next message starts with what happened to each card it
 was waiting on (`app/chat/admin_change_outcomes.py`: ran, declined, expired or
 did not complete, the last five in 48 hours).
@@ -1204,6 +1226,39 @@ the viewer loses the right, or the target becomes protected, the identity swap
 stops on the next request and the caller is themselves again. The banner and
 the read-only guard stay until the viewer exits, and a reader-host session that
 was handed off can outlive the change by up to the 30-minute ticket life.
+
+### Running as a persona (Brain Score)
+
+A Brain Score attempt answers as one person, the persona. The chat session belongs to the system user
+`brain-score-runner@system.local` (no groups); the session row names the persona, the admin who started the
+run and the attempt. `app/auth/scoring_identity.py` resolves it; `app/middleware/scoring_readonly.py` guards it.
+
+- **Authority.** The token's `sub` is the persona, with a `brain_score` claim and the admin gate closed. The
+  persona's grants and row policies apply (`$user_email`, `$user_id`, `$user_groups` bind to the persona).
+  Delivered for an agent session: the data overview, the agent profile and, only while the standing
+  instructions feature is on, the standing instructions. Agent memory notes are delivered for the persona.
+  Personal notes are not.
+- **Every request** rechecks the claim against the row, that the session is open and runner-owned, that the
+  initiator is an active admin allowed to view as the persona, and that the persona is active; else `401`.
+  The session is archived when the attempt ends, so its tokens stop at once.
+- **Read-only.** Writes get `403 brain_score_read_only`; only the read POSTs pass, and link or credential
+  minting is refused. Outside connection tools need a stored read-only attestation. Presigned manifest URLs,
+  artifact harvest, memory writes and delegation are off.
+- **View-as parity.** Personal credentials are refused, even when the initiator is the persona. View-as of
+  the runner is refused; owner and agent-session routes answer `404` for these sessions.
+- **Workspace.** A fresh directory per attempt, purged at the end; mounts stay inside it; no computer runtime.
+- **Audit and quota.** Rows go to the initiator with `viewed_as`, `brain_score_run`, `brain_score_attempt`;
+  refusals log `brain_score.request_refused`, lost authority `brain_score.authority_lost`. Quota is the runner's.
+- **Live tail.** An admin follows a runner session only while allowed to view as its persona
+  (`app/api/admin_chat.py`), checked on every frame.
+- **Send to review.** A memory proposal Brain Score files for a persona (`suggested_scope` `user:<id>`) is read and
+  decided only by an admin allowed to view as that persona; anyone else gets it with `content_hidden` and
+  placeholder wording, no evidence or checks, no text-search match on its wording, no place in the admin
+  Learned feed, and `403 content_hidden` on approve, reject, edit or re-running its checks (`persona_hidden`
+  in `src/corporate_memory/review.py`).
+  Approving it is the allowed admin's choice to publish its text, so the item's text then follows the normal rules
+  for an item at its scope, while the proposal's evidence and links stay hidden from those admins in the items
+  list, item detail, Brain page sources and the Learned feed (`hidden_proposal_ids`).
 
 ### Threat model and accepted gaps
 
@@ -1697,12 +1752,13 @@ narrow: RBAC still runs on the account's own grants.
 | `read:user-lookup` | `POST /api/users/lookup` only: a job finds the user ids of active people by exact id, email or linked identity. A job right, server-minted only, like `write:own-groups` |
 | `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
 | `write:access-policies` | `PUT /api/access-policies/{table_id}` only: a service app job replaces a table's access policy through the same checks as an admin's `PUT /api/admin/registry/{table_id}` (see `docs/api-reference.md`), on the tables an admin allowed the account to write. A job right, server-minted only, like `write:own-groups` |
+| `read:instance-mirror` | `GET` on the four instance mirror export routes only (`/api/instance-mirror/manifest`, `/rows`, `/children`, `/eligible`): the token a target instance's mirror reads this instance with (see `docs/instance-mirror.md`). Admin-mintable; the routes also require the caller to be a service account carrying it and, while super admin mode is on, holding transcript access, so a person, an admin included, gets `403 token_scope_required` |
 | `directory-import:<source>` | `PUT /api/directory/sources/<source>` only, for that exact source: a scheduled job refreshes one directory source, planned and applied in one step with the always-on import guards (see `docs/api-reference.md`). Value-scoped and admin-mintable (the source is 1-64 characters, not `admin` or starting `sync:`); the route also requires the caller to be a service account carrying it, so a person, an admin included, gets `403 token_scope_required` |
 | `write:issue-connector` | `/api/issue-connector/v1/` and below: an Issue Connector's token, minted only by `POST /api/admin/issue-connectors` and its token rotation (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be the service account of an enabled connector |
 | `write:sharepoint-sites:<connection-id>` | `GET`, `POST` and `DELETE` on `/api/sharepoint/connections/<connection-id>/sites` only, never another connection's: a Site registrar's token, minted only by `POST /api/admin/sharepoint/connections/{id}/site-registration/tokens` (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be a service account the connection names in `config.site_registration` |
 | `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
 
-Only `read:data` and `directory-import:<source>` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
+Only `read:data`, `read:instance-mirror` and `directory-import:<source>` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
 and `scopes` on `POST /auth/tokens` (a person's own token) is `422
 token_scopes_service_accounts_only`. Audit rows of a request made with a
 scoped token carry `token_scopes` in `params`. A service account's token

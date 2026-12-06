@@ -1,7 +1,7 @@
 ---
 title: Changing a workflow with the designer
 summary: Ask the designer chat to change a workflow, read what it will save before you allow it, and find out what blocks activation.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 41
 requires: agent_workflows
 ---
@@ -9,8 +9,8 @@ requires: agent_workflows
 ## What the designer is
 
 The designer is a chat that belongs to one [workflow](/documentation/workflows). On
-every tab of the workflow's page (Diagram, Runs, Waiting for you, Versions and
-Settings) you open it with **Ask the designer**, or with **Ask the
+every tab of the workflow's page (Design, Runs and Settings, and in Version
+history) you open it with **Ask the designer**, or with **Ask the
 designer** in the page's ⋯ menu. It keeps the same conversation when you switch
 tabs. It is docked at the bottom of the page, under the tab, and stays there
 while you work: opening a step's panel never moves or hides it.
@@ -29,7 +29,7 @@ title. A message that names no step, or says "this step", is about that one.
 Clear the chip with its × to ask about the whole workflow instead; it comes back
 when you open another step. On the other tabs the header shows what you have
 open instead: **About: run …** with the run's state when a run is open on the
-Runs tab, **About: runs**, **About: version N** on Versions, and so on. A question that names nothing, such as "what
+Runs tab, **About: runs** on the list of all runs, **About: version N** in Version history, and so on. A question that names nothing, such as "what
 happened?", is about that; clear the chip to ask about the whole workflow.
 Opening a step or a run only tells the designer where you are; it never makes
 the designer change anything by itself. It starts with four suggestions:
@@ -63,7 +63,7 @@ The designer does not save. It changes your unsaved copy of the workflow, the
 same one you change by hand in the diagram: each change appears in the diagram
 at once, the cards it changed are marked for a moment, and **Undo** takes the
 whole change back. When it proposes a change while you are on another tab, the
-page opens the Diagram tab and puts the change there. You save it with **Save
+page opens the Design tab and puts the change there. You save it with **Save
 as a new version** when you are happy with it. A link that names a step opens
 the designer with a message about that step in the message box; it is not sent
 until you finish it and send it.
@@ -85,7 +85,7 @@ A reload, in the same browser tab, keeps your work:
   changes stay among them, so **Undo** still takes back the designer's last change.
 - When the designer was open, it opens again. An answer it was still writing goes
   on where it was, and the change it proposes still reaches the diagram, once.
-- When the answer could not go on, for example because Agnes was updated while it
+- When the answer could not go on, for example because {{ brand }} was updated while it
   was working, the window shows what the designer wrote before it stopped and
   says so, with **Ask again** to send your message once more. A change it had
   already put in the diagram stays there.

@@ -146,6 +146,7 @@ _TOOL_ROLES: dict[str, str] = {
     "artifact_comment": ROLE_COMMENTED,
     "artifact_comment_reply": ROLE_COMMENTED,
     "artifact_update": ROLE_NEW_VERSION,
+    "artifact_update_from_file": ROLE_NEW_VERSION,
 }
 
 #: ``agnes artifact <subcommand>`` -> role, for the docker runtime, where the
@@ -277,7 +278,7 @@ def _uses_from_mcp(name: str, args: dict[str, Any], result: Any) -> list[Artifac
         if version is None:
             version = _int_or_none(body.get("version"))
         return [ArtifactUse(ref=ref, role=role, version=version)]
-    if name == "artifact_update":
+    if name in ("artifact_update", "artifact_update_from_file"):
         return [ArtifactUse(ref=ref, role=role, version=_int_or_none(body.get("number")))]
     if name in ("artifact_comment", "artifact_comment_reply"):
         version = _int_or_none(body.get("version_number"))

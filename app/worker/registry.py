@@ -39,6 +39,8 @@ INTERACTIVE_LANE = "interactive"
 INTERACTIVE_KINDS = frozenset({"sharepoint-folder-reindex"})
 WORKFLOW_LANE = "workflow"
 WORKFLOW_KINDS = frozenset({"workflow-run"})
+PERSON_LANE = "person"
+PERSON_KINDS = frozenset({"artifacts-filtered-run"})
 
 AGENT_RUN_ACTIVE_TURNS = 8
 
@@ -150,8 +152,11 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
     "sp-directory-delta": 5,
     "private-session-batch-purge": 10,
     "workflow-run": 25,
+    "knowledge-import-inventory": 25,
+    "knowledge-import-run": 25,
     "route-compare": 1,
     "memory-use-judge": 1,
+    "brain-score-run": 5,
 }
 
 
@@ -180,6 +185,9 @@ def register_kind(kind: JobKind) -> None:
     elif kind.lane == WORKFLOW_LANE:
         if kind.name not in WORKFLOW_KINDS:
             raise ValueError(f"JobKind {kind.name!r}: only {sorted(WORKFLOW_KINDS)} may run on the workflow lane")
+    elif kind.lane == PERSON_LANE:
+        if kind.name not in PERSON_KINDS:
+            raise ValueError(f"JobKind {kind.name!r}: only {sorted(PERSON_KINDS)} may run on the person lane")
     elif kind.lane not in _VALID_LANES:
         raise ValueError(f"JobKind {kind.name!r}: unknown lane {kind.lane!r} (expected one of {_VALID_LANES})")
     JOB_KINDS[kind.name] = kind

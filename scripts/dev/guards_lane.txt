@@ -1,5 +1,7 @@
 tests/artifacts/test_service.py::test_every_coded_error_is_in_the_code_status_catalog
+tests/db_pg/test_account_references_guard.py
 tests/db_pg/test_alembic_downgrade_to_release.py
+tests/db_pg/test_data_migration.py::test_non_id_pk_tables_are_in_pk_columns_map
 tests/db_pg/test_memory_isolation_sweep_pg.py
 tests/db_pg/test_mutation_status_parity_sweep.py
 tests/db_pg/test_repo_method_parity.py
@@ -23,11 +25,13 @@ tests/test_audit_route_posture.py
 tests/test_auth_providers.py::TestProviderEnumerationParity
 tests/test_brand_prose_sweep.py
 tests/test_changelog_integrity.py
+tests/test_chat_admin_categories.py
 tests/test_chat_approval_actions.py
 tests/test_chat_citation_models.py
 tests/test_chat_citation_panel.py
 tests/test_claude_md_router.py::test_router_stays_small
 tests/test_cli_admin_sharepoint_routes.py
+tests/test_cli_finite_numbers.py
 tests/test_cli_help_panels.py
 tests/test_cli_posix_only_guard.py
 tests/test_clients_docs.py

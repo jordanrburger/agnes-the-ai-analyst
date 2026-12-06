@@ -41,6 +41,8 @@ from src.agent_runs import (
     STUCK_AFTER,
     TASK_STILL_WAITING,
     asks_owner,
+    attention_text,
+    denied_tool,
     end_reason,
     needs_attention,
     yielded_to_wait,
@@ -549,6 +551,7 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
     if run is None:
         return None
     out = {k: _iso(run.get(k)) for k in _RUN_FIELDS}
+    out["attention_reason"] = attention_text(run)
     out["needs_attention"] = needs_attention(run)
     out["asks_owner"] = asks_owner(run)
     out["fix"] = run_fix(run)
@@ -603,7 +606,8 @@ def _attention_summary(count: int, asking: Any, span: tuple[Any, Any] | None) ->
         # The newest run's own words: a failure's message, a question's text,
         # a flagged run's refused tool. Model or driver text — escaped by
         # every renderer, never interpreted.
-        "last_message": newest.get("error_message") or newest.get("attention_reason") or newest.get("summary"),
+        "last_message": newest.get("error_message") or attention_text(newest) or newest.get("summary"),
+        "denied_tool": denied_tool(newest) if newest else None,
         # What fixes the newest one — the panel's "Fix →" (`src.agent_runs.fix_for`).
         "fix": run_fix(newest) if newest else None,
     }

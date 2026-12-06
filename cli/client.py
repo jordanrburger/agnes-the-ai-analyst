@@ -680,7 +680,11 @@ def _wait_for_held_change(path: str, resp: httpx.Response) -> httpx.Response:
         return resp
     raise AdminChangeWaiting(
         "The change waits for the person on a card in the chat and has not run. Do not run the command again. "
-        + admin_change_wait.keep_waiting_hint(request_id),
+        + (
+            admin_change_wait.parked_hint()
+            if admin_change_wait.parks(resp)
+            else admin_change_wait.keep_waiting_hint(request_id)
+        ),
         request_id,
     )
 
@@ -779,9 +783,9 @@ def error_detail(resp: httpx.Response) -> str:
     if maintenance.is_maintenance_response(resp):
         return maintenance.friendly_message(None, resp)
     if resp.status_code == 401:
-        from cli.auth_errors import classify_401, response_request
+        from cli.auth_errors import classify_401_response
 
-        raise classify_401({"detail": error_detail_object(resp)}, request=response_request(resp))
+        raise classify_401_response(resp)
     try:
         body = resp.json()
     except Exception:

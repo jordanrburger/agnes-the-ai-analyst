@@ -225,3 +225,43 @@ def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, us
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["can_author"] is authoring
+
+
+def test_discuss_profile_teaches_reading_and_acting_on_the_app_data():
+    from app.chat.profiles import DATA_APP_DISCUSS_SLUG, get_profile
+
+    p = get_profile(DATA_APP_DISCUSS_SLUG)
+    for tool in ("data_app_agent_info", "data_app_view_read", "data_app_action_call", "agent_ask"):
+        assert tool in p.claude_md
+        assert tool in p.skill_body
+
+
+@pytest.mark.parametrize("on, phrase", [(True, "is on for this instance"), (False, "is off for this instance")])
+def test_context_says_whether_agent_access_is_on(monkeypatch, on, phrase):
+    from app.chat.profile_context import render_profile_context
+
+    _patch_gates(monkeypatch)
+    monkeypatch.setattr("app.instance_config.get_agent_data_app_access_enabled", lambda: on)
+
+    assert phrase in render_profile_context("data-app-discuss", {"data_app_slug": "my-app"}, OWNER)
+
+
+@pytest.mark.parametrize("profile, access_on, hidden", [
+    ("data-app-discuss", True, False),
+    ("data-app-discuss", False, True),
+    ("data-app-ask", True, False),
+    ("workflow-designer", True, True),
+])
+def test_agent_ask_is_listed_to_discuss_only_while_agent_access_is_on(monkeypatch, profile, access_on, hidden):
+    from types import SimpleNamespace
+
+    from app.chat import artifact_delegation_guard as guard
+
+    monkeypatch.setattr("app.instance_config.get_agent_data_app_access_enabled", lambda: access_on)
+    monkeypatch.setattr(
+        "src.repositories.chat_session_repo",
+        lambda: SimpleNamespace(get_session=lambda sid: SimpleNamespace(profile=profile)),
+    )
+    monkeypatch.setattr("app.auth.jwt.verify_token", lambda token: {"chat_session_id": "s1"})
+
+    assert guard.token_is_chat_session_without_agent_ask("Bearer t") is hidden

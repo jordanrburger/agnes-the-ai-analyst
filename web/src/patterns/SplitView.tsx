@@ -20,6 +20,7 @@ import { SPLIT_QUERY, useNarrow } from './useNarrow'
 import './SplitView.css'
 
 const MIN_HEIGHT = 240
+const CHROME_SETTLE_MS = 400
 const ASIDE_DEFAULT = 440
 const ASIDE_MIN = 320
 const ASIDE_WIDE = '65%'
@@ -70,9 +71,24 @@ function useViewportRest(
     const observer =
       framed && parent && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
     if (parent) observer?.observe(parent)
+    let frame = 0
+    const follow = (until: number) => {
+      measure()
+      if (performance.now() < until) frame = requestAnimationFrame(() => follow(until))
+    }
+    const chrome =
+      typeof MutationObserver === 'undefined'
+        ? null
+        : new MutationObserver(() => {
+            cancelAnimationFrame(frame)
+            follow(performance.now() + CHROME_SETTLE_MS)
+          })
+    chrome?.observe(document.documentElement, { attributeFilter: ['data-chrome-hidden'] })
     window.addEventListener('resize', measure)
     return () => {
       observer?.disconnect()
+      chrome?.disconnect()
+      cancelAnimationFrame(frame)
       window.removeEventListener('resize', measure)
     }
   }, [ref, framed])

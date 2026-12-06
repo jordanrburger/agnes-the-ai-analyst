@@ -243,7 +243,7 @@ const query = (id: string, extra: Partial<FlowNodeSpec>): FlowNodeSpec => ({
   shape: 'card',
   tone: 'action',
   glyph: 'database',
-  kindLabel: 'Agnes data',
+  kindLabel: 'Shared data',
   title: 'Compare cloud costs with last week',
   detail: 'Run a fixed query',
   lane: 'actions',
@@ -255,7 +255,7 @@ export const LONG_TEXT_NODES: FlowNodeSpec[] = [
   query('fits', {}),
   query('long-kind', {
     glyph: 'app',
-    kindLabel: 'Agnes data app job',
+    kindLabel: 'Shared data app job',
     title: 'Compare cloud costs with last week across every region and every team',
     detail: 'Run a fixed query against the finance warehouse every Monday morning',
   }),
@@ -322,4 +322,46 @@ export const DECISION_EDGES: FlowEdgeSpec[] = [
   { from: 'route', to: 'many', label: 'Account: open invoice count is more than 10' },
   { from: 'route', to: 'few', label: 'Account: open invoice count is less than 10' },
   { from: 'route', to: 'end', label: 'otherwise' },
+]
+
+export const ROW_LANES: FlowLane[] = [
+  {
+    id: 'agnes',
+    label: 'Built in',
+    subtitle: 'Data, checks, artifacts',
+    color: 'slate',
+    glyph: 'action',
+  },
+  { id: 'agent:reviewer', label: 'Reviewer', subtitle: 'Agent', avatar: 'reviewer' },
+  {
+    id: 'person:lender',
+    label: 'lender@example.com',
+    subtitle: 'Approver',
+    color: 'violet',
+    glyph: 'person',
+  },
+  {
+    id: 'connection:slack',
+    label: 'Slack',
+    subtitle: 'Connection',
+    color: 'cobalt',
+    glyph: 'plug',
+  },
+]
+
+const ROW_LANE_OF: Record<string, string> = {
+  start: 'agnes',
+  read: 'agent:reviewer',
+  ask: 'person:lender',
+  notify: 'connection:slack',
+}
+
+export const ROW_NODES: FlowNodeSpec[] = NODES.filter((node) => ROW_LANE_OF[node.id]).map(
+  (node) => ({ ...node, lane: ROW_LANE_OF[node.id] }),
+)
+
+export const ROW_EDGES: FlowEdgeSpec[] = [
+  { from: 'start', to: 'read' },
+  { from: 'read', to: 'ask' },
+  { from: 'ask', to: 'notify' },
 ]

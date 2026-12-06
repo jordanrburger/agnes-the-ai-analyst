@@ -152,7 +152,7 @@ def test_chat_settings_take_the_same_fields_as_the_agent_update():
     assert _mcp_fields("agent_settings_update") == chat, "the MCP tool and the REST patch drifted"
 
 
-BUILDER_SOURCES = ("web/src/features/agent-builder", "web/src/features/agents-list/api.ts")
+BUILDER_SOURCES = ("web/src/features/agent-settings", "web/src/features/agents-list/api.ts")
 BUILDER_WRITE = re.compile(r"api\.(PUT|POST|PATCH|DELETE)\(\s*['\"`]([^'\"`]+)['\"`]")
 
 CHAT_PATH_OF_BUILDER_WRITE = {
@@ -160,10 +160,6 @@ CHAT_PATH_OF_BUILDER_WRITE = {
     "POST /api/v1/agents": ("create_agent_from_conversation", None),
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": ("agent_settings_update", "instructions_artifact"),
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact": ("agent_settings_update", "instructions_artifact"),
-    "POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": (
-        "agent_settings_update",
-        "instructions",
-    ),
     "PUT /api/v1/agents/{agent_slug}/allow-in-channels": ("agent_settings_update", "channels_allowed"),
     "PUT /api/v1/agents/{agent_id}/execution-profile": ("agent_settings_update", "execution_profile"),
     "PUT /api/v1/agents/{agent_id}/voice-settings": ("agent_settings_update", "voice"),
@@ -171,7 +167,6 @@ CHAT_PATH_OF_BUILDER_WRITE = {
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": ("agent_settings_update", "schedules"),
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": ("agent_settings_update", "schedules"),
     "PUT /api/v1/agents/{agent_id}/tool-approvals": ("agent_settings_update", "unattended_tools"),
-    "PUT /api/sharing/{resource_type}/{resource_id}": ("agent_settings_update", "sharing"),
     "POST /api/v1/wallet/mandates": ("agent_settings_update", "spending"),
     "PATCH /api/v1/wallet/mandates/{mandate_id}": ("agent_settings_update", "spending"),
     "DELETE /api/v1/wallet/mandates/{mandate_id}": ("agent_settings_update", "spending"),
@@ -189,17 +184,11 @@ CHAT_PATH_OF_BUILDER_WRITE = {
 }
 
 NOT_A_SETTING = {
-    "POST /api/agents/{agent_id}/builder/engine-reply": "the builder's own conversation",
-    "POST /api/agents/{agent_id}/builder/turn": "the builder's own conversation",
-    "POST /api/chat/sessions": "the builder's preview chat",
-    "DELETE /api/chat/sessions/{chat_id}": "the builder's preview chat",
-    "POST /api/chat/uploads": "the builder's preview chat",
     "POST /api/v1/agent-runs/{run_id}/cancel": "stops one run",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "dismisses one run",
     "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "starts one run of a routine",
     "PUT /api/v1/agents/{agent_id}/avatar": "the agents list, not the builder",
     "DELETE /api/v1/agents/{agent_id}/avatar": "the agents list, not the builder",
-    "PUT /api/v1/agents/{agent_id}/listing": "the reader's own agents list, not a setting of the agent",
     "PATCH /api/v1/agent-templates/{template_id}": "edits a template, not an agent",
     "POST /api/v1/agent-templates/{template_id}/update-from-agent": "edits a template, not an agent",
     "DELETE /api/v1/agent-templates/{template_id}": "edits a template, not an agent",

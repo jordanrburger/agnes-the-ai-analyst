@@ -257,7 +257,7 @@ export {
   type ScoreTone,
   type ScoreValue,
 } from './ScoreBadge'
-export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
+export { MetricCard, MetricCardGrid, type MetricCardProps, type MetricTrack } from './MetricCard'
 export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
 export { AgnesSparkle, type AgnesSparkleProps } from './AgnesSparkle'
 export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
@@ -278,6 +278,8 @@ export {
 } from './IndexBody'
 export {
   buildGroups,
+  ORDER_LABELS,
+  SHARED_ORDER,
   type IndexDisplay,
   type IndexGrouping,
   type IndexOrdering,
@@ -399,6 +401,7 @@ export {
   ChatCardActions,
   ChatCardHead,
   ChatCardStage,
+  ChatFold,
   ChatOption,
   MarginNote,
   MarkBadge,
@@ -420,8 +423,11 @@ export {
 } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
 export {
+  CommentReactionsBar,
   CommentThread,
   type CommentPerson,
+  type CommentReaction,
+  type CommentReactions,
   type CommentReplyItem,
   type CommentThreadProps,
 } from './CommentThread'
@@ -535,6 +541,7 @@ export { SignInStatus } from './SignInStatus'
 export { TITLE_ACRONYMS, keepAcronyms } from './titleText'
 export {
   FINISHED_WORD,
+  DONE_WORD,
   isMutedTone,
   RUN_FILTER_WORDS,
   runStatus,
@@ -581,6 +588,7 @@ export {
   ChatAnswerFoot,
   ChatCardEyebrow,
   ChatAnswerActions,
+  ChatTimeMark,
   ChatAnswerFrame,
   ChatDataTable,
   ChatFootPanel,

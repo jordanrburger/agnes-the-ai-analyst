@@ -288,8 +288,7 @@ that covers: `src/store_guardrails/` (guardrails LLM review — see `llm_review.
 `src/table_autodoc.py` + `cli/commands/admin_autodoc.py`,
 `src/knowledge_digests.py`, `app/api/admin_usage.py` (`POST /api/admin/telemetry/ask`),
 and the admin builder endpoints (`app/api/package_builder.py`,
-`app/api/mcp_builder.py`, `app/api/entity_builder.py`,
-`app/api/agent_builder.py`). `src/ingest/vision.py`
+`app/api/mcp_builder.py`, `app/api/entity_builder.py`). `src/ingest/vision.py`
 (Tier-2 image OCR) builds a raw `AnthropicVertex`
 client via `vertex_config_or_none()` + `connectors.llm.vertex_provider
 .create_vertex_client()` instead — same fallback, no `StructuredExtractor`
@@ -769,9 +768,10 @@ ai:
   provider's models that are not Claude run there too, on Vertex AI's
   OpenAI-compatible endpoint with the server's Google credentials and no
   key. A provider
-  takes one more setting for this, `reasoning_effort` (`low`, `medium` or
-  `high`, on those three kinds only), sent with every chat call for its models;
-  the server-side calls above ignore it. A provider with `verify_ssl: false`
+  takes one more setting for this, `reasoning_effort` (`none`, `low`, `medium`
+  or `high`, on those three kinds only), sent with every chat call for its models.
+  Set `none` to request that a supported model disable reasoning.
+  The server-side calls above ignore it. A provider with `verify_ssl: false`
   is refused for chat. `chat.copilot.conversation.model` and
   `chat.copilot.work.model` take such a model too, and every conversation
   with no pinned model then runs on it. The three automatic model tiers

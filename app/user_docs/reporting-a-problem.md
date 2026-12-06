@@ -11,6 +11,11 @@ Say what you were doing, what you expected and what happened. {{ brand }}
 attaches the page, the chat you were in, your version, your browser and
 recent errors.
 
+If a server error shows a **Reference**, include it in your report. For an API
+or MCP request, use the `X-Request-ID` response header. The JSON error body
+carries the same value as `request_id` for standard {{ brand }} errors.
+For SCIM and errors relayed from another service, use the response header.
+
 The form includes a screenshot of the page by default. Turn it off if the page
 shows something you don't want to share: on some instances, anyone in the
 chat channel your admins post reports to can open it without signing in for
@@ -26,7 +31,9 @@ which image, file or chart from the conversation to include.
 
 [My reports](/me/issues) shows each report and its conversation, and
 **Discussed in** with a link when the report is also discussed in a chat tool.
-Search it by words from a report's title or message, or by its number (`#42`). You
+Search it by words from a report's title or message, or by its number (`#42`).
+The number beside the title counts the reports that match, and the page address
+keeps the Open, Resolved or All choice, so a copied link opens the same list. You
 get a notification in your [Inbox](/inbox) when your report gets a reply, is
 resolved, waits for your reply or is closed to replies.
 
@@ -90,3 +97,6 @@ agnes issue comment 42 "It happens in Firefox too."
 
 `--attach-doctor` on `agnes issue report` adds a summary of your CLI setup,
 never your token. `agnes issue --help` lists every command.
+
+`agnes issue list`, `agnes issue shared`, and `agnes issue assigned` require
+`--limit` to be at least 1. The server caps each list at 500 reports.

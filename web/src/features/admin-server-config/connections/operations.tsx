@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
+import { useBrand } from '../../../brand'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import { ConnectionCard, type ConnectionTone } from '../../../patterns/ConnectionCard'
 import { formatTimestamp } from '../../../patterns'
@@ -26,7 +27,8 @@ type RestartRequest = Schemas['RestartRequestOut']
 type ModelsResponse = Schemas['CodeReviewModelsResponse']
 type SummariesResponse = Schemas['SummariesSettingsResponse']
 
-const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
+const postgresOnly = (brandName: string): string =>
+  `Needs the full server setup (a Postgres database). Ask whoever runs ${brandName}.`
 
 function plainError(err: unknown): Error {
   if (err instanceof ApiError) return new Error(messageOf(err.detail, err.message), { cause: err })
@@ -151,6 +153,7 @@ function ProcessList({
   api: ApiClient
   restartPending: boolean
 }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const [lane, setLane] = useState(ALL_LANES)
   const [asking, setAsking] = useState<string | null>(null)
@@ -199,7 +202,7 @@ function ProcessList({
           text: `The ${nameOf(target).toLowerCase()} was restarted a moment ago.${wait}`,
         })
       } else if (err instanceof ApiError && err.status === 501) {
-        setMessage({ ok: false, text: POSTGRES_ONLY })
+        setMessage({ ok: false, text: postgresOnly(brand.full) })
       } else {
         setMessage({ ok: false, text: `Couldn't request the restart. ${plainError(err).message}` })
       }
@@ -216,7 +219,7 @@ function ProcessList({
   return (
     <>
       <p>
-        Restart one part of Agnes without access to the server.
+        Restart one part of {brand.full} without access to the server.
         {restartPending &&
           ' Saved changes are waiting for a restart: use the banner at the top of Overview.'}
       </p>
@@ -299,6 +302,7 @@ function ProcessList({
 }
 
 function ProcessesConnection({ api, client }: { api: ApiClient; client: ServerConfigApi }) {
+  const brand = useBrand()
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
   const processes = useQuery({
     queryKey: PROCESS_QUERY_KEY,
@@ -328,11 +332,11 @@ function ProcessesConnection({ api, client }: { api: ApiClient; client: ServerCo
     <ConnectionCard
       id="card-processes-section"
       title="Restart processes"
-      about="See which parts of Agnes are running and restart one of them if it is stuck."
+      about={`See which parts of ${brand.full} are running and restart one of them if it is stuck.`}
       status={status}
       note={
         data.unavailable ? (
-          <p>{POSTGRES_ONLY}</p>
+          <p>{postgresOnly(brand.full)}</p>
         ) : (
           <ProcessList
             list={data.list}
@@ -416,7 +420,12 @@ function SecurityCheckConnection({
     try {
       await client.save({ artifacts: { code_review: { model: draft } } }, [])
       await queryClient.invalidateQueries({ queryKey: ['server-config'] })
-      setMessage({ ok: true, text: draft ? 'Saved.' : 'Saved. The check uses the main AI model.' })
+      setMessage({
+        ok: true,
+        text: draft
+          ? 'Security check model saved.'
+          : 'Security check model saved. The check uses the main AI model.',
+      })
     } catch (err) {
       setMessage({ ok: false, text: `Not saved. ${plainError(err).message}` })
     } finally {
@@ -510,6 +519,7 @@ function SecurityCheckConnection({
 const SUMMARIES_QUERY_KEY = ['server-config', 'artifact-summaries'] as const
 
 function SummariesConnection({ api }: { api: ApiClient }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const summaries = useQuery({
     queryKey: SUMMARIES_QUERY_KEY,
@@ -557,7 +567,7 @@ function SummariesConnection({ api }: { api: ApiClient }) {
     <ConnectionCard
       id="card-artifact-summaries-section"
       title="Artifact summaries"
-      about="When someone publishes an artifact version without a summary, Agnes can write a short one with keywords. Summaries people wrote themselves are never replaced."
+      about={`When someone publishes an artifact version without a summary, ${brand.full} can write a short one with keywords. Summaries people wrote themselves are never replaced.`}
       status={status}
       facts={[{ label: 'Model used', value: modelText }]}
       note={
@@ -597,10 +607,12 @@ function SummariesConnection({ api }: { api: ApiClient }) {
 
 type GuestAction = 'end' | 'rotate'
 
-const GUEST_ACTIONS: Record<
+const guestActions = (
+  brandName: string,
+): Record<
   GuestAction,
   { label: string; title: string; body: string; confirm: string; done: string }
-> = {
+> => ({
   end: {
     label: 'End all guest sessions',
     title: 'End every artifact guest session?',
@@ -611,13 +623,14 @@ const GUEST_ACTIONS: Record<
   rotate: {
     label: 'Replace guest sign-in key',
     title: 'Replace the guest sign-in key?',
-    body: 'Agnes makes a new key and never shows it. Every guest session and every unused sign-in code and link ends at once; guests sign in again with a new code. Members are not affected.',
+    body: `${brandName} makes a new key and never shows it. Every guest session and every unused sign-in code and link ends at once; guests sign in again with a new code. Members are not affected.`,
     confirm: 'Replace key',
     done: 'The guest sign-in key was replaced and every guest session has ended.',
   },
-}
+})
 
 function GuestAccessConnection({ api, allowed }: { api: ApiClient; allowed: boolean }) {
+  const actions = guestActions(useBrand().full)
   const [asking, setAsking] = useState<GuestAction | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -628,14 +641,14 @@ function GuestAccessConnection({ api, allowed }: { api: ApiClient; allowed: bool
       if (action === 'end') await unwrap(api.POST('/api/admin/artifact-guests/end-sessions'))
       else await unwrap(api.POST('/api/admin/artifact-guests/challenge-key/rotate'))
       setAsking(null)
-      toast.success(GUEST_ACTIONS[action].done)
+      toast.success(actions[action].done)
     } catch (err) {
       setError(plainError(err).message)
     } finally {
       setBusy(false)
     }
   }
-  const open = asking ? GUEST_ACTIONS[asking] : null
+  const open = asking ? actions[asking] : null
   return (
     <ConnectionCard
       id="card-artifact-guests"
@@ -645,7 +658,7 @@ function GuestAccessConnection({ api, allowed }: { api: ApiClient; allowed: bool
       note={
         <WriteControls>
           <div className="tw:flex tw:flex-wrap tw:gap-2">
-            {(Object.keys(GUEST_ACTIONS) as GuestAction[]).map((action) => (
+            {(Object.keys(actions) as GuestAction[]).map((action) => (
               <Button
                 key={action}
                 variant="danger"
@@ -657,7 +670,7 @@ function GuestAccessConnection({ api, allowed }: { api: ApiClient; allowed: bool
                   setAsking(action)
                 }}
               >
-                {GUEST_ACTIONS[action].label}
+                {actions[action].label}
               </Button>
             ))}
           </div>

@@ -1,7 +1,7 @@
 ---
 title: Tasks an agent keeps for you
 summary: Let an agent that works on its own keep one task per customer or case, let it ask a colleague when it is stuck, deliver each result into its own topic, and retry or cancel the work from the list.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 15
 requires: autonomous_agent
 ---
@@ -21,7 +21,7 @@ Only one task of an agent runs at a time. When the agent finds several subjects 
 
 ## What you receive
 
-When a task is done the agent posts its result into the task's topic. A result always lists its sources, so you can check where the facts come from. If your administrator has set up Slack and you linked your account, you also get one Slack message with the topic title and a link; the result itself stays in Agnes.
+When a task is done the agent posts its result into the task's topic. A result always lists its sources, so you can check where the facts come from. If your administrator has set up Slack and you linked your account, you also get one Slack message with the topic title and a link; the result itself stays in {{ brand }}.
 
 If a run ends without delivering, the task is tried again after a delay, and after the allowed number of attempts it is marked failed and you are told. If it is not known whether a run did its work, the task is not tried again on its own: it is marked failed and you decide whether to retry it.
 
@@ -40,7 +40,7 @@ When the agent asks, its task waits and the agent stops working: nothing runs wh
 
 ## Answering an agent's question
 
-If an agent asked you something, you find the question in your conversation with that agent and in your inbox. Press **Answer**, write your reply and send it. Your reply is shared with the person who owns the agent. If the question reached you because the person it was first asked did not answer, the card and the inbox item say why. The handed-over card appears in your conversation with the agent when you may run it, otherwise in your Chief of Staff conversation when you have one. From the command line you can use `agnes agent question answer <question-id> "<your answer>"`, with your own sign-in or personal access token.
+If an agent asked you something, you find the question in your conversation with that agent and in your inbox. Press **Answer**, write your reply and send it. Your reply is shared with the person who owns the agent. If the question reached you because the person it was first asked did not answer, the card and the inbox item say why. The handed-over card appears in your conversation with the agent when you may run it, otherwise in your home conversation with {{ brand }} when you have one. From the command line you can use `agnes agent question answer <question-id> "<your answer>"`, with your own sign-in or personal access token.
 
 ## Pausing, cancelling and closing
 

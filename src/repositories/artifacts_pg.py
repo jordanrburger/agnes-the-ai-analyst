@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import time
 import unicodedata
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -53,6 +53,7 @@ _PUB_COLS_BASE = (
     "presentation, open_as, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, link_words, "
+    "brain_state, brain_changed_at, brain_changed_by, brain_domain_id, "
     "created_at, updated_at"
 )
 
@@ -157,6 +158,7 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS_BASE.split(",")) + f
 #: sorts last rather than leaking its rank.
 _LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance", "spaces_first")
 _BRAIN_ORIGIN = "brain"
+_BRAIN_ADDED = "COALESCE(p.brain_state = 'added', FALSE)"
 _IS_SPACE = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
 
 
@@ -167,7 +169,7 @@ def _list_sort(sort: str) -> str:
         "created": f"{original_dates.created_sql()} DESC",
         "title": "lower(p.title) ASC",
         "opens": f"opens_total DESC NULLS LAST, {updated} DESC",
-        "relevance": f"search_rank DESC, {updated} DESC",
+        "relevance": f"search_rank DESC, {_BRAIN_ADDED} DESC, {updated} DESC",
         "spaces_first": f"{_IS_SPACE} DESC, {updated} DESC",
     }[sort]
 
@@ -282,7 +284,7 @@ _FOLD_TABLE = str.maketrans(_ACCENTED, _UNACCENTED)
 
 
 def _folded(column: str) -> str:
-    return f"translate({column}, :acc, :unacc)"
+    return f"(CASE WHEN {column} ~ ('[' || :acc || ']') THEN translate({column}, :acc, :unacc) ELSE {column} END)"
 
 
 #: Ordering for "the strongest level these groups give me".
@@ -393,6 +395,12 @@ def _keywords(value: Any) -> list[str]:
     return [str(k) for k in value] if isinstance(value, list) else []
 
 
+def _summary_source(summary: str | None, source: str | None) -> str | None:
+    if not summary:
+        return None
+    return source if source in ("author", "llm") else "author"
+
+
 def _json(value: Any) -> str | None:
     return json.dumps(value) if value is not None else None
 
@@ -429,6 +437,7 @@ def _row(mapping: Any) -> dict[str, Any] | None:
 
 
 _ANN_MAX_SECTIONS = 1000
+_ANN_MAX_INDEX_SECTIONS = 2000
 
 
 _MEMORY_SIMS = (
@@ -504,10 +513,6 @@ def _memory_candidates_sql(where: str, *, pages: bool) -> str:
     """
 
 
-def _section_source(index_model: str | None) -> str:
-    return search_mirror.section_source() if index_model else "artifact_search_sections s"
-
-
 def _semantic_candidates_sql(
     where: str, dims: int | None, *, pages: bool = True, index_model: str | None = None
 ) -> str:
@@ -515,42 +520,34 @@ def _semantic_candidates_sql(
     sim = "1 - (s.embedding <=> CAST(:qv AS vector))"
     if dims is None:
         pool = ""
-        near = "TRUE"
-        in_pool = ""
+        source = "artifact_search_sections s"
     else:
         nearest = (
-            search_mirror.nearest_artifacts_sql(index_model, dims)
+            search_mirror.nearest_section_keys_sql(index_model, dims)
             if index_model
-            else f"""SELECT s.artifact_id
+            else f"""SELECT s.artifact_id, s.page_id, s.ordinal
                 FROM artifact_search_sections s
-               WHERE vector_dims(s.embedding) = {dims}
+               WHERE vector_dims(s.embedding) = {dims} AND s.model_fingerprint = :fp
                ORDER BY s.embedding::vector({dims}) <=> CAST(:qv AS vector({dims}))
                LIMIT :ann"""
         )
         pool = f"""ann AS MATERIALIZED (
               {nearest}
-            ), pool AS (
-              SELECT artifact_id FROM ann
-              UNION
-              SELECT unnest(CAST(:include_ids AS varchar[]))
             ), """
-        near = "s.artifact_id IN (SELECT artifact_id FROM ann)"
-        in_pool = (
-            "AND s.artifact_id = ANY(ARRAY(SELECT artifact_id FROM pool))"
-            if index_model
-            else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+        source = (
+            "ann a JOIN artifact_search_sections s ON s.artifact_id = a.artifact_id "
+            "AND s.page_id = a.page_id AND s.ordinal = a.ordinal"
         )
     return f"""
         WITH {pool}scored AS (
           SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
-                 s.version_number, {_WINDOW_COLUMNS}, {sim} AS sim, {near} AS near
-            FROM {_section_source(index_model)}
+                 s.version_number, {_WINDOW_COLUMNS}, {sim} AS sim
+            FROM {source}
             JOIN artifacts p ON p.id = s.artifact_id
             LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
             LEFT JOIN users u ON u.id = p.owner_user_id
             {_HEAD_VERSION_JOIN}
            WHERE {where}
-             {in_pool}
              AND {page_rows}
              AND p.status <> 'trashed'
              AND s.version_number = p.head_version
@@ -560,7 +557,7 @@ def _semantic_candidates_sql(
           SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, page_id, ordinal) AS rn
             FROM scored
         ), top AS (
-          SELECT artifact_id FROM ranked WHERE rn = 1 AND near ORDER BY sim DESC, artifact_id LIMIT :limit
+          SELECT artifact_id FROM ranked WHERE rn = 1 ORDER BY sim DESC, artifact_id LIMIT :limit
         )
         SELECT r.artifact_id, r.title, r.page_id, r.page_title, r.heading_path, r.text, r.version_number,
                {_WINDOW_RESULT}, r.sim, r.rn, r.artifact_id IN (SELECT artifact_id FROM top) AS in_top
@@ -711,14 +708,14 @@ def _nearby_pool_sql(page_level: bool) -> str:
     return f"EXISTS (SELECT 1 FROM ({pool}) c WHERE {match})"
 
 
-def _nearby_exact_sql(where: str, dims: int, pages: bool, page_level: bool, index_model: str | None = None) -> str:
+def _nearby_exact_sql(where: str, dims: int, pages: bool, page_level: bool) -> str:
     group = "s.artifact_id, s.page_id" if page_level else "s.artifact_id"
     return f"""
         WITH q AS MATERIALIZED ({_nearby_queries(dims)}),
         t AS MATERIALIZED (
           SELECT s.artifact_id, s.page_id, s.ordinal, s.heading_path, s.version_number, s.page_version, s.generation,
                  s.embedding::vector({dims}) AS embedding, count(*) OVER (PARTITION BY {group}) AS total
-            FROM {_section_source(index_model)}
+            FROM artifact_search_sections s
             {_NEARBY_JOINS}
            WHERE {_nearby_pool_sql(page_level)} AND p.id <> :source AND vector_dims(s.embedding) = {dims}
              AND {_nearby_live(where, pages)}
@@ -1272,6 +1269,28 @@ class ArtifactsPgRepository:
             },
         )
 
+    def mark_imported(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        *,
+        origin: str,
+        imported_from: dict[str, Any],
+        progress: dict[str, Any],
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET origin = :origin, imported_from = CAST(:imported AS jsonb), "
+                "import_progress = CAST(:progress AS jsonb) WHERE id = :id AND import_state IS NULL"
+            ),
+            {
+                "id": artifact_id,
+                "origin": origin,
+                "imported": json.dumps(imported_from),
+                "progress": json.dumps(progress),
+            },
+        )
+
     def set_import_cover(self, conn: Connection, artifact_id: str, key: str, sha256: str) -> None:
         conn.execute(
             sa.text(
@@ -1509,6 +1528,7 @@ class ArtifactsPgRepository:
         origin: str | None = None,
         brain_ids: Collection[str] = (),
         with_brain: bool = False,
+        in_brain: bool | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -1579,6 +1599,7 @@ class ArtifactsPgRepository:
             origin=origin,
             brain_ids=brain_ids,
             with_brain=with_brain,
+            in_brain=in_brain,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -1749,7 +1770,7 @@ class ArtifactsPgRepository:
              WHERE {where}
              ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
                       + CASE WHEN {_folded("p.title")} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
-                      {original_dates.content_updated_sql()} DESC, p.id
+                      {_BRAIN_ADDED} DESC, {original_dates.content_updated_sql()} DESC, p.id
              LIMIT :limit
         """
         params["limit"] = max(1, min(int(limit), 1000))
@@ -1767,6 +1788,7 @@ class ArtifactsPgRepository:
         include_ids: Collection[str] = (),
         dimensions: int | None = None,
         ann_sections: int = 400,
+        ann_enough: int | None = None,
         include_pages: bool = True,
         memory: Callable[[int, bool], dict[str, Any]] | None = None,
         memory_deadline: float | None = None,
@@ -1774,7 +1796,11 @@ class ArtifactsPgRepository:
         index_model: str | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
-        from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
+        from src.repositories.artifact_search_sections_pg import (
+            HNSW_MAX_DIMENSIONS,
+            hnsw_ef_search,
+            hnsw_index_state,
+        )
 
         where, params, _personal = self._list_view_where(user_id, q=None, **self._candidate_scope(filters))
         params.update(
@@ -1808,19 +1834,25 @@ class ArtifactsPgRepository:
                         break
                     pool *= 4
             return _semantic_entries(rows)
+        rows: Sequence[Any] = []
         with self._engine.connect() as conn:
             if index_model or (0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True):
                 if index_model:
                     _enable_iterative_scan(conn)
-                first = max(1, min(int(ann_sections), _ANN_MAX_SECTIONS))
-                for ann in dict.fromkeys((first, _ANN_MAX_SECTIONS)):
-                    conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, ann))})
+                widest = _ANN_MAX_INDEX_SECTIONS if index_model else _ANN_MAX_SECTIONS
+                first = max(1, min(int(ann_sections), widest))
+                enough = min(params["limit"], ann_enough or params["limit"])
+                for ann in dict.fromkeys((first, widest)):
+                    conn.execute(
+                        sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(hnsw_ef_search(ann))}
+                    )
                     statement = _semantic_candidates_sql(where, dims, pages=include_pages, index_model=index_model)
                     rows = conn.execute(sa.text(statement), {**params, "ann": ann}).mappings().all()
-                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= enough:
                         return _semantic_entries(rows)
-            statement = _semantic_candidates_sql(where, None, pages=include_pages, index_model=index_model)
-            rows = conn.execute(sa.text(statement), params).mappings().all()
+            if not any(r["in_top"] for r in rows):
+                statement = _semantic_candidates_sql(where, None, pages=include_pages)
+                rows = conn.execute(sa.text(statement), params).mappings().all()
         return _semantic_entries(rows)
 
     def _nearby_where(self, user_id: str, scope: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -1971,7 +2003,6 @@ class ArtifactsPgRepository:
         page_level: bool,
         threshold: float,
         templates: bool = True,
-        index_model: str | None = None,
     ) -> list[dict[str, Any]]:
         if not queries or not pool:
             return []
@@ -1989,7 +2020,7 @@ class ArtifactsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(_nearby_exact_sql(where, int(dimensions), pages, page_level, index_model)),
+                    sa.text(_nearby_exact_sql(where, int(dimensions), pages, page_level)),
                     params,
                 )
                 .mappings()
@@ -2337,6 +2368,7 @@ class ArtifactsPgRepository:
         origin: str | None = None,
         brain_ids: Collection[str] = (),
         with_brain: bool = False,
+        in_brain: bool | None = None,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -2444,6 +2476,8 @@ class ArtifactsPgRepository:
             params["origin"] = origin
         elif not with_brain:
             where += f" AND p.origin <> '{_BRAIN_ORIGIN}'"
+        if in_brain is not None:
+            where += f" AND {_BRAIN_ADDED}" if in_brain else f" AND NOT {_BRAIN_ADDED}"
         if made_by_agents:
             where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
         if report:
@@ -2837,6 +2871,81 @@ class ArtifactsPgRepository:
         if "status" in fields:
             self.sync_metric_usage(conn, artifact_id)
 
+    def set_brain_in(
+        self, conn: Connection, artifact_id: str, *, state: str | None, by: str | None, domain_id: str | None
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET brain_state = :state, brain_changed_by = :by, brain_domain_id = :domain_id, "
+                "brain_changed_at = now() WHERE id = :id"
+            ),
+            {"state": state, "by": by, "domain_id": domain_id, "id": artifact_id},
+        )
+
+    def list_brain_added(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, title, brain_domain_id, brain_changed_at, visibility, instance_audience "
+                    "FROM artifacts WHERE trashed_at IS NULL AND status = 'final' AND brain_state = 'added' "
+                    "ORDER BY brain_changed_at DESC, id"
+                )
+            ).mappings().all()
+        return [dict(r) for r in rows]
+
+    def brain_backfill_candidates(
+        self, limit: int, skipped_limit: int = 50
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
+        base = (
+            "FROM artifacts a WHERE a.status = 'final' AND a.trashed_at IS NULL AND a.brain_state IS NULL "
+            "AND a.import_state IS NULL"
+        )
+        summary = (
+            "(SELECT v.summary FROM artifact_versions v WHERE v.artifact_id = a.id AND v.number = a.head_version)"
+        )
+        with self._engine.connect() as conn:
+            with_summary = conn.execute(
+                sa.text(
+                    f"SELECT a.id, a.title, {summary} AS head_summary {base} AND {summary} IS NOT NULL "
+                    "ORDER BY a.updated_at, a.id LIMIT :limit"
+                ),
+                {"limit": max(0, int(limit))},
+            ).mappings().all()
+            without = conn.execute(
+                sa.text(
+                    f"SELECT a.id, a.title {base} AND {summary} IS NULL ORDER BY a.updated_at, a.id LIMIT :skipped"
+                ),
+                {"skipped": max(0, int(skipped_limit))},
+            ).mappings().all()
+            without_total = conn.execute(sa.text(f"SELECT count(*) {base} AND {summary} IS NULL")).scalar_one()
+            total = conn.execute(sa.text(f"SELECT count(*) {base} AND {summary} IS NOT NULL")).scalar_one()
+        return (
+            [dict(r) for r in with_summary],
+            [dict(r) for r in without],
+            max(0, int(total) - len(with_summary)),
+            int(without_total),
+        )
+
+    def brain_added_ids(self, artifact_ids: Collection[str]) -> set[str]:
+        if not artifact_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM artifacts WHERE brain_state = 'added' AND id = ANY(:ids)"),
+                {"ids": list(artifact_ids)},
+            ).all()
+        return {str(r[0]) for r in rows}
+
+    def brain_description(self, artifact_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT v.summary FROM artifacts a JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version WHERE a.id = :id"
+                ),
+                {"id": artifact_id},
+            ).scalar_one_or_none()
+
     def replace_cover(
         self, artifact_id: str, *, cover_key: str | None, cover_sha256: str | None
     ) -> tuple[dict[str, Any], str | None]:
@@ -3211,6 +3320,22 @@ class ArtifactsPgRepository:
         ).scalar()
         return int(n) if n is not None else None
 
+    def reattribute_author(self, conn: Connection, merged_id: str, survivor_id: str) -> int:
+        params = {
+            "merged": merged_id,
+            "survivor": survivor_id,
+            "merged_reviewer": f"admin:{merged_id}",
+            "survivor_reviewer": f"admin:{survivor_id}",
+        }
+        statements = (
+            "UPDATE artifact_versions SET author_user_id = :survivor WHERE author_user_id = :merged",
+            "UPDATE artifact_page_versions SET author_user_id = :survivor WHERE author_user_id = :merged",
+            "UPDATE artifact_versions SET code_review_reviewer = :survivor_reviewer "
+            "WHERE code_review_reviewer = :merged_reviewer",
+            "UPDATE artifacts SET data_identity_user_id = :survivor WHERE data_identity_user_id = :merged",
+        )
+        return sum(int(conn.execute(sa.text(sql), params).rowcount or 0) for sql in statements)
+
     def reserve_version(
         self,
         conn: Connection,
@@ -3237,6 +3362,7 @@ class ArtifactsPgRepository:
         inherit_keywords: bool = False,
         properties: dict[str, Any] | None = None,
         workbook_key: str | None = None,
+        summary_source: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -3282,7 +3408,7 @@ class ArtifactsPgRepository:
                 "properties": json.dumps(properties),
                 "summary": summary,
                 "keywords": _json(keywords),
-                "ssource": "author" if summary else None,
+                "ssource": _summary_source(summary, summary_source),
                 "ptoken": publish_token,
                 "pid": artifact_id,
                 "n": number,

@@ -116,6 +116,11 @@ class ChatSession:
     private_since: datetime | None = None
     knowledge_repository_touched_at: datetime | None = None
     model: str | None = None
+    model_provider: str | None = None
+    acting_user_id: str | None = None
+    brain_score_run_id: str | None = None
+    brain_score_attempt_id: str | None = None
+    initiator_user_id: str | None = None
     delegated_from: str | None = None
     agent_thread: str | None = None
     thread_agent_post_seq: int = 0
@@ -125,6 +130,7 @@ class ChatSession:
     thread_closed_at: datetime | None = None
     thread_created_by: str | None = None
     channel_thread_id: str | None = None
+    test_run_id: str | None = None
 
 
 @dataclass
@@ -169,6 +175,7 @@ class ChatMessage:
     client_msg_id: Optional[str] = None
     sender_agent_id: Optional[str] = None
     sender_session_id: Optional[str] = None
+    copied_from_message_id: Optional[str] = None
 
     #: The turn's LLM latency, summed over its completions by the secret
     #: broker (app/chat/turn_usage.py): how many completions the turn made,

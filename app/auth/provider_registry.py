@@ -367,6 +367,13 @@ def _email_default_offering() -> bool:
     return True
 
 
+EMAIL_MATCHED_DOORS: tuple[str, ...] = ("google", "microsoft", "keboola")
+
+
+def email_matched_door_offered() -> bool:
+    return any(provider_allowed(name) and _provider_available(name) for name in EMAIL_MATCHED_DOORS)
+
+
 def provider_allowed(name: str) -> bool:
     """Whether ``name`` is offered under the current ``auth.providers``.
 

@@ -106,10 +106,11 @@ def person_is_admin(user_id: Optional[str]) -> bool:
 
 def chat_admin_reads_open(payload: Optional[dict], method: str) -> bool:
     from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+    from app.auth.scoring_identity import SCORING_CLAIM
 
     if (method or "").upper() not in CHAT_ADMIN_READ_METHODS:
         return False
-    if not payload or payload.get(ADMIN_GATE_CLOSED_CLAIM) is not True:
+    if not payload or payload.get(ADMIN_GATE_CLOSED_CLAIM) is not True or SCORING_CLAIM in payload:
         return False
     if payload.get("scope") != "chat" or payload.get("typ") not in (None, "session"):
         return False
@@ -223,10 +224,11 @@ def chat_admin_writes_session_eligible(session_id: str, user_id: str, *, ignore_
 
 def chat_admin_change_eligibility(payload: Optional[dict], method: str) -> Optional[str]:
     from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+    from app.auth.scoring_identity import SCORING_CLAIM
 
     if (method or "").upper() in CHAT_ADMIN_WRITE_SAFE_METHODS:
         return None
-    if not payload or payload.get(ADMIN_GATE_CLOSED_CLAIM) is not True:
+    if not payload or payload.get(ADMIN_GATE_CLOSED_CLAIM) is not True or SCORING_CLAIM in payload:
         return None
     if payload.get("scope") != "chat" or payload.get("typ") not in (None, "session"):
         return None

@@ -28,6 +28,8 @@ from src.workflows.engine.executors import (
 from src.workflows.engine.recovery import Recovery, recovered_result
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
+    ACTIVATION_REPLACED,
+    ACTIVATION_REPLACED_REASON,
     BLOCKED_TOO_LONG,
     FEATURE_DISABLED,
     NESTED_VERSION_MOVED,
@@ -274,6 +276,7 @@ class Coordinator:
         self._activations = activations
         self._switch = switch
         self.last_output: dict[str, Any] = {}
+        self.run_deadline: datetime | None = None
 
     @property
     def engine(self) -> Any:
@@ -436,12 +439,10 @@ class Coordinator:
                 self.after(S.BLOCKED_RECHECK_SECONDS),
                 WORKFLOW_PAUSED,
             )
-        if (
-            not activation_runs(row["activation_state"], run.get("mode"))
-            or row["activation_epoch"] != row["current_epoch"]
-            or run["authority_epoch"] != row["current_epoch"]
-        ):
+        if row["activation_epoch"] != row["current_epoch"] or run["authority_epoch"] != row["current_epoch"]:
             return S.failed("the activation was replaced or its authority changed")
+        if not activation_runs(row["activation_state"], run.get("mode")):
+            return S.failed(ACTIVATION_REPLACED_REASON, ACTIVATION_REPLACED)
         definition = row["definition"]
         bodies: dict[str, dict[str, Any]] = {}
         _bodies(definition.get("do") or [], bodies)
@@ -575,14 +576,18 @@ class Coordinator:
         exhausted = self.time_budget_problem(info)
         if exhausted:
             return self.conclude(root_run_id, run, S.failed(exhausted, RUN_TIME_LIMIT))
+        self.run_deadline = self.time_budget_deadline(info)
         result = Walk(self, info).execute()
         return self.conclude(root_run_id, run, result)
 
+    @staticmethod
+    def time_budget_deadline(info: RunInfo) -> datetime | None:
+        return S.deadline_after(info.run["started_at"], (info.definition.get("budget") or {}).get("minutes"))
+
     def time_budget_problem(self, info: RunInfo) -> str | None:
-        minutes = (info.definition.get("budget") or {}).get("minutes")
-        deadline = S.deadline_after(info.run["started_at"], minutes)
+        deadline = self.time_budget_deadline(info)
         if deadline is not None and self.now() > deadline:
-            return f"the run used its {minutes} minute budget"
+            return f"the run used its {(info.definition.get('budget') or {}).get('minutes')} minute budget"
         return None
 
     def access_problem(self, run: dict[str, Any]) -> str | None:
@@ -803,8 +808,17 @@ class Coordinator:
         confirmed = confirmed and not self.engine.unconfirmed_stops(root_run_id)
         self.approvals.cancel_open_for_root(root_run_id, fence=self.fence)
         self.human_tasks.cancel_open_for_root(root_run_id, fence=self.fence)
+        self.close_task_notices()
         self.release_leftovers(root_run_id, confirmed=confirmed)
         return confirmed
+
+    def close_task_notices(self) -> None:
+        from src.workflows.human_tasks import close_stale_notices
+
+        try:
+            close_stale_notices()
+        except Exception:
+            logger.warning("the notices of cancelled tasks could not be resolved", exc_info=True)
 
     def stop_open_work(self, root_run_id: str, reason: str) -> bool:
         self.cleanup(root_run_id)

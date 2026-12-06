@@ -1,3 +1,6 @@
+import { isDocumentSource } from './documentSources'
+import { DocumentReaderAccess } from './DocumentReaderAccess'
+import { DocumentScopeSummary } from './DocumentSourceFields'
 import { Button, ButtonInline, Switch } from '@keboola/design'
 import type { ReactNode } from 'react'
 import {
@@ -10,6 +13,7 @@ import {
   type Fact,
 } from '../../patterns'
 import { ENFORCEMENT_MODES, connectionMode } from './bigquery'
+import { CollectionSyncDetail } from './CollectionSyncDetail'
 import { sourcePipeline } from './model'
 import { storedAuth } from './snowflake'
 import { addTablesHref, configOf, type SourceActions } from './SourceActions'
@@ -21,14 +25,14 @@ import { SharePointOps } from './SharePointOps'
 import { SharePointSettings } from './SharePointSettings'
 import type { DataSource, SourceConnection } from './types'
 import { humanError } from '../../api/errorMessages'
+import { currentBrand, useBrand } from '../../brand'
 
 const count = (n: number | undefined) => String(n ?? 0)
 
-const ENFORCEMENT_MEANING = {
-  service:
-    'Every query runs as the connection’s service identity; Agnes grants decide who sees which table.',
+const enforcementMeaning = (brand: string) => ({
+  service: `Every query runs as the connection’s service identity; ${brand} grants decide who sees which table.`,
   passthrough: 'Every query runs as the person asking, with their own BigQuery permissions.',
-} as const
+})
 
 const PASSTHROUGH_PREREQUISITES =
   'Passthrough needs three things: every user connects their Google account (on their profile, or by signing in with Google); every user holds roles/bigquery.jobUser on the billing project plus read access to the data in BigQuery; and no materialized (saved-query) BigQuery tables on this connection.'
@@ -126,14 +130,25 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
       value: withActions(c.name, <ButtonInline onClick={actions.rename}>Rename</ButtonInline>),
     },
   ]
+  if (s.source_type === 'google_drive' || s.source_type === 'confluence_service') {
+    facts.push({
+      label: s.source_type === 'google_drive' ? 'Service account key' : 'Service account token',
+      value: c.has_secret ? 'Stored in the vault' : 'Storage could not be confirmed.',
+      tone: c.has_secret ? undefined : 'warn',
+    })
+    facts.push({ label: 'Created', value: <Timestamp value={c.created_at ?? null} /> })
+    if (c.created_by) facts.push({ label: 'Created by', value: c.created_by })
+    return facts
+  }
   if (s.source_type === 'bigquery') {
     const mode = connectionMode(c)
+    const meaning = enforcementMeaning(currentBrand().full)
     facts.push({
       label: 'Enforcement',
       title:
         mode === 'passthrough'
-          ? `${ENFORCEMENT_MEANING[mode]} ${PASSTHROUGH_PREREQUISITES}`
-          : `${ENFORCEMENT_MEANING[mode]} To switch to Passthrough: ${PASSTHROUGH_PREREQUISITES.replace('Passthrough needs three things: ', '')}`,
+          ? `${meaning[mode]} ${PASSTHROUGH_PREREQUISITES}`
+          : `${meaning[mode]} To switch to Passthrough: ${PASSTHROUGH_PREREQUISITES.replace('Passthrough needs three things: ', '')}`,
       value: ENFORCEMENT_MODES.find((m) => m.value === mode)?.label,
       edit: {
         kind: 'menu',
@@ -262,6 +277,7 @@ function ChatTools({
 }
 
 function DerivedSection({ source, actions }: { source: DataSource; actions: SourceActions }) {
+  const brand = useBrand()
   return (
     <SidePanelSection
       title="Managed in"
@@ -297,7 +313,7 @@ function DerivedSection({ source, actions }: { source: DataSource; actions: Sour
                 {
                   label: 'Enforcement',
                   value: withActions(
-                    `Service: ${ENFORCEMENT_MEANING.service}`,
+                    `Service: ${enforcementMeaning(brand.full).service}`,
                     <AppLink href="/admin/data-sources?add=bigquery">
                       Store a connection to change it
                     </AppLink>,
@@ -324,6 +340,45 @@ export function SourceDetail({
 }) {
   const next = source.feeds?.next
   const connection = actions.connection
+  if (isDocumentSource(source.source_type))
+    return (
+      <>
+        <SidePanelSection title="Document source settings">
+          {connection ? (
+            <DocumentScopeSummary
+              kind={source.source_type}
+              sourceId={connection.id}
+              config={configOf(connection)}
+              client={client}
+            />
+          ) : (
+            <StateView
+              action={
+                actions.connectionState.isError ? (
+                  <ButtonInline onClick={actions.connectionState.retry}>Try again</ButtonInline>
+                ) : undefined
+              }
+              state={actions.connectionState.isError ? 'failed' : 'loading'}
+              message={
+                actions.connectionState.isError
+                  ? 'Could not load the connection.'
+                  : 'Loading connection settings…'
+              }
+            />
+          )}
+        </SidePanelSection>
+        <DocumentReaderAccess
+          key={source.id}
+          kind={source.source_type}
+          connectionId={source.id}
+          client={client}
+          api={api}
+        />
+      </>
+    )
+  const collectionSync =
+    (source.source_type === 'google_drive' || source.source_type === 'confluence_service') &&
+    !source.derived
   return (
     <>
       {actions.mismatch && (
@@ -372,15 +427,26 @@ export function SourceDetail({
       {source.source_type === 'sharepoint' && !source.derived && (
         <SharePointLegacy connectionId={source.id} client={client} />
       )}
-      <SidePanelSection title="Pipeline">
-        <FactList facts={pipelineFacts(source, actions)} layout="properties" label="Pipeline" />
-      </SidePanelSection>
-      {source.tables && (
+      {collectionSync && (
+        <CollectionSyncDetail
+          source={source}
+          client={client}
+          connection={connection}
+          api={api}
+          retryCredentials={actions.connectionState.retry}
+        />
+      )}
+      {!collectionSync && (
+        <SidePanelSection title="Pipeline">
+          <FactList facts={pipelineFacts(source, actions)} layout="properties" label="Pipeline" />
+        </SidePanelSection>
+      )}
+      {source.tables && !collectionSync && (
         <SidePanelSection title="Tables">
           <FactList facts={tableFacts(source)} layout="properties" label="Tables" />
         </SidePanelSection>
       )}
-      {source.feeds && (
+      {source.feeds && !collectionSync && (
         <SidePanelSection title="Who it reaches">
           <FactList facts={feedFacts(source)} layout="properties" label="Who it reaches" />
         </SidePanelSection>

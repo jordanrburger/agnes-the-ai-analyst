@@ -107,6 +107,7 @@ def test_the_migration_inlines_the_same_addresses():
         "memory-check-runner@system.local",
         "agnes@system.local",
         "brain@system.local",
+        "brain-score-runner@system.local",
     }
     assert mod.SYSTEM_IDENTITY_KIND == SYSTEM_IDENTITY_KIND
     assert mod.HUMAN_KIND == HUMAN_KIND

@@ -221,13 +221,15 @@ function FileRoute() {
         ),
         menu: menu(file),
       })}
-      notes={(file) =>
-        file.processing_status === 'indexed' ? null : (
+      notes={(file) => {
+        if (file.typing_note) return <Note tone="warn">{file.typing_note}</Note>
+        if (file.processing_status === 'indexed') return null
+        return (
           <Note tone={file.processing_status === 'rejected' ? 'danger' : 'warn'}>
             {indexingProse(file, brand)}
           </Note>
         )
-      }
+      }}
       sections={(file) =>
         mainSections(file, {
           graph: graph.data,
@@ -293,7 +295,7 @@ function FileRoute() {
           onClose={() => setEditing(false)}
           onSave={async (body) => {
             await collections.update(page.collection_id, body)
-            toast('Changes saved', 'success')
+            toast('Collection details saved.', 'success')
             await query.refetch()
           }}
         />

@@ -774,7 +774,9 @@ def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
         frame = _receive_delivery_frame(ws)
         rows = repo.list_messages(chat_id)
         assert [(row.role, row.content, row.sender_email) for row in rows] == [("user", "hello", sender)]
-        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id}
+        persisted = repo.get_message_by_client_msg_id(chat_id, expected_id)
+        turn = {"turn_id": persisted.turn_id} if persisted is not None and persisted.turn_id else {}
+        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id, **turn}
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": expected_id})
         for _ in range(8):
             duplicate = _receive_delivery_frame(ws)
@@ -2350,10 +2352,10 @@ def test_create_session_refuses_context_without_a_profile(api_client: TestClient
     assert r.json()["detail"]["kind"] == "profile_context_unexpected"
 
 
-def test_create_session_refuses_a_malformed_builder_context(api_client: TestClient, logged_in_user):
+def test_create_session_refuses_a_malformed_profile_context(api_client: TestClient, logged_in_user):
     r = api_client.post(
         "/api/chat/sessions",
-        json={"surface": "web", "profile": "agent-builder", "profile_context": {"config": {}}},
+        json={"surface": "web", "profile": "workflow-designer", "profile_context": {"config": {}}},
     )
     assert r.status_code == 400
     assert r.json()["detail"]["kind"] == "profile_context_invalid"
@@ -2365,7 +2367,7 @@ def test_create_session_hands_the_rendered_context_to_the_manager(api_client: Te
     monkeypatch.setattr(chat_mod, "render_profile_context", lambda profile, ctx, user: "## Session context\nagent a1")
     r = api_client.post(
         "/api/chat/sessions",
-        json={"surface": "web", "profile": "agent-builder", "profile_context": {"agent_id": "a1"}},
+        json={"surface": "web", "profile": "workflow-designer", "profile_context": {"artifact_id": "a1"}},
     )
     assert r.status_code == 201, r.text
     mgr = api_client.app.state.chat_manager
@@ -2904,6 +2906,63 @@ def test_create_session_refuses_two_uploads_with_the_same_name(api_client, carri
     assert _session_count(api_client) == before
 
 
+def test_a_cancel_that_lands_while_the_socket_stops_attaching_stays_the_callers_own():
+    import asyncio
+
+    import anyio
+
+    from app.api.chat import _read_during_attach
+
+    async def run():
+        events: list[str] = []
+        with anyio.CancelScope() as scope:
+
+            async def reader():
+                return None
+
+            async def attach():
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    scope.cancel()
+                    await asyncio.sleep(0)
+                    events.append("attach stopped")
+                    raise
+
+            await _read_during_attach(attach, reader)
+            events.append("returned")
+            await asyncio.sleep(0)
+        return scope.cancelled_caught, events
+
+    async def run_with_a_task_cancel():
+        events: list[str] = []
+
+        async def reader():
+            return None
+
+        async def attach():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                caller.cancel()
+                await asyncio.sleep(0)
+                events.append("attach stopped")
+                raise
+
+        async def call():
+            try:
+                await _read_during_attach(attach, reader)
+            finally:
+                events.append("returned")
+
+        caller = asyncio.create_task(call())
+        await asyncio.wait({caller})
+        return caller.cancelled(), events
+
+    assert asyncio.run(run()) == (True, ["attach stopped", "returned"])
+    assert asyncio.run(run_with_a_task_cancel()) == (True, ["attach stopped", "returned"])
+
+
 def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch):
     import asyncio
     from threading import Event
@@ -3008,3 +3067,36 @@ def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(a
                 pass
     finally:
         release.set()
+
+
+@pytest.mark.parametrize(
+    ("change", "kind"),
+    [
+        ("owner_deactivated", "agent_owner_deactivated"),
+        ("agent_deleted", "agent_deleted"),
+        ("both", "agent_deleted"),
+    ],
+)
+def test_continue_without_plugins_is_refused_when_the_agent_cannot_answer(
+    api_client: TestClient, logged_in_user, change, kind
+):
+    import uuid
+
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, users_repo
+
+    owner_id = f"left_{uuid.uuid4().hex[:8]}"
+    users_repo().create(id=owner_id, email=f"{owner_id}@test.com", name="Owner Who Left")
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(id=agent_id, owner_user_id=owner_id, name="Left Behind", slug=f"left-{owner_id}")
+    chat_id = api_client.app.state.chat_repo.create_session(
+        user_email=TEST_USER["email"], surface=Surface.WEB, agent_id=agent_id
+    ).id
+    if change != "agent_deleted":
+        users_repo().update(owner_id, active=False)
+    if change != "owner_deactivated":
+        agents_repo().soft_delete(agent_id)
+
+    r = api_client.post(f"/api/chat/sessions/{chat_id}/continue-without-plugins")
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["kind"] == kind

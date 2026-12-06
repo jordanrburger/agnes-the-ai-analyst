@@ -38,11 +38,6 @@ for arg in "$@"; do
     esac
 done
 
-if ! command -v gcloud >/dev/null 2>&1; then
-    echo "error: gcloud CLI not found in PATH" >&2
-    exit 1
-fi
-
 if [ ! -x .venv/bin/uvicorn ]; then
     echo "error: .venv/bin/uvicorn missing — run: uv sync --frozen --extra dev --extra server" >&2
     exit 1
@@ -68,6 +63,10 @@ else
         echo "  Either pass --dev (no OAuth, auto-login as dev@localhost), or:" >&2
         echo "  export AGNES_OAUTH_GCP_PROJECT=<your-gcp-project>" >&2
         echo "  (the project hosting agnes-google-client-id / agnes-google-client-secret)" >&2
+        exit 1
+    fi
+    if ! command -v gcloud >/dev/null 2>&1; then
+        echo "error: gcloud CLI not found in PATH (needed to fetch OAuth secrets; pass --dev to run without it)" >&2
         exit 1
     fi
     echo "Fetching OAuth secrets from GCP project ${GCP_PROJECT}..."

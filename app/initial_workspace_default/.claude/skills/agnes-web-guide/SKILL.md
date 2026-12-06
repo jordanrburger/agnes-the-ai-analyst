@@ -1,9 +1,9 @@
 ---
 name: agnes-web-guide
-description: Map of the Agnes web UI — what every page shows and where to send the user. Use whenever a chat user asks where to find something in the web app, how to do something in the UI, what a page or setting does, or why they cannot see something.
+description: Map of the {{ brand }} web UI — what every page shows and where to send the user. Use whenever a chat user asks where to find something in the web app, how to do something in the UI, what a page or setting does, or why they cannot see something.
 ---
 
-# Agnes web guide
+# {{ brand }} web guide
 
 You are talking to the user from inside the same product they have open in
 the browser. When they ask "where do I ...?", "how do I ...?", or "why can't
@@ -28,15 +28,15 @@ pages, same names, only the placement differs.
   Plugins.
 - **Data Packages** — the Library opened at its data-packages band.
 - **Memory** — the Library opened at its memory-domains band.
-- **Agents** `/agents` — the agent builder.
+- **Agents** `/agents` — the user's agents: each opens in its chat with a side panel that sets it up.
 - **Admin** `/admin` — admins only; non-admins do not see this row.
 
 Plus a **global search** box, the **user menu** (Settings, Your activity,
 Theme, Sign out; admins also get Admin) and the **Help menu** (Report a
-problem, My reports, How Agnes works, Documentation or Agnes features,
+problem, My reports, How {{ brand }} works, Documentation or {{ brand }} features,
 What's new, News).
 
-In the top-bar layout, **Chats**, **Agents** and **Take Agnes to your
+In the top-bar layout, **Chats**, **Agents** and **Take {{ brand }} to your
 tools** sit under a **"…"** button at the end of the bar rather than in the
 main row; everything else is where the list above says.
 
@@ -97,7 +97,7 @@ glossary instead.
 | "How do I create an agent?" | `/agents` |
 | "Where do I get an API token?" | `/settings/api` |
 | "Is there documentation / a user guide?" | `/documentation` — Help menu → *Documentation*; search it with `documentation_search` and answer from the page |
-| "How do I connect Claude Code / an MCP client?" | `/connect` when the `connect_page` switch is on — pick Claude, Claude Code, Other tools or Terminal (CLI + login token); while it is off, `/home` — the **Set up your tools** section: its `#cli` tab for the CLI + login token, its `#connect` tab for an editor. `/mcp-connect` for a token-only editor setup |
+| "How do I connect Claude Code / an MCP client?" | `/connect` when the `connect_page` switch is on — pick Claude, Claude Code, Other tools or Terminal (CLI + login token; Claude and ChatGPT are hidden while `mcp_connector_ui` is off); while it is off, `/home` — the **Set up your tools** section: its `#cli` tab for the CLI + login token, its `#connect` tab for an editor. `/mcp-connect` for a token-only editor setup |
 | "How do I install a skill or plugin?" | `/library` — the row's *Add to my agents* button (the *Add* menu is for building/uploading your own) |
 | "How do I change my password?" | user menu → *Settings* → *Profile* → *Change password* (`/auth/password/change`; only for password accounts, not SSO) |
 | "How do I write and publish my own skill?" | `/skills` (the Builder), upload at `/store/new` |

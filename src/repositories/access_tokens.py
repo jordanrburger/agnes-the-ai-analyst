@@ -179,6 +179,14 @@ class AccessTokenRepository:
             [datetime.now(UTC), ip, token_id],
         )
 
+    def mark_repeat_use(self, token_id: str, ip: str) -> None:
+        now = datetime.now(UTC)
+        self.conn.execute(
+            """UPDATE personal_access_tokens SET last_used_at = ?
+               WHERE id = ? AND last_used_ip = ? AND last_used_at < ?""",
+            [now, token_id, ip, now],
+        )
+
     def list_service_account_tokens_to_warn(self, now: datetime, until: datetime) -> list[dict[str, Any]]:
         from src.repositories import RequiresPostgresBackend
 

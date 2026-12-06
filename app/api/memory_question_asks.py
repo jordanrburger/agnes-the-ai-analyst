@@ -44,7 +44,7 @@ class QuestionAskOut(BaseModel):
         False,
         description="Whether you may ask the Decision Owners of the question's domain to decide it "
         "(`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, "
-        "and business-owner routing and company decisions are on.",
+        "and company decisions are on.",
     )
     lookalikes: list[QuestionAskLookalikeOut] = Field(
         default_factory=list,
@@ -124,7 +124,7 @@ def _audit(user: dict, action: str, ask_id: str, params: dict[str, Any]) -> None
 @router.get("", response_model=QuestionAskListResponse)
 def list_my_question_asks(user: dict = Depends(require_person_credential)) -> QuestionAskListResponse:
     """The open knowledge questions you were asked because you may know the answer, waiting for you, newest
-    first. Needs question asks on (`memory_question_routing`, `404 not_found` otherwise)."""
+    first. Needs corporate memory on (`corporate_memory_v2`, `404 not_found` otherwise)."""
     _require_on()
     return QuestionAskListResponse(asks=[_out(row) for row in question_inbox.my_asks(user)])
 
@@ -200,9 +200,8 @@ def pass_my_question_ask_to_owners(
     with a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown
     first in their list, and nobody else is asked it while that request is open. An open request with no domain moves
     to the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.
-    Only a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner
-    routing on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,
-    `404 not_found` otherwise."""
+    Only a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs corporate memory
+    (`corporate_memory_v2`) and company decisions on, `404 not_found` otherwise."""
     _require_on()
     try:
         row, request = question_inbox.pass_on(ask_id, user=user, reason=body.reason)

@@ -13,6 +13,16 @@ Parity gaps on existing pairs still accrue commit-by-commit. Read-only: you
 never edit, switch branches, push, or post a GitHub review — you return
 findings to the consolidator (or the user).
 
+Your rulebook is [`REVIEW.md`](../../REVIEW.md), the file Devin Review applies
+to every pull request. Read its opening and *How to run a review* first, then
+section 4 (the app-state row of the paved paths) and section 12
+(defect classes a test database hides). Where this playbook and `REVIEW.md` disagree, `REVIEW.md` wins.
+
+Report only what affects correctness or security or breaks a `REVIEW.md` rule
+or a BLOCKING sync-map row. No style, wording or nice-to-have findings. A
+reviewer asked to find problems will always find something; when nothing in
+your scope qualifies, return no findings and say what you checked.
+
 ## Scope check
 
 In scope iff `git diff --name-only <base>...HEAD` returns at least one path
@@ -45,7 +55,9 @@ Read `CONTRIBUTING.md` → "Sync-map" + "Parity enforcement reality" first.
    `tests/db_pg/test_<cluster>_contract.py` → BLOCKING. A new PG-only repo
    needs no test of its own (`CONTRIBUTING.md` → *Tests are the exception, not the
    default*); a missing one is not a finding.
-5. **Migration ladder.** A new Alembic revision under `migrations/` must
+5. **Migration ladder.** A revision the base branch already has never gains a
+   parent (`docs/migrations.md` → *A revision on more than one branch*;
+   BLOCKING). A new Alembic revision under `migrations/` must
    NOT have a matching new `_vN_to_v(N+1)` in `src/db.py` — `SCHEMA_VERSION`
    must stay at `FROZEN_DUCKDB_SCHEMA_VERSION`. Finding a new DuckDB ladder
    step added alongside a new Alembic revision is BLOCKING (that is the
@@ -60,7 +72,8 @@ Read `CONTRIBUTING.md` → "Sync-map" + "Parity enforcement reality" first.
 ## Severity
 
 BLOCKING (parity/ladder/security gap), NON-BLOCKING (should-fix, not a blocker),
-NIT (cosmetic). When unsure, default NON-BLOCKING.
+NIT (an advisory `REVIEW.md` item; a cosmetic point is not reported). When
+unsure, default NON-BLOCKING.
 
 ## Output
 

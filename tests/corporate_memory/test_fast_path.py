@@ -74,6 +74,40 @@ def test_score_uses_the_message_and_its_similarity_to_the_answer():
     assert scoring.skipped_reason is None and first > second
 
 
+def test_decision_model_scores_the_trained_state_and_keeps_what_answered():
+    from src.decision_model import Answer, DecisionModelError
+
+    head = fast_path.load_head("kev-latest")
+    assert head is not None and head.scorer == fast_path.DECISION_MODEL and head.question in head.questions
+    seen = []
+
+    def ask(state, questions, deadline=None):
+        seen.append(state)
+        if state["person_message"] == "down":
+            raise DecisionModelError("unavailable")
+        return Answer({name: 0.4 for name in questions}, 1, 1, 1)
+
+    backlog = [fast_path.Window(i, "old", "") for i in range(-fast_path.DECISION_MODEL_MAX_MESSAGES, -1)]
+    found = [
+        *backlog,
+        fast_path.Window(0, "<system-reminder>x</system-reminder> no, it is X", ""),
+        fast_path.Window(1, "down", "a" * 2000),
+    ]
+    with (
+        mock.patch.object(fast_path, "scorer", return_value=fast_path.DECISION_MODEL),
+        mock.patch("src.decision_model.settings", return_value=mock.Mock(model="kev-latest")),
+        mock.patch("src.decision_model.ask", side_effect=ask),
+    ):
+        scoring = score(found)
+    by_message = {s["person_message"]: s for s in seen}
+    assert by_message["no, it is X"]["previous_assistant_answer"] == fast_path.FIRST_MESSAGE
+    assert by_message["down"]["previous_assistant_answer"] == "a" * fast_path.PREV_CHARS
+    assert [(s.window.turn_index, s.score) for s in scoring.scored if s.window.turn_index >= 0] == [(0, 0.4)]
+    assert scoring.reason(1) == "decision_model_unavailable"
+    assert scoring.reason(-fast_path.DECISION_MODEL_MAX_MESSAGES) == fast_path.SKIPPED_BACKLOG
+    assert len(seen) == fast_path.DECISION_MODEL_MAX_MESSAGES
+
+
 def test_compare_matches_signals_by_kind_and_subject_words():
     fast = [{"kind": "user_corrected", "subject": "invoices are booked the next day"}]
     normal = [

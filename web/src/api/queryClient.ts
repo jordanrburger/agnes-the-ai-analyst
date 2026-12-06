@@ -3,9 +3,14 @@ import { toast } from '../patterns/toast'
 import { humanError } from './errorMessages'
 import { ApiError, errorCode } from './errors'
 import { serverIsBack } from './reloadWhenBack'
+import { currentBrand } from '../brand'
 
 declare module '@tanstack/react-query' {
   interface Register {
+    queryMeta: {
+      [key: string]: unknown
+      recoverWhenServerIsBack?: boolean
+    }
     mutationMeta: {
       errorShownInline?: boolean
       success?: string | ((data: unknown) => string | null) | { inPlace: true }
@@ -28,7 +33,9 @@ export const retryWhileServerIsAway = (failures: number, error: unknown): boolea
   serverUnavailable(error) && failures < UNAVAILABLE_RETRIES
 
 const failedWhileAway = (query: Query): boolean =>
-  query.state.status === 'error' && serverUnavailable(query.state.error)
+  query.state.status === 'error' &&
+  serverUnavailable(query.state.error) &&
+  query.meta?.recoverWhenServerIsBack !== false
 
 export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
   const cache = client.getQueryCache()
@@ -43,7 +50,7 @@ export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
   }
   return cache.subscribe((event) => {
     if (recovering || event.type !== 'updated' || event.action.type !== 'error') return
-    if (!serverUnavailable(event.action.error)) return
+    if (!failedWhileAway(event.query)) return
     recovering = true
     void recover()
   })
@@ -52,7 +59,7 @@ export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
 export const restartingMutationCopy = (brand: string) =>
   `That didn't go through because ${brand} isn't answering right now. Try again in a minute.`
 
-export function createQueryClient(brand = 'Agnes'): QueryClient {
+export function createQueryClient(brand?: string): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
@@ -71,7 +78,9 @@ export function createQueryClient(brand = 'Agnes'): QueryClient {
       onError: (error, _variables, _context, mutation) => {
         if (mutation.options.onError || mutation.meta?.errorShownInline) return
         if (serverUnavailable(error)) {
-          toast.warning(restartingMutationCopy(brand), { id: 'server-unavailable' })
+          toast.warning(restartingMutationCopy(brand || currentBrand().full), {
+            id: 'server-unavailable',
+          })
           return
         }
         toast.error(

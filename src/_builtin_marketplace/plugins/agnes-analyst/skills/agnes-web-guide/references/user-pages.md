@@ -22,8 +22,7 @@ user sees there, and when to send them.
   search with no matches on one tab lists the tabs that have matches, plus
   Definitions and Plugins. A row opens a details panel beside the list. Skills, plugins and
   connections are on `/plugins`, hosted apps on `/apps`, agent templates in
-  the Agents page's *Templates* view (with the simple agents list on: **+**,
-  then **Start from a template**). What the Library holds depends
+  the Library (`agnes agent create --template`). What the Library holds depends
   on the instance's `named_browse_destinations` switch. **Switch off
   (default):** everything above, and an old `/library?view=skills`,
   `?view=connections` or `?section=skill|plugin|mcp_source` link forwards to
@@ -41,7 +40,7 @@ user sees there, and when to send them.
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`
   (schema, sample rows, query mode), a data package at
   `/catalog/p/{slug}`, a recipe at `/catalog/r/{slug}`, a memory domain at
-  `/memory/d/{slug}`, a hosted data app at `/apps/detail/{slug}` (opened inside Agnes at
+  `/memory/d/{slug}`, a hosted data app at `/apps/detail/{slug}` (opened inside {{ brand }} at
   `/apps/view/{slug}`).
   A collection's own page is also where its OWNER (or an admin) manages it:
   *Edit details* renames it and rewrites its description, *Delete* removes it,
@@ -54,14 +53,14 @@ user sees there, and when to send them.
   to date there, without an admin, while the background sync lags or is stuck.
   Pasting the folder's SharePoint link into that search box does the same for
   a brand-new folder the collection does not show yet.
-- `/apps/view/{slug}` — a hosted data app opened inside Agnes with the left
-  menu kept, from **Open in Agnes** in the app page's menu. An app with an app
+- `/apps/view/{slug}` — a hosted data app opened inside {{ brand }} with the left
+  menu kept, from **Open in {{ brand }}** in the app page's menu. An app with an app
   address of its own opens there for anyone who can open it; an app on the
-  shared address opens inside Agnes only for its owner, and anyone else gets
+  shared address opens inside {{ brand }} only for its owner, and anyone else gets
   **Open in a new tab**. An app that declares tabs shows them as tabs
   (`?tab=`). The **...** menu pins the app or the tab to the left menu
   (**Pinned** group, per person, at most 12). The **Ask** bar at the bottom
-  asks Agnes about the app and tab, and the answer opens in a side panel; it is
+  asks {{ brand }} about the app and tab, and the answer opens in a side panel; it is
   disabled, with the reason, until the app's agent access is on and synced.
   Each part is behind its own switch and absent while it is off.
 - `/plugins` — what the agents can do, in three tabs: **Skills** (the
@@ -100,7 +99,11 @@ user sees there, and when to send them.
   otherwise it does not exist and answers 404) what the company knows, in one
   place with three tabs: `/knowledge/definitions` (metrics, glossary terms,
   ready answers and semantic models), `/knowledge/decisions` (the company decision log, needs
-  company decisions on) and `/knowledge/memory` (the memory domains). The
+  company decisions on) and `/knowledge/memory` (the memory domains). Admins
+  also get `/knowledge/score`, Brain Score (needs the `brain_score` switch, on
+  by default): sets of questions asked as real people, each run's score, a
+  question × person grid and a diagnosis for every miss;
+  `/knowledge/score/{set_id}` opens one set. The
   rail gets a Knowledge row after Library and the Decisions row goes away; the
   Library keeps data and files. With the switch on, the old index addresses
   forward: `/memory` (also with named browse destinations on) to
@@ -119,27 +122,29 @@ user sees there, and when to send them.
   each with Run now, and its run history, filterable by schedule; a run opens
   there with what happened and its transcript. A run stuck for over an hour
   can be stopped on the agent or dismissed on the run. Run outcomes need the
-  Postgres app-state backend. Where the admin switched on the simple agents
-  list (`simple_agents_list`), there are no views or Templates tab: the list
-  starts with Agnes (her own lasting conversation, never among Chats), then
+  Postgres app-state backend. Unless the admin turned the simple agents
+  list off, there are no views: the list
+  starts with {{ brand }} (her own lasting conversation, never among Chats), then
   the user's agents by their newest message or finished run (a settings
   change doesn't move one), each with a one-line preview of its last
   message, an unread dot until it is opened, and a separate mark when it
   needs them; the ⋯ menu or a right-click holds Mark as unread, Rename and
-  Delete, **+** asks only for a name, and a magnifier opens search.
-- `/agents/build` — the agent builder: create a named, scoped agent over the
-  user's own stack — identity, knowledge, capabilities, surfaces,
-  schedules, boundaries. The model and other boundaries are admin-set
-  (shown read-only); issuing a PAT for calling the agent as an API happens
-  via the `agnes agent` CLI or the API, not on this page. When voice calls
-  are on, an agent that takes calls shows a *Call* button on its card, and
-  the owner's configuration pane has *Voice calls* (on/off, voice, language,
-  the phone number that reaches it, this month's usage) and *Instructions
-  from artifact* (follow an artifact's latest version instead of the typed
-  prompt; lists the artifact's Editors).
+  Delete, and a magnifier opens search. **+** creates a *New agent* at once
+  that asks for its job and names itself after it (where an admin turned
+  agent chat setup off, **+** asks for a name). The agent's side panel sets
+  it up: About (name, what it's for, Responsible for, instructions), Works
+  with (data, files, connections, skills, Git access, Admin tools), When it
+  runs (schedules and triggers with their address), Where you reach it (team
+  channels, voice calls) and Where it belongs. Everything else (instruction
+  sources, unattended approvals, allowed actions, run limits, runtime) is
+  changed by asking the agent in its chat; the CLI and API do the same.
+  There is no builder or settings page: `/agents/build` and
+  `/agents/settings` open the agent's chat (`/agents?open=<agent id>`). When
+  voice calls are on, an agent that takes calls shows a *Call* button on its
+  card.
 - `/agents/schedules` — an old address that now opens `/agents`; there is
-  no separate schedules page. Editing and deleting schedules stays in the
-  builder.
+  no separate schedules page. Schedules are added and edited in the
+  agent's side panel, in *When it runs*.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
@@ -196,9 +201,9 @@ user sees there, and when to send them.
   the Inbox item or the chat message; opening it changes nothing, only the
   button does. Only the artifact's owner or an Admin who can share it sees it,
   and only while the `artifact_quick_share` switch is on (otherwise not found).
-- `/artifacts/{id}/ask` — "Ask Agnes" for one artifact: the document
+- `/artifacts/{id}/ask` — "Ask {{ brand }}" for one artifact: the document
   framed on the left, a companion chat grounded in it on the right. Opened
-  from the artifact's *Ask* button or the reader menu's *Ask Agnes*; only
+  from the artifact's *Ask* button or the reader menu's *Ask {{ brand }}*; only
   offered when the instance switch `artifacts.chat.enabled` is on and an
   Editor turned chat on for that artifact. *Select: Text* stages a
   highlighted passage as a chip that rides along with the next question;
@@ -289,7 +294,7 @@ user sees there, and when to send them.
 - `/me/activity` — the Activity center (user menu → *Your activity*; a rail row when
   `named_browse_destinations` is on and Home is off): a "Your activity" strip — active days,
   sessions, tools per session, data read, 5/10/20-day milestones, their own
-  prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
+  prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Ratings, Token
   usage, Data access and Sync activity tabs. When the admin has turned on
   `activity_leaderboard`, a "friendly competition" section ranks people by
   tokens used (then prompts, then active days) with per-team
@@ -302,11 +307,11 @@ user sees there, and when to send them.
   rule allows (their own, or everyone's), with Claude Code shown for reference
   and left out of the total, and a seat activity section when they can read the
   engagement table. With the leaderboard on and more than their own row
-  readable, a seat leaderboard (top 10 by tokens outside Claude Code, Claude
-  Code for reference) and seat totals by team follow the leaderboard, and the main leaderboard adds each person's seat tokens outside Claude Code to their tokens, with a Claude Enterprise badge.
+  readable, the leaderboard adds each person's seat tokens outside Claude Code
+  to their tokens, with a Claude Enterprise badge.
 - `/me/admin-changes` — Admin changes by your chats (Activity center ⋯ → *Admin changes by your chats*, the *details* link on a "Changed with your admin rights" row in a chat, and for admins the Audit log page's ⋯; only when admin changes from a chat are available): every admin change their own web chats made or asked for, newest first, with the time, the category and its policy (runs at once or asks first), the state (Ran, with the server's answer when it refused; Waiting for you; Not run; Expired; Did not complete), what it changed and the conversation. They decide a waiting change on its card in that chat, not here. "What did my chat change with my admin rights?" → here.
-- `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
-- `/me/knowledge-repository` — Your repository (when Personal Knowledge Repositories are on for them): the hosted copy of their Scout vault, its last push and how many Agnes commits wait to be pulled. With Shared Areas on, it lists what they share and with whom (folders and notes, people, groups and their members, note counts, private notes left out, stops), who was shown which shared note and when (read, or shown in a search, never what was searched), and **Stop sharing** for everyone or one person, in force from the next read. Agnes only stops a share; sharing more is `scoutctl kb share` in their vault.
+- `/me/artifact-updates` — Artifact updates (Settings › Notifications → *Artifact updates* opens this page; when Artifact updates are on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
+- `/me/knowledge-repository` — Your repository (when Personal Knowledge Repositories are on for them): the hosted copy of their Scout vault, its last push and how many {{ brand }} commits wait to be pulled. With Shared Areas on, it lists what they share and with whom (folders and notes, people, groups and their members, note counts, private notes left out, stops), who was shown which shared note and when (read, or shown in a search, never what was searched), and **Stop sharing** for everyone or one person, in force from the next read. {{ brand }} only stops a share; sharing more is `scoutctl kb share` in their vault.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (Help menu →
   *My reports*): status, replies and age at a glance, and a detail
@@ -320,7 +325,9 @@ user sees there, and when to send them.
   desktop app; **Claude Code**; **Other tools** for Codex, Cursor, VS Code and
   ChatGPT; **Terminal** for the `agnes` CLI and login token), three numbered
   steps per tool, a picture of where to click, example questions and a
-  *Having trouble?* section. `?tool=<id>` preselects a tool (`?tool=cli`
+  *Having trouble?* section. While the `mcp_connector_ui` switch is off,
+  Claude and ChatGPT, which reach the server from their vendor's cloud, are
+  not offered there or on `/home`. `?tool=<id>` preselects a tool (`?tool=cli`
   opens Terminal). With the switch on, the Help menu entry, the Getting
   started step, a new person's first sign-in and old `/home#connect`,
   `/home#cli`, `/home?tool=` and old connector links all lead here.
@@ -343,16 +350,16 @@ user sees there, and when to send them.
   page as "This build". Linked from the version in the page footer and from
   the Help menu ("What's new"). Send anyone asking "what's new / what
   changed / did X ship yet" here.
-- `/features` — **Agnes features** (Help menu), shown only when the instance
+- `/features` — **{{ brand }} features** (Help menu), shown only when the instance
   turned `features.agnes_features` on; otherwise it answers 404 and Help keeps
   *Documentation*. Plain-language product tour: an overview of every feature
   area, one page per area under `/features` (chat, company data, metrics,
   company knowledge, agents, artifacts, data apps, skills and plugins, your
   own tools, governance, the experimental agent wallet) and one technical
   article. Each capability shows whether it is on for this instance. Send
-  anyone asking "what can Agnes do / which tool should I use / is X available
+  anyone asking "what can {{ brand }} do / which tool should I use / is X available
   here" to the overview, then the feature page.
-- `/features/whats-new` — the timeline of what changed in Agnes, by feature
+- `/features/whats-new` — the timeline of what changed in {{ brand }}, by feature
   area, last 30 days by default with other periods, theme and highlight
   filters and a weekly histogram; each entry links to the feature page that
   explains it. Same switch as `/features`. `/whats-new` stays the formal

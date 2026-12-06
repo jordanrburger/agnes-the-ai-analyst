@@ -14,11 +14,11 @@ log = logging.getLogger(__name__)
 
 DELIVER_JOB_KIND = "personal-agent-deliver"
 DELIVER_BATCH_LIMIT = 100
-INBOX_TITLE = "Your artifact agent"
-SUGGESTION_LABEL = "Suggested by your artifact agent: "
+INBOX_TITLE = "Artifact updates"
+SUGGESTION_LABEL = "Suggested by Artifact updates: "
 SUGGESTION_MAX_CHARS = 500
 SUGGESTION_NOTE = "Open to review a draft request from your agent."
-DIGEST_TITLE = "Your artifact agent: daily digest"
+DIGEST_TITLE = "Artifact updates: daily digest"
 LINK_REMOVED = "[link removed]"
 EXTERNAL_DESTINATIONS: tuple[str, ...] = ("slack", "telegram", "google_chat")
 ALL_DESTINATIONS: tuple[str, ...] = ("inbox", *EXTERNAL_DESTINATIONS)
@@ -117,6 +117,17 @@ def _suggestion(row: dict[str, Any]) -> tuple[str, str] | None:
     return text, chat_link(slug, text)
 
 
+def inbox_title(*, digest: bool = False, suffix: str = "") -> str:
+    from src.chief_of_staff.provisioning import enabled
+
+    if not enabled():
+        return DIGEST_TITLE if digest else f"{INBOX_TITLE}{suffix}"
+    from app.instance_config import get_instance_brand
+
+    brand = get_instance_brand()
+    return f"{brand}: daily digest" if digest else f"{brand}{suffix}"
+
+
 def _inbox_payload(row: dict[str, Any]) -> dict[str, Any]:
     body = row["text"]
     url = row.get("url")
@@ -128,7 +139,7 @@ def _inbox_payload(row: dict[str, Any]) -> dict[str, Any]:
         url = suggestion[1]
     return {
         "kind": "personal_agent_message",
-        "title": DIGEST_TITLE if row.get("digest_id") else INBOX_TITLE,
+        "title": inbox_title(digest=bool(row.get("digest_id"))),
         "body": body,
         "event_key": f"personal_agent:{row['id']}",
         "url": url,
@@ -178,7 +189,7 @@ def _announce_conversation(row: dict[str, Any], session_id: str) -> None:
 
     payload = {
         "kind": "personal_agent_message",
-        "title": DIGEST_TITLE if row.get("digest_id") else INBOX_TITLE,
+        "title": inbox_title(digest=bool(row.get("digest_id"))),
         "body": str(row["text"])[:INBOX_BODY_MAX],
         "event_key": f"personal_agent:{row['id']}",
         "url": conversation.link(session_id),

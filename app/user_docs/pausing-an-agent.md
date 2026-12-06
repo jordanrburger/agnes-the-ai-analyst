@@ -1,7 +1,7 @@
 ---
 title: Pausing an agent
 summary: Pause an agent you own to stop everything it would start on its own, and resume it when you are ready.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 14
 requires: autonomous_agent
 ---

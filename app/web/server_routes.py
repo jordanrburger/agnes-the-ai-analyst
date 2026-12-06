@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -17,7 +18,6 @@ from app.auth.super_admin import guard_protected_account, require_transcript_acc
 from app.instance_config import (
     get_connect_page_enabled,
     get_knowledge_enabled,
-    get_mcp_connector_ui_enabled,
     get_named_browse_destinations_enabled,
     get_plugins_destination_enabled,
 )
@@ -42,7 +42,7 @@ async def index(request: Request, user: dict | None = Depends(get_optional_user)
     if user:
         from app.auth._common import resolve_post_login_redirect
 
-        return RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
+        return RedirectResponse(url=await asyncio.to_thread(resolve_post_login_redirect, user["id"]), status_code=302)
     return RedirectResponse(url="/login", status_code=302)
 
 
@@ -72,16 +72,8 @@ async def me_ai_connector_page(
 
     Redirects there unconditionally (302, not 301: a permanent redirect is
     cached by the browser forever, so it would be very hard to walk back if
-    the consolidation is revisited).
-
-    Checked first (#1024): with the MCP connector UI hidden
-    (``mcp.connector_ui_enabled: false`` — a VPN/intranet-only instance whose
-    cloud-side MCP clients can never reach the endpoint), this whole page IS
-    the surface being hidden, so it bounces home instead."""
+    the consolidation is revisited)."""
     from fastapi.responses import RedirectResponse
-
-    if not get_mcp_connector_ui_enabled():
-        return RedirectResponse("/", status_code=302)
 
     return RedirectResponse("/connect" if get_connect_page_enabled() else "/home#connect", status_code=302)
 
@@ -211,13 +203,8 @@ async def artefacts_redirect():
 
 @router.get("/agents/templates", include_in_schema=False)
 @router.get("/agents/templates/{template_id}", include_in_schema=False)
-def agent_templates_address(request: Request, template_id: str = "") -> RedirectResponse:
-    query = [
-        ("view", "templates"),
-        *((("tpl", template_id),) if template_id else ()),
-        *((k, v) for k, v in request.query_params.multi_items() if k not in ("view", "tpl", "open")),
-    ]
-    return RedirectResponse(f"/agents?{urlencode(query)}", status_code=307)
+def agent_templates_address(template_id: str = "") -> RedirectResponse:
+    return RedirectResponse("/agents", status_code=307)
 
 
 @router.get("/agents/{agent_id}", include_in_schema=False)
@@ -423,6 +410,10 @@ def _begin_view_as(request: Request, user: dict, user_id: str, return_to: str) -
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     guard_protected_account(str(target["id"]), user)
+    from app.auth.scoring_identity import is_scoring_runner
+
+    if is_scoring_runner(target.get("email")):
+        raise HTTPException(status_code=403, detail="view_as_refused_system_identity")
     if not bool(target.get("active", True)):
         raise HTTPException(status_code=400, detail="view_as_inactive_user")
 
@@ -922,7 +913,12 @@ def artifacts_handoff(
         again = f"/artifacts/handoff?share={quote(share, safe='')}&n={quote(n, safe='')}&b=1"
         bounce = HTMLResponse(
             '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+            '<meta name="color-scheme" content="light dark">'
             f'<meta http-equiv="refresh" content="0;url={html_escape(again, quote=True)}">'
+            "<style>html{background:Canvas}body{margin:0}"
+            "p{margin:40vh 0 0;font:14px system-ui,sans-serif;text-align:center;"
+            "visibility:hidden;animation:bounce-link 0s 2s forwards}"
+            "@keyframes bounce-link{to{visibility:visible}}</style>"
             f'<p><a href="{html_escape(again, quote=True)}">Continue</a></p>',
         )
         bounce.headers["cache-control"] = "no-store"
@@ -1053,12 +1049,12 @@ def _readable_link_outcome(words: str, user: Any, host: str, lang: str | None = 
     share = str(artifact["share_id"])
     place = viewer_links.place_from(lang=lang)
     if user is not None:
-        return readable_link.redirect(readable_link.open_target(user, artifact, host, share, place))
+        return readable_link.redirect(readable_link.open_target(user, artifact, host, share, place, latest=True))
     return readable_link.preview_page(
         artifact,
         readable_url=f"{origin}/a/{canonical}",
         origin=origin,
-        reader_target=viewer_links.reader_url(artifacts_origin(host), share, place),
+        reader_target=readable_link.reader_target(artifacts_origin(host), share, place),
     )
 
 

@@ -962,6 +962,104 @@ def web_journeys(
         typer.echo(f"  note: {note}")
 
 
+@app.command("web-events", rich_help_panel=_SECTION_USAGE)
+def web_events(
+    window: str = typer.Option("7d", "--window", help="1d|7d|30d"),
+    user: str | None = typer.Option(None, "--user", help="Email or user id: also show that person's timeline."),
+    limit: int = typer.Option(20, "--limit", help="Rows per list (1-200)."),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of tables."),
+):
+    """Show what people did in the browser.
+
+    Busiest pages, where visits ended, errors, actions and page load times,
+    and with --user that person's timeline, newest first. Postgres-backed
+    instances only (typed 501 otherwise).
+    """
+    if window not in ("1d", "7d", "30d"):
+        typer.echo(f"[err] window must be 1d|7d|30d, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    params: dict = {"window": window, "limit": limit}
+    if user:
+        params["user"] = user
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/web-events", params=params)
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1) from e
+    _handle_llm_error(resp, "web-events")
+    data = resp.json()
+
+    if json_out:
+        import json
+
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+
+    def _ms(v):
+        return f"{v:.0f}" if isinstance(v, (int, float)) else "n/a"
+
+    typer.echo(f"Browser activity — window {data.get('window', window)}")
+    sections = [
+        (
+            "Pages viewed",
+            "pages",
+            "route",
+            ("views", "users"),
+            lambda r: f"median time {_ms(r.get('median_time_ms'))} ms",
+        ),
+        ("Where visits ended", "exits", "route", ("visits", "users"), lambda r: ""),
+        (
+            "Errors",
+            "errors",
+            "message",
+            ("count", "users"),
+            lambda r: f"{r.get('kind') or '-'} {r.get('status') or ''} on {r.get('route')}",
+        ),
+        (
+            "Actions",
+            "actions",
+            "target",
+            ("count", "users"),
+            lambda r: f"{r.get('action')} on {r.get('route')}",
+        ),
+        (
+            "Page load",
+            "load",
+            "route",
+            ("n",),
+            lambda r: f"p50 {_ms(r.get('p50_ms'))} ms, p95 {_ms(r.get('p95_ms'))} ms",
+        ),
+    ]
+    for title, key, label, counts, extra in sections:
+        rows = data.get(key) or []
+        typer.echo("")
+        typer.echo(f"{title}:")
+        if not rows:
+            typer.echo("  (none)")
+            continue
+        for r in rows:
+            nums = " ".join(f"{c} {r.get(c, 0)}" for c in counts)
+            typer.echo(f"  {terminal_plain(r.get(label) or '-')[:60]:<60} {nums}  {terminal_plain(extra(r))}".rstrip())
+
+    target = data.get("user")
+    if target:
+        typer.echo("")
+        typer.echo(f"Timeline of {terminal_plain(target.get('email') or target.get('id'))} (newest first):")
+        timeline = data.get("timeline") or []
+        if not timeline:
+            typer.echo("  (no events in this window)")
+        for ev in timeline:
+            what = terminal_plain(" ".join(str(x) for x in (ev.get("name"), ev.get("detail")) if x))
+            dur = f" {_ms(ev.get('duration_ms'))} ms" if ev.get("duration_ms") is not None else ""
+            path = terminal_plain(ev.get("path"))
+            typer.echo(f"  {ev.get('recorded_at')}  {terminal_plain(ev.get('kind')):<9} {path}  {what}{dur}".rstrip())
+    for note in data.get("notes") or []:
+        typer.echo("")
+        typer.echo(f"  note: {note}")
+
+
 @app.command("llm-calls", rich_help_panel=_SECTION_USAGE)
 def llm_calls(
     session_id: str | None = typer.Option(None, "--session-id"),
@@ -1379,8 +1477,8 @@ def required(
 def quiet(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list.")):
     """Show whose sessions arrive but whose session telemetry stopped arriving.
 
-    People with a telemetry token who had a Claude Code or Codex session uploaded
-    within the quiet window while none of their telemetry arrived in it. The window is session_telemetry.quiet_after_hours.
+    People with a telemetry token who had a Claude Code or Codex session that ran
+    within the quiet window uploaded while none of their telemetry arrived in it. The window is session_telemetry.quiet_after_hours.
     """
     resp = api_get("/api/admin/telemetry/quiet")
     if resp.status_code == 404:

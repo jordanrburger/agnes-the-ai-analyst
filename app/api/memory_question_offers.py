@@ -127,7 +127,8 @@ def get_question_offer(
     _chat: dict = Depends(require_chat_access),
 ) -> QuestionOfferEnvelope:
     """The open knowledge question offered in the caller's own conversation, if one was. `offer` is null when none
-    was. Needs `memory_question_offers` on (`404 question_offers_disabled` otherwise)."""
+    was. Needs corporate memory (`corporate_memory_v2`) on and chat user memory available
+    (`404 question_offers_disabled` otherwise)."""
     _require_on()
     _own_session(request, chat_id, user)
     return _out(offer_for_chat(chat_id, user))

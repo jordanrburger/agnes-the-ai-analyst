@@ -11,6 +11,7 @@ from app.artifacts.access import at_least, human_id
 from app.artifacts.headers import main_origin
 from src.artifacts.editor_editability import REASON_TEXT
 from src.artifacts.errors import ArtifactError
+from src.artifacts.lifecycle import content_frozen
 from src.artifacts.store_probe import is_store_failure
 
 EDIT_PROMPT_TEMPLATE = "I want to edit the artifact \u201c{title}\u201d ({url}). Read its current version first, then ask me what to change."
@@ -55,11 +56,10 @@ def _sheets_enabled() -> bool:
 
 
 def _sheet_entry(artifact: dict, page: dict | None) -> EditEntry | None:
-    from app.switches import switch_value
 
     if page is not None or not _sheets_enabled():
         return None
-    if artifact.get("status") == "final" and not switch_value("artifact_settings_redesign"):
+    if content_frozen(artifact):
         return EditEntry(state="final", route="sheet")
     return EditEntry(state="edit", route="sheet")
 
@@ -103,7 +103,7 @@ def edit_entry(
         return _sheet_entry(artifact, page)
     if not bool(switch_value("artifact_web_editor")):
         return None
-    if artifact.get("status") == "final" and not switch_value("artifact_settings_redesign"):
+    if content_frozen(artifact):
         return EditEntry(state="final")
     try:
         route, reason, draft_at = working_copies().edit_route(

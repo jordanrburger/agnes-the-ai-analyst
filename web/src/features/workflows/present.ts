@@ -15,6 +15,7 @@ import type {
   Viewer,
 } from './types'
 import { pluralWord } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 export type Obj = Record<string, unknown>
 
@@ -214,15 +215,18 @@ export function resolve(definition: Definition, value: unknown): string {
 export const RUN_STARTER = '$run.starter'
 
 export function answeredBy(definition: Definition, body: Obj): string {
-  return str(body.human) === RUN_STARTER
-    ? 'whoever started the run'
-    : resolve(definition, body.human)
+  if (str(body.human) === RUN_STARTER) return 'whoever started the run'
+  const who = resolve(definition, body.human)
+  const unresolved = /^\$bindings\.([a-z][a-z0-9_]*)$/.exec(who)
+  return unresolved ? `the ${unresolved[1]!.replace(/_/g, ' ')}` : who
 }
 
 function whoAnswers(definition: Definition, body: Obj): string {
-  if (str(body.human) !== RUN_STARTER) return `${resolve(definition, body.human)}, as an Agnes user`
+  const brand = currentBrand().full
+  if (str(body.human) !== RUN_STARTER)
+    return `${resolve(definition, body.human)}, as an ${brand} user`
   const fallback = body.fallback === undefined ? 'the owner' : resolve(definition, body.fallback)
-  return `Whoever started the run, as an Agnes user; a run nobody started goes to ${fallback}`
+  return `Whoever started the run, as an ${brand} user; a run nobody started goes to ${fallback}`
 }
 
 export function clip(text: string, max: number): string {
@@ -253,6 +257,7 @@ export interface StepDetail {
   lines?: string[]
   code?: boolean
   collection?: string
+  artifact?: string
 }
 
 export interface StepSummary {
@@ -374,13 +379,21 @@ export function stepLabel(name: string, body: Record<string, unknown> | StepBody
 
 export type StepTitles = ReadonlyMap<string, string>
 
-export function stepTitles(definition: Definition | null | undefined): StepTitles {
+export function stepTitles(
+  definition: Definition | null | undefined,
+  appNames?: ReadonlyMap<string, string>,
+): StepTitles {
   const out = new Map<string, string>()
   if (!definition) return out
   const visit = (entries: [string, Obj][]) => {
     for (const [name, body] of entries) {
       const title = stepLabel(name, body)
-      if (title !== humanize(name) && !out.has(name)) out.set(name, title)
+      if (title !== humanize(name)) {
+        if (!out.has(name)) out.set(name, title)
+      } else if ((body.call ?? body.action) === APP_JOB && !out.has(name)) {
+        const sentence = appJobSentence(body.input, appNames)
+        if (sentence !== 'Runs a job of an app') out.set(name, sentence)
+      }
       for (const [, nested] of children(body)) visit(nested)
     }
   }
@@ -399,6 +412,27 @@ export function allStepNames(definition: Definition | null | undefined): string[
   }
   visit(items(definition.do))
   return [...out]
+}
+
+export function tookOtherwise(
+  definition: Definition | null | undefined,
+  steps: readonly { step_path: string; state: string; decision?: Record<string, unknown> | null }[],
+): boolean {
+  if (!definition) return false
+  const switches = new Map<string, unknown[]>()
+  const visit = (entries: [string, Obj][]) => {
+    for (const [name, body] of entries) {
+      if (Array.isArray(body.switch)) switches.set(name, body.switch)
+      for (const [, nested] of children(body)) visit(nested)
+    }
+  }
+  visit(items(definition.do))
+  return steps.some((step) => {
+    const picked = step.state === 'succeeded' ? step.decision?.case : undefined
+    const cases = switches.get(step.step_path)
+    const entry = typeof picked === 'number' && cases ? cases[picked] : undefined
+    return isObj(entry) && 'default' in entry
+  })
 }
 
 const TITLE_CACHE = new WeakMap<object, StepTitles>()
@@ -487,6 +521,18 @@ function inputText(definition: Definition, input: Obj, loops: ReadonlySet<string
   return parts.join('; ')
 }
 
+function escalationText(definition: Definition, body: Obj): string | null {
+  const escalate = body.escalate
+  if (body.answer === 'none' || !isObj(escalate) || typeof escalate.after_hours !== 'number')
+    return null
+  const to = str(escalate.to)
+  const who = to === 'manager' ? 'the manager of whoever was asked' : resolve(definition, to) || to
+  const after = `After ${pluralize(escalate.after_hours, 'hour')} without an answer`
+  return escalate.mode === 'hand_over'
+    ? `${after} it goes to ${who}, and only they can answer then`
+    : `${after} it also goes to ${who}; the first answer counts`
+}
+
 function details(
   definition: Definition,
   kind: StepKind,
@@ -500,10 +546,12 @@ function details(
     out.push({ label: 'Who answers', text: whoAnswers(definition, body) })
     out.push({
       label: 'Where',
-      text: 'In their Agnes Inbox under Needs you, not by email',
+      text: `In their ${currentBrand().full} Inbox under Needs you, not by email`,
     })
     const fields = answerFields(body.output_schema)
     if (fields) out.push({ label: 'Answer', text: fields })
+    const escalates = escalationText(definition, body)
+    if (escalates) out.push({ label: 'Escalates', text: escalates })
   } else if (kind === 'call') {
     const call = str(body.call) || str(body.action)
     const input = isObj(body.input) ? body.input : {}
@@ -547,7 +595,13 @@ function details(
         .filter(Boolean)
       if (pages.length) out.push({ label: 'Pages', text: pages.join('\n'), lines: pages })
     } else {
-      const given = inputText(definition, input, loops)
+      const artifact = resolve(definition, input.artifact)
+      const named = artifact && !artifact.startsWith('$') ? artifact : null
+      if (named) out.push({ label: 'Artifact', text: named, artifact: named })
+      const rest = named
+        ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'artifact'))
+        : input
+      const given = inputText(definition, rest, loops)
       if (given) out.push({ label: 'Input', text: given })
     }
   } else if (kind === 'switch') {
@@ -679,6 +733,7 @@ export function checkStats(checks: readonly WorkflowCheck[]): CheckStats {
 export function checkStatus(check: WorkflowCheck): { tone: StatusTone; label: string } {
   if (check.status === 'ok') return { tone: 'ready', label: 'OK' }
   if (check.status === 'unknown') return { tone: 'needs-you', label: 'Unknown' }
+  if (check.status === 'warning') return { tone: 'needs-you', label: 'Warning' }
   return { tone: 'failed', label: 'Problem' }
 }
 
@@ -779,11 +834,12 @@ function inStep(
 export const ORIGINS_LABEL = 'Where the values come from'
 export const ORIGINS_UNAVAILABLE = 'Not available. Check what is sent above before approving.'
 
-const ADDED_WORDS = new Map([
-  ['email_sender_binding', "set by Agnes from the workflow's email sender"],
-  ['connection_binding', "set by Agnes from the workflow's connection"],
-  ['agnes', 'added by Agnes when it prepared the action'],
-])
+const addedWords = (by: string | null | undefined): string => {
+  const brand = currentBrand().full
+  if (by === 'email_sender_binding') return `set by ${brand} from the workflow's email sender`
+  if (by === 'connection_binding') return `set by ${brand} from the workflow's connection`
+  return `added by ${brand} when it prepared the action`
+}
 
 function reworkText(path: readonly string[], plain = false): string {
   const [head, ...rest] = path
@@ -835,7 +891,7 @@ export function originText(source: OriginSource, plain = false, titles?: StepTit
     case 'rework':
       return reworkText(path, plain)
     case 'added':
-      return ADDED_WORDS.get(source.by ?? 'agnes') ?? ADDED_WORDS.get('agnes')!
+      return addedWords(source.by)
     case 'more_fields':
       return 'More fields are not listed'
     default:

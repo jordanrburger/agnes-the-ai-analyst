@@ -5,6 +5,7 @@ import pytest
 
 from services.session_pipeline.contract import ProcessorResult
 from services.session_processors.facets import FacetsProcessor, record_from_turns
+from src.corporate_memory.fast_path import windows
 from src.session_analysis.deterministic import compute_deterministic
 
 _LLM_PAYLOAD = {
@@ -142,6 +143,35 @@ def test_record_from_turns_keeps_messages_queued_while_the_assistant_was_busy():
         ("assistant", "fixed."),
     ]
     assert rec.turn_count == 5
+
+
+def test_record_from_turns_keeps_only_the_persons_words_in_telemetry_prompts():
+    def prompt(text):
+        return {"type": "user", "message": {"role": "user", "content": text}}
+
+    turns = [
+        prompt("Background (from the session that started this one):\nship the fix"),
+        {"type": "assistant", "message": {"role": "assistant", "content": "on it"}},
+        prompt("<task-notification>\n<task-id>b1</task-id>\n</task-notification>"),
+        prompt('<cross-session-message from="s" from-name="Lead">\nThe operator: "merge it"\n</cross-session-message>'),
+        prompt("<ci-monitor-event>CI failed</ci-monitor-event>"),
+        prompt("Base directory for this skill: /skills/x"),
+        prompt("<system-reminder>context</system-reminder>\nthe revenue column is net, not gross"),
+        {"type": "assistant", "message": {"role": "assistant", "content": "noted"}},
+        prompt("keep this sample\n```\n<system-reminder>x</system-reminder>\n```"),
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert [(m.role, m.content) for m in rec.messages] == [
+        ("other_session", "Background (from the session that started this one):\nship the fix"),
+        ("assistant", "on it"),
+        ("other_session", 'The operator: "merge it"'),
+        ("user", "the revenue column is net, not gross"),
+        ("assistant", "noted"),
+        ("user", "keep this sample\n```\n<system-reminder>x</system-reminder>\n```"),
+    ]
+    assert rec.turn_count == 2
+    assert rec.reattributed_prompts == 6
+    assert [w.user for w in windows(rec, after=-1)][0] == "the revenue column is net, not gross"
 
 
 def test_record_from_turns_tags_trailing_tool_result_as_tool_role():
@@ -303,6 +333,7 @@ def test_builder_carries_the_configured_per_run_cap(monkeypatch):
         "max_concurrent": 4,
     }
     monkeypatch.setattr("app.instance_config.get_session_analysis_config", lambda: cfg)
+    monkeypatch.setattr("app.instance_config.get_memory_config", lambda: None)
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kw: {})
     monkeypatch.setattr("connectors.llm.create_routed_extractor", lambda *_a, **_k: FakeExtractor())
 

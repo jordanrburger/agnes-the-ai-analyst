@@ -17,8 +17,11 @@ if TYPE_CHECKING:
 
 from app.chat.persistence import ChatRepository
 from app.chat.types import validate_chat_session_id
+from app.instance_config import get_instance_brand_short
 from src.initial_workspace import (
     TemplateStatus,
+    brand_template_text,
+    copy_branded_file,
     initialize_default_workspace,
     initialize_workspace_from_template,
     read_sentinel_server_url,
@@ -32,6 +35,35 @@ logger = logging.getLogger(__name__)
 
 class MarketplaceSnapshotStale(ValueError):
     pass
+
+
+class MarketplaceIdentityUnavailable(ValueError):
+    def __init__(self, cause: str) -> None:
+        super().__init__(f"session marketplace identity unavailable: {cause}")
+        self.cause = cause
+
+
+def _without_plugins_marker(data_dir: Path, chat_id: str) -> Path:
+    validate_chat_session_id(chat_id)
+    return data_dir / "native_runtime" / f"{chat_id}.without-plugins"
+
+
+def continue_without_plugins(data_dir: Path, chat_id: str) -> None:
+    validate_chat_session_id(chat_id)
+    root = data_dir / "native_runtime"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.close(
+            os.open(f"{chat_id}.without-plugins", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
+        )
+    finally:
+        os.close(parent_fd)
+
+
+def runs_without_plugins(data_dir: Path, chat_id: str) -> bool:
+    marker = _without_plugins_marker(data_dir, chat_id)
+    return marker.is_file() and not marker.is_symlink()
 
 
 #: Where ``POST /api/chat/uploads`` writes, relative to the user's workspace.
@@ -80,15 +112,8 @@ _CHANNEL_WITHHELD_ENTRIES = frozenset({"snapshots", "scripts", "scaffolds", "CLA
 #: `data_apps_disabled` — a wasted round trip, and worse, the skill had already
 #: aimed it at building a hosted dashboard for what was a one-off plot.
 # skill name -> (config section, key, env var, DEFAULT when unset).
-#
-# The default is per-entry, not a constant: `data_apps.enabled` is off until an
-# operator turns it on, but `mcp.connector_ui_enabled` is on until an operator
-# turns it OFF (app/instance_config.py). A shared `default=False` would have
-# pruned the connect skill from every instance that simply never mentioned the
-# flag — the common case — so each entry carries the default its own flag has.
 _FEATURE_GATED_SKILLS = {
     "agnes-data-apps-extras": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
-    "connect-this-tool": ("mcp", "connector_ui_enabled", "AGNES_MCP_CONNECTOR_UI_ENABLED", True),
     "artifact-collaboration": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-live-data": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
@@ -157,7 +182,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
             continue
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(src, target)
+            shutil.copytree(src, target, copy_function=copy_branded_file)
             logger.info("workdir: restored skill %s (its feature is on again)", skill_name)
         except OSError:
             logger.warning("workdir: could not restore skill %s", skill_name, exc_info=True)
@@ -351,6 +376,20 @@ def session_dir_for(user_email: str, chat_id: str) -> Path:
     return _contained_session_dir(get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions", chat_id)
 
 
+def _scoring_base() -> Path:
+    from app.utils import get_data_dir
+
+    return get_data_dir() / "scoring"
+
+
+def scoring_root(chat_id: str) -> Path:
+    return _contained_session_dir(_scoring_base(), chat_id)
+
+
+class ScoringPersonaUnavailable(RuntimeError):
+    pass
+
+
 _PLAIN_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 _UPLOAD_ID_RE = re.compile(r"^cup_[0-9a-f]{16}$")
 
@@ -521,38 +560,45 @@ class WorkdirManager:
     def agent_workspace_prompt_override(self, session, agent_row: dict | None) -> str | None:
         if self._template_override_active():
             return None
-        from app.chat.agent_profile import graph_enabled_for, with_workspace_rails, workspace_prompt_override
         from app.chat.session_identity import narrowed_reader
-        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
 
         resolved, reader = narrowed_reader(session)
+        return self._agent_prompt_override(session, agent_row, session.user_email, resolved, reader)
+
+    def _agent_prompt_override(
+        self, session, agent_row: dict | None, user_email: str, resolved: bool, reader
+    ) -> str | None:
+        from app.chat.agent_profile import graph_enabled_for, with_workspace_rails, workspace_prompt_override
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+
         override = None
         if resolved and agent_row is None:
-            rendered = render_sandbox_workspace_prompt(
-                session.user_email, server_url=self._server_url, access_reader=reader
-            )
+            rendered = render_sandbox_workspace_prompt(user_email, server_url=self._server_url, access_reader=reader)
             override = (
-                with_workspace_rails(rendered, user_email=session.user_email, session=session)
+                with_workspace_rails(rendered, user_email=user_email, session=session)
                 if rendered and rendered.strip()
                 else None
             )
-        elif resolved:
+        elif resolved and agent_row is not None:
             override = workspace_prompt_override(
                 agent_row,
                 lambda: render_sandbox_workspace_prompt(
-                    session.user_email,
+                    user_email,
                     server_url=self._server_url,
                     graph_enabled=graph_enabled_for(agent_row),
                     access_reader=reader,
                 ),
                 narrowed=reader is not None,
-                user_email=session.user_email,
+                user_email=user_email,
                 session=session,
             )
         if override is None and (not resolved or reader is not None):
             return with_workspace_rails(
-                (self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"),
-                user_email=session.user_email,
+                brand_template_text(
+                    (self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"),
+                    get_instance_brand_short(),
+                ),
+                user_email=user_email,
                 agent_id=(agent_row or {}).get("id"),
                 session=session,
             )
@@ -608,7 +654,8 @@ class WorkdirManager:
         sentinel = ws / ".claude" / "init-complete"
         if not sentinel.exists() or self.needs_reinit(user_email):
             early_admission.mark_startup("workspace_init_begin")
-            self.run_init(user_email, ws)
+            template_sha = self.run_init(user_email, ws)
+            self._record_workdir_init(user_email, template_sha)
             early_admission.mark_startup("workspace_init_done")
         sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")
@@ -695,8 +742,15 @@ class WorkdirManager:
         record_user_delivery(user_email)
         early_admission.mark_startup("memory_record_done")
 
-    def run_init(self, user_email: str, workspace: Path | None = None) -> None:
+    def run_init(
+        self,
+        user_email: str,
+        workspace: Path | None = None,
+        *,
+        render_workspace_prompt: Callable[[str], str | None] | None = None,
+    ) -> str | None:
         ws = workspace or self.user_workspace(user_email)
+        render_prompt = render_workspace_prompt or self._render_workspace_prompt
         status = self._get_template_status()
         template_sha = None
         if status and status.configured and status.synced and self._fetch_template_zip is not None:
@@ -735,9 +789,9 @@ class WorkdirManager:
             # content `agnes init` writes on a laptop in default mode.
             # Best-effort: any failure leaves the bundled static CLAUDE.md in
             # place, so the agent always has *some* rails.
-            if self._render_workspace_prompt is not None:
+            if render_prompt is not None:
                 try:
-                    rendered = self._render_workspace_prompt(user_email)
+                    rendered = render_prompt(user_email)
                     if rendered and rendered.strip():
                         # An admin's editor-mode prompt replaces the shipped
                         # template, and with it the ```sources section.
@@ -752,7 +806,9 @@ class WorkdirManager:
                         "run_init: workspace-prompt render failed for %s; keeping static CLAUDE.md",
                         user_email,
                     )
+        return template_sha
 
+    def _record_workdir_init(self, user_email: str, template_sha: str | None) -> None:
         stamp = self._roster_stamp_path(user_email)
         stamp.parent.mkdir(parents=True, exist_ok=True)
         stamp.write_text(self._roster_fingerprint(user_email), encoding="utf-8")
@@ -875,15 +931,19 @@ class WorkdirManager:
         return sdir
 
     def _session_marketplace_identity(self, session):
-        from app.chat.session_identity import content_principal
+        from app.auth.scoring_identity import session_is_scoring
+        from app.chat.session_identity import content_principal, principal_owner_active
         from src.repositories import users_repo
 
         from src.source_access.channel_reach import is_channel_session
 
+        if session_is_scoring(session):
+            return content_principal(session, None)
         if not session.agent_id and not is_channel_session(session):
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
-        return content_principal(session, owner)
+        identity = content_principal(session, owner)
+        return identity if principal_owner_active(identity) else None
 
     def session_marketplace_user(self, session):
         from src.repositories import users_repo
@@ -894,13 +954,16 @@ class WorkdirManager:
     def refresh_session_marketplace(self, session, session_dir: Path) -> str | None:
         import tempfile
 
+        from app.auth.scoring_identity import run_as_persona
         from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
         from app.chat.session_context import refresh_session_marketplace
 
         if self._export_marketplace is None:
             return None
         try:
-            identity = self._session_marketplace_identity(session)
+            identity = (
+                None if self.session_runs_without_plugins(session.id) else self._session_marketplace_identity(session)
+            )
         except Exception:
             logger.exception("session marketplace identity resolution failed")
             identity = None
@@ -908,7 +971,9 @@ class WorkdirManager:
             staging = Path(temporary)
             (staging / ".claude").mkdir()
             names = (
-                self._export_marketplace(identity, staging / MARKETPLACE_TREE_SUBDIR) if identity is not None else []
+                run_as_persona(session, self._export_marketplace, identity, staging / MARKETPLACE_TREE_SUBDIR)
+                if identity is not None
+                else []
             )
             fingerprint = None
             if self._marketplace_fingerprint is not None:
@@ -922,10 +987,15 @@ class WorkdirManager:
             refresh_session_marketplace(session_dir, staging)
             return fingerprint
 
-    def save_session_marketplace_snapshot(self, chat_id: str, sandbox_id: str, fingerprint: str) -> None:
+    def save_session_marketplace_snapshot(
+        self, chat_id: str, sandbox_id: str, fingerprint: str, identity: str | None = None
+    ) -> None:
         validate_chat_session_id(chat_id)
         if not isinstance(sandbox_id, str) or not sandbox_id:
             raise ValueError("missing sandbox identity")
+        record = {"session_id": chat_id, "sandbox_id": sandbox_id, "fingerprint": fingerprint}
+        if identity is not None:
+            record["identity"] = identity
         root = self._data_dir / "native_runtime"
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -933,7 +1003,7 @@ class WorkdirManager:
         try:
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
             with os.fdopen(fd, "w") as stream:
-                json.dump({"session_id": chat_id, "sandbox_id": sandbox_id, "fingerprint": fingerprint}, stream)
+                json.dump(record, stream)
             os.replace(temporary, f"{chat_id}.json", src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
         finally:
             try:
@@ -962,25 +1032,81 @@ class WorkdirManager:
     def computer_plugin_clear_done(self, chat_id: str) -> None:
         self._computer_plugin_clear_marker(chat_id).unlink(missing_ok=True)
 
-    def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
+    def session_marketplace_identity_key(self, session) -> str | None:
+        from app.chat.session_identity import principal_key
+
+        try:
+            return principal_key(self._session_marketplace_identity(session))
+        except Exception:
+            logger.warning("session plugins: identity key unavailable for %s", session.id, exc_info=True)
+            return None
+
+    def continue_session_without_plugins(self, chat_id: str) -> None:
+        continue_without_plugins(self._data_dir, chat_id)
+
+    def session_runs_without_plugins(self, chat_id: str) -> bool:
+        return runs_without_plugins(self._data_dir, chat_id)
+
+    def _clear_without_plugins(self, chat_id: str) -> None:
+        marker = _without_plugins_marker(self._data_dir, chat_id)
+        if marker.is_symlink() or marker.is_file():
+            marker.unlink(missing_ok=True)
+            logger.info("session plugins: identity of %s resolves again; plugins return on its next sandbox", chat_id)
+
+    def _readable_session_marketplace_snapshot(self, chat_id: str) -> dict | None:
+        try:
+            snapshot = self._read_session_marketplace_snapshot(chat_id)
+        except (OSError, ValueError) as exc:
+            logger.warning("session plugins: launch snapshot of %s unreadable (%s); treating it as stale", chat_id, exc)
+            return None
+        if snapshot is not None and snapshot.get("session_id") != chat_id:
+            logger.warning(
+                "session plugins: launch snapshot of %s names another session; treating it as stale", chat_id
+            )
+            return None
+        return snapshot
+
+    def require_session_marketplace_snapshot(
+        self, session, sandbox_id: str | None, *, plugin_free_runner_ok: bool = False
+    ) -> None:
+        from app.auth.scoring_identity import run_as_persona, session_is_scoring
+        from app.chat.session_identity import principal_key, unresolved_identity_cause
+
         if self._marketplace_fingerprint is None:
             return
         validate_chat_session_id(session.id)
-        snapshot = self._read_session_marketplace_snapshot(session.id)
-        if snapshot is not None and snapshot.get("session_id") != session.id:
-            raise ValueError("marketplace launch identity mismatch")
-        identity = self._session_marketplace_identity(session)
-        if identity is None:
+        snapshot = self._readable_session_marketplace_snapshot(session.id)
+        same_runner = bool(sandbox_id) and snapshot is not None and snapshot.get("sandbox_id") == sandbox_id
+        runner_plugin_free = same_runner and snapshot is not None and snapshot.get("fingerprint") == ""
+        try:
+            identity = self._session_marketplace_identity(session)
+            current = run_as_persona(session, self._marketplace_fingerprint, identity) if identity is not None else None
+        except Exception:
+            logger.warning("session plugins: plugin check of %s failed", session.id, exc_info=True)
+            identity, current = None, None
+        if identity is None and session_is_scoring(session):
             raise ValueError("session marketplace identity unavailable")
-        current = self._marketplace_fingerprint(identity)
+        cause = unresolved_identity_cause(session) if identity is None else None
+        if cause is not None:
+            if self.session_runs_without_plugins(session.id):
+                if runner_plugin_free:
+                    return
+                raise MarketplaceSnapshotStale("continuing without plugins")
+            raise MarketplaceIdentityUnavailable(cause)
+        self._clear_without_plugins(session.id)
         if not isinstance(current, str):
-            raise ValueError("invalid session marketplace fingerprint")
+            raise MarketplaceSnapshotStale("invalid session marketplace fingerprint")
         if snapshot is None:
-            raise MarketplaceSnapshotStale("marketplace launch snapshot missing")
+            raise MarketplaceSnapshotStale("marketplace launch snapshot missing or unreadable")
         if not isinstance(snapshot.get("fingerprint"), str):
-            raise ValueError("invalid marketplace launch snapshot")
-        if snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
+            raise MarketplaceSnapshotStale("invalid marketplace launch snapshot")
+        if not same_runner:
             raise MarketplaceSnapshotStale("marketplace launch sandbox mismatch")
+        if plugin_free_runner_ok and runner_plugin_free:
+            return
+        launched_as = snapshot.get("identity")
+        if isinstance(launched_as, str) and launched_as != principal_key(identity):
+            raise MarketplaceSnapshotStale("session marketplace identity changed")
         if snapshot["fingerprint"] != current:
             raise MarketplaceSnapshotStale("session marketplace changed")
 
@@ -1166,13 +1292,9 @@ class WorkdirManager:
         and those are written for a chat USER, not for an author: the
         `agnes-web-guide` skill advertises itself as the thing to load
         "whenever a chat user asks ... how to do something in the UI", which
-        is the exact shape of the sentence an owner opens a builder with. Seen
-        live on the agent builder — "I need an agent that writes hi to me
-        every day" was answered with directions to the Agents page, a list of
-        the owner's other empty drafts and a mermaid diagram, with
-        `agent_builder_propose` never called and the configuration panel left
-        empty. The persona's "You LEAD" lost to a guide whose whole job is to
-        send the reader somewhere else. A profiled session therefore carries
+        is the exact shape of the sentence an owner opens a builder with. The
+        persona's "You LEAD" loses to a guide whose whole job is to send the
+        reader somewhere else. A profiled session therefore carries
         exactly one skill: its own.
         """
         import shutil
@@ -1374,6 +1496,143 @@ class WorkdirManager:
         (root / "work").mkdir()
         (root / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
         return root
+
+    @staticmethod
+    def _remove_scoring_root(chat_id: str) -> None:
+        import shutil
+
+        validate_chat_session_id(chat_id)
+        entry = _scoring_base() / chat_id
+        if entry.is_symlink():
+            entry.unlink()
+            return
+        target = scoring_root(chat_id)
+        if target.is_dir():
+            shutil.rmtree(target)
+
+    def prepare_scoring_session_dir(self, session) -> Path:
+        from app.auth.admin_gate import run_with_gate_state
+        from app.chat.session_identity import content_principal
+
+        chat_id = session.id
+        self._remove_scoring_root(chat_id)
+        persona = content_principal(session, None)
+        persona_id = persona.get("id") if isinstance(persona, dict) else None
+        persona_email = persona.get("email") if isinstance(persona, dict) else None
+        if not isinstance(persona_id, str) or not persona_id or not isinstance(persona_email, str) or not persona_email:
+            raise ScoringPersonaUnavailable(chat_id)
+        try:
+            return run_with_gate_state(persona_id, self._build_scoring_session_dir, session, persona)
+        except BaseException:
+            self._remove_scoring_root(chat_id)
+            raise
+
+    def _scoring_agent_profile(self, session, persona: dict) -> tuple[dict | None, ChatProfile | None]:
+        agent_id = getattr(session, "agent_id", None)
+        if not agent_id:
+            return None, None
+        from app.chat import agent_profile
+        from app.chat.toolset_snapshot import snapshot_for_chat
+        from src.repositories import agents_repo
+
+        agent_row = agents_repo().get_by_id(agent_id, include_managed=True)
+        if agent_row is None:
+            raise ScoringPersonaUnavailable(session.id)
+        toolset = snapshot_for_chat(session.id, agent_row, str(persona["id"]), session.surface)
+        profile = agent_profile.build_profile(
+            agent_row,
+            surface=session.surface,
+            advertise_memory_write=False,
+            user_email=persona["email"],
+            toolset=toolset,
+            session=session,
+        )
+        return agent_row, profile
+
+    def _build_scoring_session_dir(self, session, persona: dict) -> Path:
+        import shutil
+
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt, sandbox_reader
+
+        chat_id = session.id
+        persona_email = persona["email"]
+        reader = sandbox_reader(persona)
+        root = scoring_root(chat_id)
+        ws = root / "workspace"
+        ws.mkdir(parents=True)
+        self.run_init(
+            persona_email,
+            ws,
+            render_workspace_prompt=None
+            if self._render_workspace_prompt is None
+            else lambda email: render_sandbox_workspace_prompt(
+                email, server_url=self._server_url, access_reader=reader
+            ),
+        )
+        sync_workspace_views_rails(ws)
+        _reconcile_feature_gated_skills(
+            ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
+        )
+        export = self._export_marketplace
+        if export is not None:
+            try:
+                _reconcile_marketplace_tree(ws, lambda dest: export(persona, dest))
+            except Exception:
+                logger.warning("workdir: marketplace reconcile failed for scoring session %s", chat_id, exc_info=True)
+        if self._materialize_memory_rules is not None:
+            try:
+                self._materialize_memory_rules(persona_email, ws)
+            except Exception:
+                logger.warning(
+                    "workdir: corporate-memory materialize failed for scoring session %s", chat_id, exc_info=True
+                )
+        (ws / "snapshots").mkdir(exist_ok=True)
+        (ws / UPLOADS_DIRNAME).mkdir(exist_ok=True)
+        agent_row, profile = self._scoring_agent_profile(session, persona)
+        claude_md_override = None
+        if agent_row is not None and profile is None and not self._template_override_active():
+            claude_md_override = self._agent_prompt_override(session, agent_row, persona_email, True, reader)
+        sdir = root / "sessions" / chat_id
+        sdir.mkdir(parents=True)
+        stored = self._repo.get_session(chat_id) if self._native_session_context else None
+        managed_marketplace = stored is not None and self._export_marketplace is not None
+        claude_src = ws / ".claude"
+        if profile is not None:
+            self._materialize_profile(sdir, ws, profile, exclude_marketplace=managed_marketplace)
+        elif claude_src.is_dir():
+            shutil.copytree(
+                claude_src,
+                sdir / ".claude",
+                symlinks=True,
+                ignore=lambda src, names: (
+                    {"agnes-marketplace"} if managed_marketplace and Path(src) == claude_src else set()
+                ),
+            )
+        if claude_md_override is not None:
+            self._apply_claude_md_override(sdir, claude_md_override)
+        for entry in WORKSPACE_LINK_ENTRIES:
+            if entry in (".claude", "CLAUDE.local.md"):
+                continue
+            if entry == "CLAUDE.md" and (profile is not None or claude_md_override is not None):
+                continue
+            if entry == UPLOADS_DIRNAME:
+                (sdir / entry).mkdir()
+                continue
+            target = ws / entry
+            if target.exists():
+                (sdir / entry).symlink_to(target)
+        (sdir / "work").mkdir()
+        if stored is not None:
+            from app.chat.session_context import materialize_session_context
+
+            materialize_session_context(
+                stored, sdir, workspace=ws, conn=self._repo._conn, exclude_marketplace=managed_marketplace
+            )
+            self.refresh_session_marketplace(stored, sdir)
+        return sdir
+
+    def purge_scoring_session_dir(self, chat_id: str) -> None:
+        self._remove_scoring_root(chat_id)
 
     def channel_session_ids(self) -> list[str]:
         root = self._data_dir / "channel_sessions"

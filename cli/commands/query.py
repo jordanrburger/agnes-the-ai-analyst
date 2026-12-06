@@ -22,6 +22,7 @@ from cli.lib.query_scope import (
 from cli.lib.terminal_text import terminal_plain
 from cli.profile import WorkspaceProfileMismatch
 from cli.query_hints import refuse_profile_mismatch, remote_table_hint, restricted_line, row_scope_note
+from src.query_error_hints import query_truncation_hint
 
 # Default TTL for auto-snapshots created by the --auto-snapshot fallback
 # (#616). Reused if still fresh, rebuilt once elapsed.
@@ -199,6 +200,7 @@ def _run_local(sql: str, fmt: str, limit: int):
     from src.duckdb_conn import _open_duckdb
 
     from cli.lib.audit_spool import record_local_event
+    from cli.lib.snapshot_notice import snapshot_notices
     from cli.lib.workspace_resolve import resolve_data_workspace
     from src.audit_helpers import hash_args
 
@@ -221,6 +223,8 @@ def _run_local(sql: str, fmt: str, limit: int):
                 "duration_ms": int((time.perf_counter() - t0) * 1000),
             },
         )
+        for notice in snapshot_notices(conn, sql, local_dir):
+            typer.echo(terminal_plain(notice), err=True)
         _output(columns, result, fmt)
     except Exception as e:
         record_local_event(
@@ -603,7 +607,11 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
         typer.echo(f"[semantic] {warning}", err=True)
     if data.get("truncated"):
         shown = len(data["rows"])
-        if shown < limit:
+        hint = query_truncation_hint(data, limit_option="--limit")
+        if hint:
+            unit = "row" if shown == 1 else "rows"
+            typer.echo(f"(truncated after {shown:,} {unit}. {hint})", err=True)
+        elif shown < limit:
             typer.echo(
                 f"(truncated at {shown} rows: the result reached a server limit, the answer size "
                 "(query.max_result_bytes) or the row ceiling; select fewer columns or filter the rows)",

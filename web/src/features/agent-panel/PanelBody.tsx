@@ -37,11 +37,11 @@ export function PanelBody({
   const [editing, setEditing] = useState(false)
   const loaded = query.data
   const settings = loaded?.personal_settings_path
-    ? { href: loaded.personal_settings_path, label: 'Agent settings' }
-    : loaded?.builder_path
-      ? { href: loaded.builder_path, label: 'Settings' }
-      : null
-  const builder = loaded?.personal_settings_path && loaded.builder_path ? loaded.builder_path : null
+    ? {
+        href: `${loaded.personal_settings_path}?${new URLSearchParams({ from: loaded.agent_id }).toString()}`,
+        label: 'Artifact watching',
+      }
+    : null
   const panel = (
     <SidePanel
       open
@@ -61,11 +61,6 @@ export function PanelBody({
             <Button asChild variant="secondary" size="small">
               <AppLink href={settings.href}>{settings.label}</AppLink>
             </Button>
-            {builder ? (
-              <Button asChild variant="invisible" size="small">
-                <AppLink href={builder}>Open in the agent builder</AppLink>
-              </Button>
-            ) : null}
           </span>
         ) : undefined
       }

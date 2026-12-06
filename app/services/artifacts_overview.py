@@ -1,8 +1,17 @@
 from __future__ import annotations
 
+import base64
+import csv
+import hashlib
+import io
+import json
 import logging
+import re
 import threading
 import time
+import unicodedata
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -45,6 +54,64 @@ class _Outcome:
         self.value = value
         self.error = error
 
+
+INVENTORY_SECTION = "inventory"
+INVENTORY_SNAPSHOT_CAP = 100_000
+INVENTORY_CSV_CAP = 50_000
+INVENTORY_PAGE_SIZE = 50
+INVENTORY_PAGE_MAX = 200
+SHARING_LEVELS: tuple[str, ...] = ("private", "people", "groups", "everyone", "public_link")
+INVENTORY_STATUSES: tuple[str, ...] = ("draft", "final", "trashed")
+INVENTORY_KINDS: tuple[str, ...] = ("document", "sheet", "space")
+OWNER_STATES: tuple[str, ...] = ("active", "deactivated", "unknown")
+INVENTORY_SORTS: tuple[str, ...] = (
+    "title",
+    "owner",
+    "sharing",
+    "status",
+    "created",
+    "last_version",
+    "opens",
+    "last_opened",
+    "last_activity",
+)
+INVENTORY_CSV_COLUMNS: tuple[str, ...] = (
+    "artifact_id",
+    "title",
+    "title_hidden",
+    "kind",
+    "status",
+    "import_state",
+    "origin",
+    "owner_user_id",
+    "owner_name",
+    "owner_email",
+    "owner_kind",
+    "owner_state",
+    "sharing",
+    "public_link",
+    "public_link_password",
+    "everyone",
+    "groups",
+    "people",
+    "guests",
+    "live_data",
+    "data_mode",
+    "created_at",
+    "original_created_at",
+    "last_version_number",
+    "last_version_at",
+    "last_changed_at",
+    "last_opened_at",
+    "last_activity_at",
+    "opens",
+    "readers",
+    "opens_recorded",
+    "window_days",
+    "as_of",
+)
+_CURSOR_TEXT = re.compile(r"[A-Za-z0-9_-]+={0,2}")
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 _generation = 0
 _latest: dict[SectionKey, _Outcome] = {}
@@ -115,7 +182,7 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "surface_coverage_pct": "Share of the versions published in the window whose publish surface is known.",
         "surfaces": "Versions published in the window by credential channel (from the audit log) and author. "
         "Unknown: no audit row with a channel matches the version.",
-        "personal_agent": "People with the personal artifact agent on, and people with at least one run in the window.",
+        "personal_agent": "People with Artifact updates on, and people with at least one run in the window.",
         "by_kind": "Artifacts that are not trashed, by kind.",
     },
     "exposure": {
@@ -162,6 +229,32 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "render_jobs": "Render jobs for people and agents kept for the retention period, by status.",
         "blobs_pending_delete": "Stored files queued for deletion.",
     },
+}
+
+
+DEFINITIONS["inventory"] = {
+    "sharing": "The widest way the artifact is shared now: Public link, then Everyone in the instance, then "
+    "Groups, then Named people, else Private. Ended links, grants and guests do not count. The flags beside it "
+    "overlap on purpose; among artifacts that are not trashed or importing, the sharing counts match Exposure.",
+    "guests": "At least one guest whose access has not ended or been revoked.",
+    "opens": "Reads in the window. One reader is counted once per 15 minutes; everyone without a sign-in "
+    "who opens a public link counts as one reader, so public reads are undercounted.",
+    "readers": "Distinct signed-in readers the artifact reports by name, plus distinct guests, in the window.",
+    "opens_recorded": "Whether opens of this artifact are recorded now: readership is on for it, or open "
+    "counts are on for the instance. Without it, 0 opens means no recorded opens, not that nobody read it.",
+    "opens_recorded_from": "The oldest read still kept. It is not proof that opens were recorded all the time "
+    "since then.",
+    "last_opened": "The latest recorded read, at any time.",
+    "last_changed": "The latest change to the content: an edit, a new current version or a page edit; for an "
+    "imported artifact, the date it was last edited in its source until it is edited here.",
+    "last_version": "The newest published version of the artifact itself; pages are not counted.",
+    "last_activity": "The latest of last changed, last version and last opened.",
+    "created": "When the artifact was created in this instance. An imported artifact also has the date it was "
+    "created in its source.",
+    "titles": "Every admin sees every title here, through the web, the CLI or an agent, with one exception: a "
+    "Brain page you cannot read stays Hidden artifact. Content is never shown.",
+    "search": "Search matches titles you can see, owner names and emails and artifact ids, never content; "
+    "every word must match.",
 }
 
 
@@ -342,6 +435,96 @@ def _services(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
     }
 
 
+def _sharing_level(row: dict[str, Any], public_link: bool) -> str:
+    if public_link:
+        return "public_link"
+    if row["everyone"]:
+        return "everyone"
+    if row["groups"]:
+        return "groups"
+    if row["people"]:
+        return "people"
+    return "private"
+
+
+def _owner_state(row: dict[str, Any]) -> str:
+    if not row["owner_found"]:
+        return "unknown"
+    return "deactivated" if row["owner_active"] is False else "active"
+
+
+def _brain_reach(level: str | None) -> dict[str, bool]:
+    return {"everyone": level == "everyone", "groups": level == "groups", "people": False}
+
+
+def _inventory_entry(raw: dict[str, Any], imported_dates: bool, brain_level: str | None = None) -> dict[str, Any]:
+    from src.artifacts import original_dates
+
+    changed = original_dates.effective_updated(raw, on=imported_dates)
+    activity = max(
+        (value for value in (changed, raw["last_version_at"], raw["last_opened_at"]) if value is not None),
+        default=None,
+    )
+    return {
+        "artifact_id": raw["artifact_id"],
+        "title": raw["title"] or "",
+        "kind": "space" if raw["space"] else ("sheet" if raw["content_kind"] == "sheet" else "document"),
+        "status": raw["status"],
+        "import_state": raw["import_state"],
+        "origin": raw["origin"] or "person",
+        "owner": {
+            "user_id": raw["owner_user_id"],
+            "name": raw["owner_name"],
+            "email": raw["owner_email"],
+            "kind": "service_account" if raw["owner_kind"] == "service_account" else "person",
+            "state": _owner_state(raw),
+        },
+        "link_live": raw["public_link"] and raw["status"] != "trashed",
+        "password": raw["password"],
+        **(
+            _brain_reach(brain_level)
+            if raw["origin"] == "brain"
+            else {"everyone": raw["everyone"], "groups": raw["groups"], "people": raw["people"]}
+        ),
+        "guests": raw["guests"],
+        "live_data": raw["data_mode"] != "none",
+        "data_mode": raw["data_mode"],
+        "readership_enabled": raw["readership_enabled"],
+        "created_at": raw["created_at"],
+        "original_created_at": raw["original_created_at"],
+        "last_version": (
+            {"number": raw["last_version_number"], "at": raw["last_version_at"]}
+            if raw["last_version_number"] is not None
+            else None
+        ),
+        "opens": raw["opens"],
+        "readers": raw["readers"],
+        "last_opened_at": raw["last_opened_at"],
+        "last_changed_at": changed,
+        "last_activity_at": activity,
+    }
+
+
+def _inventory(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
+    from src.artifacts import original_dates
+
+    raw = _repo().inventory(_now() - timedelta(days=window), INVENTORY_SNAPSHOT_CAP)
+    imported_dates = original_dates.enabled()
+    brain = _brain_levels([row["artifact_id"] for row in raw["rows"] if row["origin"] == "brain"])
+    return {
+        "rows": tuple(_inventory_entry(row, imported_dates, brain.get(row["artifact_id"])) for row in raw["rows"]),
+        "opens_recorded_from": raw["reads_from"],
+    }
+
+
+def _brain_levels(artifact_ids: list[str]) -> dict[str, str]:
+    if not artifact_ids:
+        return {}
+    from src.brain_pages.access import brain_sharings
+
+    return {artifact_id: str(sharing["level"]) for artifact_id, sharing in brain_sharings(artifact_ids).items()}
+
+
 _BUILDERS = {
     "attention": _attention,
     "usage": _usage,
@@ -349,6 +532,7 @@ _BUILDERS = {
     "live_data": _live_data,
     "reading": _reading,
     "services": _services,
+    INVENTORY_SECTION: _inventory,
 }
 
 
@@ -465,3 +649,549 @@ def overview(section: str, window: int, actor: Any, page: int = 1, q: str = "") 
     elif section == "reading":
         body["top_read"] = _with_titles(actor, body["top_read"])
     return body
+
+
+class InventoryRequestError(Exception):
+    def __init__(self, status: int, error: str, message: str, hint: str | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.error = error
+        self.message = message
+        self.hint = hint
+
+    def detail(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"error": self.error, "message": self.message}
+        if self.hint:
+            out["hint"] = self.hint
+        return out
+
+
+@dataclass(frozen=True)
+class InventoryFilters:
+    window: int = 30
+    q: str = ""
+    sharing: tuple[str, ...] | None = None
+    guests: bool | None = None
+    owner_state: tuple[str, ...] | None = None
+    owner: str | None = None
+    status: tuple[str, ...] | None = None
+    kind: tuple[str, ...] | None = None
+    live_data: bool | None = None
+    max_opens: int | None = None
+    inactive_days: int | None = None
+    min_age_days: int | None = None
+    sort: str = "last_activity"
+    direction: str = "desc"
+
+    def used(self) -> list[str]:
+        return sorted(
+            name
+            for name, value in asdict(self).items()
+            if name not in ("window", "sort", "direction") and value is not None and value != ""
+        )
+
+    def fingerprint(self, policy: dict[str, Any]) -> str:
+        body = json.dumps({**asdict(self), **policy}, sort_keys=True, default=list)
+        return hashlib.sha256(body.encode()).hexdigest()[:24]
+
+
+def _closed_set(name: str, values: list[str] | None, allowed: tuple[str, ...]) -> tuple[str, ...] | None:
+    if values is None:
+        return None
+    picked = tuple(sorted({value.strip() for value in values if value.strip()}))
+    unknown = [value for value in picked if value not in allowed]
+    if unknown:
+        raise InventoryRequestError(
+            422, f"invalid_{name}", f"{name} must be one of {', '.join(allowed)}; got {', '.join(unknown)}"
+        )
+    return picked
+
+
+def inventory_filters(
+    *,
+    window: int,
+    q: str,
+    sharing: list[str] | None,
+    guests: bool | None,
+    owner_state: list[str] | None,
+    owner: str | None,
+    status: list[str] | None,
+    kind: list[str] | None,
+    live_data: bool | None,
+    max_opens: int | None,
+    inactive_days: int | None,
+    min_age_days: int | None,
+    sort: str,
+    direction: str,
+) -> InventoryFilters:
+    if window not in WINDOWS:
+        raise InventoryRequestError(422, "invalid_window", "window must be 7, 30 or 90 days")
+    if sort not in INVENTORY_SORTS:
+        raise InventoryRequestError(422, "invalid_sort", f"sort must be one of {', '.join(INVENTORY_SORTS)}")
+    if direction not in ("asc", "desc"):
+        raise InventoryRequestError(422, "invalid_direction", "direction must be asc or desc")
+    return InventoryFilters(
+        window=window,
+        q=" ".join(q.split()),
+        sharing=_closed_set("sharing", sharing, SHARING_LEVELS),
+        guests=guests,
+        owner_state=_closed_set("owner_state", owner_state, OWNER_STATES),
+        owner=_owner_key(owner),
+        status=_closed_set("status", status, INVENTORY_STATUSES),
+        kind=_closed_set("kind", kind, INVENTORY_KINDS),
+        live_data=live_data,
+        max_opens=max_opens,
+        inactive_days=inactive_days,
+        min_age_days=min_age_days,
+        sort=sort,
+        direction=direction,
+    )
+
+
+def _owner_key(owner: str | None) -> str | None:
+    if owner is None:
+        return None
+    value = owner.strip()
+    return value.casefold() if "@" in value else value
+
+
+def titles_for_all(actor: Any) -> bool:
+    from app.artifacts.access import restricted_principal_scope
+    from src.source_access.channel_reach import is_channel_principal
+
+    return (
+        isinstance(actor, dict)
+        and restricted_principal_scope(actor) is None
+        and not is_channel_principal(actor)
+        and not actor.get("admin_gate_closed")
+    )
+
+
+def open_counts_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("open_counts"))
+
+
+def _fold(text: str | None) -> str:
+    from src.people.text import fold
+
+    return fold(text)
+
+
+def _brain_on() -> bool:
+    from src.brain_pages.sync import enabled
+
+    return bool(enabled())
+
+
+def _external_denied() -> bool:
+    from app.instance_config import artifacts_config
+
+    return artifacts_config().get("external_access") == "deny"
+
+
+def _hidden_brain_ids(actor: Any, rows: tuple[dict[str, Any], ...]) -> frozenset[str]:
+    brain = {row["artifact_id"] for row in rows if row["origin"] == "brain"}
+    if not brain:
+        return frozenset()
+    from src.brain_pages.access import readable_brain_ids
+
+    return frozenset(brain - readable_brain_ids(actor))
+
+
+@dataclass(frozen=True)
+class _Policy:
+    all_titles: bool
+    hidden_brain: frozenset[str]
+    external_denied: bool
+    brain_on: bool
+
+    def _blocked(self, row: dict[str, Any]) -> bool:
+        return row["origin"] == "brain" and not self.brain_on
+
+    def public_link(self, row: dict[str, Any]) -> bool:
+        return bool(row["link_live"]) and not self.external_denied and not self._blocked(row)
+
+    def flags(self, row: dict[str, Any]) -> dict[str, bool]:
+        blocked = self._blocked(row)
+        return {
+            "public_link": self.public_link(row),
+            "everyone": bool(row["everyone"]) and not blocked,
+            "groups": bool(row["groups"]) and not blocked,
+            "people": bool(row["people"]) and not blocked,
+        }
+
+    def sharing(self, row: dict[str, Any]) -> str:
+        flags = self.flags(row)
+        return _sharing_level(flags, flags["public_link"])
+
+    def reaches(self, row: dict[str, Any], level: str) -> bool:
+        if level == "private":
+            return self.sharing(row) == "private"
+        return self.flags(row)[level]
+
+    def fingerprint_fields(self) -> dict[str, Any]:
+        return {
+            "titles_for_all": self.all_titles,
+            "hidden_brain": hashlib.sha256("\n".join(sorted(self.hidden_brain)).encode()).hexdigest(),
+            "external_denied": self.external_denied,
+            "brain_on": self.brain_on,
+        }
+
+    def hidden(self, row: dict[str, Any]) -> bool:
+        return not self.all_titles or row["artifact_id"] in self.hidden_brain
+
+    def title(self, row: dict[str, Any]) -> str:
+        return HIDDEN_TITLE if self.hidden(row) else row["title"]
+
+
+def _matches(row: dict[str, Any], f: InventoryFilters, as_of: datetime, titles: _Policy) -> bool:
+    if f.sharing is not None and not any(titles.reaches(row, level) for level in f.sharing):
+        return False
+    if f.guests is not None and row["guests"] is not f.guests:
+        return False
+    if f.owner_state is not None and row["owner"]["state"] not in f.owner_state:
+        return False
+    if f.owner is not None and f.owner not in (row["owner"]["user_id"], (row["owner"]["email"] or "").casefold()):
+        return False
+    if f.status is not None and row["status"] not in f.status:
+        return False
+    if f.kind is not None and row["kind"] not in f.kind:
+        return False
+    if f.live_data is not None and row["live_data"] is not f.live_data:
+        return False
+    if f.max_opens is not None and row["opens"] > f.max_opens:
+        return False
+    if f.inactive_days is not None:
+        activity = row["last_activity_at"]
+        if activity is not None and activity >= as_of - timedelta(days=f.inactive_days):
+            return False
+    if f.min_age_days is not None:
+        created = row["created_at"]
+        if created is None or created > as_of - timedelta(days=f.min_age_days):
+            return False
+    if f.q:
+        owner = row["owner"]
+        haystack = _fold(
+            " ".join(
+                part
+                for part in (
+                    owner["name"],
+                    owner["email"],
+                    row["artifact_id"],
+                    None if titles.hidden(row) else row["title"],
+                )
+                if part
+            )
+        )
+        if not all(term in haystack for term in _fold(f.q).split()):
+            return False
+    return True
+
+
+def _order_text(text: str | None) -> str:
+    decomposed = unicodedata.normalize("NFD", text or "")
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+
+def _sort_key(row: dict[str, Any], sort: str, titles: _Policy) -> Any:
+    if sort == "title":
+        return _order_text(titles.title(row))
+    if sort == "owner":
+        owner = row["owner"]
+        return _order_text(owner["name"] or owner["email"] or owner["user_id"])
+    if sort == "sharing":
+        return SHARING_LEVELS.index(titles.sharing(row))
+    if sort == "status":
+        return row["status"]
+    if sort == "created":
+        return row["created_at"]
+    if sort == "last_version":
+        return row["last_version"]["at"] if row["last_version"] else None
+    if sort == "opens":
+        return row["opens"]
+    if sort == "last_opened":
+        return row["last_opened_at"]
+    return row["last_activity_at"]
+
+
+Keyed = tuple[dict[str, Any], Any]
+
+
+def _ordered(rows: list[dict[str, Any]], sort: str, direction: str, titles: _Policy) -> list[Keyed]:
+    keyed = [(row, _sort_key(row, sort, titles)) for row in sorted(rows, key=lambda row: row["artifact_id"])]
+    present = [(row, key) for row, key in keyed if key is not None]
+    present.sort(key=lambda pair: pair[1], reverse=direction == "desc")
+    return present + [(row, key) for row, key in keyed if key is None]
+
+
+def _after(key: Any, artifact_id: str, cursor_key: Any, cursor_id: str, descending: bool) -> bool:
+    if (key is None) != (cursor_key is None):
+        return key is None
+    if key is None or key == cursor_key:
+        return artifact_id > cursor_id
+    return bool(key < cursor_key) if descending else bool(key > cursor_key)
+
+
+@dataclass(frozen=True)
+class InventoryView:
+    snapshot: dict[str, Any]
+    keyed: list[Keyed]
+    titles: _Policy
+    open_counts_on: bool
+
+
+def _inventory_view(actor: Any, f: InventoryFilters) -> InventoryView:
+    snapshot = cached_section(INVENTORY_SECTION, f.window)
+    all_titles = titles_for_all(actor)
+    titles = _Policy(
+        all_titles,
+        _hidden_brain_ids(actor, snapshot["rows"]) if all_titles else frozenset(),
+        _external_denied(),
+        _brain_on(),
+    )
+    as_of = datetime.fromisoformat(snapshot["as_of"])
+    rows = [row for row in snapshot["rows"] if _matches(row, f, as_of, titles)]
+    return InventoryView(snapshot, _ordered(rows, f.sort, f.direction, titles), titles, open_counts_on())
+
+
+_DATE_SORTS = frozenset({"created", "last_version", "last_opened", "last_activity"})
+_INT_SORTS = frozenset({"sharing", "opens"})
+
+
+def _key_text(key: Any) -> Any:
+    return key.isoformat() if isinstance(key, datetime) else key
+
+
+def _key_value(sort: str, raw: Any) -> Any:
+    if raw is None:
+        return None
+    if sort in _DATE_SORTS and isinstance(raw, str):
+        moment = datetime.fromisoformat(raw)
+        if moment.tzinfo is None:
+            raise ValueError("cursor time has no time zone")
+        return moment
+    if sort in _INT_SORTS and isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    if sort not in _DATE_SORTS | _INT_SORTS and isinstance(raw, str):
+        return raw
+    raise ValueError("cursor key does not fit the sort")
+
+
+def _cursor_seal() -> Any:
+    from cryptography.fernet import Fernet
+
+    from app.secrets import get_session_secret
+
+    material = hashlib.sha256(f"{get_session_secret()}\x00artifact-inventory-cursor".encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(material))
+
+
+def _encode_cursor(fingerprint: str, key: Any, artifact_id: str) -> str:
+    raw = json.dumps(
+        {"f": fingerprint, "k": _key_text(key), "i": artifact_id}, separators=(",", ":"), ensure_ascii=False
+    )
+    return str(_cursor_seal().encrypt(raw.encode()).decode())
+
+
+def _invalid_cursor() -> InventoryRequestError:
+    return InventoryRequestError(422, "invalid_cursor", "the cursor is not one this list issued")
+
+
+def _decode_cursor(cursor: str) -> tuple[str, Any, str]:
+    if not _CURSOR_TEXT.fullmatch(cursor):
+        raise _invalid_cursor()
+    from cryptography.fernet import InvalidToken
+
+    try:
+        raw = json.loads(_cursor_seal().decrypt(cursor.encode()).decode())
+        fingerprint, key, artifact_id = raw["f"], raw["k"], raw["i"]
+    except (InvalidToken, UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        raise _invalid_cursor() from exc
+    if not isinstance(fingerprint, str) or not isinstance(artifact_id, str):
+        raise _invalid_cursor()
+    return fingerprint, key, artifact_id
+
+
+def _shown(view: InventoryView, row: dict[str, Any]) -> dict[str, Any]:
+    flags = view.titles.flags(row)
+    return {
+        **row,
+        **flags,
+        "sharing": view.titles.sharing(row),
+        "public_link_password": flags["public_link"] and bool(row["password"]),
+        "title": view.titles.title(row),
+        "title_hidden": view.titles.hidden(row),
+        "opens_recorded": bool(row["readership_enabled"] or view.open_counts_on),
+    }
+
+
+def _iso_or_none(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime) else None
+
+
+def _public_row(row: dict[str, Any]) -> dict[str, Any]:
+    version = row["last_version"]
+    return {
+        "artifact_id": row["artifact_id"],
+        "title": row["title"],
+        "title_hidden": row["title_hidden"],
+        "kind": row["kind"],
+        "status": row["status"],
+        "import_state": row["import_state"],
+        "origin": row["origin"],
+        "owner": row["owner"],
+        "sharing": row["sharing"],
+        "public_link": row["public_link"],
+        "public_link_password": row["public_link_password"],
+        "everyone": row["everyone"],
+        "groups": row["groups"],
+        "people": row["people"],
+        "guests": row["guests"],
+        "live_data": row["live_data"],
+        "data_mode": row["data_mode"],
+        "created_at": _iso_or_none(row["created_at"]),
+        "original_created_at": _iso_or_none(row["original_created_at"]),
+        "last_version": {"number": version["number"], "at": _iso_or_none(version["at"])} if version else None,
+        "opens": row["opens"],
+        "readers": row["readers"],
+        "opens_recorded": row["opens_recorded"],
+        "last_opened_at": _iso_or_none(row["last_opened_at"]),
+        "last_changed_at": _iso_or_none(row["last_changed_at"]),
+        "last_activity_at": _iso_or_none(row["last_activity_at"]),
+    }
+
+
+def inventory_page(actor: Any, f: InventoryFilters, limit: int, cursor: str | None) -> dict[str, Any]:
+    view = _inventory_view(actor, f)
+    fingerprint = f.fingerprint(view.titles.fingerprint_fields())
+    keyed = view.keyed
+    if cursor:
+        cursor_fingerprint, raw_key, cursor_id = _decode_cursor(cursor)
+        if cursor_fingerprint != fingerprint:
+            raise InventoryRequestError(
+                422,
+                "cursor_mismatch",
+                "the cursor belongs to a different search, filter, sort or window",
+                "Start again from the first page.",
+            )
+        try:
+            cursor_key = _key_value(f.sort, raw_key)
+        except ValueError as exc:
+            raise _invalid_cursor() from exc
+        descending = f.direction == "desc"
+        start = next(
+            (
+                index
+                for index, (row, key) in enumerate(keyed)
+                if _after(key, row["artifact_id"], cursor_key, cursor_id, descending)
+            ),
+            len(keyed),
+        )
+        keyed = keyed[start:]
+    chunk = keyed[:limit]
+    has_more = len(keyed) > limit
+    page = [_shown(view, row) for row, _key in chunk]
+    last_row, last_key = chunk[-1] if chunk else (None, None)
+    return {
+        "data": [_public_row(row) for row in page],
+        "has_more": has_more,
+        "next_cursor": (
+            _encode_cursor(fingerprint, last_key, last_row["artifact_id"]) if has_more and last_row else None
+        ),
+        "total": len(view.keyed),
+        "as_of": view.snapshot["as_of"],
+        "window_days": f.window,
+        "opens_recorded_from": _iso_or_none(view.snapshot["opens_recorded_from"]),
+        "open_counts_on": view.open_counts_on,
+        "titles_shown": view.titles.all_titles,
+        "csv_row_cap": INVENTORY_CSV_CAP,
+        "definitions": view.snapshot["definitions"],
+    }
+
+
+def _csv_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    text = value.isoformat() if isinstance(value, datetime) else str(value)
+    return f"'{text}" if text.startswith(_FORMULA_PREFIXES) else text
+
+
+def _csv_values(row: dict[str, Any], window: int, as_of: str) -> list[Any]:
+    owner = row["owner"]
+    version = row["last_version"]
+    return [
+        row["artifact_id"],
+        row["title"],
+        row["title_hidden"],
+        row["kind"],
+        row["status"],
+        row["import_state"],
+        row["origin"],
+        owner["user_id"],
+        owner["name"],
+        owner["email"],
+        owner["kind"],
+        owner["state"],
+        row["sharing"],
+        row["public_link"],
+        row["public_link_password"],
+        row["everyone"],
+        row["groups"],
+        row["people"],
+        row["guests"],
+        row["live_data"],
+        row["data_mode"],
+        row["created_at"],
+        row["original_created_at"],
+        version["number"] if version else None,
+        version["at"] if version else None,
+        row["last_changed_at"],
+        row["last_opened_at"],
+        row["last_activity_at"],
+        row["opens"],
+        row["readers"],
+        row["opens_recorded"],
+        window,
+        as_of,
+    ]
+
+
+@dataclass(frozen=True)
+class InventoryCsv:
+    rows: int
+    total: int
+    titles_shown: bool
+    as_of: str
+    lines: Iterator[str]
+
+
+def _csv_lines(rows: Iterator[dict[str, Any]], window: int, as_of: str) -> Iterator[str]:
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(INVENTORY_CSV_COLUMNS)
+    yield "﻿" + out.getvalue()
+    for row in rows:
+        out.seek(0)
+        out.truncate()
+        writer.writerow([_csv_cell(value) for value in _csv_values(row, window, as_of)])
+        yield out.getvalue()
+
+
+def inventory_csv(actor: Any, f: InventoryFilters) -> InventoryCsv:
+    view = _inventory_view(actor, f)
+    if len(view.keyed) > INVENTORY_CSV_CAP:
+        raise InventoryRequestError(
+            422,
+            "too_many_rows",
+            f"{len(view.keyed)} artifacts match; a download holds at most {INVENTORY_CSV_CAP}",
+            "Narrow the list with a search or filters and download again.",
+        )
+    as_of = str(view.snapshot["as_of"])
+    lines = _csv_lines((_shown(view, row) for row, _key in view.keyed), f.window, as_of)
+    return InventoryCsv(len(view.keyed), len(view.keyed), view.titles.all_titles, as_of, lines)

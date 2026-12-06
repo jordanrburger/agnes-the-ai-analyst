@@ -4,6 +4,7 @@ import type { Facet, IndexGroup } from '../../patterns'
 import { SHARING_DECLINED, SHARING_PENDING } from '../../patterns/sharing'
 import { needsYouWords, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import { pluralWord } from '../../patterns/pluralize'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 
 export type AgentsIndex = components['schemas']['AgentsIndexResponse']
 export type AgentIndexRow = components['schemas']['AgentIndexRow']
@@ -163,17 +164,13 @@ export const AGENT_FACETS: Facet<AgentIndexRow>[] = [
   },
 ]
 
-export type AgentView = 'all' | 'scheduled' | 'needs_you' | 'templates'
+export type AgentView = 'all' | 'scheduled' | 'needs_you'
 
 export const AGENT_VIEWS: readonly { value: AgentView; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'needs_you', label: 'Needs you' },
   { value: 'scheduled', label: 'Scheduled' },
-  { value: 'templates', label: 'Templates' },
 ]
-
-export const agentTabs = (templates: boolean) =>
-  templates ? AGENT_VIEWS : AGENT_VIEWS.filter((v) => v.value !== 'templates')
 
 export function toAgentView(v: string | undefined): AgentView | undefined {
   if (v === 'attention') return 'needs_you'
@@ -183,12 +180,11 @@ export function toAgentView(v: string | undefined): AgentView | undefined {
 export function inView(a: AgentIndexRow, view: AgentView, scheduled: ReadonlySet<string>): boolean {
   if (view === 'scheduled') return scheduled.has(a.id)
   if (view === 'needs_you') return needsYou(a)
-  if (view === 'templates') return false
   return true
 }
 
 export type AgentGrouping = 'stage' | 'owner' | 'none'
-export type AgentOrdering = 'name' | 'status' | 'recent'
+export type AgentOrdering = 'name' | 'recent' | 'created' | 'status'
 
 export const GROUPINGS = [
   { value: 'none', label: 'None' },
@@ -197,9 +193,10 @@ export const GROUPINGS = [
 ] as const
 
 export const ORDERINGS = [
-  { value: 'name', label: 'Name' },
-  { value: 'status', label: 'Status, then name' },
-  { value: 'recent', label: 'Recently changed' },
+  { value: 'name', label: ORDER_LABELS.name },
+  { value: 'recent', label: ORDER_LABELS.edited },
+  { value: 'created', label: ORDER_LABELS.created },
+  { value: 'status', label: 'Status' },
 ] as const
 
 export function orderAgents(
@@ -211,12 +208,12 @@ export function orderAgents(
     agentDisplayName(x, brand).localeCompare(agentDisplayName(y, brand), undefined, {
       sensitivity: 'base',
     })
+  const dateOf = (row: AgentIndexRow) =>
+    (ordering === 'created' ? row.created_at : row.updated_at) ?? ''
   const sorted =
-    ordering !== 'recent'
+    ordering !== 'recent' && ordering !== 'created'
       ? [...rows].sort(byName)
-      : [...rows].sort(
-          (x, y) => (y.updated_at ?? '').localeCompare(x.updated_at ?? '') || byName(x, y),
-        )
+      : [...rows].sort((x, y) => dateOf(y).localeCompare(dateOf(x)) || byName(x, y))
   return sorted
 }
 
@@ -236,7 +233,7 @@ export function arrangeAgents(
   ordering: AgentOrdering = 'name',
 ): AgentIndexRow[] {
   const shown = rows.filter((a) => showDrafts || !listsAsDraft(a))
-  if (ordering === 'recent') return shown
+  if (ordering === 'recent' || ordering === 'created') return shown
   const settled = shown.filter((a) => !listsAsDraft(a))
   const rest = ordering === 'status' ? settled.sort((x, y) => urgency(x) - urgency(y)) : settled
   return [...rest, ...shown.filter(listsAsDraft)]
@@ -310,8 +307,16 @@ function statusGroup(a: AgentIndexRow): (typeof STATUS_GROUPS)[number][0] {
   return 'rest'
 }
 
-export function builderHref(a: Pick<AgentIndexRow, 'id'>): string {
-  return `/agents/build?open=${encodeURIComponent(a.id)}`
+export function settingsHref(
+  a: Pick<AgentIndexRow, 'id'>,
+  section?: string,
+  extra: Record<string, string> = {},
+): string {
+  const kept = new URLSearchParams({
+    open: a.id,
+    ...(extra.schedule ? { edit: extra.schedule } : {}),
+  })
+  return `/agents?${kept.toString()}`
 }
 
 export function chatHref(a: AgentIndexRow): string | null {
@@ -365,5 +370,6 @@ export function copyMadeWords(copy: DuplicatedAgent): { text: string; leftOut: b
     parts.length > 0
       ? `Left out: ${naturalList(parts)}.`
       : `Left out: ${howMany(copy.dropped_items)} attached ${pluralWord(copy.dropped_items, 'item')} you can’t access.`
-  return { text: `${made} ${left} Attach your own data in Edit agent.`, leftOut: true }
+  const fix = 'Add your own data with Add in its Works with.'
+  return { text: `${made} ${left} ${fix}`, leftOut: true }
 }

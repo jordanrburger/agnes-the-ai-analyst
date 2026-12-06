@@ -231,6 +231,12 @@ class IssueChangedMeanwhile(Exception):
     pass
 
 
+class UploadFenced(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 class IssueExternallyManaged(Exception):
     """``resolve()`` on a report an external tracker owns.
 
@@ -556,6 +562,32 @@ def _followup_replay(
     raise FollowupIdTaken(message_id)
 
 
+def _screenshot_refusal(conn: Connection, issue_id: str, within_seconds: float, *, lock: bool) -> str | None:
+    row = (
+        conn.execute(
+            sa.text(
+                "SELECT screenshot_expected, screenshot_path, external_key, "
+                "created_at > current_timestamp - make_interval(secs => :within) AS in_time "
+                f"FROM issue_reports WHERE id = :id{' FOR UPDATE' if lock else ''}"
+            ),
+            {"id": issue_id, "within": within_seconds},
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return "missing"
+    if not row["screenshot_expected"]:
+        return "not_expected"
+    if row["screenshot_path"]:
+        return "taken"
+    if row["external_key"]:
+        return "sent"
+    if not row["in_time"]:
+        return "late"
+    return None
+
+
 class IssueReportsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -668,10 +700,10 @@ class IssueReportsPgRepository:
         return _row(rows[0])
 
     def list_for_user(
-        self, user_id: str, *, status: str | None = None, limit: int = 50, q: str | None = None
+        self, user_id: str, *, status: str | None = None, limit: int = 50, q: str | None = None, offset: int = 0
     ) -> list[dict[str, Any]]:
         where, params = _with_search("r.created_by = :uid", {"uid": user_id}, q, _OWN_REPORT_FIELDS)
-        return self._list(where, params, status=status, limit=limit)
+        return self._list(where, params, status=status, limit=limit, offset=offset)
 
     def list_all(
         self,
@@ -681,9 +713,10 @@ class IssueReportsPgRepository:
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         where, params = _with_search(*_without_surface("TRUE", {}, exclude_surface, exclude_pages), q, _QUEUE_FIELDS)
-        return self._list(where, params, status=status, limit=limit)
+        return self._list(where, params, status=status, limit=limit, offset=offset)
 
     def list_for_responders(
         self,
@@ -694,11 +727,12 @@ class IssueReportsPgRepository:
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         where, params = _with_search(
             *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
         )
-        return self._list(where, params, status=status, limit=limit)
+        return self._list(where, params, status=status, limit=limit, offset=offset)
 
     def count_for_responders(
         self,
@@ -875,11 +909,12 @@ class IssueReportsPgRepository:
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         where, params = _with_search(
             *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
         )
-        return self._list(where, params, status=status, limit=limit)
+        return self._list(where, params, status=status, limit=limit, offset=offset)
 
     def count_shared_with(
         self,
@@ -2828,6 +2863,7 @@ class IssueReportsPgRepository:
         size_bytes: int,
         stored_path: str,
         max_uploads: int,
+        fenced: bool = False,
     ) -> dict[str, Any] | None:
         """Record one uploaded file, or ``None`` when the comment is full.
 
@@ -2870,11 +2906,26 @@ class IssueReportsPgRepository:
                 follow_up=True,
             ):
                 raise IssueRepliesClosed(issue_id)
-            locked = conn.execute(
-                sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
-            ).scalar()
+            locked = (
+                conn.execute(
+                    sa.text(
+                        "SELECT external_comment_id, external_error, "
+                        "COALESCE(delivery_claimed_until > current_timestamp, false) AS claimed "
+                        "FROM issue_comments WHERE id = :id FOR UPDATE"
+                    ),
+                    {"id": comment_id},
+                )
+                .mappings()
+                .first()
+            )
             if locked is None:
                 raise KeyError(comment_id)
+            if fenced and locked["external_comment_id"]:
+                raise UploadFenced("sent")
+            if fenced and locked["external_error"]:
+                raise UploadFenced("refused")
+            if fenced and locked["claimed"]:
+                raise UploadFenced("claimed")
             held = int(
                 conn.execute(
                     # A file its uploader deleted frees its slot; the sender's
@@ -4217,19 +4268,40 @@ class IssueReportsPgRepository:
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
         self._update(issue_id, "screenshot_path = :v", {"v": relative_path})
 
+    def expected_screenshot_refusal(self, issue_id: str, *, within_seconds: float) -> str | None:
+        with self._engine.connect() as conn:
+            return _screenshot_refusal(conn, issue_id, within_seconds, lock=False)
+
+    def set_expected_screenshot(
+        self, issue_id: str, relative_path: str, place: Callable[[], None], *, within_seconds: float
+    ) -> str | None:
+        with self._engine.begin() as conn:
+            refusal = _screenshot_refusal(conn, issue_id, within_seconds, lock=True)
+            if refusal is not None:
+                return refusal
+            place()
+            conn.execute(
+                sa.text("UPDATE issue_reports SET screenshot_path = :v, updated_at = current_timestamp WHERE id = :id"),
+                {"v": relative_path, "id": issue_id},
+            )
+        return None
+
     def mark_webhook_delivered(self, issue_id: str) -> None:
         self._update(issue_id, "webhook_delivered_at = current_timestamp", {})
 
     # -- helpers -------------------------------------------------------
-    def _list(self, where: str, params: dict[str, Any], *, status: str | None, limit: int) -> list[dict[str, Any]]:
+    def _list(
+        self, where: str, params: dict[str, Any], *, status: str | None, limit: int, offset: int = 0
+    ) -> list[dict[str, Any]]:
         where, params = _with_status(where, params, status)
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        _ROW_SELECT + f" WHERE {where} ORDER BY r.last_activity_at DESC, r.number DESC LIMIT :limit"
+                        _ROW_SELECT
+                        + f" WHERE {where} ORDER BY r.last_activity_at DESC, r.number DESC LIMIT :limit OFFSET :offset"
                     ),
-                    {**params, "limit": max(1, min(int(limit), 500))},
+                    {**params, "limit": max(1, min(int(limit), 500)), "offset": max(0, int(offset))},
                 )
                 .mappings()
                 .all()

@@ -28,7 +28,7 @@ OFFLOADERS = {"run_in_threadpool", "to_thread", "partial", "run_in_executor", "s
 SNAPSHOT_ARGUMENTS = {"artifact", "name", "viewer", "include_rows"}
 CORE = {"src/artifacts/live_data.py", "src/artifacts/filtered_runs.py"}
 REVIEWED = {
-    "app/api/artifacts.py": {"get_data", "get_data_query", "create_filtered_run", "get_filtered_run"},
+    "app/api/artifacts.py": {"get_data", "_data_query_answer", "_filtered_run_answer", "get_filtered_run"},
     "app/api/artifacts_reader.py": {
         "data_manifest",
         "data_snapshot",
@@ -39,7 +39,7 @@ REVIEWED = {
         "_viewer_result_item",
         "numbers",
     },
-    "app/api/home_pins.py": {"_last_value", "_prime_value"},
+    "app/api/home_pins.py": {"_last_value", "_prime_value", "pin_value", "candidate_value"},
     "app/artifacts/knowledge.py": {"_live_data_block"},
     "app/chat/artifact_selection_rich.py": {
         "_NoRefresh.snapshot",
@@ -49,6 +49,7 @@ REVIEWED = {
     "src/artifacts/action_inputs.py": {"_from_result_id", "_from_snapshot"},
     "src/artifacts/agent_access.py": {"read_query"},
     "src/artifacts/certification_prefill.py": {"resolve"},
+    "src/artifacts/number_trace.py": {"_fetch"},
     "src/artifacts/reader_data_status.py": {"status_for"},
     "src/monitoring/authority.py": {"_artifact_withheld"},
     "src/monitoring/sources.py": {"_artifact_descriptor", "_observation", "_refresh_due"},

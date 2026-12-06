@@ -916,12 +916,40 @@ _ARTIFACT_LIVE_PHASES = (
     "audience",
     "hold",
     "manifest",
+    "manifest_cache_hit",
+    "manifest_cache_miss",
+    "manifest_cache_wait",
+    "manifest_validate",
+    "manifest_validate_failed",
     "viewer_cache",
     "entitlement",
     "fetch_gate",
     "approvals",
     "refresh_state",
     "frame",
+    "refresh_admit",
+    "refresh_deps",
+    "refresh_handler_wait",
+    "refresh_handler",
+    "refresh_thread_start",
+    "refresh_setup",
+    "refresh_lease_wait",
+    "refresh_prepare",
+    "refresh_queue_wait",
+    "refresh_slot_wait",
+    "refresh_ready",
+    "refresh_entry_prepare",
+    "refresh_query",
+    "refresh_entry_finish",
+    "refresh_publish",
+    "refresh_pg_wait",
+    "refresh_certified",
+    "refresh_certified_join",
+    "refresh_fetches",
+    "refresh_commit",
+    "refresh_keep",
+    "refresh_finish",
+    "refresh_total",
 )
 
 _SEARCH_MODES = ("semantic", "degraded")
@@ -1118,3 +1146,40 @@ def artifact_live_phase(phase: str) -> Iterator[None]:
         yield
     finally:
         record_artifact_live_phase(phase, time.perf_counter() - started)
+
+
+artifact_viewer_ledger_accesses_total = Counter(
+    "agnes_artifact_viewer_ledger_accesses_total",
+    "Reads and writes of the per-reader live-data keys (results, ledgers, inputs, fetches), by the consumer "
+    "that made them and the operation, counted per attempt including misses and failures.",
+    ["consumer", "op", "role"],
+    registry=REGISTRY,
+)
+
+ARTIFACT_LEDGER_CONSUMERS = (
+    "reader_snapshot",
+    "refresh_viewer",
+    "agent_access",
+    "agent_unsupported",
+    "home_pins",
+    "monitoring",
+    "prepared_numbers",
+    "numbers_page",
+    "chat_grounding",
+    "render_trace",
+    "action_inputs",
+    "certified_input",
+    "unattributed",
+)
+_ARTIFACT_LEDGER_OPS = ("read", "write")
+
+
+def record_artifact_viewer_ledger_access(consumer: str, op: str) -> None:
+    try:
+        artifact_viewer_ledger_accesses_total.labels(
+            consumer=consumer if consumer in ARTIFACT_LEDGER_CONSUMERS else "unattributed",
+            op=op if op in _ARTIFACT_LEDGER_OPS else "write",
+            role=role_label(),
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record an artifact ledger access")

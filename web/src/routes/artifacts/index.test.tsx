@@ -350,10 +350,10 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(screen.getByRole('button', { name: /^Display/ }))
     expect(screen.getByRole('combobox', { name: 'Ordering' })).toHaveTextContent('Last edited')
     await user.click(screen.getByRole('combobox', { name: 'Ordering' }))
-    await user.click(await screen.findByRole('option', { name: 'Title' }))
+    await user.click(await screen.findByRole('option', { name: 'Name' }))
     await waitFor(() => expect(history.location.search).toContain('sort=title'))
-    expect(screen.getByRole('combobox', { name: 'Ordering' })).toHaveTextContent('Title')
-    expect(screen.getByText('Sorted by title')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ordering' })).toHaveTextContent('Name')
+    expect(screen.getByText('Sorted by name')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset to default' }))
     await waitFor(() => expect(history.location.search).not.toContain('sort='))
   })
@@ -660,7 +660,7 @@ describe('ArtifactsFiltersPage', () => {
     const details = await screen.findByRole('complementary', {
       name: 'Design system',
     })
-    expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
+    expect(within(details).getByText(/\(design system exec-report\)/)).toBeInTheDocument()
     expect(within(details).getByText('Source Serif 4')).toBeInTheDocument()
     for (const link of within(details).getAllByRole('link', {
       name: /Open style guide/,
@@ -778,6 +778,9 @@ describe('ArtifactsFiltersPage', () => {
     const bar = screen.getByRole('region', { name: 'Selected artifacts' })
     expect(bar).toHaveTextContent('3 selected')
     await user.click(within(bar).getByRole('button', { name: 'Mark as final' }))
+    expect(patched).toEqual([])
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Mark as final' }))
     await waitFor(() => expect(patched.sort()).toEqual(['/api/artifacts/e1', '/api/artifacts/e2']))
     expect(await screen.findByText(/1 artifact left as it was/)).toBeInTheDocument()
   })
@@ -1621,7 +1624,60 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Board pack')
     await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Mark as final' }))
+    expect(patches).toEqual([])
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Mark as final' }))
     await waitFor(() => expect(patches).toEqual([{ status: 'final' }]))
+  })
+
+  it('offers no Draft or Final filter, bulk action or row action while the instance turns them off', async () => {
+    const user = userEvent.setup()
+    const editable = {
+      capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+    }
+    mount(
+      {
+        'GET /api/artifacts': listHandler([
+          { ...artifact('n1', 'Board pack', 'draft', editable), status: null },
+          { ...artifact('n2', 'Price list', 'final', editable), status: null },
+        ] as unknown as typeof ROWS),
+        'GET /api/artifacts/facets': () => json({ ...FACETS, status: { trashed: 0 }, total: 2 }),
+      },
+      '/artifacts?status=draft',
+      false,
+      false,
+      false,
+      false,
+      false,
+      { status_enabled: false },
+    )
+    expect(await screen.findByText('Board pack')).toBeInTheDocument()
+    expect(screen.getByText('Price list')).toBeInTheDocument()
+    expect(screen.queryByText('Draft')).not.toBeInTheDocument()
+    expect(screen.queryByText('Final')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    const bar = screen.getByRole('region', { name: 'Selected artifacts' })
+    expect(within(bar).queryByRole('button', { name: 'Mark as final' })).not.toBeInTheDocument()
+    expect(within(bar).queryByRole('button', { name: 'Reopen as draft' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+    expect(await screen.findByRole('menuitem', { name: 'Move to trash' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Mark as final' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Reopen as draft' })).not.toBeInTheDocument()
+  })
+
+  it('drops the Status column and its Display field while Draft/Final is off, unless app states fill it', async () => {
+    const user = userEvent.setup()
+    mount({}, '/artifacts', false, false, false, false, false, { status_enabled: false })
+    await screen.findByText('Rough notes')
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    expect(await screen.findByRole('checkbox', { name: 'Made by' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Status' })).not.toBeInTheDocument()
+    cleanup()
+
+    mount({}, '/artifacts', false, true, false, false, false, { status_enabled: false })
+    await screen.findByText('Rough notes')
+    expect(screen.getByRole('columnheader', { name: 'Status' })).toBeInTheDocument()
   })
 
   it('an empty trash says so', async () => {

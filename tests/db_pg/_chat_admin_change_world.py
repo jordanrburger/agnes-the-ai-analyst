@@ -33,9 +33,13 @@ def admin_change_world(state_backend, seeded_app_both, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     overrides: dict[str, object] = {
         "chat_broker_admin_reads": True,
+        "chat_admin_outside_content": True,
     }
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: overrides[name] if name in overrides else real(name))
+    from app.chat import admin_changes
+
+    monkeypatch.setattr(admin_changes, "parks_on_card", lambda session_id: False)
     reset_cache()
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 

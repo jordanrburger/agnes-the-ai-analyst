@@ -6,7 +6,6 @@ import type {
   LayerFacet,
   LayerMetric,
   LayerModel,
-  LayerSort,
   LayerTab,
   LayerTerm,
   SemanticLayerList,
@@ -63,9 +62,8 @@ export const termSearchText = (g: LayerTerm) =>
 
 export const metricName = (m: LayerMetric) => m.display_name || m.name
 
-function sorted<T>(rows: T[], name: (row: T) => string, sort: LayerSort): T[] {
-  const dir = sort === 'name_desc' ? -1 : 1
-  return [...rows].sort((a, b) => dir * name(a).toLowerCase().localeCompare(name(b).toLowerCase()))
+function sorted<T>(rows: T[], name: (row: T) => string): T[] {
+  return [...rows].sort((a, b) => name(a).toLowerCase().localeCompare(name(b).toLowerCase()))
 }
 
 export interface LayerLists {
@@ -77,11 +75,11 @@ export interface LayerLists {
   termFacets: Facet<LayerTerm>[]
 }
 
-export function layerLists(data: SemanticLayerList, sort: LayerSort): LayerLists {
+export function layerLists(data: SemanticLayerList): LayerLists {
   return {
-    models: sorted(data.models, (m) => m.name, sort),
-    metrics: sorted(data.metrics, metricName, sort),
-    glossary: sorted(data.glossary, (g) => g.term, sort),
+    models: sorted(data.models, (m) => m.name),
+    metrics: sorted(data.metrics, metricName),
+    glossary: sorted(data.glossary, (g) => g.term),
     modelFacets: layerFacets(data.facets, modelFacetSource),
     metricFacets: layerFacets(data.facets, (m: LayerMetric) => m),
     termFacets: layerFacets(data.facets, (g: LayerTerm) => ({ ...g, facet_domain: '' })),

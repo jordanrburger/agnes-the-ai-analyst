@@ -93,7 +93,7 @@ from app.auth.dependencies import (
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, DATA_APP_PREVIEW_TOKEN_TTL_S, PARENT_TOKEN_ID_CLAIM
 from app.auth.public_url import cookie_secure
-from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
+from app.instance_config import feature_enabled, get_data_apps_config, get_instance_brand_short, get_public_url
 from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
@@ -662,6 +662,14 @@ def _purge_app_files(app_id: str) -> dict[str, int]:
         return {"deleted": 0, "failed": 0}
 
 
+def _purge_app_screenshots(app_id: str) -> int:
+    from app.render import app_screenshots
+
+    if not use_pg():
+        return 0
+    return app_screenshots.purge_app(app_id)
+
+
 def _deployment_mode(row: dict) -> str:
     return "dev" if row.get("is_draft") else "prod"
 
@@ -738,6 +746,9 @@ def _finish_deployment(
         logger.warning("could not record deployment result for data app %s: %s", row.get("slug"), exc)
         return False
     app_alerts.emit_deploy_result(row, finished)
+    from app.render import app_screenshots
+
+    app_screenshots.on_deployment_finished(finished)
     return True
 
 
@@ -865,15 +876,6 @@ def _purge_app_menu_section(slug: str) -> None:
         return
     except Exception as exc:
         logger.warning("_purge_app_menu_section: delete failed for app %s: %s", slug, exc)
-
-
-def _purge_app_signals(app_id: str) -> None:
-    from src.data_apps import signals_service
-
-    try:
-        signals_service.purge_app(app_id)
-    except Exception as exc:
-        logger.warning("_purge_app_signals: cleanup failed for app %s: %s", app_id, exc)
 
 
 def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
@@ -1073,7 +1075,7 @@ def _reject_linked(row: dict) -> None:
     if row.get("repo_mode") == "linked":
         raise HTTPException(
             status_code=400,
-            detail="linked_app_not_hosted: this app runs outside Agnes — deploy/stop/logs do not apply",
+            detail=f"linked_app_not_hosted: this app runs outside {get_instance_brand_short()} — deploy/stop/logs do not apply",
         )
 
 
@@ -1251,7 +1253,7 @@ def _validate_linked_create(payload: CreateDataAppRequest) -> str:
                 status_code=400,
                 detail=(
                     f"linked_app_has_no_runtime: '{field}' does not apply to a linked app"
-                    " — it runs outside Agnes, which hosts nothing for it"
+                    f" — it runs outside {get_instance_brand_short()}, which hosts nothing for it"
                 ),
             )
     url = (payload.external_url or "").strip()
@@ -2668,6 +2670,7 @@ class DataAppOut(DataAppSerialized):
     visibility: Literal["private", "shared", "workspace"] | None = None
     sent_to_me: bool = False
     cover_url: str | None = None
+    cover_source: Literal["author", "rendered"] | None = None
     visible_as_admin: bool = False
     opens_total: int | None = None
     opens_unique: int | None = None
@@ -2818,6 +2821,25 @@ def _cover_paths(app_ids: list[str]) -> dict[str, str]:
 
 def _cover_url(slug: str, path: str | None, cfg: dict) -> str | None:
     return f"{_app_url(slug, cfg)}{files.FILES_URL_SEGMENT}/{path}" if path else None
+
+
+def _app_covers(rows: list[dict], cfg: dict) -> dict[str, tuple[str, str]]:
+    from app.render import app_screenshots
+
+    hosted = [r for r in rows if r.get("repo_mode") != "linked"]
+    authors = _cover_paths([r["id"] for r in hosted])
+    pictures = app_screenshots.pictures_for(hosted, set(authors))
+    out: dict[str, tuple[str, str]] = {}
+    for r in hosted:
+        if r["id"] in authors:
+            out[r["id"]] = (_cover_url(r["slug"], authors[r["id"]], cfg) or "", "author")
+        elif r["id"] in pictures:
+            out[r["id"]] = (app_screenshots.picture_url(r["slug"], pictures[r["id"]]), "rendered")
+    return out
+
+
+def _apply_cover(out: dict, cover: tuple[str, str] | None) -> None:
+    out["cover_url"], out["cover_source"] = cover if cover is not None else (None, None)
 
 
 def _granted_data_app_slugs(user_id: str) -> set[str]:
@@ -2987,9 +3009,10 @@ async def list_data_apps(
                 result = [app for app in result if wanted_label in app["my_labels"]]
         elif wanted_label:
             raise HTTPException(status_code=501, detail="postgres_backend_required")
-    covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
+    raw_rows = {r["id"]: r for r in rows}
+    covers = await run_in_threadpool(_app_covers, [raw_rows[a["id"]] for a in result if a["kind"] == "hosted"], cfg)
     for app in result:
-        app["cover_url"] = _cover_url(app["slug"], covers.get(app["id"]), cfg)
+        _apply_cover(app, covers.get(app["id"]))
     usage.attach_totals(result, user["id"], caller_is_admin)
     return result
 
@@ -3733,7 +3756,8 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
         if mine_labels is not None:
             out["my_labels"] = mine_labels.get(row["id"], [])
     if out["kind"] == "hosted":
-        out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
+        covers = await run_in_threadpool(_app_covers, [row], _effective_config())
+        _apply_cover(out, covers.get(row["id"]))
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
     if await run_in_threadpool(opens_in_admin, user, row):
         out["opens_in_admin"] = True
@@ -3760,6 +3784,42 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
             for d in data_apps_repo().list_drafts(row["id"])
         ]
     return out
+
+
+_SCREENSHOT_HEADERS = {
+    "cache-control": "private, no-cache",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+}
+
+
+@router.get(
+    "/{slug}/screenshot",
+    response_class=Response,
+    responses={200: {"content": {"image/jpeg": {}}}, 304: {"description": "The caller's copy is current"}},
+)
+def get_data_app_screenshot(slug: str, request: Request, user: dict = Depends(get_current_user)) -> Response:
+    """The app screenshot taken of a hosted app's first screen after a deployment: a 1200x900 JPEG.
+
+    Served only to someone who may open the app, while the app has no uploaded cover, still runs the same deployed code and reads data as the same identity it had when the screenshot was taken, and the screenshot switch is on; otherwise 404. Revalidated on every use (``ETag``); ``cover_url`` carries it with an ``h`` query parameter that changes with the picture.
+    """
+    from app.render import app_screenshots
+
+    _feature_gate()
+    row = _get_row_or_404(slug, user=user, allow_trashed=True)
+    if row.get("trashed_at") is not None or not _can_view(user, row):
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    authors = set(_cover_paths([row["id"]]))
+    picture = app_screenshots.pictures_for([row], authors).get(row["id"])
+    if picture is None:
+        raise HTTPException(status_code=404, detail="screenshot_not_found")
+    etag = f'"{picture["cover_sha256"]}"'
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers={**_SCREENSHOT_HEADERS, "etag": etag})
+    data = app_screenshots.read_picture(str(picture["cover_key"]))
+    if not data:
+        raise HTTPException(status_code=404, detail="screenshot_not_found")
+    return Response(content=data, media_type="image/jpeg", headers={**_SCREENSHOT_HEADERS, "etag": etag})
 
 
 @router.post(
@@ -3939,8 +3999,12 @@ async def _deploy_locked(
                         status_code=422,
                         detail={"error": "deploy_check_failed", "deploy_check": deploy_check_result},
                     )
+            if not target_sha:
+                if payload.sha:
+                    raise HTTPException(status_code=400, detail=f"commit {payload.sha!r} not found in app repo {slug}")
+                raise HTTPException(status_code=409, detail="deploy_empty_repo")
             try:
-                sha = fast_forward_live(slug, payload.sha)
+                sha = fast_forward_live(slug, target_sha)
             except ValueError as exc:
                 if "no commits to deploy" in str(exc):
                     raise HTTPException(status_code=409, detail="deploy_empty_repo") from exc
@@ -4774,7 +4838,6 @@ async def _delete_data_app_row(
             await run_in_threadpool(_purge_app_collaborators, row["id"])
             await run_in_threadpool(_purge_app_nav_pins, slug)
             await run_in_threadpool(_purge_app_menu_section, slug)
-            await run_in_threadpool(_purge_app_signals, row["id"])
             _audit(
                 conn,
                 user["id"],
@@ -4813,15 +4876,21 @@ async def _delete_data_app_row(
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
         repo_removed = await run_in_threadpool(_release_slug, slug)
         repo.delete(row["id"])
+        try:
+            from src.data_apps import notifications_service
+
+            await run_in_threadpool(notifications_service.close_all, row)
+        except Exception:
+            logger.warning("delete_data_app: closing the notifications of %s failed (continuing)", slug, exc_info=True)
 
         _rmtree_config_dir(slug)
 
         files_outcome = await run_in_threadpool(_purge_app_files, row["id"])
+        await run_in_threadpool(_purge_app_screenshots, row["id"])
         await run_in_threadpool(_purge_app_deployments, row["id"])
         await run_in_threadpool(_purge_app_collaborators, row["id"])
         await run_in_threadpool(_purge_app_nav_pins, slug)
         await run_in_threadpool(_purge_app_menu_section, slug)
-        await run_in_threadpool(_purge_app_signals, row["id"])
 
         _audit(
             conn,

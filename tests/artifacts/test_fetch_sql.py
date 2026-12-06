@@ -77,6 +77,8 @@ def test_group_by_over_typed_table():
             },
         ],
     )
+    took = out["by_state"].pop("duration_ms")
+    assert isinstance(took, int) and took >= 0
     assert out["by_state"] == {
         "columns": ["state", "n", "pts"],
         "rows": [["closed", 1, 8], ["open", 2, 8]],

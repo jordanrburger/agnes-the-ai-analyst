@@ -8,14 +8,6 @@ from src.session_analysis.record import ConversationRecord
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "brain_use_metric"
-
-
-def brain_use_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
-
 
 def _memory_rows(records: Sequence[ConversationRecord]) -> dict[tuple[str, str], list[dict]]:
     from src.corporate_memory.scope import MemoryReader
@@ -32,8 +24,6 @@ def _memory_rows(records: Sequence[ConversationRecord]) -> dict[tuple[str, str],
 
 
 def definitions_for(records: Sequence[ConversationRecord]) -> dict[str, tuple[BrainDefinition, ...]] | None:
-    if not brain_use_on():
-        return None
     memory = _memory_rows(records)
     linked: dict[str, tuple[BrainDefinition, ...]] = {}
     for record in records:

@@ -28,6 +28,8 @@ GUARDED: dict[str, tuple[str, str]] = {
     # actor, so viewer data waits for THAT person's approval and review.
     "reserve_version": (SERVICE, "ArtifactsService._write_version"),
     "finalize_version": (SERVICE, "ArtifactsService._write_version"),
+    "reattribute_author": (SERVICE, "ArtifactsService.reattribute_merged_author"),
+    "reattribute_merged_author": ("src/accounts/references.py", "_artifact_authorship"),
     "put_certified_lock": (SERVICE, "ArtifactsService._apply_certified_locks"),
     "delete_certified_locks": (SERVICE, "ArtifactsService._apply_certified_locks"),
 }
@@ -79,7 +81,7 @@ def _violations(path: str, source: str) -> list[str]:
         allowed_file, allowed_fn = GUARDED[method]
         replay = path == SERVICE and where == "ArtifactsService._replay_version" and method in REPLAY_METHODS
         if (path, where) != (allowed_file, allowed_fn) and not replay:
-            out.append(f"{path}:{where or '<module>'} calls repo.{method}; only {allowed_file}:{allowed_fn} may")
+            out.append(f"{path}:{where or '<module>'} calls {method}; only {allowed_file}:{allowed_fn} may")
     return out
 
 
@@ -104,9 +106,9 @@ def test_guarded_repository_calls_come_from_one_place() -> None:
 def test_every_allowed_site_still_exists() -> None:
     # A rename of the allowed function would otherwise turn the guard into a
     # blanket refusal nobody reads, or be "fixed" by editing GUARDED blindly.
-    calls = set(_repo_calls((ROOT / SERVICE).read_text(encoding="utf-8")))
-    for method, (_, fn) in GUARDED.items():
-        assert (method, fn) in calls, f"{fn} no longer calls repo.{method}; update GUARDED and the invariant together"
+    for method, (path, fn) in GUARDED.items():
+        calls = set(_repo_calls((ROOT / path).read_text(encoding="utf-8")))
+        assert (method, fn) in calls, f"{fn} no longer calls {method}; update GUARDED and the invariant together"
 
 
 @pytest.mark.parametrize(
@@ -119,6 +121,7 @@ def test_every_allowed_site_still_exists() -> None:
         "def import_bundle():\n    artifacts_repo().reserve_version(None, 'a', 1, author_user_id='someone')\n",
         # the same writes through an aliased repository
         "def bulk():\n    pubs = artifacts_repo()\n    pubs.set_data_settings('a', data_mode='viewer')\n",
+        "def hand_over(conn):\n    ArtifactsService.reattribute_merged_author(conn, 'author', 'admin')\n",
     ],
 )
 def test_planted_bypass_is_caught(snippet: str) -> None:

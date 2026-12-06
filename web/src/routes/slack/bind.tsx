@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { SlackBindPage } from '../../features/slack-bind/SlackBindPage'
 import { slackBindApi } from '../../features/slack-bind/api'
 import { brandNames } from '../../brand'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type BindSearch = { code?: string }
 
@@ -18,7 +19,7 @@ export const Route = createFileRoute('/slack/bind')({
 
 function SlackBindRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { code } = Route.useSearch()
+  const { code } = useValidatedSearch(Route)
   const client = useMemo(() => slackBindApi(api), [api])
   return (
     <SlackBindPage

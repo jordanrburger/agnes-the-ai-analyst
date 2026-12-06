@@ -10,6 +10,15 @@ offers you, such as Gmail, Google Calendar, GitHub, Linear, Slack or Keboola.
 When you connect one, {{ brand }} works in that service as you: it sees what
 your own account sees there, and nothing more.
 
+## Reports kept ready with your sign-in
+
+A report where each reader sees their own numbers can keep yours ready when you
+ask it to (*Keep my numbers ready*, see the Artifacts guide). {{ brand }} then
+uses your sign-in each working-day morning to compute them. The list of those
+reports is on [Reports kept ready with this sign-in](/me/prepared-numbers), with
+**Stop keeping ready** for one and **Stop for all reports**. Disconnecting a connection switches off
+every report that uses it and deletes the numbers kept for you.
+
 ## Find a connection
 
 Each connection is a card with its logo, its category and a sentence about
@@ -92,8 +101,8 @@ credits. Its availability depends on your Intercom workspace and permissions.
 Paste a Slack message link into chat and ask what the message says. You can
 also ask to find a message by keywords. A personal Slack connection uses your
 account and workspace permissions. If your administrator has enabled
-Slack replies, ask Agnes to reply in the thread. Check the destination and
-message on the approval card and confirm each reply before Agnes sends it.
+Slack replies, ask {{ brand }} to reply in the thread. Check the destination and
+message on the approval card and confirm each reply before {{ brand }} sends it.
 
 If Slack rejects your sign-in, open the Slack connection and reconnect or
 replace your token. If Slack says the connection lacks a permission, ask your

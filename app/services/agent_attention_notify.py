@@ -29,7 +29,9 @@ def _inbox_body(run: dict[str, Any]) -> str:
     if status == "needs_input":
         return "Asking you a question"
     if status == "needs_attention":
-        return "Tool call refused"
+        from src.agent_runs import denied_tool_phrase
+
+        return f"Couldn't use {denied_tool_phrase(run.get('attention_tool'))}"
     reason = _failure_reason(run.get("error_code"))
     return f"Run failed: {reason}" if reason else "Run failed"
 
@@ -126,6 +128,17 @@ def resolve_after_success(job_id: str) -> None:
         logger.warning("could not resolve attention after the run of job %s (non-fatal)", job_id, exc_info=True)
 
 
+def _plain_detail(run: dict[str, Any]) -> str:
+    if run.get("status") == "needs_attention":
+        return "It needed your approval and nobody was there."
+    if run.get("error_message"):
+        from app.chat.agent_run_cards import plain_error
+
+        plain = plain_error(run.get("error_message"), run.get("error_code"))
+        return plain["text"] if plain else ""
+    return str(run.get("attention_reason") or "")
+
+
 def _run_url(run: dict[str, Any]) -> str:
     from urllib.parse import quote
 
@@ -153,7 +166,7 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
             return False
         schedule = agent_schedules_repo().get(schedule_id) or {}
         name = schedule.get("name") or "Schedule"
-        detail = run.get("error_message") or run.get("attention_reason") or ""
+        detail = _plain_detail(run)
         from app.notifications import publish_notification
 
         publish_notification(

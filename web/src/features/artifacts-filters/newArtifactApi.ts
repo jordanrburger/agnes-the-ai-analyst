@@ -4,6 +4,7 @@ import type { components } from '../../api/schema'
 import { listAllDesignSystems } from './api'
 import type { ContentSystemRow } from './ContentSystems'
 import type { DesignSystemRow } from './DesignSystems'
+import { currentBrand } from '../../brand'
 
 export type NewArtifactBody = components['schemas']['ArtifactCreate']
 export type CreatedArtifact = components['schemas']['ArtifactOut']
@@ -40,38 +41,6 @@ export function newArtifactApi(api: ApiClient) {
 
 export const NONE = '__none__'
 
-export const NEW_ARTIFACT_DRAFT_KEY = 'agnes.newArtifact.draft'
-const DRAFT_FRESH_MS = 5 * 60 * 1000
-
-export interface NewArtifactDraft {
-  title: string
-  markdown: string
-}
-
-export function readNewArtifactDraft(now = Date.now()): NewArtifactDraft | null {
-  try {
-    const raw = localStorage.getItem(NEW_ARTIFACT_DRAFT_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as { title?: unknown; markdown?: unknown; at?: unknown }
-    if (typeof parsed.markdown !== 'string' || !parsed.markdown.trim()) return null
-    if (typeof parsed.at !== 'number' || now - parsed.at > DRAFT_FRESH_MS) return null
-    return {
-      title: typeof parsed.title === 'string' ? parsed.title : '',
-      markdown: parsed.markdown,
-    }
-  } catch {
-    return null
-  }
-}
-
-export function clearNewArtifactDraft(): void {
-  try {
-    localStorage.removeItem(NEW_ARTIFACT_DRAFT_KEY)
-  } catch {
-    return
-  }
-}
-
 export const FILE_TYPE_ERROR = 'Only .html/.htm or .md/.markdown files can be published.'
 
 export function fileContentKey(name: string): 'html' | 'markdown' | null {
@@ -98,7 +67,7 @@ export function contentSystemItems(rows: ContentSystemRow[]): { value: string; l
 
 export function designSystemItems(rows: DesignSystemRow[]): { value: string; label: string }[] {
   return [
-    { value: NONE, label: 'None — Agnes default styling' },
+    { value: NONE, label: `None — ${currentBrand().full} default styling` },
     ...rows
       .filter((row) => row.head_version)
       .map((row) => ({

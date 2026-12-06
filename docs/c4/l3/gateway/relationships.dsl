@@ -5,6 +5,7 @@ gwChatApi -> appState "chat_sessions, chat_messages and durable pending-turn rec
 gwChatApi -> objectStore "Reads harvested session deliverables after the sandbox is gone" "S3"
 gwChatApi -> apiArtifacts "Saves a session file as an artifact" "in-process"
 gwChatApi -> stateDisk "Stores chat uploads; serves session files from the user's workspace" "File"
+gwChatApi -> xlsxParser "Reads large Excel uploads registered as chat workspace tables" "subprocess, stdio, files"
 gwChatApi -> gwReplay "Replays the gap since last_seq; forwards a kill to the owning replica" "in-process"
 gwChatApi -> gwRouting "Reads which replica owns a session" "in-process"
 gwChatApi -> gwFileIntake "Upload type checks, office and deck previews, thumbnails" "in-process"
@@ -100,7 +101,7 @@ gwGrounding -> apiCatalog "Column schemas and accessible metric definitions for 
 gwArtifactChat -> apiArtifactsService "Reads the published version to ground a selection" "in-process"
 gwArtifactChat -> apiArtifacts "Previews comment and publish payloads" "in-process"
 gwArtifactChat -> stateDisk "Writes selection images into the user's uploads directory" "File"
-gwArtifactChat -> apiArtifactsLiveData "Reads the selected queries' results to ground a selection" "in-process"
+gwArtifactChat -> apiArtifactsLiveData "Reads the selected queries' results to ground a selection; computes them fresh for the reader through the compute core on a report that computes on read" "in-process"
 gwArtifactChat -> apiArtifacts "Checks the reader's role on the artifact" "in-process"
 
 gwArtifacts -> gwProvider "Reads output files from the sandbox" "in-process"

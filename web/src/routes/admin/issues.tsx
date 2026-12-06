@@ -1,63 +1,28 @@
 import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useMemo } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
-import {
-  ExclusiveFacetFilter,
-  IndexPage,
-  Note,
-  SidePanel,
-  type ExclusiveFacet,
-} from '../../patterns'
-import { useCommentComposer } from '../../features/issues/useCommentComposer'
-import {
-  DETAIL_REFRESH_MS,
-  issuesApi,
-  LIST_REFRESH_MS,
-  type MirrorGap,
-} from '../../features/issues/api'
-import { issueColumns } from '../../features/issues/columns'
+import { IndexPage, Note } from '../../patterns'
+import { issuesApi, type MirrorGap } from '../../features/issues/api'
 import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
-import { useIssueResponderPanel } from '../../features/issues/useIssueResponderPanel'
 import {
-  IssueDetailSheetBody,
-  issueDetailSubtitle,
-  issueDetailTitle,
-} from '../../features/issues/IssueDetailSheet'
-import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
-import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
+  useIssuesList,
+  validateIssuesSearch,
+  type IssuesSearch,
+} from '../../features/issues/useIssuesList'
+import type { IssueQueueRow } from '../../features/issues/types'
 import { humanError } from '../../api/errorMessages'
 import { brandNames } from '../../brand'
+import { stringifySearch } from '../../searchParams'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const SUBJECT = 'Everything reported from inside the product, across every reporter.'
 
-const STATUS_FACET: ExclusiveFacet = {
-  key: 'status',
-  label: 'Filter by status',
-  options: [
-    { value: 'active', label: 'Open' },
-    { value: 'resolved', label: 'Resolved' },
-    { value: 'all', label: 'All' },
-  ],
-  defaultValue: 'active',
-}
-
 const QUERY_BASE = ['admin-issues'] as const
 
-type AdminIssuesSearch = { report?: string; q?: string }
-
-function validateSearch(raw: Record<string, unknown>): AdminIssuesSearch {
-  const { q } = listSearch(raw)
-  return {
-    ...(typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}),
-    ...(q ? { q } : {}),
-  }
-}
-
 export const Route = createFileRoute('/admin/issues')({
-  validateSearch,
+  validateSearch: validateIssuesSearch,
   component: AdminIssuesRoute,
 })
 
@@ -95,43 +60,14 @@ function AdminIssuesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => issuesApi(api), [api])
   const queryClient = useQueryClient()
-  const [status, setStatus] = useState<IssueQueueStatus>('active')
-  const { report: openId, q } = Route.useSearch()
+  const search = useValidatedSearch(Route)
+  const openId = search.report
   const navigate = Route.useNavigate()
-  const { term, setTerm } = useUrlSearchTerm()
-
-  const openReport = (id: string | null) => {
-    void navigate({
-      resetScroll: false,
-      search: { ...(q ? { q } : {}), ...(id ? { report: id } : {}) },
-      replace: true,
-    })
-  }
-
-  const issues = useQuery({
-    queryKey: [...QUERY_BASE, status, q ?? ''],
-    queryFn: () => client.list(status, q),
-    refetchInterval: LIST_REFRESH_MS,
-  })
-
-  const detail = useQuery({
-    queryKey: [...QUERY_BASE, 'detail', openId],
-    queryFn: () => client.detail(openId!),
-    enabled: openId !== undefined,
-    refetchInterval: DETAIL_REFRESH_MS,
-  })
 
   const refresh = useCallback(
     () => queryClient.invalidateQueries({ queryKey: QUERY_BASE }),
     [queryClient],
   )
-
-  const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
-    openReport(null),
-  )
-  const responderPanel = useIssueResponderPanel(client, detail.data, refresh, {
-    trackedNotice: true,
-  })
 
   const resolve = useMutation({
     mutationFn: (note: string) => client.resolve(openId!, note),
@@ -173,106 +109,57 @@ function AdminIssuesRoute() {
     onError: (e: Error) => toast(humanError(e), 'error'),
   })
 
-  const composer = useCommentComposer({
-    issueId: openId,
-    postComment: client.comment,
-    onChanged: refresh,
-    toast,
-    repliesClosed: detail.data?.replies_open === false,
-    maxUploadBytes: detail.data?.max_upload_bytes,
+  const list = useIssuesList({
+    client,
+    queryBase: QUERY_BASE,
+    search,
+    update: (patch) =>
+      void navigate({
+        resetScroll: false,
+        search: (prev: IssuesSearch) => ({ ...prev, ...patch }),
+        replace: true,
+      }),
+    source: { key: 'all', load: client.list },
+    header: {
+      eyebrow: `${brandNames(bootstrap.instance).full} Content`,
+      title: 'Issue reports',
+      subtitle: SUBJECT,
+      menu:
+        bootstrap.issue_triage === true
+          ? [{ label: 'Issue triage', href: '/admin/issues/triage' }]
+          : undefined,
+    },
+    notice: (page) => <MirrorGapNote gap={page?.mirrorGap ?? []} />,
+    searchPlaceholder: 'Title, message, reporter or #number…',
+    table: {
+      basePath: '/admin/issues' + stringifySearch({ q: search.q, status: search.status }),
+    },
+    messages: { loading: 'Loading reports…', empty: 'No reports.' },
+    panel: {
+      viewer: () => 'admin',
+      responder: { trackedNotice: true },
+      actions: (detail, responderPanel) =>
+        detail ? (
+          <>
+            {responderPanel}
+            <IssueAdminPanel
+              detail={detail}
+              showResolve={!detail.triage}
+              onResolve={(note) => resolve.mutate(note)}
+              resolving={resolve.isPending}
+              onUnlink={(reason) => unlink.mutate(reason)}
+              unlinking={unlink.isPending}
+              onAwaitingReporter={(waiting) => awaiting.mutate(waiting)}
+              awaitingReporterPending={awaiting.isPending}
+            />
+          </>
+        ) : null,
+    },
   })
 
-  useEffect(() => {
-    if (issues.error) toast('Failed to load: ' + humanError(issues.error), 'error')
-  }, [issues.error])
-
-  const rows = issues.data?.rows
-  const showCategory =
-    issues.data?.categorizes ?? (rows ?? []).some((r) => Boolean(r.external_category))
-
   return (
-    <IndexPage
-      header={{
-        eyebrow: `${brandNames(bootstrap.instance).full} Content`,
-        title: 'Issue reports',
-        subtitle: SUBJECT,
-        menu:
-          bootstrap.issue_triage === true
-            ? [{ label: 'Issue triage', href: '/admin/issues/triage' }]
-            : undefined,
-      }}
-      notice={<MirrorGapNote gap={issues.data?.mirrorGap ?? []} />}
-      search={{
-        label: 'Search reports',
-        placeholder: 'Title, message, reporter or #number…',
-        value: term,
-        onChange: setTerm,
-        server: true,
-      }}
-      filter={
-        <ExclusiveFacetFilter
-          facet={STATUS_FACET}
-          value={status}
-          onChange={(next) => setStatus(next as IssueQueueStatus)}
-        />
-      }
-      query={{
-        data: rows,
-        isPending: issues.isPending,
-        isError: issues.isError,
-        error: issues.error,
-      }}
-      body={{
-        columns: issueColumns(showCategory, {
-          basePath: '/admin/issues',
-          showTeam: (rows ?? []).some((r) => r.responder != null),
-          showTicket:
-            issues.data?.categorizes === true || (rows ?? []).some((r) => Boolean(r.external_key)),
-          onOpen: (r) => openReport(r.id),
-        }),
-        rowKey: (r: IssueQueueRow) => r.id,
-        onRowActivate: (r: IssueQueueRow) => openReport(r.id),
-        tableExtraClassName: 'iss-table',
-        messages: {
-          loading: 'Loading reports…',
-          empty: 'No reports.',
-          failed: issues.error ? 'Failed to load: ' + issues.error.message : undefined,
-        },
-      }}
-    >
-      <SidePanel
-        open={openId !== undefined}
-        onOpenChange={(open) => !open && openReport(null)}
-        title={issueDetailTitle(detail.data)}
-        subtitle={issueDetailSubtitle(detail.data)}
-      >
-        <IssueDetailSheetBody
-          detail={detail.data}
-          loading={detail.isPending}
-          failed={detail.isError ? detail : null}
-          composer={composer}
-          viewer="admin"
-          participantsPanel={participantsPanel}
-          onOpenReport={openReport}
-          adminPanel={
-            detail.data ? (
-              <>
-                {responderPanel}
-                <IssueAdminPanel
-                  detail={detail.data}
-                  showResolve={!detail.data.triage}
-                  onResolve={(note) => resolve.mutate(note)}
-                  resolving={resolve.isPending}
-                  onUnlink={(reason) => unlink.mutate(reason)}
-                  unlinking={unlink.isPending}
-                  onAwaitingReporter={(waiting) => awaiting.mutate(waiting)}
-                  awaitingReporterPending={awaiting.isPending}
-                />
-              </>
-            ) : null
-          }
-        />
-      </SidePanel>
+    <IndexPage<IssueQueueRow> {...list.props} search={list.search}>
+      {list.body}
     </IndexPage>
   )
 }

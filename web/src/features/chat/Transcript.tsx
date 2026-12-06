@@ -1,9 +1,11 @@
+import type { ReadPrivateDocumentQuery } from './PrivateDocumentAnswers'
 import type { ApiClient } from '../../api/client'
-import { ChatThinking, chatReading } from '../../patterns'
+import { ChatThinking, ChatTimeMark, chatReading } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
 import { AgentExchangeLine } from './AgentExchangeLine'
+import { isAutomaticMessage } from './automaticMessage'
 import { exchangePlan } from './agentExchange'
 import type { SendFeedback } from './AnswerFooter'
 import type { SendBadAnswer } from './badAnswer'
@@ -16,15 +18,15 @@ import {
 } from './AssistantMessage'
 import type { Citations } from './citation'
 import { ContextClearedDivider } from './ContextClearedDivider'
+import { ContinuedFromDivider } from './ContinuedFromDivider'
 import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
-import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
+import type { ChatNotice, ContinuedFrom, TranscriptItem, TranscriptState } from './model'
 import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
 import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
-import { NoticeRow } from './NoticeRow'
-import { openSetupIndex } from './openSetup'
+import { NoticeRow, type PluginCheckActions } from './NoticeRow'
 import type { OpenDataApp } from './DataAppRows'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns, postedRunId } from './runCards'
@@ -34,6 +36,7 @@ import { standingByMessage } from './standing'
 import { StandingLine } from './StandingLine'
 import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
+import { askNotSentYet } from './transcriptReducer'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { SettingsChangesClient } from '../settings-changes/api'
@@ -41,8 +44,11 @@ import type { ConversationalAgentsClient } from '../conversational-agents/api'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
 import type { PackageAccessClient } from '../package-access/api'
+import { timeMarks } from './timeMarks'
 import { UserMessage, type Viewer } from './UserMessage'
+import { AnswerBubblesContext } from './TextBubble'
 import { PICKED_PREFIX } from '../chat-connections/pickedCards'
+import { useBrand } from '../../brand'
 
 const OLDER_TRIGGER_PX = 160
 const OVERFLOW_SLACK_PX = 40
@@ -59,19 +65,21 @@ export interface TranscriptProps {
   onRetry: (clientMsgId: string) => void
   onDiscard: (clientMsgId: string) => void
   onContinue: (() => void) | null
+  pluginCheck?: PluginCheckActions | null
   onFeedback: SendFeedback
   onAskAgain: (() => void) | null
+  onSetupEngine?: (() => void) | null
   onAskAgainMessage?: ((clientMsgId: string) => void) | null
   decisionHandlers: DecisionHandlers
   notes: NotesContext
   suggest: Suggest | null
-  setupChoices?: boolean
   artifactCards: ArtifactCards | null
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   workflowRunCards?: WorkflowRunCardClient
+  readPrivateDocumentQuery?: ReadPrivateDocumentQuery
   packageAccess?: PackageAccessClient
   fileChips: FileChipsContext | null
   citations: Citations | null
@@ -86,6 +94,9 @@ export interface TranscriptProps {
   canFixAnswer?: boolean
   resultOnly?: boolean
   waitingLabel?: string | null
+  onContinueTopic?: (turnId: string) => void
+  onOpenContinuedSource?: (continued: ContinuedFrom) => void
+  answerBubbles?: boolean
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -97,6 +108,37 @@ const isAnswering = (state: TranscriptState) => {
     last.message.parts.length > 0 &&
     state.activity === null
   )
+}
+
+const queuedMessages = (state: TranscriptState) => {
+  const queued = new Set<string>()
+  if (!state.turnInFlight) return queued
+  const pending = new Set(state.queuedTurnIds ?? [])
+  let busy = false
+  for (const item of state.items) {
+    if (item.kind !== 'message' || item.message.role !== 'user' || item.message.steering) continue
+    const { message } = item
+    if (message.stopConfirmed || message.status === 'failed') continue
+    const turnId = message.turnId
+    if (message.waiting || (busy && turnId !== undefined && pending.has(turnId)))
+      queued.add(message.id)
+    if (turnId !== undefined && (turnId === state.activeTurnId || pending.has(turnId))) busy = true
+  }
+  return queued
+}
+
+const thinkingSlot = (items: readonly TranscriptItem[], queued: ReadonlySet<string>) => {
+  let start = items.length
+  while (start > 0) {
+    const item = items[start - 1]
+    if (item?.kind !== 'message' || item.message.role !== 'user' || item.message.steering) break
+    start -= 1
+  }
+  for (let index = start; index < items.length; index += 1) {
+    const item = items[index]
+    if (item?.kind === 'message' && queued.has(item.message.id)) return index
+  }
+  return items.length
 }
 
 const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant') => {
@@ -118,9 +160,11 @@ const itemKey = (item: TranscriptItem | undefined) =>
       ? item.notice.id
       : item.kind === 'cleared'
         ? `cleared-${item.cleared.id}`
-        : item.kind === 'admin_change_done'
-          ? `admin-change-done-${item.requestId}`
-          : item.message.id
+        : item.kind === 'continued'
+          ? `continued-${item.continued.id}`
+          : item.kind === 'admin_change_done'
+            ? `admin-change-done-${item.requestId}`
+            : item.message.id
     : ''
 
 const POINTER_FOCUS_MS = 100
@@ -144,19 +188,21 @@ export const Transcript = ({
   onRetry,
   onDiscard,
   onContinue,
+  pluginCheck = null,
   onFeedback,
   onAskAgain,
+  onSetupEngine = null,
   onAskAgainMessage = null,
   decisionHandlers,
   notes,
   suggest,
-  setupChoices = false,
   artifactCards,
   scheduleProposals,
   settingsChanges,
   conversationalAgents,
   chatConnections,
   workflowRunCards,
+  readPrivateDocumentQuery,
   packageAccess,
   fileChips,
   citations,
@@ -169,9 +215,13 @@ export const Transcript = ({
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
+  onContinueTopic,
+  onOpenContinuedSource,
   resultOnly = false,
   waitingLabel = null,
+  answerBubbles = false,
 }: TranscriptProps) => {
+  const brand = useBrand()
   const tail = state.items[state.items.length - 1]
   const busy =
     tail?.kind === 'message' && (tail.message.streaming === true || tail.message.role === 'user')
@@ -180,7 +230,7 @@ export const Transcript = ({
   const viewBlocked = suggest?.disabled
     ? (suggest.disabledReason ?? 'Not available in this chat')
     : busy
-      ? 'Wait for Agnes to finish this answer'
+      ? `Wait for ${brand.full} to finish this answer`
       : undefined
   const canAsk = suggest !== null && suggest !== undefined
   const viewAsk = useMemo<ViewAsk | undefined>(
@@ -204,6 +254,7 @@ export const Transcript = ({
     [state.items, state.liveStanding],
   )
   const exchanges = useMemo(() => exchangePlan(state.items), [state.items])
+  const marks = useMemo(() => timeMarks(state.items), [state.items])
   const placedRuns = useMemo(
     () =>
       placeRuns(
@@ -248,20 +299,26 @@ export const Transcript = ({
         const view = viewByKey.get(entry.key)
         return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} api={runCardApi} />] : []
       })
-  const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
+  const thinking =
+    state.turnInFlight && !isAnswering(state) && waitingOn(state) === null && !askNotSentYet(state)
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
-  const newest = state.items.at(-1)
+  const queued = queuedMessages(state)
+  const slot = thinkingSlot(state.items, queued)
+  const thinkingAt = slot >= from ? slot : state.items.length
+  const before = state.items[thinkingAt - 1]
   const ownStatus =
-    newest?.kind === 'message' &&
-    newest.message.role === 'assistant' &&
-    newest.message.streaming === true
+    before?.kind === 'message' &&
+    before.message.role === 'assistant' &&
+    before.message.streaming === true
+  const thinkingLine = thinking && !ownStatus && (
+    <ChatThinking
+      label={waiting ?? activityLabel(state.activity)}
+      moment={waiting ? 'connecting' : activityMoment(state.activity)}
+    />
+  )
   const shown = state.items.slice(from)
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
-  const setupAt = useMemo(
-    () => (setupChoices ? openSetupIndex(state.items) : -1),
-    [setupChoices, state.items],
-  )
   const anchor = useRef({ first: '', height: 0 })
   const wasAnswering = useRef(false)
   const answerLive = isAnswering(state)
@@ -321,6 +378,16 @@ export const Transcript = ({
     if (item.kind === 'admin_change_done') {
       return <AdminChangeDoneRow key={itemKey(item)} item={item} />
     }
+    if (item.kind === 'continued') {
+      const continued = item.continued
+      return (
+        <ContinuedFromDivider
+          key={itemKey(item)}
+          continued={continued}
+          onView={onOpenContinuedSource ? () => onOpenContinuedSource(continued) : null}
+        />
+      )
+    }
     if (item.kind === 'notice') {
       return (
         <NoticeRow
@@ -328,6 +395,7 @@ export const Transcript = ({
           inline
           notice={item.notice}
           onContinue={index > lastUser ? onContinue : null}
+          pluginCheck={index > lastUser ? pluginCheck : null}
           onRetry={
             index <= lastUser
               ? null
@@ -337,6 +405,7 @@ export const Transcript = ({
                   ? () => onAskAgainMessage(item.notice.askAgainId ?? '')
                   : onAskAgain
           }
+          onSetupEngine={onSetupEngine}
         />
       )
     }
@@ -349,9 +418,16 @@ export const Transcript = ({
           {(step?.rows ?? []).map((exchange) => (
             <AgentExchangeLine key={exchange.key} exchange={exchange} identity={identity} />
           ))}
-          {!step?.hidden && (
+          {!step?.hidden && !isAutomaticMessage(message, viewer) && (
             <UserMessage
-              message={message}
+              message={
+                queued.has(message.id) &&
+                !message.waiting &&
+                message.status !== 'sending' &&
+                !message.stopConfirmed
+                  ? { ...message, waiting: true }
+                  : message
+              }
               viewer={viewer}
               onRetry={onRetry}
               onDiscard={onDiscard}
@@ -374,9 +450,6 @@ export const Transcript = ({
           }
           identity={identity}
           onFeedback={onFeedback}
-          onAskAgain={
-            !message.producerRunId && index === lastAnswer && onAskAgain ? onAskAgain : undefined
-          }
           latest={index === lastAnswer}
           failed={
             message.status === 'failed' ||
@@ -391,7 +464,6 @@ export const Transcript = ({
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
-          setupSuggest={index === setupAt && suggest ? suggest : undefined}
           viewAsk={viewAsk}
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}
@@ -399,6 +471,7 @@ export const Transcript = ({
           conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
           workflowRunCards={workflowRunCards}
+          readPrivateDocumentQuery={readPrivateDocumentQuery}
           packageAccess={packageAccess}
           chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
@@ -409,6 +482,11 @@ export const Transcript = ({
           pinToHome={pinToHome}
           onBadAnswer={onBadAnswer}
           canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
+          onContinueTopic={
+            onContinueTopic && message.turnId && !message.producerRunId
+              ? () => onContinueTopic(message.turnId!)
+              : undefined
+          }
           resultOnly={resultOnly}
           exchangeAt={
             rowsAt && rowsAt.size > 0
@@ -433,7 +511,7 @@ export const Transcript = ({
     )
   }
 
-  return (
+  const frame = (
     <div className="chat-transcript-frame tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
       <div
         ref={ref}
@@ -443,6 +521,7 @@ export const Transcript = ({
           if (hidden > (hideAbove ? clearedAt : 0)) flush()
           else if (hasOlder && !hideAbove) onOlder()
         }}
+        data-answer-bubbles={answerBubbles ? '' : undefined}
         className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
         tabIndex={scrollable ? 0 : -1}
@@ -471,20 +550,24 @@ export const Transcript = ({
         inert={revalidating}
       >
         <div className="tw:mx-auto tw:flex tw:flex-col tw:gap-6" style={chatReading}>
-          {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
+          {topNotice && (
+            <NoticeRow
+              notice={topNotice}
+              onContinue={null}
+              onRetry={null}
+              onSetupEngine={onSetupEngine}
+            />
+          )}
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>
+              {offset + from === thinkingAt && thinkingLine}
               {cardsAt(offset + from)}
+              {marks.has(offset + from) && <ChatTimeMark value={marks.get(offset + from) ?? ''} />}
               {renderItem(item, offset + from)}
             </Fragment>
           ))}
           {cardsAt(END)}
-          {thinking && !ownStatus && (
-            <ChatThinking
-              label={waiting ?? activityLabel(state.activity)}
-              moment={waiting ? 'connecting' : activityMoment(state.activity)}
-            />
-          )}
+          {thinkingAt === state.items.length && thinkingLine}
         </div>
       </div>
       <JumpToLatest
@@ -495,5 +578,8 @@ export const Transcript = ({
         className="chat-jump-latest tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
       />
     </div>
+  )
+  return (
+    <AnswerBubblesContext.Provider value={answerBubbles}>{frame}</AnswerBubblesContext.Provider>
   )
 }

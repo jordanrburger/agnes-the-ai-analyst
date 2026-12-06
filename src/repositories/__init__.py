@@ -126,6 +126,7 @@ __all__ = [
     "usage_repo",
     # Per-turn token usage (incl. prompt cache) — Postgres-only
     "usage_turns_repo",
+    "usage_days_repo",
     "reports_repo",
     # Store / marketplace
     "marketplace_registry_repo",
@@ -169,7 +170,9 @@ __all__ = [
     "file_corpora_repo",
     "corpus_files_repo",
     "corpus_chunks_repo",
+    "corpus_mentions_repo",
     "corpus_file_sources_repo",
+    "document_reader_access_repo",
     "corpus_file_events_repo",
     # Node graph over Collections
     "graph_repo",
@@ -191,6 +194,8 @@ __all__ = [
     # External SSO login (design 2026-08-28)
     "sso_config_repo",
     "user_external_identities_repo",
+    "account_merges_repo",
+    "account_email_changes_repo",
     # Agent registry (v103) — the Library's agent items
     "agents_repo",
     "agent_instruction_revisions_repo",
@@ -246,6 +251,7 @@ __all__ = [
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
+    "memory_signal_placements_repo",
     "semantic_annotations_repo",
     "semantic_dataset_links_repo",
     "memory_items_repo",
@@ -255,6 +261,7 @@ __all__ = [
     "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
+    "brain_score_repo",
     "memory_open_questions_repo",
     "memory_question_asks_repo",
     "decision_offers_repo",
@@ -320,6 +327,7 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_deployments_repo",
+    "data_app_screenshots_repo",
     "data_app_jobs_repo",
     "access_policy_writers_repo",
     "data_app_usage_repo",
@@ -342,6 +350,7 @@ __all__ = [
     "artifact_spaces_repo",
     "product_events_repo",
     "ops_export_repo",
+    "instance_mirror_repo",
     "artifact_access_requests_repo",
     "artifact_ownership_transfers_repo",
     "artifact_comments_repo",
@@ -352,6 +361,7 @@ __all__ = [
     "artifact_data_repo",
     "artifact_reads_repo",
     "artifact_visits_repo",
+    "knowledge_imports_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "data_app_alerts_repo",
@@ -361,6 +371,7 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_recent_opens_repo",
+    "artifact_prepared_numbers_repo",
     "artifact_reader_drafts_repo",
     "artifact_response_receipts_repo",
     "artifact_thumbs_repo",
@@ -454,6 +465,8 @@ __all__ = [
     "push_deliveries_repo",
     "chat_card_facts_repo",
     "fast_path_decisions_repo",
+    "brain_test_data_repo",
+    "brain_test_held_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "daily_budget_topups_repo",
@@ -463,9 +476,7 @@ __all__ = [
     "home_pins_repo",
     "nav_pins_repo",
     "app_menu_sections_repo",
-    "data_app_signals_repo",
     "agent_flags_repo",
-    "user_agent_listings_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -822,6 +833,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     # Crawler-anchor mapping (fact-graph-over-Collections §6 prerequisite) —
     # PG-only, A3 ratchet: no DuckDB backend.
+    "document_reader_access": {
+        PG: ("src.repositories.document_reader_access_pg", "DocumentReaderAccessPgRepository"),
+    },
     "corpus_file_sources": {
         PG: ("src.repositories.corpus_file_sources_pg", "CorpusFileSourcesPgRepository"),
     },
@@ -899,6 +913,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_external_identities": {
         PG: ("src.repositories.user_external_identities_pg", "UserExternalIdentitiesPgRepository"),
+    },
+    "account_merges": {
+        PG: ("src.repositories.account_merges_pg", "AccountMergesPgRepository"),
+    },
+    "account_email_changes": {
+        PG: ("src.repositories.account_email_changes_pg", "AccountEmailChangesPgRepository"),
     },
     "connection_access_requests": {
         PG: ("src.repositories.connection_access_requests_pg", "ConnectionAccessRequestsPgRepository"),
@@ -978,6 +998,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "search_index": {
         PG: ("src.repositories.search_index_pg", "SearchIndexPgRepository"),
+    },
+    "corpus_mentions": {
+        PG: ("src.repositories.corpus_mentions_pg", "CorpusMentionsPgRepository"),
     },
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
@@ -1065,6 +1088,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "usage_turns": {
         PG: ("src.repositories.usage_turns_pg", "UsageTurnsPgRepository"),
     },
+    "usage_days": {
+        PG: ("src.repositories.usage_days_pg", "UsageDaysPgRepository"),
+    },
     # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY, A3
     # ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend; the ledger sink
@@ -1126,6 +1152,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_signals": {
         PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
     },
+    "memory_signal_placements": {
+        PG: ("src.repositories.memory_signal_placements_pg", "MemorySignalPlacementsPgRepository"),
+    },
     "semantic_annotations": {
         PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
     },
@@ -1152,6 +1181,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_checks": {
         PG: ("src.repositories.memory_checks_pg", "MemoryChecksPgRepository"),
+    },
+    "brain_score": {
+        PG: ("src.repositories.brain_score_pg", "BrainScoreRepository"),
     },
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
@@ -1321,6 +1353,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
     },
+    "data_app_screenshots": {
+        PG: ("src.repositories.data_app_screenshots_pg", "DataAppScreenshotsPgRepository"),
+    },
     "access_policy_writers": {
         PG: ("src.repositories.access_policy_writers_pg", "AccessPolicyWritersPgRepository"),
     },
@@ -1372,6 +1407,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "ops_export": {
         PG: ("src.repositories.ops_export_pg", "OpsExportPgRepository"),
     },
+    "instance_mirror": {
+        PG: ("src.repositories.instance_mirror_pg", "InstanceMirrorPgRepository"),
+    },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
     },
@@ -1416,6 +1454,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_visits": {
         PG: ("src.repositories.artifact_visits_pg", "ArtifactVisitsPgRepository"),
+    },
+    "knowledge_imports": {
+        PG: ("src.repositories.knowledge_imports_pg", "KnowledgeImportsPgRepository"),
     },
     "artifact_webhooks": {
         PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
@@ -1513,6 +1554,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_recent_opens": {
         PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
+    },
+    "artifact_prepared_numbers": {
+        PG: ("src.repositories.artifact_prepared_numbers_pg", "ArtifactPreparedNumbersPgRepository"),
     },
     "artifact_sheet_drafts": {
         PG: ("src.repositories.artifact_sheet_drafts_pg", "ArtifactSheetDraftsPgRepository"),
@@ -1696,6 +1740,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "fast_path_decisions": {
         PG: ("src.repositories.fast_path_decisions_pg", "FastPathDecisionsPgRepository"),
     },
+    "brain_test_data": {
+        PG: ("src.repositories.brain_test_data_pg", "BrainTestDataPgRepository"),
+    },
+    "brain_test_held": {
+        PG: ("src.repositories.brain_test_held_pg", "BrainTestHeldPgRepository"),
+    },
     "push_deliveries": {
         PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
     },
@@ -1738,14 +1788,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "app_menu_sections": {
         PG: ("src.repositories.app_menu_sections_pg", "AppMenuSectionsPgRepository"),
     },
-    "data_app_signals": {
-        PG: ("src.repositories.data_app_signals_pg", "DataAppSignalsPgRepository"),
-    },
     "agent_flags": {
         PG: ("src.repositories.agent_flags_pg", "AgentFlagsPgRepository"),
-    },
-    "user_agent_listings": {
-        PG: ("src.repositories.user_agent_listings_pg", "UserAgentListingsPgRepository"),
     },
     "monitoring": {
         PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
@@ -1971,6 +2015,10 @@ def usage_turns_repo() -> Any:
     return _build("usage_turns")
 
 
+def usage_days_repo() -> Any:
+    return _build("usage_days")
+
+
 def reports_repo() -> Any:
     return _build("reports")
 
@@ -2127,6 +2175,14 @@ def corpus_chunks_repo() -> Any:
     return _build("corpus_chunks")
 
 
+def corpus_mentions_repo() -> Any:
+    return _build("corpus_mentions")
+
+
+def document_reader_access_repo() -> Any:
+    return _build("document_reader_access")
+
+
 def corpus_file_sources_repo() -> Any:
     """Crawler-anchor mapping (fact-graph-over-Collections §6). PG-only —
     raises ``RequiresPostgresBackend`` on a DuckDB-backed instance."""
@@ -2232,6 +2288,14 @@ def user_external_identities_repo() -> Any:
     (design 2026-08-28). PG-only — raises ``RequiresPostgresBackend`` on a
     DuckDB-backed instance."""
     return _build("user_external_identities")
+
+
+def account_merges_repo() -> Any:
+    return _build("account_merges")
+
+
+def account_email_changes_repo() -> Any:
+    return _build("account_email_changes")
 
 
 def connection_access_requests_repo() -> Any:
@@ -2393,6 +2457,10 @@ def memory_signals_repo() -> Any:
     return _build("memory_signals")
 
 
+def memory_signal_placements_repo() -> Any:
+    return _build("memory_signal_placements")
+
+
 def semantic_annotations_repo() -> Any:
     return _build("semantic_annotations")
 
@@ -2427,6 +2495,10 @@ def memory_item_usage_repo() -> Any:
 
 def memory_checks_repo() -> Any:
     return _build("memory_checks")
+
+
+def brain_score_repo() -> Any:
+    return _build("brain_score")
 
 
 def memory_open_questions_repo() -> Any:
@@ -2684,6 +2756,10 @@ def data_app_deployments_repo() -> Any:
     return _build("data_app_deployments")
 
 
+def data_app_screenshots_repo() -> Any:
+    return _build("data_app_screenshots")
+
+
 def data_app_jobs_repo() -> Any:
     return _build("data_app_jobs")
 
@@ -2715,6 +2791,10 @@ def product_events_repo() -> Any:
 
 def ops_export_repo() -> Any:
     return _build("ops_export")
+
+
+def instance_mirror_repo() -> Any:
+    return _build("instance_mirror")
 
 
 def artifact_access_requests_repo() -> Any:
@@ -2784,6 +2864,10 @@ def artifact_visits_repo() -> Any:
     return _build("artifact_visits")
 
 
+def knowledge_imports_repo() -> Any:
+    return _build("knowledge_imports")
+
+
 def artifact_webhooks_repo() -> Any:
     """Per-artifact change webhooks (PG-only)."""
     return _build("artifact_webhooks")
@@ -2824,6 +2908,10 @@ def artifact_follows_repo() -> Any:
 def artifact_recent_opens_repo() -> Any:
     """Each person's own history of artifacts they opened (PG-only)."""
     return _build("artifact_recent_opens")
+
+
+def artifact_prepared_numbers_repo() -> Any:
+    return _build("artifact_prepared_numbers")
 
 
 def artifact_sheet_drafts_repo() -> Any:
@@ -3167,6 +3255,14 @@ def fast_path_decisions_repo() -> Any:
     return _build("fast_path_decisions")
 
 
+def brain_test_data_repo() -> Any:
+    return _build("brain_test_data")
+
+
+def brain_test_held_repo() -> Any:
+    return _build("brain_test_held")
+
+
 def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
 
@@ -3219,16 +3315,8 @@ def app_menu_sections_repo() -> Any:
     return _build("app_menu_sections")
 
 
-def data_app_signals_repo() -> Any:
-    return _build("data_app_signals")
-
-
 def agent_flags_repo() -> Any:
     return _build("agent_flags")
-
-
-def user_agent_listings_repo() -> Any:
-    return _build("user_agent_listings")
 
 
 def monitoring_repo() -> Any:

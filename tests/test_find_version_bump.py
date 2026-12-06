@@ -35,12 +35,6 @@ def _run(repo: Path, before: str, head: str, capsys: pytest.CaptureFixture[str])
     return code, dict(line.split("=", 1) for line in out.splitlines())
 
 
-def test_a_push_carrying_only_the_cut_tags_it(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    before = _commit(repo, "1.3.0", "base")
-    cut = _commit(repo, "1.4.0", "release: 1.4.0")
-    assert _run(repo, before, cut, capsys) == (0, {"run": "true", "tag": "v1.4.0", "target": cut})
-
-
 def test_a_batched_push_tags_the_cut_not_the_head(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     before = _commit(repo, "1.3.0", "base")
     cut = _commit(repo, "1.4.0", "release: 1.4.0")

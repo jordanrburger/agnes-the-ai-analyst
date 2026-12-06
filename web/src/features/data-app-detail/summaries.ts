@@ -1,8 +1,9 @@
 import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
+import { ownerNameOf, readsAs, whoCanOpen } from './accessWords'
+import type { components } from '../../api/schema'
 import type {
   AgentAccess,
-  AppSignals,
   DataAppDetail,
   DataAppFilesList,
   DataAppJob,
@@ -36,10 +37,17 @@ export const agentsSummary = (access: AgentAccess): string => {
   return joined('On', pluralize(allowed.length, 'agent'))
 }
 
-export const signalsSummary = (signals: AppSignals): string =>
-  signals.declared && signals.kinds.length > 0
-    ? pluralize(signals.kinds.length, 'signal')
-    : 'None declared'
+export const accessSummary = (app: Pick<DataAppDetail, 'visibility'>): string =>
+  whoCanOpen(app.visibility)
+
+export const identitySummary = (app: DataAppDetail): string =>
+  readsAs({
+    dataIdentity: app.data_identity,
+    isOwner: app.my_role === 'owner',
+    ownerName: ownerNameOf(app),
+    serviceAccountName: app.service_account?.name ?? null,
+    serviceAccountActive: app.service_account?.active ?? null,
+  })
 
 const sizeWord = (app: Pick<DataAppDetail, 'size' | 'resources'>): string | null => {
   const word = app.size ? SIZE_WORDS[app.size] : undefined
@@ -91,3 +99,25 @@ export const filesSummary = (files: DataAppFilesList): string =>
   files.count === 0
     ? 'No files'
     : joined(pluralize(files.count, 'file'), formatBytes(files.total_bytes))
+
+type Alerts = components['schemas']['DataAppAlertsOut']
+
+export const alertsSummary = (
+  { settings, slack_channels, webhooks }: Alerts,
+  brand: string,
+): string => {
+  if (settings.events.length === 0) return 'Off'
+  const activeHooks = webhooks.filter(
+    (hook) => hook.active && hook.events.some((event) => settings.events.includes(event)),
+  ).length
+  const destinations = joined(
+    settings.bell ? `${brand} bell` : null,
+    settings.telegram && settings.telegram_status === 'ready' ? 'Telegram' : null,
+    slack_channels.length > 0 ? pluralize(slack_channels.length, 'Slack channel') : null,
+    activeHooks > 0 ? pluralize(activeHooks, 'webhook') : null,
+  )
+  return destinations || 'Off'
+}
+
+export const appMenuSummary = (shown: boolean): string =>
+  shown ? 'Shown in the left menu' : 'Not in the left menu'

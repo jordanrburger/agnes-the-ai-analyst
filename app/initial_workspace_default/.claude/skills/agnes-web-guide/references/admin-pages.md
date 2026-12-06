@@ -47,6 +47,10 @@ who receives it:
   `POST /api/admin/register-table`).
 - `/admin/data-packages` — bundle tables into packages and grant them to
   groups; this is what fills analysts' stacks.
+- `/admin/brain` — the Brain at a glance for admins: health (Brain Score,
+  what waits for a person, conversations analysed, Brain used in answers)
+  and a map of every Brain page, admin pages included, under its part.
+  Shown when the `brain_home` switch is on.
 - `/admin/semantic-layer` — the instance-wide metric/glossary registry, and
   whether what was imported is complete and healthy: coverage, health
   checks, mutes, feedback.
@@ -82,7 +86,7 @@ who receives it:
   so "what files exist here and whose are they" is answerable without opening
   any of them. Names, formats and sizes only; nothing on this page shows file
   contents. Its **View a page as them** button goes one step further and
-  opens Agnes with that person's access, read-only, behind a banner with a
+  opens {{ brand }} with that person's access, read-only, behind a banner with a
   one-click exit — every write is refused while it is on, and it never
   confers admin authority (viewing as another admin included).
 
@@ -116,7 +120,7 @@ who receives it:
   - Source gaps (`/admin/improvement/source-gaps`, admins only): open
     semantic-layer proposals and the annotations already written.
   - Data requests (`/admin/improvement/data-requests`, admins only, when Can't-Answer
-    Reports are on): data that is not in Agnes, one request per missing thing,
+    Reports are on): data that is not in {{ brand }}, one request per missing thing,
     gathered from what agents reported when they could not answer. Resolve one
     as added, a duplicate or declined.
   - Open questions (`/admin/improvement/questions`, admins only): what people
@@ -143,7 +147,7 @@ who receives it:
     Categories a daily check found with low success, recurring missing
     knowledge or repeated teaching, open ones apart from closed ones. Dismiss
     one from its row; a finding closes itself once its condition stays clear
-    for a full window. With `agent_instruction_proposals` also on, it lists
+    for a full window. It also lists
     named agents with low success on the same Topics too, each with whether it
     qualifies for an Instruction Proposal. `agnes admin session-analysis
     findings list|dismiss` does the same from the CLI.
@@ -179,7 +183,7 @@ who receives it:
   pending" chip that leads there.
 - `/admin/service-workflows` — what runs for the whole instance: the service
   workflows (each with its last and next run; New service workflow creates
-  one) and, read-only, Agnes's built-in jobs grouped by area with their
+  one) and, read-only, {{ brand }}'s built-in jobs grouped by area with their
   schedule and last run (a failed one is marked and links to its Inbox
   alert). A service workflow opens at `/admin/service-workflows/{id}`.
 - `/admin/store/lint` — advisory quality findings on published skills (body
@@ -195,6 +199,11 @@ who receives it:
   each responder's open reports and how long the oldest has waited, the
   reports waiting for triage, and how often triage was unsure or failed
   over the last 7 days.
+- `/admin/issues/connectors`: Issue Connectors, each one with its status,
+  settings, when it last read its feed and events not yet posted. **New Issue Connector**
+  creates one and shows its token once; a row's menu edits its settings,
+  rotates its token (earlier tokens stop working), resumes filing and
+  resyncs it. Shown wherever `/admin/issues` is.
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
 anyone to one without checking `/admin/server-config` first. Each is one flag
@@ -282,7 +291,7 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   previews there, each with a reason. Shown while Artifacts is on.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the
-  chat and analyst corpora. Off by default (`session_analysis.enabled`).
+  chat and analyst corpora. On by default; an admin can turn it off (`session_analysis.enabled`).
 
 ## API documentation (sidebar footer)
 

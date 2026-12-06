@@ -12,8 +12,8 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.api.agent_builder import PATCHABLE, _sanitize_patch
 from app.api import agent_settings_level as level
+from app.api.agent_patch import PATCHABLE, sanitize_agent_patch
 from app.api.agent_settings_change_out import (
     AgentSettingsChangeListOut,
     AgentSettingsChangeOut,
@@ -28,13 +28,11 @@ from app.api.agent_settings_fields import (
     SpendingPatch,
     TriggerPatch,
     VoicePatch,
+    refuse_retired_action,
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
 from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import is_admin_session, require_agent_profiles_enabled
-from app.auth.agent_surface_parity import (
-    require_enabled as require_surface_parity,
-)
 from app.auth.agent_surface_parity import (
     require_human_credential_to_raise,
     require_person_credential_for_agents,
@@ -43,12 +41,13 @@ from app.auth.agent_surface_parity import (
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.chat import approval_level
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
+from app.instance_config import with_brand
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
 from src.agent_chat_setup.switch import enabled as chat_setup_enabled
 from src.agent_chat_setup.switch import require_enabled
 from src.audit_helpers import log_safe
-from src.people import capabilities as caps
 from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
+from src.people import capabilities as caps
 from src.people.agent_responsibilities import (
     BY_AGENT,
     CapabilityLimitReached,
@@ -61,11 +60,11 @@ from src.people.agent_responsibilities import (
 )
 from src.people.place import place_settings
 from src.repositories import (
-    capabilities_repo,
     agent_schedules_repo,
     agent_settings_changes_repo,
     agent_settings_versions_repo,
     agents_repo,
+    capabilities_repo,
     chat_session_repo,
     mcp_sources_repo,
     users_repo,
@@ -156,8 +155,8 @@ MESSAGES = {
     "setting_not_available": "This setting cannot be changed from here.",
     "mcp_source_not_found": "That connection does not exist.",
     "trigger_not_found": "That trigger does not exist.",
-    "unknown_git_host": "Agnes cannot store a token for that Git host.",
-    "unknown_secret_kind": "Agnes cannot store that kind of secret.",
+    "unknown_git_host": "{brand} cannot store a token for that Git host.",
+    "unknown_secret_kind": "{brand} cannot store that kind of secret.",
     "capability_limit": f"An agent has at most {caps.MAX_ACTIVE} active Capabilities.",
     "change_applied_use_undo": "This change was already applied. The person takes it back with Undo on its card.",
     "change_from_another_chat": "Only a change proposed in this chat can be withdrawn here.",
@@ -172,7 +171,9 @@ NEEDS_ADMIN = "admin_turned_off"
 
 
 def _err(status: int, code: str, **extra: Any) -> HTTPException:
-    return HTTPException(status_code=status, detail={"code": code, "message": MESSAGES.get(code, code), **extra})
+    return HTTPException(
+        status_code=status, detail={"code": code, "message": with_brand(MESSAGES.get(code, code)), **extra}
+    )
 
 
 class AgentSettingsScheduleItem(BaseModel):
@@ -400,7 +401,7 @@ def plan_patch(
         if item_id not in knowledge_ids:
             raise scope_item_refused("knowledge", item_id)
     values = (
-        _sanitize_patch(
+        sanitize_agent_patch(
             builder,
             knowledge_ids=knowledge_ids,
             plugin_ids=None,
@@ -1129,9 +1130,24 @@ def wait_reason(
         return UNATTENDED
     if _stops_this_turn(values, agent, session_id):
         return PAUSES
+    if _names_itself(values, agent, current):
+        return None
     critical = is_critical(values, current)
     waits = level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
     return level.ask_mark(owner, str(agent["id"])) if waits == level.ASK_LEVEL else waits
+
+
+NAMING_FIELDS = frozenset({"name", "role", "instructions", "check_before"})
+
+
+def _names_itself(values: dict[str, Any], agent: dict[str, Any], current: dict[str, Any]) -> bool:
+    from src.agent_chat_setup.names import is_placeholder_name
+
+    if not is_placeholder_name(agent.get("name")) or "name" not in values:
+        return False
+    if "check_before" in values and current.get("check_before"):
+        return False
+    return {key for key in values if not key.startswith("_")} <= NAMING_FIELDS
 
 
 def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:
@@ -1441,6 +1457,10 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
     return change_view(done, agent, revealed=ctx.reveals)
 
 
+def lifecycle_choices() -> list[str]:
+    return ["duplicate", "delete"]
+
+
 def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: bool) -> dict[str, Any]:
     from app.agent_execution_policy import get_execution_policy
     from app.api.agent_settings_fields import APPROVAL_LEVELS, _share_targets
@@ -1464,7 +1484,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
         ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
         "my_approval_level": [*(level for level in APPROVAL_LEVELS if approval_level.within_limit(level)), "default"],
-        "lifecycle": ["duplicate", "save_as_template", "delete"],
+        "lifecycle": lifecycle_choices(),
     }
 
 
@@ -1558,7 +1578,7 @@ def secret_card(
     }
 
 
-@router.get("", response_model=AgentSettingsChangeListOut, dependencies=[Depends(require_surface_parity)])
+@router.get("", response_model=AgentSettingsChangeListOut)
 def list_settings_changes(
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
     status: Literal["pending", "applied", "declined", "undone", "expired", "failed", "withdrawn"] | None = None,
@@ -1566,7 +1586,7 @@ def list_settings_changes(
     cursor: str | None = Query(default=None, max_length=500),
     user: dict = Depends(require_person_credential_for_agents),
 ) -> dict:
-    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`)."""
+    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. Also readable with the CLI login token and the person's Claude connector; never from an agent run."""
     from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 
     try:
@@ -1592,7 +1612,7 @@ def list_settings_changes(
 
 @router.get("/{change_id}", response_model=AgentSettingsChangeOut)
 def get_settings_change(change_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
-    """One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector."""
+    """One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. Also readable with the CLI login token and the person's Claude connector."""
     return change_view(_owned_change(change_id, str(user["id"])))
 
 
@@ -1607,7 +1627,7 @@ def undo_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
+    """Undo an applied settings change from the owner's browser, or from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
     owned = _owned_change(change_id, str(user["id"]))
     shown = {key for key in owned["patch"].get("values", {}) if not key.startswith("_")}
     if not chat_setup_enabled() and shown != {"responsibilities"}:
@@ -1661,7 +1681,7 @@ def confirm_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    """Apply a proposed settings change, from the owner's own browser session, or from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
     _schedules_in_browser(row, request, user)
@@ -1699,6 +1719,7 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
     before, proposed, _ = _rebased_lists(row["before"], row["patch"].get("values", {}), current)
+    refuse_retired_action(proposed.get("lifecycle"))
     row = {**row, "before": before, "patch": {**row["patch"], "values": proposed}}
     if not _unchanged_since(row, current, before):
         raise _err(409, "changed_since")
@@ -1737,7 +1758,7 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     dependencies=[Depends(require_session_or_person_credential)],
 )
 def decline_settings_change(change_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
-    """Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired."""
+    """Decline a proposed settings change; nothing changes. Only the owner's own browser session, their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired."""
     user_id = str(user["id"])
     _owned_change(change_id, user_id)
     claimed = agent_settings_changes_repo().transition(change_id, "pending", "declined", user_id)

@@ -36,6 +36,8 @@ Each row says whether your agents use it:
 
 Each agent uses only what you attach to it in the agent's settings; the details of an item list the agents that use it under **Used by**.
 
+An agent's Library listing shows the data packages and memory domains its session can access.
+
 The set of things your agents can use is sometimes called your **stack**, and the CLI's `agnes stack` commands use that word. To see only what's in it, open **Filter** and choose **Agents use it**.
 
 Your admin decides which data you can reach. You decide what your agents do with it.
@@ -122,7 +124,7 @@ With live (`remote`) tables, the question you ask is what counts:
 - A live Keboola table is read in full before the question runs, so a question on one with more than 800,000 rows is refused with `remote_scan_too_many_rows` instead of timing out, whatever its filter. Ask an admin to register the table as materialized with a date window, which keeps a local copy of recent rows. A plain peek with `LIMIT` up to 100,000 and no `WHERE`, `ORDER BY`, join or aggregate still works.
 - Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name. While some warehouse tables read as each person, paths are refused altogether; the refusal then names the catalog name to use for the paths (up to ten) that point at a table you can read.
 
-A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. An admin gets everyone's rows only from the browser, a regular personal access token or a workspace set up with `agnes init --as-admin`; from a chat, an MCP connector or a default `agnes init` workspace an admin also gets only their own rows. Your admin can let everyone see everyone's sessions. Then a second sessions table, `agnes_sessions_everyone`, lists all people's sessions to you from the browser, your own chat, the command line or an MCP connector alike, except the sessions their owner marked private, and its scope note says those are left out. `agnes_sessions` stays your own sessions, and telemetry, turns, LLM calls, the audit log and issue reports stay your own too. A conversation shared with other people, or run by an agent with narrower access than yours, cannot read the everyone table. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
+A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. An admin gets everyone's rows only from the browser, a regular personal access token or a workspace set up with `agnes init --as-admin`; from a chat, an MCP connector or a default `agnes init` workspace an admin also gets only their own rows. Your admin can let everyone see everyone's usage. Then two more tables list all people's usage to you from the browser, your own chat, the command line or an MCP connector alike: `agnes_sessions_everyone` their sessions and `agnes_telemetry_everyone` the tools, skills, sub-agents and commands they used, without working directories. Both leave out sessions their owner marked private, and the scope note says so. `agnes_sessions` and `agnes_telemetry` stay your own, and so do turns, LLM calls, the audit log and issue reports. A conversation shared with other people, or run by an agent with narrower access than yours, cannot read the everyone tables. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
 
 ## Who can change a shared collection
 
@@ -163,9 +165,22 @@ What to know:
 
 From a terminal, `agnes collections reindex-folder <collection> <folder or link> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too: paste the folder's SharePoint link into the chat and ask it to bring the folder up to date. It asks you first when the folder is that big.
 
+## Reading the context of a search result
+
+Ask your agent to check the paragraphs around a document match when a condition or
+exception could change the answer. From a terminal, run
+`agnes collections search "search terms" --json`, then use the result's IDs
+in `agnes collections cat <corpus_id> <file_id> --chunk-id <chunk_id>`.
+This reads the matching chunk and its immediate neighbors. If the result has
+`matched_on: "filename"`, only the name matched. Run
+`agnes collections cat <corpus_id> <file_id>` without `--chunk-id` to read
+the file from the beginning. You can also omit `--chunk-id` for a content
+match when you want to read the whole file.
 ## Organizing uploaded files
 
 In **Library → Files**, choose **New folder** to create an empty folder. Drag a file into the folder or choose **Move to folder…** in the file’s menu. A folder you create this way keeps its name and opens as a folder even if it contains only one file or you move its last file elsewhere.
+
+For a file listed directly in **Library → Files** with a label such as **Image uploaded** followed by a date, search for `Image uploaded` or the original stored name. The Library page, `agnes library list`, and the Library API and MCP tool all search these names. The date in the label is for display.
 
 An older folder holding one file may still open as that file. Choose **⋯ → Open containing folder** on the file page to see the folder and its actions.
 
@@ -173,7 +188,7 @@ To remove a folder you own, open its page and choose **⋯ → Delete folder**. 
 
 ## Files and the knowledge graph
 
-Files in a collection each have their own page: open the collection in the [Library](/library), open its folders the way you would on your computer, and click the file. The page shows the file itself: a document as text, a CSV as a table and a PDF in the viewer. To get the original file back, exactly as it was uploaded, choose **Download** in the file's **⋯** menu in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. A file that came in from a connected source such as SharePoint is stored as the Markdown copy Agnes works with, so its button reads **Download Markdown copy**, and next to it **Open in source** opens the original where it lives, in a new tab. The same link sits at the bottom of a file's citation panel in the chat, and the agent gives it when you ask for the file. A file synced before this link was kept gets it the next time the connection lists every folder again (a resync, which an admin starts from [Data sources](/admin/data-sources)) or when its content changes. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+Files in a collection each have their own page: open the collection in the [Library](/library), open its folders the way you would on your computer, and click the file. The page shows the file itself: a document as text, a CSV as a table and a PDF in the viewer. To get the original file back, exactly as it was uploaded, choose **Download** in the file's **⋯** menu in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. A file that came in from a connected source such as SharePoint is stored as the Markdown copy {{ brand }} works with, so its button reads **Download Markdown copy**, and next to it **Open in source** opens the original where it lives, in a new tab. The same link sits at the bottom of a file's citation panel in the chat, and the agent gives it when you ask for the file. A file synced before this link was kept gets it the next time the connection lists every folder again (a resync, which an admin starts from [Data sources](/admin/data-sources)) or when its content changes. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
 
 - the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
 - the relationships the file states, such as which client an engagement is for
@@ -183,7 +198,7 @@ Everything in this section comes from this file alone. When another document you
 
 If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
 
-The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search does not find it and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR. A table that was saved but cannot be queried says so too, and when a re-ingest failed the same way, it says that re-ingesting will not help and the operator of your instance has to look at it.
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search does not find it and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. New Excel uploads keep dates and numbers in consistently typed columns. The file names any columns loaded as text because they contain mixed types. Re-ingesting an existing table keeps its column types. If a replacement workbook contains a value that does not fit an existing column type, the file names the column and the previous table stays available. Correct the workbook and upload it again. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR. A table that was saved but cannot be queried says so too, and when a re-ingest failed the same way, it says that re-ingesting will not help and the operator of your instance has to look at it.
 
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
@@ -203,6 +218,10 @@ identifier reuse one Entity. Opposite-direction Relationships can be ingested
 concurrently. Different spellings may still need a reviewed merge.
 
 ### Exact numbers from the knowledge graph
+
+A new instance created from the instance module starts with the settings this
+section and **The knowledge map** below name already turned on, except the one for
+reading permissions per document.
 
 If an admin has turned on **Exact answers from the graph**, your agent and `agnes graph aggregate` can give an exact count, sum, average, median, minimum or maximum over one type of thing or one type of relationship. For example, how many clients use a tool, or the median price of projects above a size:
 
@@ -258,7 +277,7 @@ Where SharePoint permissions are read per document, an exact answer counts only 
 
 ### The knowledge map
 
-Where an admin has turned it on, the [Library](/library) opens with a card named after what your agents know, such as **What Agnes knows**: a map of the entities found in the documents you can read and how they connect, coloured by type. The legend shows how many of each type there are; click a type to hide it or show it again. Pick an entity to open it, or use **Explore** for the full-screen map with search.
+Where an admin has turned it on, the [Library](/library) opens with a card named after what your agents know, such as **What {{ brand }} knows**: a map of the entities found in the documents you can read and how they connect, coloured by type. The legend shows how many of each type there are; click a type to hide it or show it again. Pick an entity to open it, or use **Explore** for the full-screen map with search.
 
 If the map can't be loaded, the card says so instead of disappearing: reload the page to try again. An admin viewing as someone else sees a note that the map isn't available in that mode. It says nothing about what that person can read, and their own map isn't affected.
 

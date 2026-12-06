@@ -34,7 +34,7 @@ const listeners = new Set<() => void>()
 let seen: Record<string, string> = loadSeen()
 let currentChatId: string | null = null
 let version = 0
-let brand = 'Agnes'
+let brand = ''
 
 function loadSeen(): Record<string, string> {
   try {

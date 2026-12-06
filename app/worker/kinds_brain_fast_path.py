@@ -12,6 +12,7 @@ from app.switches import switch_value
 from app.worker.registry import Deferred
 from src.corporate_memory.autopilot import autopilot_on
 from src.corporate_memory.fast_path import Scoring, Window, score, windows
+from src.observability.brain_step import Step, brain_step
 from src.session_analysis.record import ConversationRecord
 
 logger = logging.getLogger(__name__)
@@ -79,12 +80,13 @@ def _rows(
     record: ConversationRecord, found: list[Window], scoring: Scoring, catch_target: float, job_id: str | None
 ) -> tuple[list[dict[str, Any]], list[int]]:
     now = datetime.now(UTC)
-    cutoff = scoring.head.cutoff(catch_target) if scoring.head is not None and scoring.skipped_reason is None else None
+    head_cutoff = scoring.head.cutoff(catch_target) if scoring.head is not None else None
     scores = {s.window.turn_index: s.score for s in scoring.scored}
     rows: list[dict[str, Any]] = []
     flagged: list[int] = []
     for window in found:
         value = scores.get(window.turn_index)
+        cutoff = head_cutoff if value is not None else None
         hit = value is not None and cutoff is not None and value >= cutoff
         if hit:
             flagged.append(window.turn_index)
@@ -99,7 +101,7 @@ def _rows(
                 "cutoff": cutoff,
                 "catch_target": catch_target,
                 "flagged": hit,
-                "skipped_reason": scoring.skipped_reason,
+                "skipped_reason": scoring.reason(window.turn_index) if value is None else None,
                 "head_version": scoring.head.version if scoring.head is not None else None,
                 "model": scoring.head.model if scoring.head is not None else None,
                 "language": _language(window.user),
@@ -122,7 +124,7 @@ def _telemetry_record(key: str) -> tuple[ConversationRecord, dict[str, Any]] | N
 
     store = client_sessions_repo()
     session = store.get(key)
-    if not session or not session.get("owner_user_id"):
+    if not session or not session.get("owner_user_id") or session.get("mirrored_from"):
         return None
     record = record_from_store(session, store.events(key))
     return (record, session) if record.has_conversation else None
@@ -196,6 +198,18 @@ def _early(
     return result
 
 
+def _fast_path_step(result: Any, payload: dict) -> Step:
+    if isinstance(result, Deferred):
+        return Step(decision="deferred", subject_ids=[str(payload.get("key") or "")])
+    return Step(
+        decision=str(result.get("status")),
+        reason=result.get("reason") or result.get("skipped_reason"),
+        subject_ids=[str(payload.get("key") or "")],
+        counts={k: v for k, v in result.items() if k in ("scored", "flagged") and isinstance(v, int)},
+    )
+
+
+@brain_step("fast_path", _fast_path_step)
 def run_brain_fast_path(payload: dict) -> dict | Deferred:
     if not fast_path_on():
         return {"status": "skipped", "reason": "brain_fast_path off"}

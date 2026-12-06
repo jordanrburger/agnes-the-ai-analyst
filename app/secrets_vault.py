@@ -36,8 +36,8 @@ from __future__ import annotations
 import enum
 import logging
 import os
-from collections.abc import Mapping, Sequence
-from typing import Optional
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Optional
 
 import duckdb
 from cryptography.fernet import Fernet, InvalidToken
@@ -282,15 +282,25 @@ def _reset_ephemeral_key_for_tests() -> None:
 # ---------------------------------------------------------------------------
 
 
+AcceptSource = Callable[[Optional[dict[str, Any]]], None]
+
+
+def _source_target(conn: duckdb.DuckDBPyConnection, source_id: str) -> Optional[dict[str, Any]]:
+    row = conn.execute("SELECT id, transport, url, auth_method FROM mcp_sources WHERE id = ?", [source_id]).fetchone()
+    return dict(zip(("id", "transport", "url", "auth_method"), row)) if row else None
+
+
 class SharedSecretsRepository:
     """Server-wide MCP source secrets. One row per ``source_id``."""
 
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    def upsert(self, source_id: str, value: str) -> None:
+    def upsert(self, source_id: str, value: str, accept_source: AcceptSource | None = None) -> None:
         """Store the encrypted secret for ``source_id``. Replaces any prior row."""
         token = encrypt_secret(value)
+        if accept_source is not None:
+            accept_source(_source_target(self.conn, source_id))
         self.conn.execute(
             """INSERT INTO mcp_secrets (source_id, secret_value_enc, updated_at)
                VALUES (?, ?, current_timestamp)
@@ -501,8 +511,10 @@ class PerUserSecretsRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    def upsert(self, source_id: str, user_id: str, value: str) -> None:
+    def upsert(self, source_id: str, user_id: str, value: str, accept_source: AcceptSource | None = None) -> None:
         token = encrypt_secret(value)
+        if accept_source is not None:
+            accept_source(_source_target(self.conn, source_id))
         self.conn.execute(
             """INSERT INTO mcp_user_secrets (source_id, user_id, secret_value_enc, updated_at)
                VALUES (?, ?, ?, current_timestamp)
@@ -533,6 +545,9 @@ class PerUserSecretsRepository:
             "DELETE FROM mcp_user_secrets WHERE source_id = ? AND user_id = ?",
             [source_id, user_id],
         )
+
+    def delete_for_source(self, source_id: str) -> None:
+        self.conn.execute("DELETE FROM mcp_user_secrets WHERE source_id = ?", [source_id])
 
     def has(self, source_id: str, user_id: str) -> bool:
         row = self.conn.execute(

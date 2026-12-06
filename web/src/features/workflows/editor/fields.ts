@@ -83,6 +83,7 @@ import {
 import { stepTitles } from './ops'
 import { tablesLine, withTable } from './queryTables'
 import { flatRows, outputFieldsField, schemaText } from './OutputFields'
+import { DEFAULT_MAX_FAILURES } from './defaults'
 import { scheduleField } from './ScheduleField'
 import { runBudgetOf, stepAgentSlug, type AgentAnswer } from './stepBudget'
 import { budgetAmount, stepBudgetField } from './StepBudgetField'
@@ -95,6 +96,7 @@ import {
   type EditScope,
   type ValueGroup,
 } from './ValuePicker'
+import { currentBrand } from '../../../brand'
 
 export interface Control {
   key: string
@@ -103,6 +105,12 @@ export interface Control {
   read: (source: Obj) => FormValues
   write?: (values: FormValues, source: Obj) => unknown
   also?: (values: FormValues, source: Obj) => FieldChange[]
+  shown?: (source: Obj) => ShownRow[] | null
+}
+
+export interface ShownRow {
+  label: string
+  value: string
 }
 
 export interface AppJobChoices {
@@ -226,6 +234,7 @@ function appJobControl(
 export const UNCHANGED = Symbol('unchanged')
 export const YAML_ONLY_HELP = 'Changed in the YAML only.'
 const OWNER = '~owner'
+const ANSWER_REQUIRED = 'required'
 const STARTER_LABEL = 'Whoever started the run'
 const NO_PROBLEMS: readonly string[] = []
 const BINDING_REF = /^\$bindings\.([a-z][a-z0-9_]*)$/
@@ -289,8 +298,12 @@ export function bindingOptions(definition: Definition, kinds: readonly string[])
     const kind = bindingKindOf(entry)
     if (!kind || (kinds.length > 0 && !kinds.includes(kind))) return []
     const value = isObj(entry) ? entry[kind] : undefined
-    const shown = typeof value === 'string' && value ? ` (${clip(value, 48)})` : ''
-    return [{ value: `$bindings.${name}`, label: `${humanize(name)}${shown}` }]
+    const text = typeof value === 'string' && value ? value : ''
+    const label =
+      kind === 'agent' && text
+        ? `${humanize(clip(text, 48))} (${humanize(name).toLowerCase()})`
+        : `${humanize(name)}${text ? ` (${clip(text, 48)})` : ''}`
+    return [{ value: `$bindings.${name}`, label }]
   })
 }
 
@@ -619,15 +632,25 @@ function numberControl(
   ctx: ControlContext,
 ): Control {
   const limits = base.limits
+  const help =
+    key === 'watch.max_failures'
+      ? `${base.help ? `${base.help} ` : ''}Left empty, it pauses after ${DEFAULT_MAX_FAILURES} in a row, the default.`
+      : base.help
   return single(
     {
       kind: 'number',
       name: fieldName(key),
       label: base.label,
-      help: base.help,
+      help,
       required: base.required,
       min: limits?.exclusive_minimum ? undefined : (limits?.minimum ?? undefined),
       max: limits?.maximum ?? undefined,
+      placeholder:
+        key === 'watch.max_failures'
+          ? `${DEFAULT_MAX_FAILURES} in a row (default)`
+          : key.startsWith('budget.')
+            ? 'No limit'
+            : undefined,
       problems: ctx.problems(key),
     },
     key,
@@ -656,6 +679,125 @@ function selectControl(
     key,
     textOf,
   )
+}
+
+function answerControl(field: EditorField, body: Obj, ctx: ControlContext): Control {
+  const control = selectControl(
+    field.key,
+    field,
+    field.options ?? [],
+    valueAt(body, field.key),
+    ctx,
+  )
+  const name = fieldName(field.key)
+  const chosen = (values: FormValues) => textOf(values[name]) || ANSWER_REQUIRED
+  return {
+    ...control,
+    read: (source) => ({ [name]: textOf(valueAt(source, field.key)) || ANSWER_REQUIRED }),
+    write: (values) => (chosen(values) === ANSWER_REQUIRED ? null : chosen(values)),
+    also: (values, from) =>
+      chosen(values) === 'none'
+        ? ['output_schema', 'checks', 'escalate']
+            .filter((key) => valueAt(from, key) !== undefined)
+            .map((key) => ({ key, value: null }))
+        : [],
+  }
+}
+
+const ESCALATE = 'escalate'
+const ESCALATE_HOURS = 'escalate.after_hours'
+const ESCALATE_TO = 'escalate.to'
+const ESCALATE_MODE = 'escalate.mode'
+const NEVER_ESCALATED = 'Never'
+
+function escalateControl(
+  hours: EditorField,
+  to: EditorField,
+  mode: EditorField,
+  body: Obj,
+  ctx: ControlContext,
+): Control {
+  const hoursName = fieldName(hours.key)
+  const toName = fieldName(to.key)
+  const modeName = fieldName(mode.key)
+  const kinds = to.binding_kinds ?? []
+  const fixed = to.options ?? []
+  const modes = mode.options ?? []
+  const usualTo = fixed[0]?.value ?? ''
+  const usualMode = modes[0]?.value ?? ''
+  const filled = (values: FormValues) => numberValue(values[hoursName]) !== null
+  const everyone = [...fixed, ...bindingOptions(ctx.definition, kinds)]
+  const savedTo = textOf(valueAt(body, to.key))
+  const people = everyone.filter(
+    (option) => option.value !== textOf(body.human) || option.value === savedTo,
+  )
+  const labelOf = (options: readonly SelectOption[], value: string) =>
+    options.find((option) => option.value === value)?.label ?? value
+  return {
+    key: ESCALATE,
+    shown: (source) => {
+      const after = valueAt(source, hours.key)
+      if (typeof after !== 'number') return [{ label: hours.label, value: NEVER_ESCALATED }]
+      return [
+        { label: hours.label, value: String(after) },
+        { label: to.label, value: labelOf(everyone, textOf(valueAt(source, to.key)) || usualTo) },
+        {
+          label: mode.label,
+          value: labelOf(modes, textOf(valueAt(source, mode.key)) || usualMode),
+        },
+      ]
+    },
+    fields: [
+      {
+        kind: 'number',
+        name: hoursName,
+        label: hours.label,
+        help: hours.help,
+        min: hours.limits?.minimum ?? undefined,
+        max: hours.limits?.maximum ?? undefined,
+        placeholder: NEVER_ESCALATED,
+        problems: ctx.problems(hours.key),
+      },
+      bindingField({
+        name: toName,
+        label: to.label,
+        help: to.help,
+        options: withCurrent(people, savedTo),
+        kinds,
+        tools: ctx.bindings,
+        problems: ctx.problems(to.key),
+        visibleWhen: filled,
+      }),
+      {
+        kind: 'select',
+        name: modeName,
+        label: mode.label,
+        help: mode.help,
+        options: withCurrent(modes, textOf(valueAt(body, mode.key))),
+        problems: ctx.problems(mode.key),
+        visibleWhen: filled,
+      },
+    ],
+    read: (source) => {
+      const after = valueAt(source, hours.key)
+      return {
+        [hoursName]: typeof after === 'number' ? after : null,
+        [toName]: textOf(valueAt(source, to.key)) || usualTo,
+        [modeName]: textOf(valueAt(source, mode.key)) || usualMode,
+      }
+    },
+    write: (values, source) => {
+      const after = numberValue(values[hoursName])
+      if (after === null) return null
+      const chosen = textOf(values[modeName]) || usualMode
+      const written = chosen !== usualMode || valueAt(source, mode.key) !== undefined
+      return {
+        after_hours: after,
+        to: textOf(values[toName]) || usualTo,
+        ...(written ? { mode: chosen } : {}),
+      }
+    },
+  }
 }
 
 function sharedHelp(
@@ -910,7 +1052,7 @@ function toolsControl(field: EditorField, current: unknown, ctx: ControlContext)
           name: fieldName(`ro-${field.key}`),
           label: 'May use',
           value: chosen.length > 0 ? 'Only tools of a connection' : 'None',
-          help: 'This Agnes offers no read-only tools to choose from.',
+          help: `This ${currentBrand().full} offers no read-only tools to choose from.`,
         },
         ...systems.flatMap(headers),
         ...connectionTools(chosen, known),
@@ -1795,6 +1937,15 @@ export function stepControls(
           ),
         ]
       if (kind === 'human' && field.key === 'fallback') return []
+      if (kind === 'human' && field.key === 'output_schema' && body.answer === 'none') return []
+      if (kind === 'human' && field.key === 'answer') return [answerControl(field, body, ctx)]
+      if (kind === 'human' && field.key.startsWith(`${ESCALATE}.`)) {
+        const to = fields.find((other) => other.key === ESCALATE_TO)
+        const mode = fields.find((other) => other.key === ESCALATE_MODE)
+        if (!to || !mode) return fieldControls(field, body, ctx)
+        if (field.key !== ESCALATE_HOURS || body.answer === 'none') return []
+        return [escalateControl(field, to, mode, body, ctx)]
+      }
       return fieldControls(field, body, ctx)
     }),
     ...yamlOnlyControls(entry.yaml_only, body, ctx.definition),
@@ -1901,7 +2052,19 @@ export function stepGroups(
   return [
     { id: 'step', title: null, controls: own },
     ...(tools && used.length > 0
-      ? [{ id: 'tools', title: tools.label, description: tools.help, controls: used }]
+      ? [
+          {
+            id: 'tools',
+            title: tools.label,
+            description: tools.help,
+            controls: used.map((control) => ({
+              ...control,
+              fields: control.fields.map((field) =>
+                field.label === tools.label ? { ...field, label: 'Tools' } : field,
+              ),
+            })),
+          },
+        ]
       : []),
   ]
 }

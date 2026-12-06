@@ -48,6 +48,7 @@ import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtit
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
 import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBTITLE =
   'What conversations showed to be wrong or missing in the data or in what is written down about it.'
@@ -99,7 +100,7 @@ function SourceGapsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const routed = curatorRoutingOn(bootstrap)
   const view: SourceGapStatus = routed ? (search.view ?? 'open') : 'open'
 
@@ -275,6 +276,7 @@ function SourceGapsRoute() {
             empty={<StateView state="empty" message={GAP_EMPTY[view]} />}
             body={{
               columns: ROUTED_GAP_COLUMNS,
+              tableExtraClassName: 'data-table--top',
               rowKey: (row) => row.gap_id,
               onRowActivate: (row) => open(row.gap_id),
               selection:
@@ -365,6 +367,7 @@ function SourceGapsRoute() {
             empty={<StateView state="empty" message="No gap found in conversations is waiting." />}
             body={{
               columns: CONVERSATION_GAP_COLUMNS,
+              tableExtraClassName: 'data-table--top',
               rowKey: (row) => row.id,
               onRowActivate: (row) => open(row.id),
               rowActions: (row) =>

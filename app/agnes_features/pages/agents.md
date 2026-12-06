@@ -1,6 +1,6 @@
 # Agents that work for you
 
-**In Agnes:** Agents
+**In {{ brand }}:** Agents
 
 Set up a focused assistant once, then let it help on demand, run on a schedule, or start when something happens in another system.
 
@@ -30,9 +30,10 @@ row-level rules, each person sees only their own rows.
 
 ### Set it up once
 
-**Build it in conversation** · Available — Describe the job; the builder
-drafts the role, instructions and what to attach. Every field stays editable,
-or start from a template.
+**Set it up in conversation** · Available — **+** creates an agent at once.
+Tell it the job and it names itself after it; the agent panel beside the chat
+holds its role, instructions and what it works with, and anything else you
+change by asking the agent.
 
 **Decide what it can reach** · Available — Attach data packages, files,
 skills and connections to systems such as a ticket tracker. Outside that, the
@@ -60,7 +61,7 @@ in a bound channel go to the agent. Needs the Agnes app installed in Slack and
 the channel allowed by an admin.
 
 **Talk to it by voice** · Experimental [voice_calls] — Call an agent in the browser or by
-phone. See [Chat with Agnes](/features/ask-agnes).
+phone. See [Chat with {{ brand }}](/features/ask-agnes).
 
 ### Work on a schedule
 
@@ -97,17 +98,10 @@ caption: Your agents and the ones shared with you, each with its owner and shari
 ```
 
 ```screenshot
-path: /agents (builder open on one agent)
-state: builder conversation on the left with a drafted configuration; configuration panel on the right showing Identity, Data & resources with one data package, Capabilities with one connection
-crop: builder area, both panes
-caption: The builder pairs a conversation with an editable configuration.
-```
-
-```screenshot
-path: /agents (builder, Preview open)
-state: Preview conversation answering a question, status line "Thinking… · ran agnes_catalog, agnes_schema"
-crop: Preview pane
-caption: Preview is a real conversation with the agent as it is configured now.
+path: /agents (one agent open)
+state: the agent's chat in the middle; agent panel on the right showing About, Works with one data package and one connection, and When it runs with one schedule
+crop: chat and panel
+caption: The agent panel beside the chat is where you set an agent up.
 ```
 
 ```screenshot
@@ -117,8 +111,8 @@ crop: schedules list and the attention card
 caption: Every schedule in one place, with the runs that need a person.
 ```
 
-**Walkthrough.** On **Agents**, create an agent, tell the builder its job,
-attach only what it needs, test it in **Preview**, **Mark ready**, then add a
+**Walkthrough.** On **Agents**, choose **+**, tell the agent its job,
+attach only what it needs in the panel, try it in its chat, then add a
 schedule or **Share** it.
 
 ## Who controls it {#controls}
@@ -171,7 +165,7 @@ grant takes effect on the next tool call. An agent never inherits its owner's
 admin rights. When someone else drives a shared agent, the principal also
 carries that caller's identity, and table access policies bind to the caller.
 
-**The sandbox holds no credentials.** Every model call and every Agnes or MCP
+**The sandbox holds no credentials.** Every model call and every {{ brand }} or MCP
 call leaves through the broker, which adds the real key server-side and checks
 the agent's pinned model (`model_not_allowed`) and monthly token budget
 (`token_budget_monthly`, `429 budget_exhausted`) first. The person's daily
@@ -290,7 +284,7 @@ agnes agent scope set pipeline-digest --slack-channel <channel-id>
 agnes agent trigger create pipeline-digest --name tickets --verifier agnes --prompt-file ./prompt.j2 --event ticket.created
 ```
 
-MCP (from Claude, Cursor or another client connected to Agnes): `agent_ask`,
+MCP (from Claude, Cursor or another client connected to {{ brand }}): `agent_ask`,
 then `agent_job_get` for long runs, `agent_runs`, `agent_run_transcript`,
 `agent_run_cancel`, and `agent_session_files` to fetch files a run produced.
 
@@ -324,7 +318,7 @@ Designed, **not available yet**:
 ## Learn more {#more}
 
 - User guide: `/documentation/agents`; voice: `/documentation/voice-calls`
-- [Chat with Agnes](/features/ask-agnes) — chat, Slack and voice
+- [Chat with {{ brand }}](/features/ask-agnes) — chat, Slack and voice
 - [Company data and access](/features/company-data) — what an agent can attach
 - [Skills and plugins](/features/skills-and-plugins) — capabilities
 - [Connect your own tools](/features/your-tools) — CLI and MCP

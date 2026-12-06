@@ -180,6 +180,7 @@ class WorkflowLastRun(BaseModel):
     status: str = Field(description="The run's state, such as succeeded, failed, running or waiting_for_approval.")
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    reason: str | None = Field(default=None, description="For a rejected run: the reason the approver gave, if any.")
 
 
 class WorkflowOpenRun(BaseModel):
@@ -212,6 +213,7 @@ class WorkflowListItem(BaseModel):
     latest_version: int | None = None
     active_version: int | None = None
     paused_reason: str | None = None
+    created_at: datetime | None = Field(default=None, description="When the workflow was first saved.")
     updated_at: datetime
     instance: bool = Field(default=False, description="True for a service workflow, owned by the Agnes identity.")
     last_run: WorkflowLastRun | None = Field(
@@ -589,13 +591,20 @@ class ConnectionToolOut(BaseModel):
 
 
 class ConnectionToolsOut(BaseModel):
-    source: ConnectionSourceOut
+    source: ConnectionSourceOut | None = Field(
+        description="The connection, or null when `probe` is set and the caller has no connection of that name."
+    )
     tools: list[ConnectionToolOut]
 
 
 @router.get("/connection-tools", response_model=ConnectionToolsOut)
 def get_connection_tools(
     connection: str = Query(min_length=1, max_length=200, description="A connection's id or name."),
+    probe: bool = Query(
+        default=False,
+        description="Answer a connection the caller cannot see, or that does not exist, with a null source "
+        "instead of a 404, for the editor's check of which systems the workflow can reach.",
+    ),
     user: Any = Depends(get_current_user),
 ) -> dict:
     """The passthrough tools of one connection that the caller may use, for the diagram editor's tool picker."""
@@ -605,6 +614,8 @@ def get_connection_tools(
     _require_authoring(user, instance=False)
     found = connection_tools.tools_for_editor(user, connection)
     if found is None:
+        if probe:
+            return {"source": None, "tools": []}
         raise HTTPException(status_code=404, detail={"error": "connection_not_found"})
     return found
 
@@ -683,7 +694,7 @@ def list_workflows(
         user, limit, query=q, active=active, owner_user_id=human_id(user) if mine else None
     )
     people = people_info([row["owner_user_id"] for row in rows])
-    summaries = console.list_summaries([row["artifact_id"] for row in rows])
+    summaries = console.list_summaries([row["artifact_id"] for row in rows], user)
     outlines = workflows.list_outlines([row for row in rows if row["definition_visible"]])
     spaces_enabled = space_reader_enabled()
     member_of = (

@@ -1,7 +1,7 @@
 ---
 title: Channels where everyone brings their own things
 summary: Share your data, tools, skills, files, notes and instructions into a channel; the agent uses each as the person who shared it.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 15
 requires: channel_shared_context
 ---

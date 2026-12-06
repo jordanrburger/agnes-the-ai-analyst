@@ -26,13 +26,15 @@ import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { RUNS_KEY, RUNS_PAGE } from './keys'
+import { workflowRunHref } from './paths'
 import { RunsFilterBar } from './RunsFilterBar'
-import { workflowRunDiagramHref } from './paths'
 import { RunDetail } from './RunDetail'
+import { shortRunId } from './RunStrip'
 import { useNow } from './useNow'
 import { useRuns, useRunsSummary } from './useRuns'
 import { useStartForm } from './useStartForm'
 import { useVersionTest } from './useVersionTest'
+import { useWaiting } from './useWaiting'
 import {
   defaultRange,
   filterKey,
@@ -59,6 +61,7 @@ import {
   versionOf,
 } from './runs'
 import type { NextSchedule, WorkflowRun, WorkflowShow } from './types'
+import { useBrand } from '../../brand'
 
 function scheduleValue(schedule: NextSchedule) {
   const note = scheduleNote(schedule)
@@ -89,6 +92,7 @@ export function RunsTab({
   isOwner: boolean
   canStartRuns: boolean
 }) {
+  const brand = useBrand()
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const id = show.artifact_id
@@ -97,8 +101,13 @@ export function RunsTab({
     string,
     unknown
   >
-  const selected = typeof raw.run === 'string' && raw.run !== '' ? raw.run : null
+  const onRunPage = show.deputy_view === true
+  const selected = onRunPage && typeof raw.run === 'string' && raw.run !== '' ? raw.run : null
   const setSelected = (runId: string | null) => {
+    if (runId && !onRunPage) {
+      void router.navigate({ href: workflowRunHref(id, runId, show.instance) })
+      return
+    }
     const { pathname, searchStr, hash } = router.state.location
     const params = new URLSearchParams(searchStr)
     if (runId) params.set('run', runId)
@@ -109,10 +118,7 @@ export function RunsTab({
       resetScroll: false,
     })
   }
-  const openRun = (runId: string) => {
-    if (show.deputy_view) setSelected(runId)
-    else void router.navigate({ href: workflowRunDiagramHref(id, runId, show.instance) })
-  }
+  const openRun = (runId: string) => setSelected(runId)
   const now = useNow()
   const day = dayKey(now)
   const filters = useMemo(() => parseFilters(raw, day), [raw, day])
@@ -132,6 +138,13 @@ export function RunsTab({
   }
   const runs = useRuns(client, id, !tooLong, query)
   const summary = useRunsSummary(client, id, !tooLong, query)
+  const waiting = useWaiting(
+    api,
+    id,
+    show.deputy_view !== true && show.instance !== true,
+    runs.data?.rows,
+  )
+  const waitingRuns = new Set(waiting.runIds)
   const [foreign, setForeign] = useState(false)
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(new Set())
   const newestKey = `${queryId}|${(runs.data?.rows ?? []).map((run) => run.id).join(',')}`
@@ -246,6 +259,16 @@ export function RunsTab({
     summary.isSuccess &&
     !summary.data.has_runs
   const lastShown = shown[shown.length - 1]
+  const startedWord = (run: WorkflowRun) => {
+    const when = dateTime(run.started_at ?? run.created_at)
+    const twin = shown.some(
+      (other) =>
+        other.id !== run.id &&
+        modeLabel(other) === modeLabel(run) &&
+        dateTime(other.started_at ?? other.created_at) === when,
+    )
+    return twin ? `${when} · ${shortRunId(run.id)}` : when
+  }
   const replayMenu = (run: WorkflowRun) =>
     canReplay && show.active_activation_id
       ? {
@@ -287,7 +310,15 @@ export function RunsTab({
             {entry.runs.map((run) => (
               <li key={run.id}>
                 <Button type="button" variant="inline" onClick={() => openRun(run.id)}>
-                  {`${startedBy(run)}, ${dateTime(run.started_at ?? run.created_at)}`}
+                  {[
+                    modeLabel(run),
+                    startedBy(run),
+                    dateTime(run.started_at ?? run.created_at),
+                    versionOf(run)?.toLowerCase(),
+                    costOf(run),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </Button>
               </li>
             ))}
@@ -296,18 +327,27 @@ export function RunsTab({
       }
     }
     const run = entry.run
-    const mark = runMark(run)
+    const needsYou = isOpen(run) && waitingRuns.has(run.id)
+    const mark = needsYou
+      ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
+      : runMark(run)
     return {
       id: run.id,
       tone: mark.tone,
       title: modeLabel(run),
       context: startedBy(run),
-      detail: [runRowNote(run), versionOf(run), runElapsed(run, now), costOf(run)]
+      detail: [
+        runRowNote(run),
+        versionOf(run),
+        runElapsed(run, now, mark.tone === 'needs-you'),
+        costOf(run),
+      ]
         .filter(Boolean)
         .join(' · '),
-      when: dateTime(run.started_at ?? run.created_at),
+      when: startedWord(run),
       outcome: mark.label,
       onOpen: () => openRun(run.id),
+      href: workflowRunHref(id, run.id, show.instance),
       ...replayMenu(run),
     }
   })
@@ -319,7 +359,7 @@ export function RunsTab({
       title="Runs"
       description={
         show.instance
-          ? 'Live runs act as Agnes and may only start the granted job.'
+          ? `Live runs act as ${brand.full} and may only start the granted job.`
           : 'Live runs act with the owner’s authority.'
       }
       actions={
@@ -382,7 +422,14 @@ export function RunsTab({
         <FactList
           layout="properties"
           label="Schedule"
-          facts={[{ label: 'Next scheduled opportunity', value: scheduleValue(schedule) }]}
+          facts={[
+            {
+              label: 'Next run',
+              value: scheduleValue(schedule),
+              title:
+                'The earliest time the schedule may start a run, not a promise of the exact minute.',
+            },
+          ]}
         />
       )}
       {foreign && (
@@ -394,9 +441,13 @@ export function RunsTab({
         <StateView
           state="empty"
           message={
-            canStart || latestToTest !== null
-              ? 'This workflow has not run yet. Start a test run to see what it would do.'
-              : 'This workflow has not run yet.'
+            canStart
+              ? 'This workflow has not run yet. Use Start test run to see what it would do.'
+              : latestToTest !== null
+                ? latestRefusal
+                  ? `This workflow has not run yet. Version ${latestToTest} cannot be tested yet: ${latestRefusal}`
+                  : `This workflow has not run yet. Use Test version ${latestToTest} to see what it would do.`
+                : 'This workflow has not run yet.'
           }
         />
       ) : (
@@ -407,7 +458,7 @@ export function RunsTab({
               Pick a range of at most {MAX_RANGE_DAYS} days.
             </Note>
           )}
-          {!tooLong && summary.data && !summaryStale && summary.data.runs > 5 && (
+          {!tooLong && summary.data && !summaryStale && summary.data.runs > 0 && (
             <FactStrip label="Runs summary" facts={summaryFacts(summary.data, going)} />
           )}
           {!tooLong && summary.isError && (

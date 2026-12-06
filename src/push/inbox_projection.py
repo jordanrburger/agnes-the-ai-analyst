@@ -25,6 +25,7 @@ ACCESS_BOUND_KINDS = frozenset(
         "report_action_outcome",
         "artifact_row_cap",
         "workflow_task",
+        "workflow_message",
         "workflow_approval",
         "workflow_consent_request",
         "agent_shared_with_you",
@@ -72,14 +73,15 @@ def _workflow_title(artifact_id: Any) -> str:
 
 def _task_title(user: dict[str, Any], task_id: str) -> str:
     from src.repositories import workflow_human_tasks_repo
+    from src.repositories.workflow_human_tasks_pg import may_view
 
     repo = workflow_human_tasks_repo()
     task = repo.get(task_id)
     if (
         task is None
-        or task["assignee_user_id"] != user["id"]
-        or task["state"] != "open"
-        or task["expires_at"] <= datetime.now(UTC)
+        or not may_view(task, user["id"])
+        or task["state"] not in ("open", "delivered")
+        or (task["state"] == "open" and task["expires_at"] <= datetime.now(UTC))
     ):
         raise TargetRefused("workflow_task")
     return _workflow_title((repo.context_for(task_id) or {}).get("artifact_id"))

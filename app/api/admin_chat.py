@@ -8,6 +8,7 @@ import secrets
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
@@ -25,7 +26,7 @@ from app.chat.readiness import (
     test_vertex_credentials,
     test_wif_credentials,
 )
-from app.chat.workdir import session_dir_for
+from app.chat.runtime_workspace import workspace_dir
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.audit_helpers import log_safe
@@ -99,7 +100,7 @@ async def list_active(request: Request, admin: dict = Depends(require_admin)):
         from app.web import spa
 
         shell = next(r for r in spa.SPA_ROUTES if r.spa and r.path == router.prefix)
-        return spa.render_shell(request, admin, shell, spa.SPA_ROUTES)
+        return await run_in_threadpool(spa.render_shell, request, admin, shell, spa.SPA_ROUTES)
     mgr = getattr(request.app.state, "chat_manager", None)
     if mgr is None:
         return AdminChatSessionList(sessions=[], warning="chat_disabled")
@@ -420,6 +421,10 @@ async def tail_ticket(
     if session is None:
         raise HTTPException(status_code=404, detail="session_not_found")
     if _withheld_from_admins(session):
+        await run_in_threadpool(_log_tail_withheld, admin["id"], chat_id)
+        raise HTTPException(status_code=403, detail="transcript_withheld")
+    if await run_in_threadpool(_scoring_withheld, session, admin["id"]):
+        await run_in_threadpool(_log_tail_withheld, admin["id"], chat_id)
         raise HTTPException(status_code=403, detail="transcript_withheld")
     if _tail_unrated(admin, chat_id):
         raise HTTPException(status_code=403, detail=_TAIL_PENDING)
@@ -439,7 +444,8 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.close(code=4503, reason="coordination_unavailable")
         return
     if user_id is None:
-        log_safe(
+        await asyncio.to_thread(
+            log_safe,
             user_id=None,
             action="chat.session.tail_rejected",
             resource=f"chat_session:{chat_id}",
@@ -450,7 +456,8 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
     if super_admin_mode() and not await asyncio.to_thread(can_read_transcripts, user_id):
-        log_safe(
+        await asyncio.to_thread(
+            log_safe,
             user_id=user_id,
             action="chat.session.tail_rejected",
             resource=f"chat_session:{chat_id}",
@@ -469,6 +476,11 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.close(code=4404)
         return
     if _withheld_from_admins(s):
+        await asyncio.to_thread(_log_tail_withheld, user_id, chat_id)
+        await ws.close(code=4403, reason="transcript_withheld")
+        return
+    if await asyncio.to_thread(_scoring_withheld, s, user_id):
+        await asyncio.to_thread(_log_tail_withheld, user_id, chat_id)
         await ws.close(code=4403, reason="transcript_withheld")
         return
     if await asyncio.to_thread(_tail_unrated_for, user_id, chat_id):
@@ -479,7 +491,8 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
     # issuance (a separate POST) records that permission was granted; only
     # this row records that the content was actually watched, which is the
     # event a "who read whose conversation" question is really asking about.
-    log_safe(
+    await asyncio.to_thread(
+        log_safe,
         user_id=user_id,
         action="chat.session.tail_view",
         resource=f"chat_session:{chat_id}",
@@ -493,7 +506,7 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.close()
         return
     try:
-        log_path = session_dir_for(s.user_email, chat_id) / "run.log"
+        log_path = await asyncio.to_thread(workspace_dir, s) / "run.log"
     except ValueError:
         await ws.send_json({"type": "no_log"})
         await ws.close()
@@ -513,6 +526,9 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
                     await asyncio.sleep(0.5)
                     continue
                 if await asyncio.to_thread(_repository_touched_now, repo, chat_id):
+                    await ws.close(code=4403, reason="transcript_withheld")
+                    return
+                if await asyncio.to_thread(_scoring_withheld_now, repo, chat_id, user_id):
                     await ws.close(code=4403, reason="transcript_withheld")
                     return
                 for line in batch:
@@ -548,6 +564,41 @@ def _repository_touched_now(repo, chat_id: str) -> bool:
     except Exception:  # noqa: BLE001
         return True
     return current is None or _withheld_from_admins(current)
+
+
+def _scoring_withheld(session, viewer_user_id: str) -> bool:
+    from dataclasses import replace
+
+    from app.auth.admin_gate import run_with_gate_state
+    from app.auth.scoring_identity import ScoringAuthorityLost, _check_authority, binding_of_session, session_is_scoring
+
+    binding = binding_of_session(session)
+    if binding is None:
+        return session_is_scoring(session)
+    try:
+        run_with_gate_state(None, _check_authority, replace(binding, initiator_user_id=viewer_user_id))
+    except ScoringAuthorityLost:
+        return True
+    return False
+
+
+def _log_tail_withheld(user_id: str, chat_id: str) -> None:
+    log_safe(
+        user_id=user_id,
+        action="chat.session.tail_rejected",
+        resource=f"chat_session:{chat_id}",
+        params={"reason": "transcript_withheld"},
+        result="denied",
+        client_kind="web",
+    )
+
+
+def _scoring_withheld_now(repo, chat_id: str, viewer_user_id: str) -> bool:
+    try:
+        current = repo.get_session(chat_id)
+        return current is None or _scoring_withheld(current, viewer_user_id)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _withheld_from_admins(session) -> bool:

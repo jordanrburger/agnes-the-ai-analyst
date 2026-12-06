@@ -10,6 +10,8 @@ export interface PanelStepsIndicatorProps {
   skipped?: readonly number[]
 }
 
+const MANY_STEPS = 4
+
 function statusOf(index: number, current: number, skipped: readonly number[]): StepStatus {
   if (skipped.includes(index)) return 'upcoming'
   if (index < current) return 'complete'
@@ -24,7 +26,7 @@ export function PanelStepsIndicator({
   skipped = [],
 }: PanelStepsIndicatorProps) {
   return (
-    <Stepper aria-label={label} data-panel-steps="">
+    <Stepper aria-label={label} data-panel-steps={steps.length > MANY_STEPS ? 'many' : ''}>
       {steps.map((step, index) => (
         <Stepper.Step
           key={step}
@@ -32,7 +34,7 @@ export function PanelStepsIndicator({
           aria-current={index === current ? 'step' : undefined}
         >
           <Stepper.StepIndicator />
-          <Stepper.StepLabel>{step}</Stepper.StepLabel>
+          <Stepper.StepLabel className="panel-steps__label">{step}</Stepper.StepLabel>
         </Stepper.Step>
       ))}
     </Stepper>
@@ -72,6 +74,7 @@ export interface PanelStep {
   submitLabel?: string
   busyLabel?: string
   alternative?: PanelStepAlternative
+  holding?: boolean
 }
 
 export interface PanelStepsResult {
@@ -221,9 +224,11 @@ export function PanelSteps({
           Back
         </Button>
       )}
-      <Button type="button" variant="invisible" onClick={close} disabled={busy}>
-        Cancel
-      </Button>
+      {!step?.holding && (
+        <Button type="button" variant="invisible" onClick={close} disabled={busy}>
+          Cancel
+        </Button>
+      )}
       {alternative && (
         <Button
           type="button"
@@ -242,7 +247,8 @@ export function PanelSteps({
         form={formId}
         variant="primary"
         isLoading={pending === 'validate' || pending === 'finish'}
-        disabled={working}
+        disabled={working || step?.holding === true}
+        disabledReason={step?.holding ? 'Wait until this step has finished.' : undefined}
       >
         {submitText}
       </Button>

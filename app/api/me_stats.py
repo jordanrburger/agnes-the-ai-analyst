@@ -37,12 +37,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.api.session_sensitivity_models import CategoryScore, rating_out
+from app.auth.elevation import admin_reach
 from app.auth.dependencies import _get_db, get_current_user
 from app.cursor import MAX_OFFSET
+from app.phase_clock import PhaseClock
 from app.services import usage_stats
 from app.switches import switch_value
 from src.access_policy import PolicyError
@@ -205,6 +207,7 @@ class ActivityClaudeAccounts(BaseModel):
     other_account: int
     no_account: int
     unknown: int
+    organizations: int | None = None
 
 
 class ActivityStrip(BaseModel):
@@ -236,6 +239,7 @@ class LeaderboardRow(BaseModel):
     is_me: bool
     enterprise: bool = False
     seat_tokens: int | None = None
+    claude_organizations: int | None = None
 
 
 class LeaderboardTeam(BaseModel):
@@ -254,6 +258,7 @@ class ActivityLeaderboard(BaseModel):
     top_count: int | None = None
     teams: list[LeaderboardTeam]
     with_seat: bool = False
+    with_organizations: bool = False
 
 
 class SkillUsageRow(BaseModel):
@@ -494,6 +499,7 @@ def _attach_sensitivity(rows: list[dict], user_id: str, *, show_scores: bool) ->
 
 @router.get("/summary", response_model=ActivitySummaryResponse)
 def get_activity_summary(
+    response: Response,
     days: str | None = Query(None, description="Period in days; one of 7, 30 or 90, anything else falls back to 30"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -527,19 +533,30 @@ def get_activity_summary(
 
     period_days = resolve_period_days(days)
     user_id: str = user["id"]
-    strip = build_activity_strip(user_id, period_days, username=(user.get("email") or "").split("@")[0] or None)
+    clock = PhaseClock(admin_reach(user))
+    username = (user.get("email") or "").split("@")[0] or None
+    strip = build_activity_strip(user_id, period_days, username=username)
+    clock.lap("strip")
     leaderboard = build_activity_leaderboard(
         user_id, period_days, lambda: read_seat_tokens_by_email(user, period_days, conn)
     )
+    clock.lap("leaderboard")
     skills = build_activity_skills(period_days)
+    clock.lap("skills")
     record_leaderboard_view(user_id, period_days, leaderboard, skills)
+    clock.lap("audit")
     stamp = last_session_upload_at(user_id)
+    clock.lap("last_upload")
+    upload_only_row = (upload_only([user_id], period_start(period_days)) or {}).get(user_id)
+    clock.lap("upload_only")
+    if header := clock.header():
+        response.headers["Server-Timing"] = header
     return {
         "days": period_days,
         "period_days_choices": list(PERIOD_DAYS_CHOICES),
         "last_session_upload_at": stamp.isoformat() if hasattr(stamp, "isoformat") else stamp,
         "strip": strip,
-        "upload_only": (upload_only([user_id], period_start(period_days)) or {}).get(user_id),
+        "upload_only": upload_only_row,
         "leaderboard": leaderboard,
         "skills": skills,
     }
@@ -560,36 +577,9 @@ class EnterpriseProduct(BaseModel):
     counted_by_otel: bool
 
 
-class EnterpriseLeader(BaseModel):
-    rank: int
-    display_name: str
-    team_label: str
-    tokens: int
-    requests: int
-    claude_code_tokens: int
-    active_days: int
-    is_me: bool
-
-
-class EnterpriseTeam(BaseModel):
-    name: str
-    display_name: str
-    initials: str
-    seat_users: int
-    tokens: int
-    requests: int
-
-
-class EnterpriseLeaderboard(BaseModel):
-    rows: list[EnterpriseLeader]
-    top_count: int
-    teams: list[EnterpriseTeam]
-
-
 class EnterpriseUsage(EnterpriseScope):
     tokens_outside_claude_code: int | None
     products: list[EnterpriseProduct]
-    leaderboard: EnterpriseLeaderboard | None = None
 
 
 class EnterpriseCount(BaseModel):
@@ -615,13 +605,9 @@ def get_claude_enterprise_activity(
 ) -> dict:
     """Claude Enterprise seat usage and engagement for the Activity center:
     totals by product over the rows the caller's package grant and row policy
-    allow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens
-    outside Claude Code, with team totals, when the leaderboard is on and the
-    rows are not only the caller's own; it is ``null`` otherwise, when no seat
-    has usage outside Claude Code in the period, or when a row policy masks a
-    column the ranking uses. ``usage`` and ``engagement`` are ``null`` when the
-    caller cannot read that table or it has not synced yet. A read that returns
-    either is audited as ``usage.claude_enterprise_view``."""
+    allow. ``usage`` and ``engagement`` are ``null`` when the caller cannot
+    read that table or it has not synced yet. A read that returns either is
+    audited as ``usage.claude_enterprise_view``."""
     from app.services.activity_summary import resolve_period_days
     from app.services.claude_enterprise_activity import read_claude_enterprise_activity
 
@@ -635,11 +621,7 @@ def get_claude_enterprise_activity(
             user_id=str(user["id"]),
             action="usage.claude_enterprise_view",
             resource="claude_enterprise_usage",
-            params={
-                "days": period_days,
-                "tables": found["table_ids"],
-                "leaderboard_rows": len(((found["usage"] or {}).get("leaderboard") or {}).get("rows") or []),
-            },
+            params={"days": period_days, "tables": found["table_ids"]},
             result="success",
         )
     return {"days": period_days, "usage": found["usage"], "engagement": found["engagement"]}
@@ -652,6 +634,7 @@ def get_claude_enterprise_activity(
 
 @router.get("/tokens", response_model=SelfTokensResponse)
 def get_tokens(
+    response: Response,
     days: int = Query(30, ge=1, le=365),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -668,18 +651,21 @@ def get_tokens(
     index — see ``src/db.py::_v94_to_v95`` for why).
     """
     user_id: str = user["id"]
-
+    clock = PhaseClock(admin_reach(user))
     canonical = usage_stats.tokens_view(user_id, days)
     totals = {
         key: canonical[key]
         for key in ("input", "output", "cache_read", "cache_creation", "total", "sessions", "cost_usd", "cost_complete")
     }
-
+    top_sessions = usage_stats.top_token_sessions(user_id, since_days=days)
+    clock.lap("tokens")
+    if header := clock.header():
+        response.headers["Server-Timing"] = header
     return {
         "days": days,
         "daily": canonical["daily"],
         "by_model": canonical["by_model"],
-        "top_sessions": usage_stats.top_token_sessions(user_id, since_days=days),
+        "top_sessions": top_sessions,
         "totals": totals,
     }
 

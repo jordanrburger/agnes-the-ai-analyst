@@ -50,7 +50,7 @@
     {
       "name": "migration chain",
       "paths": ["migrations/**"],
-      "tests": ["tests/db_pg/test_alembic_roundtrip.py"]
+      "tests": ["tests/db_pg/test_alembic_roundtrip.py", "tests/db_pg/test_alembic_head_order.py"]
     },
     {
       "name": "postgres test tree",
@@ -219,6 +219,12 @@
       "impacted": true,
       "paths": ["cli/commands/chat_jsonl.py", "cli/commands/chat.py", "tests/chat_jsonl_fake_server.py", "tests/fixtures/chat_jsonl/*"],
       "tests": ["tests/test_cli_chat_jsonl_goldens.py", "tests/test_cli_chat_jsonl.py", "tests/test_cli_chat_jsonl_unit.py"]
+    },
+    {
+      "name": "new tables, job kinds and admin routes",
+      "impacted": true,
+      "paths": ["migrations/versions/*", "src/models/*", "app/worker/kinds*.py", "app/api/*.py"],
+      "tests": ["tests/db_pg/test_data_migration.py", "tests/db_pg/test_account_references_guard.py", "tests/test_chat_admin_categories.py", "tests/test_audit_nonhttp_posture.py"]
     }
   ],
   "always_run": [
@@ -415,12 +421,5 @@
     "config/",
     "docker-compose",
     "Dockerfile"
-  ],
-  "renumber_lane": [
-    "tests/test_alembic_revision_ratchet.py",
-    "tests/test_alembic_revision_id_length.py",
-    "tests/test_pg_stranded_revision_classification.py",
-    "tests/db_pg/test_startup_revision_check.py",
-    "tests/db_pg/test_source_access_revision_ids.py"
   ]
 }

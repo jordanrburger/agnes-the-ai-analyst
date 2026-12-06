@@ -50,10 +50,7 @@ def decision_message(row: dict[str, Any], *, agent_name: str, group: str, decide
     return f"{sentence} Reason: {note}" if note else sentence
 
 
-def template_url(template_id: str) -> str:
-    from urllib.parse import quote
-
-    return f"/agents?view=templates&tpl={quote(template_id, safe='')}"
+AGENTS_URL = "/agents"
 
 
 def _template_name(template_id: str) -> tuple[str, dict[str, Any] | None]:
@@ -97,7 +94,7 @@ def _inbox_template_decision(row: dict[str, Any]) -> None:
             "kind": "template_share_decision" if row["status"] == "approved" else "template_share_declined",
             "title": name,
             "body": body,
-            "url": template_url(row["resource_id"]),
+            "url": AGENTS_URL,
             "event_key": f"template_share_decision:{row['id']}"
             if row["status"] == "approved"
             else template_declines_event_key(row["resource_id"]),
@@ -184,7 +181,7 @@ def notify_template_shared_with_you(
                     "kind": "template_shared_with_you",
                     "title": name,
                     "body": body,
-                    "url": template_url(template_id),
+                    "url": AGENTS_URL,
                     "event_key": f"template_shared_with_you:{template_id}:{group_id}:{user_id}",
                     "target_type": "store_entity",
                     "target_id": template_id,
@@ -548,7 +545,7 @@ def _notify_template_decision(row: dict[str, Any]) -> None:
 
     decider = _display_name(users_repo().get_by_id(row["decided_by"]) if row.get("decided_by") else None)
     message = template_decision_message(row, template_name=name, group=_group_label(row), decider=decider)
-    url = f"{public_base_url()}{template_url(row['resource_id'])}"
+    url = f"{public_base_url()}{AGENTS_URL}"
     subject, text, body = _decision_email(
         row,
         kind="Agent template",

@@ -7,6 +7,7 @@ import { connectGate } from '../features/connect/redirect'
 import { homeApi } from '../features/home/api'
 import { LandingPage, LandingSkeletonRows } from '../patterns/LandingPage'
 import { brandNames } from '../brand'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 interface ConnectSearch {
   tool?: string
@@ -25,7 +26,7 @@ export const Route = createFileRoute('/connect')({
 
 function ConnectRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const client = useMemo(() => homeApi(api), [api])
   const query = useQuery({ queryKey: ['home', 'page'], queryFn: () => client.page() })
   const { full: brand, short: brandShort } = brandNames(bootstrap.instance)
@@ -46,7 +47,7 @@ function ConnectRoute() {
         </p>
       }
       hero={
-        data && data.mcp_connector_ui ? (
+        data ? (
           <ConnectChoice
             agents={data.agents}
             choice={selection.choice}

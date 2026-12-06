@@ -1,0 +1,2 @@
+### Changed
+- **Every person now has one agent: their default agent, shown as the instance brand.** The `chief_of_staff` switch is on by default. After the update, each person lands on their pinned home conversation, where schedule results, artifact updates and the daily digest arrive, and a separate Chief of Staff or "My artifact agent" they had is merged into their default agent once, at their next sign-in. The merge is not undone if the switch is turned off later. An instance that set `features.chief_of_staff_enabled: false` keeps it off until the switch is removed.

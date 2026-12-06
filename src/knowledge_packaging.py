@@ -8,7 +8,7 @@ tables (RBAC = collection grants); ``agnes pull`` ships them to laptops.
 
 No new DB state: freshness lives in ``DATA_DIR/knowledge/state.json``
 (``{corpus_id: {fingerprint, md5, size_bytes, chunks, built_at}}``). The
-fingerprint hashes chunk ids + content, so any ingest/re-ingest/delete flips
+fingerprint hashes chunk ids, content and insert time, so any ingest/re-ingest/delete flips
 it and the next packaging pass rebuilds; unchanged corpora are skipped.
 
 The seam is deliberately generic ("assets" style): manifest entries carry a
@@ -63,7 +63,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from src.duckdb_conn import _open_duckdb
-from src.ingest.embeddings import embedding_dimension, embedding_model_name, vector_model_key
+from src.ingest.embeddings import embedding_dimension, embedding_model_name, fingerprint_vector_key
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +99,10 @@ def _list_chunks(corpus_id: str) -> List[Dict[str, Any]]:
     ``_SOURCE_CHAR_BUDGET`` chars. NOT used by ``build_artifact``/
     ``corpus_fingerprint`` below — those page through
     :func:`_iter_chunk_batches` instead (TCRD-296 synthesis C.15)."""
+    from src.ingest.document_source_access import reserved_connection_id
+
+    if reserved_connection_id(corpus_id) is not None:
+        return []
     from src.repositories import corpus_chunks_repo
 
     return corpus_chunks_repo().list_for_corpus(corpus_id)
@@ -241,7 +245,7 @@ def corpus_fingerprint(
     """Content fingerprint: flips on any chunk add/remove/edit/embedding change.
 
     Walks the corpus's chunks in bounded, id-ordered pages
-    (:func:`_iter_chunk_batches`) and hashes id|ordinal|text|has-vector —
+    (:func:`_iter_chunk_batches`) and hashes id|ordinal|text|insert time|has-vector —
     never materializing more than one page at once, unlike the old
     load-the-whole-corpus-then-sort implementation. Pages already arrive in
     ascending ``id`` order (the repo's keyset cursor), so hashing them as
@@ -249,14 +253,14 @@ def corpus_fingerprint(
     """
     h = hashlib.md5()
     dim = embedding_dimension()
-    serving = vector_model_key()
+    serving = fingerprint_vector_key()
     if serving is not None:
         h.update(f"model|{serving}|".encode())
     for batch in _package_chunk_batches(corpus_id, batch_size, exclude_sharepoint):
         for ch in batch:
             embedding = ch.get("embedding")
             h.update(
-                f"{ch.get('id')}|{ch.get('ordinal')}|"
+                f"{ch.get('id')}|{ch.get('ordinal')}|{ch.get('created_at')}|"
                 f"{hashlib.md5((ch.get('text') or '').encode()).hexdigest()}|"
                 f"{1 if embedding and (len(embedding) == dim or not current_vectors_only) else 0}|".encode()
             )
@@ -291,6 +295,10 @@ def build_artifact(
 
     Returns ``{"md5", "size_bytes", "chunks", "built_at"}``.
     """
+    from src.ingest.document_source_access import reserved_connection_id
+
+    if reserved_connection_id(corpus_id) is not None:
+        raise ValueError("A collection with source reader permissions cannot be packaged")
     d = artifacts_dir()
     d.mkdir(parents=True, exist_ok=True)
     dest = artifact_path(corpus_id, exclude_sharepoint)
@@ -450,6 +458,9 @@ def run_packaging_pass(
     interrupted = False
     cap = max_chunks()
     exclude = sharepoint_excluded_now()
+    from src.ingest.document_source_access import reserved_collection_ids
+
+    reserved = reserved_collection_ids()
     for corpus in corpora:
         if deadline is not None and time.monotonic() >= deadline:
             interrupted = True
@@ -462,6 +473,11 @@ def run_packaging_pass(
             break
         cid = corpus["id"]
         live_ids.add(cid)
+        if cid in reserved:
+            _unlink_artifacts(cid)
+            if state.pop(cid, None) is not None:
+                _save_state(state)
+            continue
         try:
             if exclude and not _has_files_outside_sharepoint(cid):
                 chunk_count = 0

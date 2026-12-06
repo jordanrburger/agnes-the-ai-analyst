@@ -38,7 +38,8 @@ Your admin decides who gets access to what. To ask for more data, see
 | Claude Code and Codex sessions as they happen | Sent live by the client once you run `agnes telemetry enable` or an administrator sets it up on your machine | [Activity center](/me/activity), Sessions view; admins in Sessions, or only people with Transcript access (see below) |
 | Your personal notes file (`CLAUDE.local.md`) | Uploaded by `agnes push` | Your own workspace |
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
-| Your usage on a Claude Enterprise seat: counts per day and product, never the text | Anthropic's reports, only on instances that connect Claude Enterprise | [Activity center](/me/activity), when the data package is shared with you; admins, and anyone the table's row rule lets read your rows, who also see your name and figures on the Claude Enterprise (seat) leaderboard when the leaderboard is on |
+| Your usage on a Claude Enterprise seat: counts per day and product, never the text | Anthropic's reports, only on instances that connect Claude Enterprise | [Activity center](/me/activity), when the data package is shared with you; admins, and anyone the table's row rule lets read your rows, who also see your name and your seat tokens on the leaderboard when the leaderboard is on |
+| Which pages you open, what you click and when something fails in the browser, as page names, the technical name of the control and timings, never what you type, a label, the text on the page or a query string | The web app, unless an admin turns it off | Admins, in the server's telemetry, and not shown to people |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
 | Actions that change things (grants, uploads, settings) | The audit log | Admins, or only people with Audit log access (see below) |
 | A shadow run of an agent run: its answer and how it compared with the real answer | Only when an admin turns on shadow runs, which repeat some read-only runs of agents on tools only on other models; see [Running an agent without a sandbox](/documentation/agents#running-an-agent-without-a-sandbox) | Not shown to people; admins |
@@ -117,8 +118,9 @@ If your administrator turns on sensitivity checks, {{ brand }} rates each of
 your Claude Code and Codex sessions, and each of your conversations in {{ brand }}
 (web chat, Slack or Teams messages, API conversations and agent runs), for
 confidential company information, for content unrelated to work, and for
-high-risk personal data. The rating is done either by the instance's own AI model
-or by a rating service your organization runs; your administrator chooses which.
+high-risk personal data. The rating is done by the instance's own AI model, by a
+small decision model your organization runs on its own servers, or by a rating
+service your organization runs; your administrator chooses which.
 
 What changes for you:
 
@@ -142,16 +144,30 @@ What changes for you:
 - **Rating failures never open anything.** If rating fails, the conversation
   stays as closed as it was until a rating succeeds.
 - **Secrets are masked first.** Known kinds of keys and tokens are replaced
-  before a conversation is sent for rating.
+  before a conversation is sent for rating, AWS keys and private keys
+  included. Whether a key was found is recorded as the `secrets` category of
+  the rating.
 
 Collaborative channel threads are not rated and are shared as before. You can
 always mark a session private yourself, and it is never rated afterwards.
 
-You can see how each of your sessions was rated: the Sessions table of
+You can see how each of your sessions and chats was rated: the Ratings view of
+[your activity](/me/activity?view=ratings) lists them with each category's score
+and a Yes or No, the Sessions table of
 [your activity](/me/activity?view=sessions) shows the scores and when the session
 was rated, and `agnes sessions ratings` lists the same for all your rated sessions
 and chats. Other administrators see only whether a conversation is restricted, to
 be erased or not checked yet, never its scores.
+
+If a rating looks wrong, press "Report a wrong rating" on its row in the Ratings
+view, or run `agnes sessions report <id> -m "what is wrong"` (`chat/<id>` for a
+chat). The report is an issue, listed in [your issues](/me/issues), that
+administrators with transcript access read. It carries the decision, not the
+scores. You can restrict your own session at once yourself, without waiting for
+an answer.
+
+What each category means, and what happens after a rating, is in
+[How your sessions are classified](/documentation/session-classification).
 
 #### When your workspace's export policy is off
 
@@ -159,7 +175,7 @@ When your workspace policy sets `"session_content_export": false`, live
 telemetry marks a session private as it starts. The server erases its content
 and keeps what arrives later without it. Your usage still counts, which also
 keeps you within any telemetry requirement your group has. The session gets no
-analysis and no memory signals. Agnes servers support this policy; `agnes
+analysis and no memory signals. {{ brand }} servers support this policy; `agnes
 update` installs the workspace hook that applies it.
 
 What this does not do:
@@ -254,7 +270,7 @@ telemetry of it.
 
 ### Keep a session or a chat stored but readable only by the people in it
 
-When your administrator has turned on session sensitivity, Agnes scores each
+When your administrator has turned on session sensitivity, {{ brand }} scores each
 analysed session and restricts the ones that look confidential or personal.
 To restrict one of your own sessions yourself, use Restrict in the Sessions
 table of [your activity](/me/activity?view=sessions) (Remove restriction undoes it), or run:
@@ -337,7 +353,11 @@ If your admin has turned on the friendly-competition section of the
 [Activity center](/me/activity), people there are ranked by the tokens their
 sessions used in the selected period, then by their prompt count, then by
 their active days. A prompt is a message the person typed to an agent; tool
-results and messages the agent or its app add on their own do not count. Each person's team there is either their groups or, when
+results and messages the agent or its app add on their own do not count. When
+your admin has also turned on **Show how many Claude organizations each
+person used**, the ranking shows how many different Claude organizations each listed
+person's Claude Code sessions reported in the period; the organization ids
+themselves are never shown. Each person's team there is either their groups or, when
 your admin turned the directory on and chose it, their unit from the
 directory your admin imported. The team totals there never single anyone
 out: a team with fewer than 5 people is not listed on its own, its people
@@ -368,7 +388,8 @@ Your admin can let everyone see everyone's sessions. Then everyone who can open
 {{ brand }}'s usage tables can list your Claude Code, Codex and web chat
 sessions: your e-mail, the exact time each session started and ended, how long
 you were active, how many messages, tool calls, skills, subagents and MCP calls
-it had, the main model and the tokens it used. So they can see when you worked.
+it had, the main model, the tokens it used and which Claude account it ran under
+(your company's, another account or none). So they can see when you worked.
 They do not see what you typed or got back, your folders, which tools or skills
 you used by name, your per-turn record or your costs; those stay yours and your
 admins'. A session you marked private with `/agnes-private` (Codex:
@@ -376,7 +397,7 @@ admins'. A session you marked private with `/agnes-private` (Codex:
 
 ## Your conversations and shared knowledge
 
-When your admin has turned on company memory, session analysis notes the
+Unless your admin has turned company memory off, session analysis notes the
 moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
 that other analysts draw on, but only after an admin or a domain owner

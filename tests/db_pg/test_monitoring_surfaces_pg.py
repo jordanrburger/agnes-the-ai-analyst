@@ -443,7 +443,8 @@ def test_monitoring_credentials_bind_live_owned_full_chat_and_preserve_mcp_surfa
     assert client.get(f"{BASE}/sets/{personal['id']}", headers=_auth(live_chat)).status_code == 200
 
 
-def test_brief_search_matches_authorized_indicators_before_pagination(world):
+def test_brief_search_matches_authorized_indicators_before_pagination(world, monkeypatch):
+    from src.monitoring import authority
     from src.repositories import monitoring_repo, users_repo
 
     repo = monitoring_repo()
@@ -459,11 +460,21 @@ def test_brief_search_matches_authorized_indicators_before_pagination(world):
     )
     repo.save_indicator(target["id"], {"name": "Other", "source": {"kind": "metric", "metric_id": "other"}})
     repo.select("admin1", set_id=target["id"])
+    unfollowed = repo.save_set("admin1", {"name": "Unselected finance"})
+    checked_sets = set()
+    may_read_set = authority.may_read_set
+
+    def track_audience(row, user):
+        checked_sets.add(row["id"])
+        return may_read_set(row, user)
+
+    monkeypatch.setattr(authority, "may_read_set", track_audience)
     client = world["client"]
     owner = _auth(world["admin_token"])
     first = client.get(f"{BASE}/brief", headers=owner).json()
     assert first["has_more"]
     assert target["id"] not in {row["id"] for row in first["data"]}
+    assert unfollowed["id"] not in checked_sets
     found = client.get(f"{BASE}/brief", params={"query": "ZLUTOUCKY UKAZATEL", "limit": 1}, headers=owner)
     assert found.status_code == 200, found.text
     assert [row["id"] for row in found.json()["data"]] == [target["id"]]
@@ -473,7 +484,16 @@ def test_brief_search_matches_authorized_indicators_before_pagination(world):
     assert {row["id"] for row in by_set["data"][0]["indicators"]} == {
         row["id"] for row in repo.list_indicators(target["id"])
     }
+    repo.select("admin1", set_id=target["id"], selected=False)
+    repo.select("admin1", indicator_id=matching["id"])
+    by_indicator = client.get(f"{BASE}/brief", params={"query": "finance"}, headers=owner).json()
+    assert by_indicator["data"][0]["following_set"] is False
+    assert [row["id"] for row in by_indicator["data"][0]["indicators"]] == [matching["id"]]
     reader = users_repo().get_by_email("analyst@test.com")
+    empty = client.get(f"{BASE}/brief", headers=_auth(world["analyst_token"])).json()
+    assert empty["data"] == [] and empty["selected_count"] == 0
+    bad_cursor = client.get(f"{BASE}/brief", params={"cursor": "bad"}, headers=_auth(world["analyst_token"]))
+    assert bad_cursor.status_code == 422 and bad_cursor.json()["detail"]["error"] == "invalid_cursor"
     repo.select(reader["id"], set_id=target["id"])
     hidden = client.get(f"{BASE}/brief", params={"query": "ZLUTOUCKY"}, headers=_auth(world["analyst_token"])).json()
     assert hidden["data"] == [] and hidden["total"] == 0

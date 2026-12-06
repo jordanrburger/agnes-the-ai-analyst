@@ -51,7 +51,7 @@ org structure.
 
 Two settings in the same place decide what the Activity center shows:
 
-- [**Show who uses Agnes most**](/admin/server-config/privacy#setting-instance-activity-leaderboard)
+- [**Show who uses {{ brand }} most**](/admin/server-config/privacy#setting-instance-activity-leaderboard)
   (`instance.activity_leaderboard`) adds the leaderboard and its Teams panel
   to the Activity center.
 - [**Where the leaderboard's teams come from**](/admin/server-config/privacy#setting-instance-activity-leaderboard-teams)
@@ -253,7 +253,7 @@ agnes admin directory import rows.json --source hr --accept mass_removal
 ```
 
 Three **notices** never block: `agent_owner_removed` (a removed person owns
-agents someone built; the default agent, personal agents and builder previews
+agents someone built; the default agent and personal agents
 do not count, the same as in Agents without an active owner), `manager_unknown` (a manager
 named in the file is neither in the directory nor an account) and, with unit
 groups on, `unit_group_access` (how many people join and leave each unit group
@@ -839,7 +839,7 @@ Google also needs to get a token. With a stored service account key it signs
 its own token. Without a stored key (keyless), the service account must be able
 to sign its own tokens: grant **Service Account Token Creator on the service
 account itself** in Google Cloud console → IAM → Service accounts → the
-account → Permissions → Grant access. Without it Agnes cannot get a Google
+account → Permissions → Grant access. Without it {{ brand }} cannot get a Google
 token, so no groups or people are read from Google; the error is
 `signing_not_granted`, shown as a missing permission on both the Groups and
 People parts and audited like the other missing permissions.

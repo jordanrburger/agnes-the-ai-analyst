@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -13,6 +14,7 @@ from app.api.workflows_authority import WorkflowCheckOut, _viewer
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user, require_person_credential
+from app.instance_config import get_instance_brand_short, with_brand
 from src.audit_helpers import log_safe
 from src.workflows import reconcile as reconcile_rules
 from src.workflows.engine import console
@@ -128,7 +130,7 @@ class RunConsoleOut(RunOut):
     initiator_name: str | None = None
     failure_reason: str | None = Field(
         default=None,
-        description="For a failed run: why it failed in plain words, never the raw error.",
+        description="For a failed run: why it failed in plain words, never the raw error. For a rejected run: the reason the approver gave.",
     )
     definition_version: int | None = Field(
         default=None, description="The saved version of the workflow this run's activation ran."
@@ -204,6 +206,13 @@ class JobRunRefOut(BaseModel):
     href: str = Field(description="The app's page, opened on this job run while the app keeps it.")
 
 
+class AgentRunRefOut(BaseModel):
+    agent_run_id: str
+    agent_id: str
+    agent_slug: str | None = Field(default=None, description="Null once the agent no longer exists.")
+    agent_name: str | None = None
+
+
 class RunConsoleDetailOut(BaseModel):
     initiator_name: str | None = None
     progress: ProgressOut
@@ -224,6 +233,11 @@ class RunConsoleDetailOut(BaseModel):
         default_factory=dict,
         description="Per step run id: the service app job a live app.run_job step started, and where to open it.",
     )
+    agent_runs: dict[str, AgentRunRefOut] = Field(
+        default_factory=dict,
+        description="Per step run id: the agent run an agent step started and which agent ran it; its transcript "
+        "is `/api/v1/agents/{agent_slug}/runs/{agent_run_id}/transcript`.",
+    )
     version_test: bool = Field(
         default=False, description="True for a test run of a saved version that was not active when it started."
     )
@@ -237,8 +251,14 @@ class RunConsoleDetailOut(BaseModel):
     )
 
 
+class RunDetailRunOut(RunOut):
+    definition_version: int | None = Field(
+        default=None, description="The saved version of the workflow this run's activation ran."
+    )
+
+
 class RunDetailOut(BaseModel):
-    run: RunOut
+    run: RunDetailRunOut
     runs: list[dict[str, Any]]
     steps: list[dict[str, Any]] = Field(
         description="The run's steps. A step an approval stopped or decided carries `approval`: "
@@ -246,7 +266,9 @@ class RunDetailOut(BaseModel):
         "expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data "
         "carries `data_reads`, every query, search and read its agent ran in order "
         "(`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and "
-        "`data_limits` `{queries, rows, queries_used, rows_used}`."
+        "`data_limits` `{queries, rows, queries_used, rows_used}`. Every step carries `person_step`, true when a "
+        "person answers it (false for a person step that only sends a message), and `answer_schema`, the JSON Schema a person step's answer had to satisfy; it is null "
+        "for every other step and for a caller who may not read the workflow's design."
     )
     invocations: list[dict[str, Any]]
     paths: dict[str, Any]
@@ -509,7 +531,14 @@ def list_runs(
         mode=flt.mode,
         definition_version=definition_version if versioned else None,
     )
-    rows = [row | {"failure_reason": failure_reason(row)} for row in rows]
+    titles = _failed_step_titles(rows)
+    reasons = console.rejection_reasons(
+        {str(row["id"]): pub["id"] for row in rows if row.get("state") == "rejected"}, user
+    )
+    rows = [
+        row | {"failure_reason": failure_reason(row, titles.get(str(row["id"]))) or reasons.get(str(row["id"]))}
+        for row in rows
+    ]
     return {
         "data": rows if versioned else [row | {"definition_version": None} for row in rows],
         "next_schedule": console.next_schedule(pub["id"]),
@@ -560,7 +589,18 @@ def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
     _add_waits_for(result, human_id(user))
     _add_data_reads(result)
     _add_job(result)
+    _add_definition_version(result)
     return result
+
+
+def _add_definition_version(result: dict) -> None:
+    from app.instance_config import get_agent_workflows_works
+
+    run = result.get("run")
+    if not run:
+        return
+    shown = result.get("console") or {}
+    run["definition_version"] = shown.get("definition_version") if get_agent_workflows_works() else None
 
 
 _FAILURE_BY_CODE = {
@@ -569,11 +609,12 @@ _FAILURE_BY_CODE = {
     "not_authorized": "The owner no longer had the access it needs.",
     "workflow_paused": "The workflow was paused.",
     "feature_disabled": "Workflows were switched off.",
-    "job_link_irreconcilable": "Agnes lost track of the job it started.",
+    "job_link_irreconcilable": "{brand} lost track of the job it started.",
     "job_stop_unconfirmed": "A job it started could not be confirmed stopped.",
     "step_network_unavailable": "A network a step needs was not reachable.",
-    "ticks_lost": "Agnes stopped while working on it three times in a row.",
+    "ticks_lost": "{brand} stopped while working on it three times in a row.",
     "blocked_too_long": "It stayed blocked for too long.",
+    "activation_replaced": "Another version was activated, or the workflow was deactivated, while it was open.",
     "not_sent": "An email or an update to a connected tool did not go out after 4 tries.",
     "nested_version_moved": "The nested workflow it runs now has another active version.",
     "step_budget_reached": "It reached its budget.",
@@ -582,20 +623,67 @@ _FAILURE_BY_CODE = {
 }
 
 
-def failure_reason(run: dict) -> str | None:
+_STEP_IN_ERROR = re.compile(r"^\s*step ([^\s:]+)", re.IGNORECASE)
+_BUDGET_SENTENCE = "{step} stopped at its budget: the next answer would have cost more than what was left."
+
+
+def _app_job_title(body: Any) -> str | None:
+    if not isinstance(body, dict) or str(body.get("call") or body.get("action") or "") != "app.run_job":
+        return None
+    given = body.get("input")
+    values = given if isinstance(given, dict) else {}
+    job, app = values.get("job"), values.get("app")
+    if not isinstance(job, str) or not isinstance(app, str) or not job or not app:
+        return None
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(app)
+    return f"Runs {job} of {(row or {}).get('name') or app}"
+
+
+def _failed_step_titles(rows: list[dict]) -> dict[str, str]:
+    from src.repositories import workflow_engine_repo
+    from src.workflows.approvals import step_title
+    from src.workflows.definition_view import step_body
+
+    definitions: dict[str, dict] = {}
+    found: dict[str, str] = {}
+    for row in rows:
+        if row.get("state") != "failed":
+            continue
+        match = _STEP_IN_ERROR.match(row.get("error") or "")
+        if not match:
+            continue
+        leaf = match.group(1).rsplit("/", 1)[-1]
+        activation = row.get("activation_id")
+        if activation and activation not in definitions:
+            pinned = workflow_engine_repo().definition_for(str(activation))
+            definitions[str(activation)] = (pinned or {}).get("definition") or {}
+        definition = definitions.get(str(activation), {}) if activation else {}
+        body = step_body(definition, leaf) if definition else None
+        title = step_title(body) or _app_job_title(body)
+        found[str(row["id"])] = title or " ".join(leaf.replace("_", " ").replace("-", " ").split())
+    return found
+
+
+def failure_reason(run: dict, step: str | None = None) -> str | None:
     if run.get("state") != "failed":
         return None
     code = run.get("error_code")
+    if step and code == "step_budget_reached":
+        return _BUDGET_SENTENCE.format(step=step)
     if code in _FAILURE_BY_CODE:
-        return _FAILURE_BY_CODE[code]
+        return with_brand(_FAILURE_BY_CODE[code])
     error = run.get("error") or ""
     if "approval denied" in error:
         return "An approval was refused."
     if "approval expired" in error:
         return "An approval ran out."
+    if "budget cannot cover" in error:
+        return _BUDGET_SENTENCE.format(step=step) if step else "It reached its budget."
     if error.startswith("the engine could not process"):
-        return "Agnes could not process the run."
-    return "A step failed."
+        return f"{get_instance_brand_short()} could not process the run."
+    return f"{step} failed." if step else "A step failed."
 
 
 def _approval_outcome(row: dict) -> str:

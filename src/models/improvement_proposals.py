@@ -7,10 +7,12 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class ImprovementProposal(Base):
+class ImprovementProposal(TestRunTagged, Base):
     __tablename__ = "improvement_proposals"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     target_kind: Mapped[str] = mapped_column(String, nullable=False, server_default="memory")
@@ -42,6 +44,12 @@ class ImprovementProposal(Base):
             postgresql_where=text("target_kind = 'memory' AND action = 'retire'"),
         ),
         Index(
+            "idx_improvement_proposals_conflict_items",
+            text("(payload -> 'conflict_item_ids')"),
+            postgresql_using="gin",
+            postgresql_where=text("target_kind = 'memory'"),
+        ),
+        Index(
             "uq_improvement_proposals_open_data_request",
             text("(payload ->> 'request_key')"),
             unique=True,
@@ -52,7 +60,7 @@ class ImprovementProposal(Base):
     )
 
 
-class ImprovementProposalEvidence(Base):
+class ImprovementProposalEvidence(TestRunTagged, Base):
     __tablename__ = "improvement_proposal_evidence"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)

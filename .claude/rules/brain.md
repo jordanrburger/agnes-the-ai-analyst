@@ -72,6 +72,19 @@ then documents.
 - **Spend with sense.** Rerun scoring when the change needs it, without asking.
   Ask the Brain owner only before a paid run estimated at more than $100.
 - **Switches.** A change may ship without a switch.
+- **The Brain stays reachable.** The main menu's Brain entry always opens the
+  Brain with its side menu, and every Brain part, the knowledge graph Map
+  included, stays reachable from that side menu. A change that moves one keeps
+  a path to it. `web/src/chrome/AppRail.test.tsx` and
+  `web/src/routes/knowledge/knowledge.test.tsx` hold this.
+- **One list of Brain pages.** A new Brain page is added to the page registry,
+  `web/src/features/knowledge/brainPages.ts`, in the same PR: its part, its
+  menu group, who sees it and the routes it owns. With `brain_home` on, the
+  Brain menu, the parts map on Brain home and the map on Admin › Brain are
+  built from that list, so a page left out of it is missing from all three.
+  A page kept off the menu and map says why in `hidden`.
+  `web/src/features/knowledge/brainPages.test.ts` fails when a Brain route has
+  no page in the list or a shown page has no part.
 - **One word per thing.** A Brain screen calls each thing by its `GLOSSARY.md`
   term, the same on every screen and in the docs: Domain, Company memory,
   Semantic layer, Certified query, Domain Owner. To rename something, change
@@ -109,7 +122,12 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    checks its signals at once. A change to message text, embeddings or the
    built-in model changes its scores: retrain each model's head with
    `scripts/train_fast_path_head.py`. A new built-in model needs its own head
-   (`tests/corporate_memory/test_fast_path.py` fails without one).
+   (`tests/corporate_memory/test_fast_path.py` fails without one). With
+   `brain_fast_path_scorer: decision_model` a self-hosted decision model
+   (`src/decision_model.py`, Kev's `/v1/systemone` API) scores instead, with
+   the questions and cutoffs of `fast_path_heads/<decision_model.model>.json`;
+   its state must match the training layout (`decision_state`). Session
+   sensitivity can use the same client (`session_sensitivity_scorer`).
 3. **Capture.** `src/corporate_memory/capture.py`, `personal_signal_pass.py`.
    Explicit capture skips the sweep: `explicit_capture.py`, MCP `remember`.
    Personal notes are written by `personal_capture.py` with a duplicate check
@@ -126,11 +144,29 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    change: a conversation is proposed right after capture, without memory
    domains; no checks run; `ai_judge.py` approves or rejects each proposal
    with one model call as `agnes-autopilot`. Conflicts, defined terms and
-   widening an item stay with people (`held_for_people`).
+   widening an item stay with people (`held_for_people`); with
+   `corporate_memory_v2.autopilot_reach: everyone` (`reach.py`) knowledge is
+   proposed for everyone and a widening from a group is judged too, except in
+   a `sensitive_domains` domain, from a private conversation or holding a
+   secret; `POST /api/memory/autopilot/widenings` widens stored items once.
+   The exception to people is also a conflict
+   settled by agreement: more people behind one version than behind the
+   stored item (`agreement.py`). An open question a stored fact answers is
+   closed by Agnes (`answered_questions.py`).
+   Under autopilot the improvement run also sorts each `source_gap` and
+   `knowledge_missing` remark into one of five places (definition, brief,
+   data request, question, drop); a brief is one living source gap per
+   subject, and the open backlog is regrouped once the same way. A brief
+   older than `SORT_VERSION` (`remark_sort.py`) is sorted again remark by
+   remark and split, so a change to the sort prompt that changes subjects
+   bumps it. Open
+   definitions are shown only on Brain Pages, under "Not settled yet"
+   (`src/brain_pages/unsettled.py`, org-wide only). Conversation analysis
+   records access problems as source gaps on every instance.
 7. **Store.** Memory Items with a scope (`src/corporate_memory/scope.py`),
    Memory Notes, agent notes, definitions (`src/semantic/`), decisions
    (`src/company_decisions/`). A memory item that names a defined term waits
-   for a person (`memory_defined_term_guard`). Precedence text:
+   for a person. Precedence text:
    [`app/user_docs/brain.md`](../../app/user_docs/brain.md).
 8. **Deliver.** `delivery.py`, `app/chat/session_memory.py`,
    `src/memory_rules.py`, `cli/lib/pull.py`, `config/claude_md_template.txt`.
@@ -140,10 +176,56 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    With `brain_pages`, `src/brain_pages/` also publishes the items as pages
    (`sync.py`, job `brain-pages-sync`, per audience, so a page never shows more
    than a session would receive); `knowledge_search` hits carry `page_url`.
+   Brain Artifacts (Final artifacts an owner added, `src/artifacts/brain.py`)
+   are found by search (`artifact_list` with `in_brain`) and listed on Brain
+   pages (`src/brain_pages/brain_artifacts.py`), never pushed; `delivery.py`
+   is unchanged. The Brain identity cannot read what is shared with Everyone
+   or a domain's groups, so a member `covers()` proves readable by the whole
+   audience is admitted to that Brain's Space by `brain_admission`
+   (`src/artifacts/spaces.py`) alone: Brain identity, `brain` origin Space of
+   that audience, `covers()` re-checked at write time.
 
-Switches: `session_analysis`, `corporate_memory_v2` and
-`personal_memory_capture` start off, so an instance without them has no loop;
-`chat_user_memory` and `memory_defined_term_guard` start on. Full list: `app/switches.py`. Name the
+**Hidden test data.** A Brain Score run that tests the loop on a real instance
+writes real rows tagged with its run id in `test_run_id`
+(`src/brain_testing/`). Every table in `TAGGED_TABLES` carries the tag; Core
+inserts stamp it from the bound run, a raw `INSERT` writes `stamp_value()`.
+Every read of a table in `GATED_TABLES` skips tagged rows unless their run is
+bound: `MemoryReader` clauses do it, any other query adds `visible(table)` or,
+in raw SQL, `visible_sql(alias)` run with `with_run(params)`. A new tagged table
+goes into `TAGGED_TABLES` with an Alembic revision. Checks:
+`tests/brain_testing/test_hidden_test_data.py` (schema, raw SQL) and the
+autouse guard in `tests/conftest.py`, which fails any test whose SQL reads a
+gated table without the gate. Chat tables are tagged but owner-scoped: only the
+Brain's own walks over chats (`list_completed_between`, the conversation
+export) skip test chats. The ops export views and `session_conversation_paths`
+skip tagged rows. Maintenance paths that must see every row (migrations,
+account merge, cleanup) run under `every_test_run()`. While a run is bound,
+nothing leaves it: `publish_notification`, push `enqueue` and job `enqueue`
+(both backends) record the effect in `brain_test_held` and do nothing else
+(`src/brain_testing/holdback.py`), so no person hears of a test and the
+runner, not the queue, calls each next step. A new channel that reaches a
+person starts with the same `holding()` check. The database backs this up: while
+a run is bound every transaction carries `agnes.test_run`
+(`src/brain_testing/guard.py`), and trigger `brain_test_guard` on each tagged
+table tags an untagged insert and refuses to update or delete a row the run
+did not write (migration `0731`). Each loop step's decision is an
+`agnes.brain.step` span (`@brain_step(step, describe)`,
+`src/observability/brain_step.py`); a new step gets the decorator and a
+describer that reads its own return value.
+
+**Copies from another instance.** An Instance mirror target holds rows copied
+from a source instance (`src/instance_mirror/`,
+[`docs/instance-mirror.md`](../../docs/instance-mirror.md)); each copied root
+carries `mirrored_from`. A worker that calls a model or reaches a person never
+picks a copy: its candidate query adds `own_sql`/`own_clause` (or
+`own_thread_sql`/`own_thread_clause` for a `(source, thread_id)` table) from
+`src/instance_mirror/gate.py`. A new worker of that kind starts with the same
+gate.
+
+Switches: `session_analysis` and `corporate_memory_v2` start on, as kill
+switches; `personal_memory_capture` starts off. An instance with either kill
+switch off has no loop.
+Full list: `app/switches.py`. Name the
 switches your change needs in the PR.
 
 ### B. What your change does to the Brain
@@ -212,11 +294,17 @@ skip what does not apply, and say in the PR what you checked.
 - Loop health: `/api/memory/pipeline` (`loop_health.py`); failed analyses:
   `agnes admin session-analysis status`.
 - Cost: `agnes admin telemetry llm-cost --by purpose`.
+- Speed of the Brain pages and their API calls:
+  `python -m scripts.eval.brain_page_speed`, how to read it and find causes
+  in [`brain-page-speed.md`](../../docs/eval/brain-page-speed.md).
 - Prometheus has no Brain metrics yet.
 
 ### D. How to run the checks
 
 - In the running app: [`verify-agnes-app`](../skills/verify-agnes-app/SKILL.md).
+- On a client's own instance and questions: `python -m scripts.eval.client_set ask`
+  ([runbook](../../docs/eval/client-question-sets.md)) asks a question set with known answers
+  and compares the scorecard with the previous run.
 - On the synthetic company: `python -m scripts.eval.run_eval check`, baseline arm
   against candidate arm
   ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)), against an

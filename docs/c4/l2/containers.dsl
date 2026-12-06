@@ -18,6 +18,10 @@ worker = container "role: worker" "Durable jobs with lease and heartbeat: the da
     !include ../l3/worker/components.dsl
 }
 
+documentOcrRunner = container "Optional document OCR runner" "Isolated Docling CPU service for instance-local OCR requests. The same offline runner can process an operator-staged PDF batch with CUDA when provisioned on a GPU host. It receives PDF bytes and requested pages, and has no source credentials or publication authority." "Python, Docling.rs, ONNX Runtime" {
+    tags "Infrastructure"
+}
+
 scheduler = container "Scheduler" "No database of its own: calls /api/admin/run-* and other REST endpoints on offset cadences with a bearer token over the compose network, reads its rows from the instance.yaml overlay and keeps only its last-run timestamps on the data disk." "Python" {
     tags "Infrastructure"
 }
@@ -82,7 +86,7 @@ computersRunner = container "computers-runner" "The only container that talks to
     tags "Infrastructure"
 }
 
-computersHost = container "Computers host setup" "scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while features.computers_enabled is on: installs and prepares Incus, keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour." "bash, Incus CLI" {
+computersHost = container "Computers host setup" "scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick (by a cron line of its own where upgrades are manual) while features.computers_enabled is on: installs and prepares Incus, creates a missing pool on the dedicated Computers disk or recovers a btrfs pool from there after a VM replacement (a pool on the boot disk is not protected), keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour." "bash, Incus CLI" {
     tags "Infrastructure"
 }
 
@@ -110,6 +114,14 @@ sheetEngineWorker = container "Sheet engine worker" "Short-lived Python child pr
     tags "Ephemeral"
 }
 
+xlsxParser = container "Excel ingest parser" "Short-lived Python child process for each large worksheet read. Inspects the worksheet cells, keeps compatible column types, and hands typed parquet and the names of mixed columns back to the caller. Excel archive expansion and DuckDB memory are bounded, the parser uses a disposable working directory, each caller process runs at most two of these children at once, and the process group is killed at the deadline." "Python, openpyxl, DuckDB" {
+    tags "Ephemeral"
+}
+
+httpErrorWorker = container "HTTP error JSON worker" "Reusable Python child processes that annotate Agnes-generated JSON server errors above 1 MiB. The web process passes response bytes and the resolved request ID over pipes. AnyIO starts workers on demand and terminates an active worker when its call is cancelled." "Python, AnyIO" {
+    tags "Ephemeral"
+}
+
 dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its jobs run as one-off containers of the same image and isolation, on a schedule or by hand, with no ports. Its only route out is its egress proxy." "Docker" {
     tags "Ephemeral"
 }
@@ -127,6 +139,10 @@ extracts = container "Extracts tree" "/data/extracts/<source>/extract.duckdb plu
 }
 
 analytics = container "Analytics plane" "legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres (required for any role split; a single process may fall back to a DuckDB-file catalog), per-source copy-ingest, readers hold one attach and get MVCC snapshots." "DuckDB | DuckLake" {
+    tags "Datastore"
+}
+
+computersPool = container "Computers pool" "The Incus storage pool agnes: every computer's home volume, machine disk and snapshots, and the computer images. As a btrfs pool on the dedicated Computers disk it survives a VM replacement; as a file on the boot disk it is lost with the VM." "Incus storage pool, btrfs" {
     tags "Datastore"
 }
 

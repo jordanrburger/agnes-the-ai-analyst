@@ -30,6 +30,7 @@ mutating → rate-limit → forward → redact response.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -187,9 +188,13 @@ class CallerAuthority:
     action_mode: bool = False
     session_id: Optional[str] = None
     channel_answer: bool = False
+    read_via: Optional[str] = None
+    rate_limit_as: Optional[str] = None
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
+        if self.rate_limit_as:
+            return self.rate_limit_as
         if self.driven_by_non_owner and self.driver_user_id:
             return self.driver_user_id
         return self.user_id
@@ -206,7 +211,9 @@ def caller_authority(caller: Any) -> CallerAuthority:
     """Normalize a caller (user id / user dict / ``Principal`` / ``None``)
     into a :class:`CallerAuthority`. See that class for the semantics."""
     from app.auth.access import is_user_admin
+    from app.auth.scoring_identity import SCORING_VIA, runner_user_id
     from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
+    from src.source_access.principal import read_actor
 
     if caller is None:
         return CallerAuthority(user_id=None)
@@ -227,7 +234,14 @@ def caller_authority(caller: Any) -> CallerAuthority:
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
-    return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
+    actor = read_actor(caller)
+    read_via = actor.via if actor is not None else None
+    if read_via == SCORING_VIA:
+        runner = runner_user_id()
+        if runner is None:
+            return CallerAuthority(user_id=None, restricted=True, read_via=read_via)
+        return CallerAuthority(user_id=user_id, is_admin=False, read_via=read_via, rate_limit_as=runner)
+    return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id), read_via=read_via)
 
 
 def agent_principal_authority(
@@ -309,7 +323,14 @@ def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthorit
             return base
     except Exception:
         logger.warning("agent_call_authority: agent %s lookup failed; gating as restricted", agent_id, exc_info=True)
-    return CallerAuthority(user_id=base.user_id, is_admin=False, agent_id=str(agent_id), restricted=True)
+    return CallerAuthority(
+        user_id=base.user_id,
+        is_admin=False,
+        agent_id=str(agent_id),
+        restricted=True,
+        read_via=base.read_via,
+        rate_limit_as=base.rate_limit_as,
+    )
 
 
 class AgentIdentityUnavailable(Exception):
@@ -580,6 +601,8 @@ def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, inclu
 
         if is_purchased_source(tool.get("source_id")):
             raise SourceNotGranted(f"source {tool.get('source_id')!r} is a Purchased Access")
+    if _is_scoring(authority) and not _attested_read_only(tool):
+        raise MutatingNotAllowed(f"tool {tool_id!r} is not marked read-only, so a Brain Score attempt cannot call it")
     if include_mutating:
         check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
     allowed_sources = connection_scope_ids(authority)
@@ -601,6 +624,13 @@ class ActionArgumentRefused(GrantDenied):
 class ActionPolicyUnavailable(GrantDenied):
     def __init__(self) -> None:
         super().__init__("Could not check this agent's action policy right now. Try again in a moment.")
+
+
+class ScoringPersonalSignInRefused(GrantDenied):
+    def __init__(self) -> None:
+        from src.source_access.session_origin import BRAIN_SCORE_HINT
+
+        super().__init__(BRAIN_SCORE_HINT)
 
 
 class ReaderSignInRequired(GrantDenied):
@@ -828,6 +858,18 @@ class OwnerLoginNotLent(PerUserCredentialMissing):
         )
 
 
+def _is_scoring(authority: CallerAuthority) -> bool:
+    from app.auth.scoring_identity import SCORING_VIA
+
+    return authority.read_via == SCORING_VIA
+
+
+def _attested_read_only(tool: Dict[str, Any]) -> bool:
+    from app.auth.scoring_identity import passthrough_attested_read_only
+
+    return passthrough_attested_read_only(tool)
+
+
 def uses_personal_login(source: Dict[str, Any]) -> bool:
     return (source.get("scope") or "shared").lower() == "per_user" or (
         source.get("auth_method") or ""
@@ -856,7 +898,7 @@ def sign_in_plan(
 ) -> Tuple[Optional[str], bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
-    if authority.channel_answer and uses_personal_login(source):
+    if (authority.channel_answer or _is_scoring(authority)) and uses_personal_login(source):
         return None, False
     if authority.action_mode:
         if not uses_personal_login(source):
@@ -940,6 +982,8 @@ def _plan_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
     from app.chat.slack_post_approval import has_personal_post_credential, is_slack_post
     from src.agent_credentials import AgentCredentialUnavailable
 
+    if _is_scoring(authority) and uses_personal_login(source):
+        raise ScoringPersonalSignInRefused()
     slack_post = is_slack_post(source, tool)
     if slack_post and not has_personal_post_credential(source):
         raise SlackPostPersonalSignInRequired()
@@ -973,6 +1017,16 @@ def _read_or_refuse(source: dict[str, Any], read: Callable[[], Any]) -> Any:
         raise PerUserCredentialUnavailable(source["id"]) from exc
 
 
+def oauth_token_for_request(source_id: str, caller_user_id: str) -> dict[str, Any] | None:
+    from src.repositories import mcp_user_oauth_tokens_repo
+    from src.request_memo import memoized
+
+    return memoized(
+        ("mcp_user_oauth_token", source_id, caller_user_id),
+        lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
+    )
+
+
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
     """True iff the caller's ``mcp_user_oauth_tokens`` row is absent, OR
     present but expired with no refresh token to renew it at call time
@@ -984,13 +1038,7 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
     counts as missing, same bar as ``invalid_grant`` deleting the row
     outright in the client's refresh path.
     """
-    from src.repositories import mcp_user_oauth_tokens_repo
-    from src.request_memo import memoized
-
-    row = memoized(
-        ("mcp_user_oauth_token", source_id, caller_user_id),
-        lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
-    )
+    row = oauth_token_for_request(source_id, caller_user_id)
     if row is None or row.get("rejected_at"):
         return True
     expires_at = row.get("expires_at")
@@ -1339,13 +1387,51 @@ def _hide_source_address(text: str, source: dict[str, Any], label: str) -> str:
     return text
 
 
-def _failure_reason(diag: Any, source_id: str) -> str:
+def _agent_credential_named(owner_view: bool) -> str:
+    return "the agent's own credential" if owner_view else "the credential the agent uses"
+
+
+def _agent_credential_remedy(source: dict[str, Any], owner_view: bool) -> str:
+    if not owner_view:
+        return "Reconnecting your sign-in will not fix it. Ask the agent's owner to check how the agent connects to it."
+    source_id = str(source.get("id") or "")
+    remove = f"`agnes agent credential remove <agent> --mcp-source {source_id}`"
+    return (
+        "The agent sends it instead of the usual sign-in for this source, so reconnecting will not fix it. "
+        f"Remove it with {remove}, after which the agent's calls use the source's usual credential, "
+        f"or replace it with `agnes agent credential set <agent> --mcp-source {source_id}`."
+    )
+
+
+def _agent_credential_sent(source: dict[str, Any], agent_id: str | None) -> bool:
+    if not agent_id or not source.get("id") or (source.get("auth_method") or "").lower() == "oauth":
+        return False
+    try:
+        return _agent_holds_mcp_credential(agent_id, source["id"])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def agent_credential_refused(source: dict[str, Any], agent_id: str | None, is_error: bool) -> bool:
+    from app.services.slack_mcp import is_slack_source
+
+    if not is_error or not agent_id or not is_slack_source(source):
+        return False
+    return await asyncio.to_thread(_agent_credential_sent, source, agent_id)
+
+
+def _failure_reason(diag: Any, source: dict[str, Any], owner_view: bool = True) -> str:
     detail = f": {diag.message}" if diag.message else ""
     outcome = diag.outcome
     if diag.credential_unavailable:
         return (
             f"Agnes could not load the credential for this source right now ({diag.error_class}). "
             "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
+        )
+    if diag.agent_credential:
+        return (
+            f"{_agent_credential_named(owner_view)} for this source was rejected (HTTP {diag.http_status}). "
+            f"{_agent_credential_remedy(source, owner_view)}"
         )
     if diag.personal_credential and diag.fresh_credential_refused:
         return (
@@ -1355,7 +1441,7 @@ def _failure_reason(diag: Any, source_id: str) -> str:
     if diag.personal_credential:
         return (
             f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
-            f"Reconnect it at {reconnect_href(source_id)}."
+            f"Reconnect it at {reconnect_href(str(source.get('id') or ''))}."
         )
     if outcome == "unreachable":
         return f"could not connect ({diag.error_class}{detail})."
@@ -1382,10 +1468,11 @@ def connection_error_text(
     last_ok: tuple[bool, datetime | None],
     *,
     is_admin: bool,
+    owner_view: bool = True,
 ) -> str:
     label = source_label(source)
     quoted = _quoted(label)
-    text = f"Connection to MCP source {quoted} failed: {_failure_reason(diag, str(source.get('id') or ''))}"
+    text = f"Connection to MCP source {quoted} failed: {_failure_reason(diag, source, owner_view)}"
     if not diag.personal_credential and not diag.credential_unavailable:
         text += f" This is a problem with the {quoted} connection in Agnes, not with the service its tools work with."
         known, ok_at = last_ok
@@ -1397,7 +1484,9 @@ def connection_error_text(
     return text
 
 
-def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
+def _slack_connection_remedy(
+    source: dict[str, Any], error: str, *, agent_credential: bool = False, owner_view: bool = True
+) -> str | None:
     from app.services.slack_mcp import is_slack_source
 
     if not is_slack_source(source):
@@ -1410,33 +1499,45 @@ def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
     if codes & {"channel_not_found", "not_in_channel", "no_permission", "team_access_not_granted"}:
         return "Slack could not open that conversation. Check the link and your access in Slack."
     if codes & {"invalid_auth", "missing_authorization_header", "not_authed", "token_expired", "token_revoked"}:
+        if agent_credential:
+            named = _agent_credential_named(owner_view)
+            return f"Slack rejected {named}. {_agent_credential_remedy(source, owner_view)}"
         if uses_personal_login(source):
             return f"Slack rejected your sign-in. Reconnect Slack at {reconnect_href(source['id'])}."
         return "Slack rejected the connection's credential. Ask your administrator to check the Slack connection."
     return None
 
 
-def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
+def upstream_failure_text(
+    exc: BaseException, source: dict[str, Any], *, is_admin: bool, owner_view: bool = True
+) -> str:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
     if diag is None:
         diag = mcp_source_health.Diag(outcome=None, phase="call", error_class="Other")
-    remedy = _slack_connection_remedy(source, diag.message or "")
+    remedy = None if diag.agent_credential else _slack_connection_remedy(source, diag.message or "")
     return remedy or connection_error_text(
-        source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin
+        source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin, owner_view=owner_view
     )
 
 
 def tool_error_text(
-    source: dict[str, Any], tool_name: str, text: str, *, is_admin: bool, scrubbed: str | None = None
+    source: dict[str, Any],
+    tool_name: str,
+    text: str,
+    *,
+    is_admin: bool,
+    scrubbed: str | None = None,
+    agent_credential: bool = False,
+    owner_view: bool = True,
 ) -> str:
     from connectors.mcp.client import TOOL_ERROR_TEXT_LIMIT
     from src.redaction import scrub
 
     label = source_label(source)
     detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
-    remedy = _slack_connection_remedy(source, detail)
+    remedy = _slack_connection_remedy(source, detail, agent_credential=agent_credential, owner_view=owner_view)
     if remedy:
         return remedy
     if not is_admin:

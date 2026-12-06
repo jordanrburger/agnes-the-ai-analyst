@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible_sql, with_run
 from src.models.artifacts import Artifact
 from src.models.brain_pages import (
     BrainArea,
@@ -146,6 +147,16 @@ class BrainPagesPgRepository:
             rows = conn.execute(sa.select(keys.c.artifact_id, keys.c.audience_key)).all()
         return {str(artifact_id): str(key) for artifact_id, key in rows}
 
+    def open_page_keys(self) -> dict[str, str]:
+        query = (
+            sa.select(_topics.c.artifact_id, _areas.c.audience_key)
+            .join(_areas, _areas.c.slug == _topics.c.area_slug)
+            .where(_topics.c.artifact_id.is_not(None), _topics.c.closed_at.is_(None))
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(query).all()
+        return {str(artifact_id): str(key) for artifact_id, key in rows}
+
     def artifacts_for_key(self, audience_key: str) -> list[str]:
         keys = self._artifact_keys(open_only=False)
         query = sa.select(keys.c.artifact_id).where(keys.c.audience_key == audience_key)
@@ -161,14 +172,18 @@ class BrainPagesPgRepository:
             " CROSS JOIN LATERAL jsonb_each_text("
             "COALESCE(s.sentences -> CAST(ar.head_version AS text) -> 'items', '{}'::jsonb)) AS shown(item_id, revision)"
             " WHERE a.audience_key = :key AND t.closed_at IS NULL AND ("
-            " EXISTS (SELECT 1 FROM memory_item_domains d WHERE d.item_id = shown.item_id AND d.domain_id = :domain)"
+            " EXISTS (SELECT 1 FROM memory_item_domains d WHERE d.item_id = shown.item_id AND d.domain_id = :domain"
+            f" AND {visible_sql('d')})"
             " OR EXISTS (SELECT 1 FROM memory_item_revisions r WHERE r.item_id = shown.item_id"
             " AND CAST(r.revision AS text) = shown.revision"
+            f" AND {visible_sql('r')}"
             " AND r.domain_ids @> jsonb_build_array(CAST(:domain AS text))))"
             " ORDER BY t.artifact_id"
         )
         with self._engine.connect() as conn:
-            return [str(row[0]) for row in conn.execute(query, {"key": audience_key, "domain": domain_id}).all()]
+            return [
+                str(row[0]) for row in conn.execute(query, with_run({"key": audience_key, "domain": domain_id})).all()
+            ]
 
     def open_pages_showing_items(self, item_ids: list[str]) -> list[str]:
         wanted = sorted({str(i) for i in item_ids})
@@ -212,12 +227,14 @@ class BrainPagesPgRepository:
             return found
         query = sa.text(
             "WITH RECURSIVE lineage(root, id) AS ("
-            " SELECT i.id, i.id FROM memory_items i WHERE i.id = ANY(:ids)"
+            f" SELECT i.id, i.id FROM memory_items i WHERE i.id = ANY(:ids) AND {visible_sql('i')}"
             " UNION SELECT l.root, s.id FROM lineage l JOIN memory_items s ON s.replaces_item_id = l.id"
-            ") SELECT DISTINCT l.root, l.id FROM lineage l JOIN memory_items m ON m.id = l.id WHERE m.status = 'active'"
+            f" AND {visible_sql('s')}"
+            ") SELECT DISTINCT l.root, l.id FROM lineage l JOIN memory_items m ON m.id = l.id"
+            f" AND {visible_sql('m')} WHERE m.status = 'active'"
         )
         with self._engine.connect() as conn:
-            for root, item_id in conn.execute(query, {"ids": wanted}).all():
+            for root, item_id in conn.execute(query, with_run({"ids": wanted})).all():
                 found[str(root)].add(str(item_id))
         return found
 

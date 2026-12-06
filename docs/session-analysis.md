@@ -15,8 +15,8 @@ FILTER is an `EXISTS` join on that same `(source, thread_id)` key inside the
 listing's own query, so it windows exactly like the rows it filters. Design rationale:
 [`superpowers/specs/2026-09-14-session-analysis-facet-extraction-design.md`](superpowers/specs/2026-09-14-session-analysis-facet-extraction-design.md).
 
-Off by default. Turn it on with `session_analysis.enabled: true` in
-`instance.yaml` — see [Configuration](#configuration) below.
+On by default and kept as a kill switch: `session_analysis.enabled: false` in
+`instance.yaml` turns it off — see [Configuration](#configuration) below.
 
 Who reads it: facets, summaries and topics are derived from conversations, so
 with super admin mode on the page, its API routes and the CLI need Transcript
@@ -61,16 +61,32 @@ before anything else happens:
   person typed (origin `human`, or no origin and no leading tag) becomes a
   `user` message and counts as a turn, including a repeat of an earlier
   message: no id ties a queued message to a user line, so the two are never
-  treated as one. A queued message from another agent session
-  (origin `peer`, or a `<cross-session-message>`) becomes an `other_session`
-  message with its wrapper tags removed: it is shown to the model but is not
-  the person's words, so it is never a turn and never user evidence for a
-  memory signal. Anything else is dropped: task notifications and other
-  non-human origins, leading `<system-reminder>` blocks, and anything that
-  starts with one of the injected-prompt prefixes in
-  `services/session_pipeline/lib.py` (`INJECTED_PROMPT_PREFIXES`, the list
-  usage counting uses), even when marked human. A person's own text that
-  starts with other markup is kept.
+  treated as one. A queued message with no origin that starts with other
+  markup is dropped; a person's own text that starts with markup and is
+  marked human is kept.
+
+  Claude Code also delivers text nobody typed as user prompts: task
+  notifications, messages from other agent sessions, CI-monitor and
+  side-session events, compaction summaries and skill bodies. Telemetry has
+  no flag that tells them apart, so every `user` line and queued message goes
+  through one classifier, `prompt_author` in
+  `services/session_pipeline/lib.py`, which usage counting uses too. It first
+  removes `<system-reminder>` and `<local-command-*>` blocks anywhere in the
+  text outside fenced code and keeps what the person wrote around them. A message from another
+  agent session (origin `peer`, or text that starts with one of
+  `PEER_PROMPT_PREFIXES`: `<cross-session-message>`, `<agent-message>`,
+  `<teammate-message>`, a side session's opening brief) becomes an
+  `other_session` message with its wrapper tags removed: it is shown to the
+  model but is not the person's words, so it is never a turn, never a
+  fast-path window and never user evidence for a memory signal. Anything
+  else nobody typed is dropped: `isMeta` lines, origins other than `human`,
+  and text that starts with one of `INJECTED_PROMPT_PREFIXES`. A brief another
+  agent wrote and the person pasted as their own prompt carries none of these
+  marks and stays a `user` message. The record counts the prompts the
+  classifier dropped or relabelled (`reattributed_prompts`); an analysis of
+  such a conversation made before the first one under this classifier
+  (watermark `session_facets:prompt_author`) shows as stale in the admin
+  view instead of faithful.
   Sessions the telemetry store owns are rebuilt from store events, and
   importing a transcript into the store does not keep attachments yet, so for
   those sessions queued messages are still missing. Every other line Claude Code writes
@@ -1004,7 +1020,7 @@ mining, the `knowledge_items` store and the `corporate_memory` settings
 section — has been removed (#3838). With the switch off, no corporate memory
 is delivered.
 
-With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
+With `corporate_memory_v2.enabled` on (`instance.yaml`, on by default,
 Postgres-only), facet extraction runs the signals prompt version
 (`SIGNALS_PROMPT_VERSION`, currently 5), which also asks the model for
 `knowledge_signals` of four kinds: `user_taught` and `user_corrected` (a person
@@ -1277,12 +1293,11 @@ explicitly.
 conversations in which the agent got a definition from the Brain, its answer
 used it, and the user accepted the result. Example: a user asks for ARR in one
 country, the agent reads the ARR metric definition, queries with it, and the
-user is satisfied. It is behind the `brain_use_metric` rollout switch
-(`session_analysis.brain_use.enabled`, off).
+user is satisfied.
 
 **Per conversation** (stored as `session_facets.brain_definitions`, migration
-`0645`; JSON `null` while the switch was off, an empty array when the switch
-was on and nothing was found):
+`0645`; JSON `null` for a conversation analysed before the check existed, an
+empty array when nothing was found):
 
 1. *Which definitions it got*, found with no model call
    (`src/session_analysis/brain_use.py`, `src/corporate_memory/brain_links.py`):
@@ -1315,7 +1330,7 @@ was on and nothing was found):
    stored with `answered: false` and does not count. A conversation with no
    definition sends today's prompt byte for byte.
    A re-extraction of the same conversation state that carries no judgment
-   (the switch off) keeps the stored one; a new state replaces it. The
+   keeps the stored one; a new state replaces it. The
    telemetry store's prompt hash includes the definitions block, so a lookup
    result that arrives later is analysed again.
 
@@ -1332,8 +1347,8 @@ the ops export sends the daily counts as `brain_use_daily` (view
 **Limits.** Use is the analysis model's reading of the conversation, the
 fenced excerpts and the queries; treat the rate as an estimate. There is no
 backfill and no `PROMPT_VERSION` bump: a conversation is judged when it is
-analysed (first time, or again because it continued) while the switch is on,
-so the rate starts on the day the switch goes on. Cost: only conversations
+analysed (first time, or again because it continued), so the rate starts
+on the day the check reached the instance. Cost: only conversations
 with a definition send more, about 800 to 2,000 input tokens and 100 output
 tokens; the calls stay under purpose `session_facets` in `llm_calls`.
 
@@ -1754,7 +1769,31 @@ scoring 50 or more, threshold 30) and `pii_high` (highest chunk score, threshold
 90); question, threshold and aggregate are configurable per category under
 `builtin.categories`. Raising the version re-asks pieces of sessions that are
 rated from now on; to re-rate stored sessions, run a backfill for their date
-range. The HTTP provider posts the session to `http.url` under contract version
+range.
+
+**Decision model scorer.** With `builtin.scorer: decision_model` (switch
+`session_sensitivity_scorer`), the built-in provider asks the decision model in
+`decision_model.url` (Kev's `/v1/systemone` API, see
+[corporate-memory-v2.md → Decision model](corporate-memory-v2.md#decision-model))
+instead of the session-analysis model: one call per chunk, the chunk text as the
+state and each category's question as a yes/no question. The probability × 100
+is the chunk score, so aggregation, thresholds, actions and the answer cache
+work as with the model; the cache key is `decision_model/<model>@<address hash>`,
+so a session already rated keeps its rating and is rated again by the decision
+model only when it changes, and pointing `decision_model.url` at another server
+asks every piece again. A call costs nothing in LLM spend: it lands in the
+LLM call ledger at $0 (provider `decision_model`, purpose `sensitivity`), and the
+backfill estimate is $0. A failed call fails that session's round, which stays
+pending and is tried again on the next run, as with the model. The decision
+model's probabilities are not the model's: before switching, run
+`python -m scripts.eval.sensitivity_agreement --out <file>` in the app
+container. It scores the pieces of recently rated sessions (every one of a
+session that was rated yes, plus a sample of the others) with the decision model
+and writes the score pairs and, per category, how often the two agree on pieces
+and on sessions at the configured thresholds; it writes numbers only. Set each
+category's threshold from it in the same change that sets the scorer.
+
+The HTTP provider posts the session to `http.url` under contract version
 1 with the bearer token of the vault row
 `session_analysis/sensitivity/provider_token` (`agnes admin sensitivity-key
 status|set|clear`, `/api/admin/session-analysis/sensitivity/provider-key`); its
@@ -1801,10 +1840,10 @@ on a category whose action (`session_analysis.sensitivity.actions.<category>`)
 is `erase` gives `erase`; otherwise a `yes` on a `restrict` category, or on a
 category with no action, gives `restrict`; otherwise `normal`. `record` stores
 the answer without effect, `off` also stops requiring the category. Shipped
-actions: `personal` and `pii_high` erase, `mnpi` restricts. A rating that lacks a
-category whose action is not `off` is an error. A running session, and a rating that covers only
+actions: `personal` and `pii_high` erase, `mnpi` restricts, `secrets` records. A rating that lacks a
+category whose action is not `off` is an error, except `secrets`, which Agnes sets from its own secret scan. A running session, and a rating that covers only
 part of a session, never move to a less strict decision; once it is quiet and
-fully rated, the last rating's decision stands. A changed action re-decides stored ratings on the next run; a
+fully rated, the last rating's decision stands. A provider's own `secrets` yes stored before the built-in scan existed stays on the session and keeps every later decision at least as strict, until an admin override. A changed action re-decides stored ratings on the next run, and a looser action reaches a running session on the first run after it ends; a
 changed built-in threshold or aggregate re-decides built-in ratings from their
 stored chunk scores on the next daily retention sweep (trail
 `session_not_saved`), or at once with `POST /api/admin/run-retention-prune`.
@@ -1903,9 +1942,17 @@ refused while viewing as someone), and `/me/activity` shows the scores and ratin
 date in its Sessions table (`GET /api/me/stats/sessions` adds `scores` and
 `rated_at`). A super admin lists every rating with
 `GET /api/admin/session-analysis/sensitivity/ratings` (the Ratings table of the
-Sensitivity view, `agnes sessions ratings --all`), audited as
+Sensitivity view, searchable by thread id, `agnes sessions ratings --all`), audited as
 `session_analysis.sensitivity_rating.list_view`. Chunk details and provider extras
-are never returned; ordinary admins see only the decision label.
+are never returned; ordinary admins see only the decision label. A super admin reads the earlier
+ratings of sessions (the current one is in the Ratings table) with
+`GET /api/admin/session-analysis/sensitivity/history` or `agnes sessions ratings --history --all`
+(`--csv` for a spreadsheet), audited as `session_analysis.sensitivity_rating.history_view`. A person reads
+only the earlier ratings of their own sessions, with `GET /api/me/sessions/ratings/history`, `agnes sessions
+ratings --history` or the `session_ratings` tool with `history`: each earlier rating keeps the owner it was
+made for, so a session's new owner never reads the ratings made for the previous one. An earlier rating
+archived before that owner was kept, or one replaced after a failed rating, has no owner and is listed only
+to a super admin. A failed rating never hands the current rating to a new owner: the new owner sees the session once a rating made for them is stored.
 
 **Owner restriction.** A person can restrict one of their own analyst sessions with
 the Restrict button in the Sessions table of `/me/activity` or with
@@ -2116,12 +2163,7 @@ when a fit that is not cold is already queued or running.
 
 A **warm refit** is the routine. It starts KMeans from the active run's
 centroids (the miscellaneous bucket excluded) and runs it once from there
-(`n_init = 1`). When the new `k` is larger, the extra centres are
-farthest-point seeds: each is the conversation farthest from every centre
-chosen so far. That conversation is usually an outlier, so the new cluster
-tends to stay too small and collapse into the miscellaneous bucket, and `k` can
-grow while the number of topics does not. With the
-`session_topic_name_fit_check` switch on, each extra centre is instead the
+(`n_init = 1`). When the new `k` is larger, each extra centre is the
 conversation that most reduces total squared distance to the nearest centre,
 chosen from at most 200 evenly spaced candidates. When it is smaller, the start is the previous topics with
 the most members today (fit-time members plus incremental assignments). A topic that started from a previous centroid keeps that topic's
@@ -2288,7 +2330,7 @@ places them under Conversation Categories and Conversation Themes. Design:
   the cosine between their centroid and the centroid they were named at
   (`named_centroid`) fell below `session_analysis.taxonomy.rename_check_below`
   (default 0.92).
-- **Name-fit check**, behind the `session_topic_name_fit_check` rollout switch.
+- **Name-fit check**.
   A centroid barely moves when a Topic's members change, so after each refit the
   job also compares each unpinned Topic's name with its members' `task_label`
   and `task_summary`. When under `session_analysis.taxonomy.name_fit_below`
@@ -2560,9 +2602,7 @@ transcript.
 
 #### Agent findings
 
-With the `agent_instruction_proposals` rollout switch also on
-(`features.agent_instruction_proposals`, off by default), the same job
-evaluates every named agent: not the default agent, whose sessions follow the
+The same job also evaluates every named agent: not the default agent, whose sessions follow the
 workspace prompt, and not a deleted one. Design: spec
 `2026-10-22-prompts-as-a-loop-target-design.md` §2.1–2.2 and §7.
 
@@ -2604,7 +2644,7 @@ workspace prompt, and not a deleted one. Design: spec
   The rule outcomes are stored, never re-derived counts, so nothing a daily
   run writes can be differenced to single one person out.
 - **Who sees them.** Admins only, on the same list, CLI and MCP tool as Topic
-  Findings (`level` `agent`), and only while the switch is on. Nothing is
+  Findings (`level` `agent`). Nothing is
   drafted from a finding yet.
 
 ### Skill proposals
@@ -2895,8 +2935,8 @@ taxonomy level), not one query per week. `small_sample` marks a bucket under
 the page's `MIN_RATE_COUNT`); the page leaves those weeks out of the rate line.
 Neither is gated by a switch.
 
-The `session_analysis_snapshots` rollout switch gates `/snapshots`. A snapshot
-row (`session_analysis_snapshots`, Postgres-only, `0584`) holds `label`,
+A snapshot
+row (table `session_analysis_snapshots`, Postgres-only, `0584`) holds `label`,
 `taken_at`, `as_of`, `since` (the launch day, or null for all time),
 `backdated` and a JSON `payload` built by `build_snapshot_payload`: adoption
 since launch and over the four weeks before `as_of` from the facets, and the

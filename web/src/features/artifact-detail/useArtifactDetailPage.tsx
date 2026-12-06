@@ -1,6 +1,6 @@
 import { Button, Collapsible } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useRouterState } from '@tanstack/react-router'
+import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
@@ -54,6 +54,7 @@ import { LabelsSection } from './LabelsSection'
 import {
   accessMeta,
   atLeast,
+  isTrashed,
   spacePath,
   spaceManageHref,
   spaceReaderHref,
@@ -64,7 +65,15 @@ import {
   shareLinks,
   topicHref,
 } from './model'
-import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
+import {
+  MIN_LINK_PASSWORD_LENGTH,
+  changedRules,
+  rulesOf,
+  rulesSummary,
+  serverMessage,
+} from './access'
+import { useParentSpacesQuery, useSpaceMembersQuery } from './spaceQueries'
+import { spaceSummary } from './spaceSummary'
 import { ReachCard } from './ReachCard'
 import { useRecordOpen } from './recentlyOpened'
 import { SharingEditor } from './SharingEditor'
@@ -72,9 +81,10 @@ import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { SharingSummary } from './SharingSummary'
 import { useArtifactSharing } from './useArtifactSharing'
 import { ShareLinks } from './ShareLinks'
-import { validUntilDate } from './settings'
+import { artifactStatusFact, validUntilDate } from './settings'
 import { useFocusOnHash } from './useFocusOnHash'
 import { useSettingsSections } from './useSettingsSections'
+import { detailTarget } from '../artifact-brain/types'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
 import { TransferSection } from './TransferSection'
@@ -148,10 +158,11 @@ const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
   return isDataMode(mode) ? mode : 'none'
 }
 
-const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly unknown[] = []) =>
-  hooks.length + watching.length > 0
-    ? pluralize(hooks.length + watching.length, 'webhook')
-    : undefined
+const subscriptionsMeta = (hooks?: readonly unknown[], watching?: readonly unknown[]) =>
+  hooks && watching ? pluralize(hooks.length + watching.length, 'webhook') : undefined
+
+const watchMeta = (watching?: readonly unknown[]) =>
+  watching ? (watching.length > 0 ? 'Watching' : 'Not watching') : undefined
 
 const DECISIONS_ANCHOR = 'pd-decisions'
 const CONNECTION_SECTIONS = new Set([
@@ -228,6 +239,7 @@ export function useArtifactDetailPage(
   agentProfiles: boolean,
   sheetsEnabled: boolean,
   enabled = true,
+  statusOn = true,
 ): DetailPageProps<ArtifactPage> {
   const client = useMemo(() => artifactDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -286,6 +298,18 @@ export function useArtifactDetailPage(
     },
   })
   const contextPending = navigationEnabled && requestedPath.length > 0 && ancestors.isPending
+  const spacesShown =
+    page.data !== undefined &&
+    Boolean(page.data.context.knowledge_spaces_enabled) &&
+    !isTrashed(page.data.artifact) &&
+    !contextPending
+  const isSpace = Boolean(page.data?.context.is_space)
+  const parentSpaces = useParentSpacesQuery(client, artifactId, spacesShown)
+  const spaceMembers = useSpaceMembersQuery(client, artifactId, spacesShown && isSpace)
+  const spacesMeta =
+    spacesShown && parentSpaces.data && (!isSpace || spaceMembers.data)
+      ? spaceSummary(parentSpaces.data, isSpace ? (spaceMembers.data ?? null) : null)
+      : undefined
   const activeAncestors = navigationEnabled ? (ancestors.data ?? []) : []
   const activePath = activeAncestors.map((parent) => parent.share_id!)
   const viewHints = spaceViewHints({ ...search })
@@ -339,12 +363,31 @@ export function useArtifactDetailPage(
     enabled: inlineSharing,
   })
   const settings = useSettingsSections(
+    api,
     client,
     artifactId,
     redesigned,
     Boolean(page.data?.context.is_owner),
     agentProfiles,
+    statusOn,
   )
+  const router = useRouter()
+  const markAsked = useRef(new URLSearchParams(window.location.search).get('mark') === 'final')
+  const openMarkFinal = settings.openMarkFinal
+  useEffect(() => {
+    if (!markAsked.current || !page.data) return
+    markAsked.current = false
+    const params = new URLSearchParams(window.location.search)
+    params.delete('mark')
+    const query = params.toString()
+    router.history.replace(
+      `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+    )
+    const { artifact, context } = page.data
+    const can = abilities(artifact, context)
+    if (artifact.status !== 'draft' || !can.manage || can.trashed) return
+    openMarkFinal([detailTarget(artifact.id, artifact)])
+  }, [page.data, router, openMarkFinal])
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
@@ -589,7 +632,10 @@ export function useArtifactDetailPage(
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
       const needsReview =
-        context.settings_redesign_enabled && Number.isFinite(expires) && remaining <= reminder
+        statusOn &&
+        context.settings_redesign_enabled &&
+        Number.isFinite(expires) &&
+        remaining <= reminder
       const items: NoteItem[] = (context.settings_redesign_enabled ? context.reach.checks : [])
         .filter((check) => check.tone !== 'ok')
         .map((check, index) => ({
@@ -713,6 +759,7 @@ export function useArtifactDetailPage(
       const editAction =
         isSheetArtifact(artifact) || entry?.route === 'sheet' ? sheetEditAction : documentEditAction
       const headerShare = !editAction && context.quick_share_enabled && can.owner && !can.trashed
+      const statusFact = artifactStatusFact(artifact.status, artifact.expires_at, statusOn)
       const menu: OverflowMenuItem[] = [
         ...links.map((link) => ({
           label: `Copy ${link.label} link`,
@@ -729,7 +776,12 @@ export function useArtifactDetailPage(
             ]
           : []),
         ...(context.settings_redesign_enabled && can.manage && !can.trashed
-          ? [{ label: 'Settings…', onSelect: () => openSection('lifecycle') }]
+          ? [
+              {
+                label: 'Settings…',
+                onSelect: () => openSection(statusOn ? 'lifecycle' : 'pd-readers'),
+              },
+            ]
           : []),
         ...(can.rename ? [{ label: 'Rename…', onSelect: () => setPrompt('rename') }] : []),
         ...(can.rotate ? [{ label: 'Rotate link', onSelect: () => openConfirm('rotate') }] : []),
@@ -806,17 +858,7 @@ export function useArtifactDetailPage(
                   ? `Version ${artifact.head_version}`
                   : 'No published version',
               },
-              {
-                label: 'Status',
-                value:
-                  artifact.status === 'final'
-                    ? artifact.expires_at && Date.parse(artifact.expires_at) <= Date.now()
-                      ? 'Final · Check validity'
-                      : 'Final · Ready for use'
-                    : artifact.status === 'trashed'
-                      ? 'In trash'
-                      : 'Draft',
-              },
+              ...(statusFact ? [{ label: 'Status', value: statusFact }] : []),
               ...(versions.data?.data
                 .filter(
                   (version) => version.number === artifact.head_version && version.finalized_at,
@@ -937,18 +979,22 @@ export function useArtifactDetailPage(
                   { label: 'Your access', value: roleName(context.level) },
                   { label: 'Live data', value: context.reach.data.text },
                   ...systems,
-                  {
-                    label: 'Content valid until',
-                    value: artifact.expires_at ? (
-                      <Timestamp
-                        value={validUntilDate(artifact.expires_at)}
-                        mode="absolute"
-                        dateOnly
-                      />
-                    ) : (
-                      'No end date'
-                    ),
-                  },
+                  ...(statusOn
+                    ? [
+                        {
+                          label: 'Content valid until',
+                          value: artifact.expires_at ? (
+                            <Timestamp
+                              value={validUntilDate(artifact.expires_at)}
+                              mode="absolute"
+                              dateOnly
+                            />
+                          ) : (
+                            'No end date'
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     label: 'Created',
                     value: (
@@ -1051,6 +1097,7 @@ export function useArtifactDetailPage(
                             apiClient={api}
                             artifact={{ id: artifactId, title: artifact.title ?? '' }}
                             agentProfiles={agentProfiles}
+                            statusEvents={statusOn}
                           />
                         </div>
                       </div>
@@ -1107,6 +1154,7 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-space',
                 title: 'Spaces',
+                meta: spacesMeta,
                 collapsible:
                   context.settings_redesign_enabled && !context.is_space
                     ? ('closed' as const)
@@ -1330,6 +1378,7 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-comment-settings',
                 title: 'Collaboration permissions',
+                meta: rulesSummary(rulesOf(artifact)),
                 collapsible: 'closed' as const,
                 body: (
                   <CommentRules
@@ -1467,6 +1516,7 @@ export function useArtifactDetailPage(
                     client={client}
                     apiClient={api}
                     finalEventsEnabled={Boolean(context.settings_redesign_enabled)}
+                    statusEventsEnabled={statusOn}
                     artifact={{ id: artifactId, title: artifact.title ?? '' }}
                     agentProfiles={agentProfiles}
                     trashed={can.trashed}
@@ -1480,7 +1530,7 @@ export function useArtifactDetailPage(
                 {
                   id: 'pd-notifications',
                   title: 'Watch this artifact',
-                  meta: (watches.data ?? []).length > 0 ? 'Watching' : undefined,
+                  meta: watchMeta(watches.data),
                   collapsible: 'closed' as const,
                   body: (
                     <WatchSection
@@ -1489,6 +1539,7 @@ export function useArtifactDetailPage(
                       artifact={{ id: artifactId, title: artifact.title ?? '' }}
                       agentProfiles={agentProfiles}
                       canManage={can.manage}
+                      statusEvents={statusOn}
                     />
                   ),
                 },
@@ -1514,10 +1565,14 @@ export function useArtifactDetailPage(
       if (!context.settings_redesign_enabled) return sections
       const select = (...ids: string[]) =>
         ids.flatMap((id) => sections.filter((section) => section.id === id))
+      const rulesChanged =
+        select('pd-comment-settings').length > 0 ? changedRules(rulesOf(artifact)) : []
       const sharingSection = select('pd-access').map((section) => ({
         ...section,
         title: 'Sharing',
-        meta: inlineSharing ? sharing.savedSummary : context.reach.who.text,
+        meta: [inlineSharing ? sharing.savedSummary : context.reach.who.text, ...rulesChanged]
+          .filter(Boolean)
+          .join(' · '),
         body: (
           <div className="tw:flex tw:flex-col tw:gap-6">
             {section.body}
@@ -1638,6 +1693,7 @@ export function useArtifactDetailPage(
         ) : (
           settings.guard
         )}
+        {settings.markFinalDialog}
         {confirm && (
           <ConfirmAction
             open

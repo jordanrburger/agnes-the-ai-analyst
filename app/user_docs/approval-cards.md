@@ -15,7 +15,7 @@ one plain sentence that says what will happen, for example:
 - "Create the agent “Pipeline Watch”"
 
 A tool from a service your organization connected runs without a card when your admin has marked
-it read-only and turned on **Read-only connected tools run without asking**. That also holds when
+it read-only. That also holds when
 nobody is watching, such as a scheduled run. A call that would share with everyone or publicly
 still asks.
 
@@ -48,4 +48,4 @@ steps.
 
 ## When your chat wants to change something as an admin
 
-If you are an admin and your conversation has admin tools on, its admin tools that only read (lists, the access picture, settings) run without a card. If your instance lets your chat make admin changes, a change that needs your OK shows a different card. It says what will happen, the category, and why it asks, and it has two buttons: **Run it** and **Don't run**. A card for an admin change expires after five minutes. Details are in [Admin guide: people, groups and access](/documentation/admin-access#what-your-chat-may-do-with-your-admin-rights).
+If you are an admin and your conversation has admin tools on, its admin tools that only read (lists, the access picture, settings) run without a card. If your instance lets your chat make admin changes, a change that needs your OK shows a different card. It says what will happen, the category, and why it asks, and it has two buttons: **Run it** and **Don't run**. In a web conversation it waits until you answer it, like any other card; elsewhere it expires after five minutes. Details are in [Admin guide: people, groups and access](/documentation/admin-access#what-your-chat-may-do-with-your-admin-rights).

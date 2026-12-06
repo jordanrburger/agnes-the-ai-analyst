@@ -41,6 +41,7 @@ import { humanError } from '../../../api/errorMessages'
 import { useUrlSearchTerm } from '../../../patterns/listState'
 import { searchFlag } from '../../../searchParams'
 import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBTITLE =
   "Every agent on this instance: what people built, then the platform's own. An agent works within its owner's access, plus anything an admin granted it directly, so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
@@ -106,7 +107,7 @@ function AdminAgentsRoute() {
   const client = useMemo(() => adminAgentsApi(api), [api])
   const queryClient = useQueryClient()
   const brand = brandNames(bootstrap.instance).short
-  const { owner, pending: pendingOnly } = Route.useSearch()
+  const { owner, pending: pendingOnly } = useValidatedSearch(Route)
   const { hash } = useLocation()
   const targetId = hash.startsWith('agent-') ? hash.slice('agent-'.length) : ''
   const { term, setTerm } = useUrlSearchTerm()

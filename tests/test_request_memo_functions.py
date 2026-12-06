@@ -74,3 +74,12 @@ def test_a_call_to_a_repository_function_closes_the_whole_memo(statement):
 
 def test_builtin_functions_keep_a_read_a_read():
     assert written_tables("SELECT count(*), coalesce(max(id), 0) FROM users WHERE lower(email) = %(e)s") == frozenset()
+
+
+def test_update_with_a_skip_locked_read_invalidates_only_its_target():
+    statement = (
+        "UPDATE tokens SET used_at = now() WHERE id = "
+        "(SELECT id FROM tokens WHERE id = %(id)s FOR NO KEY UPDATE SKIP LOCKED)"
+    )
+    assert written_tables(statement) == frozenset({"tokens"})
+    assert written_tables(statement + "; UPDATE users SET active = false") is None

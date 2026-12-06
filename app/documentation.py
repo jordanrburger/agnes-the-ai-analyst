@@ -53,8 +53,8 @@ DOCS_DIR = Path(__file__).resolve().parent / "user_docs"
 SECTIONS: tuple[str, ...] = (
     "Getting started",
     "Working with data",
-    "Using Agnes in your tools",
-    "Building with Agnes",
+    "Using {{ brand }} in your tools",
+    "Building with {{ brand }}",
     "Help and privacy",
     "For admins",
 )
@@ -141,7 +141,7 @@ def _gate_wallet() -> bool:
     return bool(switch_value("wallet"))
 
 
-def _gate_chat_user_memory() -> bool:
+def _gate_user_memory() -> bool:
     from app.chat.user_memory import chat_user_memory_available
 
     return chat_user_memory_available()
@@ -159,20 +159,8 @@ def _gate_agent_chat_setup() -> bool:
     return enabled() and _gate_agent_profiles() and _gate_agent_conversations()
 
 
-def _gate_quick_choices() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("quick_choices"))
-
-
 def _gate_approval_levels() -> bool:
     from app.chat.approval_level import enabled
-
-    return enabled()
-
-
-def _gate_chat_artifact_sharing() -> bool:
-    from app.chat.share_request import enabled
 
     return enabled()
 
@@ -261,6 +249,16 @@ def _gate_knowledge() -> bool:
     from app.instance_config import get_knowledge_enabled
 
     return bool(get_knowledge_enabled())
+
+
+def _gate_brain_score() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("brain_score"))
+
+
+def _gate_brain_score_pages() -> bool:
+    return _gate_knowledge() and _gate_brain_score()
 
 
 def _gate_knowledge_repository_sharing() -> bool:
@@ -508,7 +506,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "wallet": _gate_wallet,
     "channel_shared_context": _gate_channel_shared_context,
     "collaborative_sessions": _gate_collaborative_sessions,
-    "chat_user_memory": _gate_chat_user_memory,
+    "user_memory": _gate_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
     "agent_conversations": _gate_agent_conversations,
     "agent_topics": _gate_agent_topics,
@@ -525,8 +523,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "voice_calls": _gate_voice_calls,
     "agent_chat_setup": _gate_agent_chat_setup,
     "approval_levels": _gate_approval_levels,
-    "chat_artifact_sharing": _gate_chat_artifact_sharing,
-    "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,
@@ -536,6 +532,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "directory": _gate_directory,
     "ops_export": _gate_ops_export,
     "knowledge": _gate_knowledge,
+    "brain_score": _gate_brain_score,
+    "brain_score_pages": _gate_brain_score_pages,
     "knowledge_repository": _gate_knowledge_repository,
     "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
@@ -639,8 +637,10 @@ def get_page(slug: str) -> DocPage | None:
 
 
 def substitute(text: str, *, brand: str, server_url: str) -> str:
+    from app.instance_config import fix_brand_articles
+
     values = {"brand": brand, "server_url": server_url}
-    return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), text)
+    return fix_brand_articles(_PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), text), brand)
 
 
 #: In-app pages that exist only while a feature is on — each redirects away
@@ -656,13 +656,14 @@ GATED_PATHS: dict[str, str] = {
     "/artifacts": "artifacts",
     "/decisions": "company_decisions",
     "/knowledge": "knowledge",
+    "/knowledge/score": "brain_score_pages",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/me/issues?scope=shared": "issue_reports",
     "/me/issues?scope=assigned": "responder_queues",
     "/admin/issues": "issue_reports",
     "/admin/issues/triage": "issue_triage",
-    "/mcp-connect": "mcp_connector_ui",
+    "/admin/issues/connectors": "issue_reports",
     "/news": "news",
     "/features": "agnes_features",
     "/features/whats-new": "agnes_features",

@@ -2,15 +2,34 @@ import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
+import { taskSectionTitle } from '../../features/workflows/taskPage'
 import { TASK_KEY } from '../../features/workflows/keys'
-import { TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
+import {
+  OpenRunButton,
+  TaskAnswerForm,
+  TaskHandedOver,
+  TaskMessage,
+} from '../../features/workflows/TaskAnswerForm'
+import { answerRows, personDecisionAnswer } from '../../features/workflows/taskAnswer'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
-import { DetailPage, LoadFailed, Note, StateView } from '../../patterns'
+import { AppLink, DetailPage, LoadFailed, Note, StateView } from '../../patterns'
 
 export const Route = createFileRoute('/workflow-tasks/$task_id')({
   component: WorkflowTaskRoute,
 })
+
+function givenAnswer(task: WorkflowTask): string | null {
+  const answer = task.answer
+  if (!answer) return null
+  const decision = personDecisionAnswer(answer, {
+    step_path: task.step,
+    answer_schema: task.answer_schema,
+  })
+  if (decision) return decision.note ? `${decision.verdict}: ${decision.note}` : decision.verdict
+  const rows = answerRows(answer)
+  return rows ? rows.map((row) => `${row.label}: ${row.value}`).join(' · ') : null
+}
 
 function WorkflowTaskRoute() {
   const { task_id: id } = Route.useParams()
@@ -26,26 +45,57 @@ function WorkflowTaskRoute() {
   return (
     <DetailPage<WorkflowTask>
       query={query}
-      header={(task) => ({
-        eyebrow: 'Workflow question',
-        title: task.workflow_title?.trim() || 'Workflow question',
-        facts: [{ label: 'Step', value: task.step }],
-      })}
+      header={(task) => {
+        const message = task.state === 'delivered'
+        const kind = message ? 'Workflow message' : 'Workflow question'
+        const workflow = task.workflow_title?.trim() || null
+        const step = task.step_title?.trim() || null
+        return {
+          eyebrow: kind,
+          title: `${step ?? workflow ?? kind}${task.test_run ? ' (test run)' : ''}`,
+          subtitle: (
+            <>
+              {'In the workflow '}
+              {task.workflow_url ? (
+                <AppLink href={task.workflow_url}>{workflow ?? 'Untitled workflow'}</AppLink>
+              ) : (
+                (workflow ?? 'Untitled workflow')
+              )}
+            </>
+          ),
+          facts: step ? [] : [{ label: 'Step', value: task.step }],
+          secondaryAction: task.run_url ? <OpenRunButton href={task.run_url} /> : undefined,
+        }
+      }}
       sections={(task) => [
         {
           id: 'question',
-          title: 'Your answer',
+          title: taskSectionTitle(task),
           body:
-            task.state === 'open' ? (
+            task.state === 'delivered' ? (
+              <TaskMessage task={task} />
+            ) : task.state === 'open' && !task.can_answer ? (
+              <TaskHandedOver task={task} />
+            ) : task.state === 'open' ? (
               <TaskAnswerForm
                 task={task}
                 busy={busyTaskId === task.id}
                 problem={problems[task.id] || undefined}
+                final={task.final_step}
                 onAnswer={(body) => answer(task, body)}
               />
             ) : task.state === 'answered' ? (
               <Note tone="neutral" heading="Answered">
-                Your answer was sent and the run goes on.
+                {givenAnswer(task)
+                  ? `${task.escalation ? 'The answer was' : 'You answered'}: ${givenAnswer(task)}. `
+                  : ''}
+                {task.escalation
+                  ? task.final_step
+                    ? 'The question was answered and it ended the run.'
+                    : 'The question was answered and the run goes on.'
+                  : task.final_step
+                    ? 'Your answer was sent and it ended the run.'
+                    : 'Your answer was sent and the run goes on.'}
               </Note>
             ) : task.state === 'expired' ? (
               <Note tone="warn" heading="This question expired">

@@ -38,17 +38,18 @@ export interface OverflowMenuProps {
   tooltip?: string
   items: OverflowMenuItem[]
   variant?: 'secondary' | 'invisible'
-  size?: 'icon' | 'icon-sm'
+  size?: 'icon' | 'icon-sm' | 'icon-xs'
   trigger?: ReactNode
   align?: 'start' | 'end'
   side?: 'bottom' | 'right'
   open?: boolean
   onOpenChange?: (open: boolean) => void
   header?: ReactNode
+  footer?: OverflowMenuItem
 }
 
 function described(items: readonly OverflowMenuItem[], base?: string): string | undefined {
-  const width = items.some((item) => item.description) ? 'pattern-menu--described' : undefined
+  const width = items.some((item) => lineOf(item)) ? 'pattern-menu--described' : undefined
   return [base, width].filter(Boolean).join(' ') || undefined
 }
 
@@ -134,6 +135,9 @@ function leftSpace(trigger: HTMLElement | null): number | undefined {
 }
 
 const EDGE = 16
+const FOOTER_ROOM = '4.5rem'
+const LIST_MAX = `calc(min(var(--radix-dropdown-menu-content-available-height), 24rem) - ${FOOTER_ROOM})`
+const PAGE_HEAD = 72
 
 interface Overlap {
   sideOffset: number
@@ -383,8 +387,10 @@ export function OverflowMenu({
   open: openProp,
   onOpenChange,
   header,
+  footer,
 }: OverflowMenuProps) {
   const keepFocus = useRef(false)
+  const chosen = useRef(false)
   const [ownOpen, setOwnOpen] = useState(false)
   const open = openProp ?? ownOpen
   const setOpen = (next: boolean) => {
@@ -407,21 +413,59 @@ export function OverflowMenu({
         align={align}
         side={side}
         className={described(safe)}
+        collisionPadding={footer ? { top: PAGE_HEAD, left: EDGE, right: EDGE, bottom: EDGE } : EDGE}
+        style={
+          footer
+            ? {
+                maxHeight: 'min(var(--radix-dropdown-menu-content-available-height), 24rem)',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }
+            : {
+                maxHeight: 'var(--radix-dropdown-menu-content-available-height)',
+                overflowY: 'auto',
+              }
+        }
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
-          if (keepFocus.current || openDialogShown()) event.preventDefault()
+          if (keepFocus.current || chosen.current || openDialogShown()) event.preventDefault()
           keepFocus.current = false
+          chosen.current = false
         }}
       >
         {header}
         {header && items.length > 0 && <DropdownMenu.Separator />}
-        <Entries
-          items={safe}
-          onKeepFocus={() => {
-            keepFocus.current = true
-          }}
-          onDone={() => setOpen(false)}
-        />
+        <div
+          style={footer ? { minHeight: 0, overflowY: 'auto', maxHeight: LIST_MAX } : undefined}
+          data-menu-list={footer ? '' : undefined}
+        >
+          <Entries
+            items={safe}
+            onKeepFocus={() => {
+              keepFocus.current = true
+            }}
+            onDone={() => {
+              chosen.current = true
+              setOpen(false)
+            }}
+          />
+        </div>
+        {footer && (
+          <>
+            <DropdownMenu.Separator />
+            <Item
+              item={footer}
+              onKeepFocus={() => {
+                keepFocus.current = true
+              }}
+              onDone={() => {
+                chosen.current = true
+                setOpen(false)
+              }}
+            />
+          </>
+        )}
         {safe.length > 0 && danger.length > 0 && <DropdownMenu.Separator />}
         {danger.map((item, i) => (
           <Item
@@ -430,7 +474,10 @@ export function OverflowMenu({
             onKeepFocus={() => {
               keepFocus.current = true
             }}
-            onDone={() => setOpen(false)}
+            onDone={() => {
+              chosen.current = true
+              setOpen(false)
+            }}
           />
         ))}
       </DropdownMenu.Content>

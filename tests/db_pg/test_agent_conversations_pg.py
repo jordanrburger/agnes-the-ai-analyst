@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -1402,3 +1403,466 @@ def test_concurrent_claims_never_hand_one_notification_to_two_senders(world, aut
     keys = [row["key"] for batch in batches for row in batch]
     assert len(keys) == 12 and len(set(keys)) == 12
     assert len({row["claim_token"] for batch in batches for row in batch}) == 12
+
+
+def test_topic_created_without_title(world, topics_on):
+    created = world.client.post(f"/api/v1/agents/{world.agent_id}/topics", json={}, headers=_auth(world.grantee_token))
+    assert created.status_code == 201, created.text
+    assert created.json()["title"] is None
+
+
+def test_topic_blank_title_still_refused(world, topics_on):
+    created = world.client.post(
+        f"/api/v1/agents/{world.agent_id}/topics", json={"title": "   "}, headers=_auth(world.grantee_token)
+    )
+    assert created.status_code == 422
+
+
+def _insert_message(session_id, role, content, *, copied_from=None, at=None, turn_id=None, parts=None, tokens=None):
+    from datetime import UTC, datetime
+
+    from src.repositories import agent_conversation_repo
+    from src.repositories.chat_messages_pg import insert_message_on
+
+    with agent_conversation_repo().engine.begin() as conn:
+        insert_message_on(
+            conn,
+            msg_id=f"msg_{uuid.uuid4().hex[:12]}",
+            now=at or datetime.now(UTC),
+            session_id=session_id,
+            role=role,
+            content=content,
+            tool_calls=None,
+            parts=parts,
+            tokens_in=tokens,
+            tokens_out=tokens,
+            cache_read_tokens=None,
+            cache_creation_tokens=None,
+            llm_calls=None,
+            llm_duration_ms=None,
+            llm_ttfb_ms=None,
+            model=None,
+            sender_email=GRANTEE,
+            turn_id=turn_id,
+            client_msg_id=None,
+            copied_from_message_id=copied_from,
+        )
+
+
+def test_first_user_message_skips_copies(world):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import agent_conversation_repo, chat_message_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title=None)
+    start = datetime.now(UTC)
+    _insert_message(topic.id, "user", "copied question", copied_from="msg_source", at=start)
+    _insert_message(topic.id, "user", "typed question", at=start + timedelta(seconds=1))
+    assert chat_message_repo().get_first_user_message(topic.id) == "typed question"
+
+
+def test_corpus_export_keeps_copies_and_analysis_reads_only_typed(world):
+    from datetime import UTC, datetime, timedelta
+
+    from dataclasses import replace
+
+    from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
+    from src.repositories import agent_conversation_repo, chat_message_repo, chat_session_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title=None)
+    start = datetime.now(UTC)
+    _insert_message(topic.id, "user", "copied question", copied_from="msg_source", at=start)
+    _insert_message(topic.id, "user", "typed question", at=start + timedelta(seconds=1))
+
+    class _Empty:
+        def __getattr__(self, name):
+            return lambda *a, **k: {}
+
+    bundle = ConversationExportRepoBundle(
+        sessions=chat_session_repo(),
+        messages=chat_message_repo(),
+        calls=_Empty(),
+        feedback=_Empty(),
+        memories=_Empty(),
+        users=_Empty(),
+        content_mode="full",
+    )
+    exported = records_for_session_ids(bundle, [topic.id])[0]["messages_json"]
+    assert [m["content"] for m in exported] == ["copied question", "typed question"]
+    assert [m["copied_from_message_id"] for m in exported] == ["msg_source", None]
+    analysed = records_for_session_ids(bundle, [topic.id], typed_only=True)
+    assert [m["content"] for m in analysed[0]["messages_json"]] == ["typed question"]
+    checked: list[list[str]] = []
+
+    def _view(session_id, rows):
+        checked.append([m.content for m in rows])
+        return rows, {}
+
+    viewed = records_for_session_ids(replace(bundle, message_view=_view), [topic.id], typed_only=True)
+    assert checked == [["copied question", "typed question"]]
+    assert [m["content"] for m in viewed[0]["messages_json"]] == ["typed question"]
+
+
+_TURN_SEQ = itertools.count(1)
+
+
+def _turn(session_id, turn_id, outcome):
+    from src.repositories import agent_conversation_repo
+
+    with agent_conversation_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_turns(chat_id, turn_id, seq, generation, sandbox_id, user_email, exec_state, outcome) "
+                "VALUES (:c, :t, :s, 1, 'sb1', :e, 'delivered', :o)"
+            ),
+            {"c": session_id, "t": turn_id, "s": next(_TURN_SEQ), "e": GRANTEE, "o": outcome},
+        )
+
+
+def _main_with_two_turns(world):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import agent_conversation_repo
+
+    main, _ = agent_conversation_repo().ensure_main(user_email=GRANTEE, agent_id=world.agent_id)
+    start = datetime.now(UTC) - timedelta(minutes=5)
+    for i, (turn, q, a) in enumerate((("turn_1", "Q1", "A1"), ("turn_2", "Q2", "A2"))):
+        _insert_message(main.id, "user", q, at=start + timedelta(seconds=10 * i), turn_id=turn)
+        _insert_message(main.id, "assistant", a, at=start + timedelta(seconds=10 * i + 5), turn_id=turn, tokens=50)
+        _turn(main.id, turn, "answered")
+    return main
+
+
+def _continue(world, session_id, turn_id):
+    return world.client.post(
+        f"/api/v1/agent-threads/{session_id}/continue",
+        json={"through_turn_id": turn_id},
+        headers=_auth(world.grantee_token),
+    )
+
+
+def test_continue_copies_up_to_the_turn(world, topics_on):
+    from src.repositories import chat_message_repo
+
+    main = _main_with_two_turns(world)
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["copied"] == 2 and body["title"] is None and body["kind"] == "topic"
+    msgs = chat_message_repo().list_messages(body["session_id"])
+    assert [m.content for m in msgs[:2]] == ["Q1", "A1"]
+    assert all(m.copied_from_message_id for m in msgs[:2])
+    from src.repositories import agent_conversation_repo
+
+    with agent_conversation_repo().engine.connect() as conn:
+        usage = conn.execute(
+            sa.text(
+                "SELECT coalesce(sum(tokens_in), 0) + coalesce(sum(tokens_out), 0) + coalesce(sum(spend_usd), 0) "
+                "FROM chat_messages WHERE session_id = :s"
+            ),
+            {"s": body["session_id"]},
+        ).scalar()
+    assert usage == 0
+    assert msgs[0].turn_id and msgs[0].turn_id != "turn_1" and msgs[0].turn_id == msgs[1].turn_id
+    assert msgs[-1].role == "system" and msgs[-1].parts[0]["type"] == "continued_from"
+    assert msgs[-1].parts[0]["source_session_id"] == main.id
+    assert len(chat_message_repo().list_messages(main.id)) == 4
+
+
+def test_continue_respects_clear(world, topics_on):
+    from datetime import UTC, datetime
+
+    from app.chat.context_clear import marker_parts
+    from src.repositories import chat_message_repo
+
+    main = _main_with_two_turns(world)
+    _insert_message(main.id, "system", "/clear", parts=marker_parts(), at=datetime.now(UTC))
+    _insert_message(main.id, "user", "Q3", turn_id="turn_3", at=datetime.now(UTC))
+    _insert_message(main.id, "assistant", "A3", turn_id="turn_3", at=datetime.now(UTC))
+    _turn(main.id, "turn_3", "answered")
+    r = _continue(world, main.id, "turn_3")
+    assert r.status_code == 201, r.text
+    msgs = chat_message_repo().list_messages(r.json()["session_id"])
+    assert [m.content for m in msgs if m.role != "system"] == ["Q3", "A3"]
+
+
+def test_continue_from_a_private_conversation_keeps_the_copy_private(world, topics_on):
+    from src.repositories import agent_conversation_repo
+
+    main = _main_with_two_turns(world)
+    with agent_conversation_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE chat_sessions SET private_since = now() WHERE id = :id"), {"id": main.id})
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 201, r.text
+    with agent_conversation_repo().engine.connect() as conn:
+        private_since = conn.execute(
+            sa.text("SELECT private_since FROM chat_sessions WHERE id = :id"), {"id": r.json()["session_id"]}
+        ).scalar()
+    assert private_since is not None
+
+
+def test_continue_unknown_turn_404(world, topics_on):
+    main = _main_with_two_turns(world)
+    r = _continue(world, main.id, "turn_x")
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "turn_not_found"
+
+
+def test_continue_running_turn_409(world, topics_on):
+    from datetime import UTC, datetime
+
+    from src.repositories import agent_conversation_repo
+
+    main = _main_with_two_turns(world)
+    _insert_message(main.id, "user", "Q3", turn_id="turn_3", at=datetime.now(UTC))
+    _turn(main.id, "turn_3", None)
+    before = len(agent_conversation_repo().list_threads(GRANTEE, world.agent_id, include_closed=True))
+    r = _continue(world, main.id, "turn_3")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "turn_running"
+    assert len(agent_conversation_repo().list_threads(GRANTEE, world.agent_id, include_closed=True)) == before
+
+
+def test_continue_held_session_409(world, topics_on, monkeypatch):
+    import app.auth.session_sensitivity as sensitivity
+
+    main = _main_with_two_turns(world)
+    monkeypatch.setattr(sensitivity, "chat_held", lambda chat_id: chat_id == main.id)
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "session_restricted"
+
+
+def test_continue_at_limit_409(world, topics_on, monkeypatch):
+    import app.api.agent_topics as topics_api
+
+    main = _main_with_two_turns(world)
+    monkeypatch.setattr(topics_api, "max_open_topics", lambda: 0)
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 409 and r.json()["detail"] == {"code": "topic_limit_reached", "limit": 0}
+
+
+def _delete(world, session_id, token=None):
+    return world.client.delete(f"/api/v1/agent-threads/{session_id}", headers=_auth(token or world.grantee_token))
+
+
+@pytest.fixture
+def killed(monkeypatch):
+    import app.api.chat as chat_api
+
+    seen: list[str] = []
+
+    async def _kill(request, chat_id, *, reason, confirm=False):
+        seen.append(chat_id)
+        return True, ""
+
+    monkeypatch.setattr(chat_api, "_kill_quietly", _kill)
+    return seen
+
+
+def test_delete_topic(world, topics_on, killed):
+    from datetime import UTC, datetime
+
+    from src.repositories import agent_conversation_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title="Q3")
+    _insert_message(topic.id, "user", "hello", at=datetime.now(UTC))
+    _insert_message(topic.id, "assistant", "hi", at=datetime.now(UTC))
+    r = _delete(world, topic.id)
+    assert r.status_code == 204, r.text
+    assert killed == [topic.id]
+    assert world.client.get(f"/api/v1/agent-threads/{topic.id}", headers=_auth(world.grantee_token)).status_code == 404
+    with agent_conversation_repo().engine.connect() as conn:
+        left = conn.execute(
+            sa.text("SELECT count(*) FROM chat_messages WHERE session_id = :s"), {"s": topic.id}
+        ).scalar()
+    assert left == 0
+
+
+def _audit_params(action, resource):
+    import json
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action=action, resource=resource, limit=10)
+    assert len(rows) == 1, rows
+    params = rows[0]["params"]
+    return json.loads(params) if isinstance(params, str) else params
+
+
+def test_continue_audit_names_source_topic_and_count(world, topics_on):
+    main = _main_with_two_turns(world)
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 201, r.text
+    topic_id = r.json()["session_id"]
+    params = _audit_params("agent.topic.continue", f"session:{topic_id}")
+    assert params["source_session_id"] == main.id
+    assert params["topic_id"] == topic_id
+    assert params["copied"] == 2
+
+
+def test_delete_audit_carries_the_purge_report(world, topics_on, killed):
+    from src.repositories import agent_conversation_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title="Q3")
+    assert _delete(world, topic.id).status_code == 204
+    params = _audit_params("agent.topic.delete", f"session:{topic.id}")
+    assert params["failed"] == []
+
+
+def test_delete_main_conversation_refused(world, topics_on):
+    from src.repositories import agent_conversation_repo
+
+    main, _ = agent_conversation_repo().ensure_main(user_email=GRANTEE, agent_id=world.agent_id)
+    r = _delete(world, main.id)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "main_conversation"
+
+
+def test_delete_topic_with_task_refused(world, topics_on, killed):
+    from src.repositories import agent_conversation_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title="Ticket 42")
+    with agent_conversation_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_tasks (id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, "
+                "state, origin_prompt) VALUES (:id, :a, 'grantee1', 'ticket-42', 'Ticket 42', :t, 'done', 'p')"
+            ),
+            {"id": f"task_{uuid.uuid4().hex[:8]}", "a": world.agent_id, "t": topic.id},
+        )
+    r = _delete(world, topic.id)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "topic_has_task"
+    assert killed == []
+    assert world.client.get(f"/api/v1/agent-threads/{topic.id}", headers=_auth(world.grantee_token)).status_code == 200
+
+
+def test_delete_other_persons_topic_404(world, topics_on):
+    from src.repositories import agent_conversation_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title="mine")
+    r = _delete(world, topic.id, token=world.owner_token)
+    assert r.status_code == 404
+
+
+@pytest.fixture
+def live_main(pg_engine_at_head, monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine_at_head.url))
+    from src import db_pg
+
+    db_pg.dispose()
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from app.coordination.factory import reset_coordination_for_tests
+    from src.duckdb_conn import _open_duckdb
+    from tests.chat_fakes import FakeProvider
+
+    reset_coordination_for_tests()
+    repo = ChatRepository(_open_duckdb(":memory:"))
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("d")
+    workdir_mgr = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "sha-1",
+        get_template_status=lambda: None,
+    )
+    provider = FakeProvider()
+    mgr = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
+    )
+    yield SimpleNamespace(engine=pg_engine_at_head, mgr=mgr, provider=provider)
+    reset_coordination_for_tests()
+    db_pg.dispose()
+
+
+def test_a_connection_attached_after_the_main_conversation_started_reaches_it_at_the_next_message(live_main):
+    import asyncio
+
+    from app.api.agents_builder_shared import _sync_builder_scope
+    from app.chat import toolset_snapshot
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import (
+        agent_conversation_repo,
+        agents_repo,
+        mcp_sources_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+    from tests.chat_fakes import FakeWS, _wait_until
+
+    users_repo().create(id="owner1", email=OWNER, name="owner1")
+    admins = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP) or user_groups_repo().create(
+        name=SYSTEM_ADMIN_GROUP, description="admins", created_by="test"
+    )
+    user_group_members_repo().add_member("owner1", admins["id"], source="system_seed")
+    mcp_sources_repo().upsert(
+        id="src_tracker", name="Tracker", transport="stdio", command="/bin/true", args=[], scope="shared"
+    )
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id="owner1",
+        name="Fresh",
+        slug="fresh",
+        system_prompt="You help.",
+        plugins_mode="selected",
+        connections_mode="selected",
+        tables_mode="selected",
+        memory_mode="selected",
+    )
+    session, _ = agent_conversation_repo().ensure_main(user_email=OWNER, agent_id=agent_id)
+    mgr, provider = live_main.mgr, live_main.provider
+
+    def connections_at_each_spawn():
+        return [
+            json.loads(row["effective_scope"])["connections"] for row in agents_repo().list_scope_snapshots(session.id)
+        ]
+
+    async def say(text):
+        await mgr.send_user_message(session.id, text, sender_email=OWNER)
+        live = mgr._live[session.id]
+        live.handle.emit({"type": "assistant_message", "content": "ok"})
+        live.handle.emit({"type": "done"})
+        assert await _wait_until(lambda: not live.turn_in_flight)
+
+    async def run():
+        ws = FakeWS()
+        attach = asyncio.create_task(mgr.attach(session.id, ws))
+        await _wait_until(lambda: any(e.sink is ws for e in getattr(mgr._live.get(session.id), "sinks", [])))
+        first = mgr._live[session.id].handle
+        assert connections_at_each_spawn() == [[]]
+        noted_at_start = toolset_snapshot.recall(session.id)["tools_checked_at"]
+
+        await say("anything new?")
+        assert len(provider.spawned) == 1 and not first.killed
+
+        _sync_builder_scope(agent_id, [], [], "owner1", connections=["src_tracker"])
+        await say("search your tools for the tracker")
+
+        assert first.killed and mgr._live[session.id].handle is provider.spawned[1]
+        assert connections_at_each_spawn() == [[], ["src_tracker"]]
+        with live_main.engine.connect() as conn:
+            renewed = conn.execute(
+                sa.text("SELECT params FROM audit_log WHERE action = 'chat.session_segment_renewed'")
+            ).scalars()
+            assert [(json.loads(p) if isinstance(p, str) else p).get("reason") for p in renewed] == ["tool_set"]
+        noted_after_attach = toolset_snapshot.recall(session.id)["tools_checked_at"]
+        assert noted_after_attach != noted_at_start
+
+        await say("and again")
+        assert len(provider.spawned) == 2
+        assert toolset_snapshot.recall(session.id)["tools_checked_at"] == noted_after_attach
+
+        await mgr.kill(session.id, reason="test_done")
+        for handle in provider.spawned:
+            handle.emit_eof()
+        await asyncio.wait({attach}, timeout=5)
+
+    asyncio.run(run())

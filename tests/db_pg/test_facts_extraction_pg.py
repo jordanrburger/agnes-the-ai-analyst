@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
+from tests.helpers.read_scope import collection_scope
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_A = "col_facts_a"
@@ -543,6 +544,7 @@ def test_changed_content_is_re_extracted_and_replaces_its_claims(pg_env):
 
 
 def test_an_edit_reads_nothing_until_an_admin_starts_a_reread(pg_env, monkeypatch):
+    from connectors.sharepoint.facts_counts import count_read_documents
     from connectors.sharepoint.facts_extraction import facts_document_counts
 
     _seed_collection()
@@ -570,10 +572,350 @@ def test_an_edit_reads_nothing_until_an_admin_starts_a_reread(pg_env, monkeypatc
     assert idle.seen == []
     assert second["prompt_origin"] == "admin"
     assert facts_document_counts(CONNECTION_ID) == (0, 1)
+    assert count_read_documents() == 1
+    assert count_read_documents(collection_scope([])) == 0
+    assert count_read_documents(collection_scope([CORPUS_A])) == 1
 
     reread = _run(StubExtractor([_stream(node)]), reread=True)
     assert reread["docs_extracted"] == 1
     assert facts_document_counts(CONNECTION_ID) == (0, 0)
+
+
+def test_a_collection_without_a_connection_counts_its_pending_documents_from_its_own_ledger(pg_env):
+    from connectors.sharepoint.facts_extraction import facts_document_counts, save_state
+    from src.db_pg import get_engine
+    from src.facts.collection_scope import ledger_key
+    from src.repositories import corpus_file_sources_repo
+
+    _seed_collection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text="The Northwind rollout began in March.")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status) "
+                "VALUES ('cf_2', :corpus_id, 'upload.md', 'sha-md-cf_2', 'indexed')"
+            ),
+            {"corpus_id": CORPUS_A},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status, parent_file_id) "
+                "VALUES ('cf_member', :corpus_id, 'inside.md', 'sha-md-cf_member', 'indexed', 'cf_1')"
+            ),
+            {"corpus_id": CORPUS_A},
+        )
+
+    sources = corpus_file_sources_repo()
+    assert [r["file_id"] for r in sources.pending_extraction_candidates([CORPUS_A])] == ["cf_1"]
+    plain = sources.pending_extraction_candidates([CORPUS_A], source_anchored=False)
+    assert {r["file_id"] for r in plain} == {"cf_1", "cf_2"}
+
+    assert facts_document_counts(ledger_key(CORPUS_A)) == (2, 0)
+    ledger = {"version": 1, "docs": {"cf_2": {"status": "done", "extracted_sha": "sha-md-cf_2"}}}
+    save_state(ledger_key(CORPUS_A), ledger)
+    assert facts_document_counts(ledger_key(CORPUS_A)) == (1, 1)
+
+
+def test_a_pass_over_a_collection_without_a_connection_extracts_an_upload_and_keeps_the_ledger(pg_env):
+    from connectors.sharepoint.facts_extraction import facts_document_counts, load_state, run_facts_extraction
+    from src.db_pg import get_engine
+    from src.facts.collection_scope import ledger_key
+    from src.repositories import corpus_file_sources_repo
+
+    _seed_collection()
+    _seed_ontology()
+    upload_sha, kept_sha = "a" * 16 + "0" * 48, "b" * 16 + "0" * 48
+    with get_engine().begin() as conn:
+        for file_id, sha, text in (
+            ("cf_up", upload_sha, "The Northwind rollout began in March."),
+            ("cf_keep", kept_sha, "The Contoso audit ended in May."),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status) "
+                    "VALUES (:id, :corpus_id, :filename, :sha, 'indexed')"
+                ),
+                {"id": file_id, "corpus_id": CORPUS_A, "filename": f"{file_id}.md", "sha": sha},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text) "
+                    "VALUES (:id, :corpus_id, :file_id, 0, :text)"
+                ),
+                {"id": "ck_" + secrets.token_hex(8), "corpus_id": CORPUS_A, "file_id": file_id, "text": text},
+            )
+    sources = corpus_file_sources_repo()
+    sources.upsert(corpus_file_id="cf_keep", corpus_id=CORPUS_A, source_stable_id="stable-keep")
+    assert facts_document_counts(ledger_key(CORPUS_A)) == (2, 0)
+
+    def fact(doc_id: str, name: str, quote: str) -> str:
+        node = {"id": f"engagement:{name}", "type": "engagement", "attrs": {}}
+        return _stream({**node, "evidence": [{"doc_id": doc_id, "quote": quote}]})
+
+    replies = {
+        "Northwind": fact("cf_up", "northwind", "rollout began in March"),
+        "Contoso": fact("cf_keep", "contoso", "audit ended in May"),
+    }
+    first = run_facts_extraction(ledger_key(CORPUS_A), extractor=StubExtractor(replies), transport="sync")
+    assert first["docs_extracted"] == 2
+
+    with get_engine().connect() as conn:
+        rows = conn.execute(sa.text("SELECT quote, corpus_file_id FROM claims ORDER BY quote")).fetchall()
+        stable = conn.execute(
+            sa.text("SELECT source_stable_id FROM corpus_file_sources WHERE corpus_file_id = 'cf_keep'")
+        ).scalar_one()
+    assert [tuple(r) for r in rows] == [("audit ended in May", "cf_keep"), ("rollout began in March", "cf_up")]
+    assert stable == "stable-keep"
+    assert set(load_state(ledger_key(CORPUS_A))["docs"]) == {"cf_up", "cf_keep"}
+    assert facts_document_counts(ledger_key(CORPUS_A)) == (0, 0)
+
+    idle = StubExtractor([])
+    second = run_facts_extraction(ledger_key(CORPUS_A), extractor=idle, transport="sync")
+    assert second["docs_extracted"] == 0
+    assert idle.seen == []
+
+
+def _collection_fact(doc_id: str, name: str, quote: str) -> str:
+    node = {"id": f"engagement:{name}", "type": "engagement", "attrs": {}}
+    return _stream({**node, "evidence": [{"doc_id": doc_id, "quote": quote}]})
+
+
+def test_a_collection_key_drives_the_counts_the_job_queue_and_the_ledger_cleanup(pg_env):
+    from connectors.sharepoint.facts_extraction import (
+        enqueue_facts_extraction_passes,
+        facts_document_counts,
+        load_state,
+        run_facts_extraction,
+    )
+    from src.facts.collection_scope import drop_ledger, ledger_key
+
+    key = ledger_key(CORPUS_A)
+    _seed_collection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text="The Northwind rollout began in March.")
+    assert facts_document_counts(key) == (1, 0)
+
+    jobs = enqueue_facts_extraction_passes(key)
+    assert len(jobs) == 1
+    assert not jobs[0]["deduped"]
+
+    replies = {"Northwind": _collection_fact("doc1", "northwind", "rollout began in March")}
+    run_facts_extraction(key, extractor=StubExtractor(replies), transport="sync")
+    assert facts_document_counts(key) == (0, 0)
+    assert set(load_state(key)["docs"]) == {"cf_1"}
+
+    drop_ledger(CORPUS_A)
+    assert load_state(key)["docs"] == {}
+
+
+def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_added_while_it_runs(pg_env, monkeypatch):
+    from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
+    from src.facts.collection_scope import ledger_key
+    from src.graph_extraction_sweep import _SEEN, _SUBMITTED, run
+    from src.repositories import jobs_repo
+
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
+    _SEEN.clear()
+    _SUBMITTED.clear()
+    key = ledger_key(CORPUS_A)
+    _seed_collection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text="The Northwind rollout began in March.")
+    _seed_document(file_id="cf_2", doc_id="doc2", text="The Contoso audit ended in May.")
+    _seed_collection("col_crawled")
+    _seed_document(corpus_id="col_crawled", file_id="cf_sp", doc_id="doc_sp", text="Crawled by SharePoint.")
+    _seed_connection(scopes=[{"source_scope_id": "site:1", "collection_id": "col_crawled"}])
+    _seed_collection("col_private")
+    _seed_document(corpus_id="col_private", file_id="cf_private", doc_id="doc_p", text="A private note.")
+    _share_with_a_group(CORPUS_A)
+    _share_with_a_group("col_crawled")
+
+    def passes() -> list[str]:
+        return [job["status"] for job in jobs_repo().list(kind="sharepoint-facts-extraction")]
+
+    assert run()["queued"] == [key]
+    assert passes() == ["queued"]
+
+    from app.worker.kinds import _run_sharepoint_facts_extraction
+    from app.worker.runtime import _maybe_continue_facts_extraction
+
+    queued = jobs_repo().list(kind="sharepoint-facts-extraction")[0]
+    _maybe_continue_facts_extraction(queued, {"interrupted": True, "interrupted_reason": "timeout"})
+    assert passes() == ["queued"]
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("DELETE FROM resource_grants WHERE resource_id = :id"), {"id": CORPUS_A})
+    assert _run_sharepoint_facts_extraction(queued["payload_json"]) == {"skipped": "collection_not_eligible"}
+    _share_with_a_group(CORPUS_A)
+
+    _seed_document(file_id="cf_3", doc_id="doc3", text="The Fabrikam plan was signed.")
+    assert run()["queued"] == []
+    assert passes() == ["queued"]
+
+    replies = {
+        "Northwind": _collection_fact("doc1", "northwind", "rollout began in March"),
+        "Contoso": _collection_fact("doc2", "contoso", "audit ended in May"),
+        "Fabrikam": _collection_fact("doc3", "fabrikam", "plan was signed"),
+    }
+
+    def read(limit: int | None = None) -> None:
+        run_facts_extraction(key, extractor=StubExtractor(replies), transport="sync", max_documents=limit)
+
+    def finish_pass() -> None:
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        assert job["priority"] < -1
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+
+    finish_pass()
+    assert run()["queued"] == [key]
+
+    read(limit=1)
+    finish_pass()
+    assert run()["queued"] == [key]
+
+    finish_pass()
+    assert run()["queued"] == []
+
+    read()
+    assert run()["queued"] == []
+
+    from src.sharepoint_access.connection_removal import prune_removed_connections
+
+    prune_removed_connections()
+    assert set(load_state(key)["docs"]) == {"cf_1", "cf_2", "cf_3"}
+
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET sha256 = 'sha-new', updated_at = now() WHERE id = 'cf_1'"))
+    assert run()["queued"] == [key]
+
+
+def _share_with_a_group(collection_id: str) -> None:
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    group_id = user_groups_repo().get_by_name("Admin")["id"]
+    resource_grants_repo().create(group_id, "collection", collection_id, assigned_by="admin1")
+
+
+def test_the_sweep_keeps_two_collection_passes_in_flight_and_waits_at_the_spend_cap(pg_env, monkeypatch):
+    from src.graph_extraction_sweep import _SEEN, _SUBMITTED, run
+
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
+    _SEEN.clear()
+    _SUBMITTED.clear()
+    _seed_ontology()
+    for n in (1, 2, 3):
+        _seed_collection(f"col_{n}")
+        _seed_document(corpus_id=f"col_{n}", file_id=f"cf_{n}", doc_id=f"doc{n}", text=f"Document {n}.")
+        _share_with_a_group(f"col_{n}")
+
+    import app.instance_config as ic
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": -1}}})
+        assert run()["queued"] == []
+
+    first = run()["queued"]
+    assert len(first) == 2
+    assert run()["queued"] == []
+
+    from src.facts.collection_scope import ledger_key
+    from src.repositories import jobs_repo
+
+    for _ in range(2):
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+    with monkeypatch.context() as blocked:
+        blocked.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": -1}}})
+        assert run()["queued"] == []
+    after_reset = run()["queued"]
+    assert len(after_reset) == 2
+    assert {ledger_key(f"col_{n}") for n in (1, 2, 3)} - set(first) <= set(after_reset)
+
+    from connectors.sharepoint.state_store import merge_docs
+
+    for key in after_reset:
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+        file_id = f"cf_{key.rsplit('_', 1)[1]}"
+        merge_docs("facts", key, set_entries={file_id: {"status": "batch-submitted", "batch_id": "b1"}})
+    assert sorted(run()["queued"]) == sorted(after_reset)
+    waiting = jobs_repo().list(kind="sharepoint-facts-extraction", status="queued")
+    assert [job["payload_json"]["max_documents"] for job in waiting] == [0, 0]
+
+    for _ in range(2):
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"transport": "sync"}}})
+    run()
+    waiting = jobs_repo().list(kind="sharepoint-facts-extraction", status="queued")
+    assert waiting and all("max_documents" not in job["payload_json"] for job in waiting)
+
+
+def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listing(pg_env):
+    from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
+    from src.db_pg import get_engine
+    from src.facts.collection_scope import ledger_key
+
+    first, second = "col_facts_a", "col_facts_b"
+    _seed_collection(first)
+    _seed_collection(second)
+    _seed_ontology()
+    alpha, beta, beta_changed = "Alpha began in March.", "Beta ended in May.", "Beta ended in June."
+    _seed_document(corpus_id=first, file_id="a1", doc_id="a1", text=alpha, sha256="sha-alpha")
+    _seed_document(corpus_id=first, file_id="a2", doc_id="a2", text=beta, sha256="sha-beta")
+
+    def run(corpus_id: str, replies: dict) -> dict:
+        return run_facts_extraction(ledger_key(corpus_id), extractor=StubExtractor(replies), transport="sync")
+
+    initial = run(
+        first,
+        {
+            "Alpha": _collection_fact("a1", "alpha", "began in March"),
+            "May": _collection_fact("a2", "beta", "ended in May"),
+        },
+    )
+    assert initial["docs_extracted"] == 2
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET sha256 = 'sha-beta-2' WHERE id = 'a2'"))
+        conn.execute(sa.text("UPDATE corpus_chunks SET text = :text WHERE file_id = 'a2'"), {"text": beta_changed})
+    changed = run(first, {"June": _collection_fact("a2", "beta", "ended in June")})
+    assert changed["docs_extracted"] == 1
+
+    _seed_document(corpus_id=second, file_id="b1", doc_id="b1", text=alpha, sha256="sha-alpha")
+    _seed_document(corpus_id=second, file_id="b2", doc_id="b2", text=beta_changed, sha256="sha-beta-2")
+    relisted = run(
+        second,
+        {
+            "Alpha": _collection_fact("b1", "alpha", "began in March"),
+            "June": _collection_fact("b2", "beta", "ended in June"),
+        },
+    )
+    assert relisted["docs_extracted"] == 2
+
+    def by_content(corpus_id: str) -> dict:
+        docs = load_state(ledger_key(corpus_id))["docs"].values()
+        return {entry["extracted_sha"]: entry["status"] for entry in docs}
+
+    assert by_content(first) == by_content(second) == {"sha-alpha": "done", "sha-beta-2": "done"}
+
+
+def test_purging_a_deleted_collection_drops_its_ledger_and_a_sharepoint_purge_keeps_it(pg_env):
+    from app.worker.kinds import _purge_released_content
+    from connectors.sharepoint.facts_extraction import load_state, save_state
+    from src.facts.collection_scope import ledger_key
+    from src.repositories import file_corpora_repo
+
+    _seed_collection()
+    key = ledger_key(CORPUS_A)
+    save_state(key, {"version": 1, "docs": {"cf_1": {"status": "done", "extracted_sha": "sha-1"}}})
+    file_corpora_repo().soft_delete(CORPUS_A)
+
+    _purge_released_content({"corpus_id": CORPUS_A}, "sharepoint")
+    assert set(load_state(key)["docs"]) == {"cf_1"}
+
+    _purge_released_content({"corpus_id": CORPUS_A}, "all")
+    assert load_state(key)["docs"] == {}
 
 
 # ---------------------------------------------------------------------------
@@ -2040,6 +2382,39 @@ def _mark_job_done(job_id: str) -> None:
         conn.execute(sa.text("UPDATE jobs SET status = 'done' WHERE id = :id"), {"id": job_id})
 
 
+def test_facts_preflight_refuses_managed_collection_before_reading_documents(pg_env):
+    from connectors.sharepoint.facts_extraction import FactsExtractionUnavailable, facts_document_counts
+    from src.db_pg import get_engine
+    from src.repositories import document_reader_access_repo, source_connections_repo
+
+    connection_id = "managed-documents"
+    _seed_collection()
+    source_connections_repo().create(id=connection_id, name="Managed", source_type="google_drive_documents", config={})
+    assert document_reader_access_repo().reserve_collection(connection_id, CORPUS_A)
+    _seed_connection()
+    _seed_ontology()
+    _seed_document(file_id="cf_managed", doc_id="managed-doc", text="The managed engagement starts in March.")
+
+    reads: list[str] = []
+
+    def record_reads(conn, cursor, statement, parameters, context, executemany):
+        if "corpus_file" in statement or "corpus_chunks" in statement:
+            reads.append(statement)
+
+    engine = get_engine()
+    extractor = _ScriptedExtractor([])
+    sa.event.listen(engine, "before_cursor_execute", record_reads)
+    try:
+        with pytest.raises(FactsExtractionUnavailable, match="managed Collections require a reader-scoped producer"):
+            _run(extractor)
+        assert facts_document_counts(CONNECTION_ID) == (0, 0)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record_reads)
+
+    assert reads == []
+    assert extractor.seen == []
+
+
 def test_count_pending_documents_counts_never_attempted_documents(pg_env):
     from connectors.sharepoint.facts_extraction import count_pending_documents
 
@@ -2813,6 +3188,10 @@ def test_prune_of_a_shared_collection_takes_only_what_every_connection_excludes(
     assert (real["files_pruned"], real["claims_deleted"]) == (1, 1)
     assert _claim_files(pg_env) == ["cf_own"]
 
+    from connectors.sharepoint.facts_extraction import load_state
+
+    assert load_state(CONNECTION_ID)["docs"]["cf_room"]["status"] == "skipped-excluded"
+
 
 def test_prune_leaves_a_shared_collection_when_another_connection_excludes_nothing(pg_env, monkeypatch):
     connection = _extract_then_share_the_collection(pg_env, monkeypatch, first=["*/data room/*"], second=[])
@@ -3160,3 +3539,17 @@ def test_the_daily_spend_cap_is_fifty_dollars_unless_an_amount_is_saved(pg_env, 
 
     monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": 0}}})
     assert facts_spend_cap_state()["status"] == "no_cap_set"
+
+    from src.repositories import llm_calls_repo
+    from tests.db_pg.test_llm_calls_cost_since_pg import _row
+
+    now = datetime.now(timezone.utc)
+    llm_calls_repo().insert_batch(
+        [
+            _row(workload="extraction", purpose="facts_extraction", created_at=now, cost=0.1),
+            _row(workload="semantic_layer", purpose="ontology_draft", created_at=now, cost=0.4),
+        ]
+    )
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": 0.4}}})
+    state = facts_spend_cap_state()
+    assert (state["status"], state["spent_usd"]) == ("reached", 0.5)

@@ -1,0 +1,12 @@
+{
+ "name": "agent-schedules-loading",
+ "description": "Agents > Schedules: listing schedules takes 8 seconds",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/v1/agent-schedules",
+   "match": "exact",
+   "delay_ms": 8000
+  }
+ ]
+}

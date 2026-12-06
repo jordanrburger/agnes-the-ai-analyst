@@ -1291,6 +1291,7 @@ DATA_TOOL_COLLECTION_ARGS = {
     "collection_get": "collection_id",
     "collection_files": "collection_id",
     "collection_file_preview": "collection_id",
+    "collections_document_counts": "collection_id",
     "collections_search": "collection_id",
 }
 

@@ -6,6 +6,8 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -88,8 +90,6 @@ case "$all" in
     user:{type:.author.__typename,id:.author.databaseId,node_id:.author.id,login:(.author.login+"[bot]")}
   }' "$FAKE_DIR/pr.json" | emit ;;
   *"/statuses?"*) cat "$FAKE_DIR/statuses.json" | emit ;;
-  *"/activity?"*) cat "$FAKE_DIR/proof_activity.json" | emit ;;
-  */commits/*) cat "$FAKE_DIR/proof_commit.json" | emit ;;
   *graphql*reviewThreads*)
     calls=$(( $(cat "$FAKE_DIR/thread_calls" 2>/dev/null || echo 0) + 1 ))
     echo "$calls" > "$FAKE_DIR/thread_calls"
@@ -101,6 +101,22 @@ case "$all" in
   *graphql*) cat "$FAKE_DIR/pr.json" | emit ;;
   *) echo "fake gh: unhandled: $all" >&2; exit 2 ;;
 esac
+"""
+
+
+@cache
+def system_date_parses_iso() -> bool:
+    probe = ["date", "-u", "-d", "2020-01-01T00:00:00Z", "+%s"]
+    return subprocess.run(probe, capture_output=True, check=False).returncode == 0
+
+
+GNU_DATE_SHIM = f"""#!{sys.executable}
+import datetime, os, sys
+args = sys.argv[1:]
+if len(args) != 4 or args[:2] != ["-u", "-d"] or args[3] != "+%s":
+    os.execv({shutil.which("date")!r}, ["date", *args])
+moment = datetime.datetime.fromisoformat(args[2])
+print(int((moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)).timestamp()))
 """
 
 
@@ -168,7 +184,6 @@ def run_bridge(
     switch_at_thread_call: int = 0,
     approval_proof: dict | None = None,
     gh_escape_flag_supported: bool = True,
-    renumber_bot_id: str = "",
 ) -> list[str]:
     fake_dir = tmp_path / "fake"
     fake_bin = tmp_path / "bin"
@@ -182,6 +197,10 @@ def run_bridge(
     gh = fake_bin / "gh"
     gh.write_text(FAKE_GH, encoding="utf-8")
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    if not system_date_parses_iso():
+        date = fake_bin / "date"
+        date.write_text(GNU_DATE_SHIM, encoding="utf-8")
+        date.chmod(date.stat().st_mode | stat.S_IEXEC)
     pr = {
         "data": {
             "repository": {
@@ -253,7 +272,6 @@ def run_bridge(
         "BRIDGE_RUN_ID": "123456",
         "BRIDGE_RUN_ATTEMPT": "1",
         "BRIDGE_WORKFLOW_SHA": "c" * 40,
-        "RENUMBER_BOT_ID": renumber_bot_id,
     }
     if fail_dismissal:
         env["FAKE_FAIL_DISMISS"] = "1"
@@ -448,36 +466,6 @@ def test_a_push_after_the_approval_dismisses_it_until_devin_analyses_the_new_hea
         statuses=[],
     )
     assert actions == ["DISMISS", "777"]
-
-
-@pytest.mark.parametrize(
-    ("pusher", "verdict", "verdict_id", "resolved", "expected"),
-    [
-        ("Bot", CLEAN, VERDICT_ID, True, []),
-        ("User", CLEAN, VERDICT_ID, True, ["DISMISS", "777"]),
-        ("Bot", ONE_ISSUE, VERDICT_ID, True, []),
-        ("Bot", ONE_ISSUE, VERDICT_ID, False, ["DISMISS", "777"]),
-        ("Bot", CLEAN, 900, True, ["DISMISS", "777"]),
-        ("Bot", SECURITY, VERDICT_ID, True, ["DISMISS", "777"]),
-    ],
-)
-def test_a_migration_renumber_bot_push_keeps_the_approval_of_the_head_it_merged_main_into(
-    tmp_path: Path, pusher: str, verdict: str, verdict_id: int, resolved: bool, expected: list[str]
-) -> None:
-    proof = {
-        "activity": [{"before": REVIEWED, "after": HEAD, "activity_type": "push", "actor": {"id": 42, "type": pusher}}],
-        "commit": {"parents": [{"sha": REVIEWED}, {"sha": "d" * 40}]},
-        "compare": {"status": "ahead", "files": [{"filename": "migrations/HEAD"}]},
-    }
-    actions = run_bridge(
-        tmp_path,
-        reviews=[devin_review(verdict_id, verdict, REVIEWED), our_approval(REVIEWED)],
-        threads=[thread(resolved, verdict_id)],
-        statuses=[],
-        approval_proof=proof,
-        renumber_bot_id="42",
-    )
-    assert actions == expected
 
 
 def test_it_re_approves_once_devin_analysed_the_new_head(tmp_path: Path) -> None:

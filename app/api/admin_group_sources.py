@@ -13,6 +13,7 @@ from app.auth.group_sources.types import AdminGroupReport as DirectoryAdminGroup
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.super_admin import require_super_admin
 from app.cursor import MAX_OFFSET
+from app.instance_config import get_instance_brand_short, with_brand
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/group-sources/okta", tags=["admin-group-sources"])
@@ -20,7 +21,7 @@ router = APIRouter(prefix="/api/admin/group-sources/okta", tags=["admin-group-so
 RESOURCE = "group_source:okta"
 
 ADMIN_GROUP_HINTS = {
-    "admin_group_not_read": "This group is not among the groups Agnes reads, so nobody gets Admin from it. In group mode it must start with the group prefix or be listed in the group IDs.",
+    "admin_group_not_read": "This group is not among the groups {brand} reads, so nobody gets Admin from it. In group mode it must start with the group prefix or be listed in the group IDs.",
     "admin_group_skipped": "The group prefix skips this group, so nobody gets Admin from it. Change the prefix so it matches the group.",
 }
 
@@ -164,7 +165,7 @@ def _it_request(public_jwk: dict | None, group_centric: bool = False) -> str:
         "2. Client authentication: Public key / Private key. Add key, then paste this public key:\n"
         f"{key_text}\n"
         + (
-            "3. Okta API Scopes tab: grant okta.groups.read (read-only, limited to the groups Agnes may read). Send back the Client ID.\n"
+            f"3. Okta API Scopes tab: grant okta.groups.read (read-only, limited to the groups {get_instance_brand_short()} may read). Send back the Client ID.\n"
             if group_centric
             else "3. Okta API Scopes tab: grant okta.users.read.\n"
             "4. Admin roles tab: assign Read-only Administrator. Send back the Client ID.\n"
@@ -216,7 +217,7 @@ def _probe_result(result: okta.ProbeResult, *, enabled: bool) -> OktaTestResult:
         ok=result.ok,
         enabled=enabled,
         error_code=result.error_code,
-        hint=_HINTS.get(result.error_code, ""),
+        hint=with_brand(_HINTS.get(result.error_code, "")),
         okta_user_id=result.okta_user_id,
         login=result.login,
         groups=[OktaTestGroup(id=g.id, name=g.name, type=g.type, mirrored=g.mirrored) for g in result.groups],
@@ -226,13 +227,13 @@ def _probe_result(result: okta.ProbeResult, *, enabled: bool) -> OktaTestResult:
                 name=r.name,
                 member_count=r.member_count,
                 error_code=r.error_code,
-                hint=_HINTS.get(r.error_code, ""),
+                hint=with_brand(_HINTS.get(r.error_code, "")),
             )
             for r in result.group_reports
         ],
         discovery_path=result.discovery_path,
         listing_error_code=result.listing_error,
-        listing_hint=_HINTS.get(result.listing_error, ""),
+        listing_hint=with_brand(_HINTS.get(result.listing_error, "")),
         admin_group=admin_group_report(result.admin_group, _HINTS),
     )
 
@@ -247,7 +248,7 @@ def admin_group_report(report: DirectoryAdminGroupReport | None, hints: dict[str
         readable=report.readable,
         login_is_member=report.login_is_member,
         error_code=report.error_code,
-        hint=hints.get(report.error_code, ""),
+        hint=with_brand(hints.get(report.error_code, "")),
     )
 
 

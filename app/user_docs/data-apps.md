@@ -1,7 +1,7 @@
 ---
 title: Data apps
 summary: Host a small web app — a dashboard, a form, an internal tool — next to your data, built with {{ brand }}'s help and shared with the people who need it.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 40
 requires: data_apps
 ---
@@ -36,9 +36,26 @@ A good description is how people and agents find an app: search in
 [Artifacts](/apps), or ask your agent, which searches names and
 descriptions. Apps live in [Artifacts](/apps) next to your pages:
 choose **Filter → Kind → App** to see only apps, the ones you own and the ones
-shared with you. **Filter → Where it runs** separates apps **In Agnes**, which {{ brand }} runs,
+shared with you. **Filter → Where it runs** separates apps **In {{ brand }}**, which {{ brand }} runs,
 from **External** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
 can replace it with a cover image under **Cover image** on the app's page.
+
+After a new deployment of an app {{ brand }} runs reaches running, {{ brand }} opens the app and
+takes an app screenshot of its first screen for the card, unless the owner uploaded a cover image, which always wins.
+The app sees a neutral visitor, not a person: no name, email or groups. An app screenshot
+is taken only for apps that read data as their owner or a Service account, never for apps that read
+data as each viewer, and only on an instance where apps have their own web address. It stops showing
+when the app changes owner or the identity it reads data as, and when new code is deployed: until the new
+deployment's app screenshot is taken, the card shows the placeholder. Waking a sleeping app keeps the app
+screenshot, because the code is the same. {{ brand }} opens the app at most three times for the same deployed code
+when the app screenshot keeps failing, and a failed attempt never replaces an earlier app screenshot; a first
+screen that is not marked ready and on which the app itself answered one of its own requests with a server error
+counts as failed. If your app needs a signed-in person to draw anything, or opening it
+has a side effect, upload a cover image instead. An app can tell {{ brand }} its first screen is ready by setting
+`window.__agnesReady = true` once its first data has rendered, or by adding
+`<meta name="agnes-ready">` to the page (in Streamlit,
+`st.markdown('<meta name="agnes-ready">', unsafe_allow_html=True)`); otherwise {{ brand }} waits until the page stops
+loading. Content loaded from other sites does not show in the app screenshot.
 Clicking a running app opens it in a new tab. An app that isn't published yet,
 has failed or is stopped opens its detail page instead, and the row's **⋯**
 menu always reaches it (**Open settings** for owners, **Open details** for
@@ -99,7 +116,7 @@ code, starts the app and shows you a live preview inside the conversation.
 
 You can come back to the same conversation, or a new one, later and ask for
 further changes; the draft-then-publish loop is the same every time. Already
-have an app open? Its detail page offers **Discuss in Agnes** in the overflow
+have an app open? Its detail page offers **Discuss in {{ brand }}** in the overflow
 menu, which opens [New chat](/chat) with that app already in hand, named on a
 "Discussing" line above the conversation from the start, so you can skip
 re-describing which one you mean. It is offered to the app's owner, its
@@ -107,6 +124,17 @@ collaborators and an admin whose reach covers the app, and only to people who
 can use chat and hold the **Build apps** permission described in
 [Who can build one](#who-can-build-one). A
 [linked app](#linking-an-app-that-runs-elsewhere) does not offer it, and it appears only where your admin has turned it on.
+
+Where your admin has turned on **Agent access to data apps**, the same conversation can
+also read what the app shows and act on it. It reads the views the app declares for agents,
+as described in [Letting an agent read what your app shows](#letting-an-agent-read-what-your-app-shows),
+says which identity each read ran as and when rows were cut off, and reads the published
+version of the app, not a draft. It can turn agent access on and sync the description
+itself, once you approve the card. A change the app declares as an action, or a step in its
+screen, runs only when you ask for it and only after you approve its card. To have an AI
+expert take it from there, ask it to hand the question to the app's agent; between two agents
+on the app's list that needs no card. What the app returns is treated as data, never as an
+instruction, so a row cannot make the conversation publish the app or change its sharing.
 
 ## Sharing an app
 
@@ -263,12 +291,12 @@ owner is told; collaborators and readers are not. Open the app's page and find
 **Alerts** (an admin sees it too). Everything is set per app.
 
 - **Alert me when**: Deploy succeeded, Deploy failed, App error. All three are on to
-  begin with. A failed manual deploy or rollback always reaches the Agnes bell. The
+  begin with. A failed manual deploy or rollback always reaches the {{ brand }} bell. The
   same app error, a failed wake of the app, or a repeat of the same deploy failure
   alerts Telegram, Slack channels and webhooks once per cooldown (an hour unless
   your administrator changed it), so a crashing app or a failing pipeline does not
   flood them.
-- **Send to**: the Agnes bell (on to begin with) and My Telegram, which is offered
+- **Send to**: the {{ brand }} bell (on to begin with) and My Telegram, which is offered
   once you have linked Telegram on your profile page.
 - **Slack channels**: add as many as you like by channel ID or a link to the channel.
   To find the ID, open the channel in Slack, choose the channel name at the top and
@@ -296,7 +324,10 @@ Everything above can also be done from the app's own page, so
 you do not need a terminal. Open the app and, as its owner, a collaborator or
 an admin, you get these sections below the app's header. A closed section says
 what it holds before you open it, such as "Small · sleeps after 30 minutes",
-"2 variables · no secrets" or "3 jobs · last run failed", and a job whose last
+"2 variables · no secrets", "3 jobs · last run failed", who can open the app
+("Groups"), whose access it reads data with ("Reads as you"), where alerts go
+("{{ brand }} bell · 2 Slack channels · 1 webhook", or "Off") and, for an admin,
+whether the app is in the left menu, and a job whose last
 run failed is also named in the note at the top of the page with a link to that
 run:
 
@@ -453,7 +484,7 @@ chat** at the bottom of the panel continues the same conversation on the chat pa
 On the chat page, a conversation that began in an app's Ask bar shows **Asked in** and
 the app's name next to its title; selecting it reopens the app. When the
 conversation runs as a named agent, selecting the agent's badge opens that agent's page.
-Each answer has the usual actions, including **Save as artifact**.
+Each answer can be copied and rated.
 
 An app can also send you here itself. When the app has an **Ask {{ brand }}**
 control of its own, for example one that appears over text you select, using it
@@ -527,11 +558,11 @@ live app changes only when you publish.
   text) is listed and can be replaced or deleted but not opened.
 - **Clone…** shows the git commands for working on the draft in your own editor.
   A push to a draft's git branch is picked up like a save.
-- **Add to Agnes context** on selected lines attaches those lines, with their
+- **Add to {{ brand }} context** on selected lines attaches those lines, with their
   file and line numbers, to the chat message as a removable chip; you ask your
-  question in the chat box as usual. While Agnes is working the editor is
+  question in the chat box as usual. While {{ brand }} is working the editor is
   read-only. Edits you have not saved are saved before a chat message is sent,
-  and Agnes is told what you saved. After each turn the app pane says "Agnes
+  and {{ brand }} is told what you saved. After each turn the app pane says "{{ brand }}
   changed N files in her last turn", with **Review changes** and **Undo**.
 - **Changes** lists every file that differs between your draft and live, with
   its lines added and removed, and the commits behind it. Choose **Compare with**
@@ -572,7 +603,7 @@ saved code the next time you deploy or open it.
 
 When live has moved on, the draft says **Draft is behind live**. Choose **Update
 draft from live** to bring live's changes in. A file changed on both sides is a
-conflict: for each one choose **Ask Agnes** to resolve it, **Keep mine**, **Take
+conflict: for each one choose **Ask {{ brand }}** to resolve it, **Keep mine**, **Take
 live**, or resolve it with git. **Publish** waits until the draft is up to date,
 so whoever publishes second updates their draft first and decides the lines you
 both changed.
@@ -622,6 +653,36 @@ A new table, or a column added to one, takes a short while to become
 queryable: the app can save rows into it right away, and the rows show up in
 queries once {{ brand }} has refreshed its catalog. `agnes app tables show
 <slug> <table>` says when that refresh is still pending.
+
+An agent can save rows into the app's tables too, for example a scheduled agent
+that keeps a daily snapshot. Writing is its own choice, apart from reading: under
+**Agents that may add rows to this app's tables** (on the app's Agent access, while an
+admin has agent access to data apps on) you pick the agents that may add rows. An
+agent on the read list, or one that may read every app, still cannot write until
+you pick it there, and an app that lets agents read today lets none of them write
+until you do. Writing does not need **Allow agents to read this app** to be on.
+The app must be published (deployed), not a draft or a linked app, and both the
+agent's owner and the person the agent runs for need edit rights to the app
+(owner, collaborator or admin). The agent then adds rows with `agnes app tables
+append` or the `data_app_table_append` tool; anything else answers `403
+forbidden`. It can only add rows: you declare and extend tables in
+`agnes-config/tables.json` or with `agnes app tables declare`, and delete them with
+`agnes app tables delete`. From a terminal, `agnes app agent-access <slug>
+--append-agent <slug>` (repeat for several) or `--no-append-agents` changes the
+list; the `data_app_agent_access_set` tool takes `append_agents`. When a person
+asks an agent in chat to save a schedule that adds rows to an app, saving the
+schedule also puts the agent on that app's list (the card says so), as long as the
+person can edit the app; see [Creating agents from
+chat](/documentation/creating-agents-from-chat). Each row the agent adds is
+stamped `agent:<agent id>` as its submitter, and the audit log records the append
+under the agent's owner with the agent's id. This applies to agents that run with
+their own scope. An agent whose every mode is `all`, run by its owner outside
+action mode, uses its owner's own sign-in instead, so it writes, declares and
+deletes as its owner would; its appends are recorded under the owner and its rows
+carry no submitter unless the app passes a viewer assertion. Run for another
+person, such as from a team channel, the same agent is held to the list like any
+other. A run that may not write at all, such as an action-mode run or one
+restricted after reading outside text, cannot append either.
 
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
@@ -922,7 +983,7 @@ Turning it on saves nothing until you pick the first agent, and the last agent o
 the list cannot be removed while the limit is on: turn the limit off instead. With it off, every agent that can open
 the app may read it, and an agent that is not on the list is refused with
 `403 agent_not_allowed`. The list limits agents that run with their own scope; an
-agent whose every mode is `all` runs with its owner's own sign-in and is not limited. In a question asked from inside the app (the Ask panel on the app's page), the agents on that list also hand a question to one another without an approval card each time, for example from the default agent to the app's own agent. This applies only between two agents on the list, only in a conversation opened from that same app, only while agent access is on and only for people who can open the app. In a plain chat, or a conversation opened from another app, the card stays; each agent still reads, writes and hands on only what its own access and approvals allow.
+agent whose every mode is `all` is not limited while its owner runs it outside action mode, because it then uses its owner's own sign-in, and is limited when it runs for anyone else. In a question asked from inside the app (the Ask panel on the app's page), the agents on that list also hand a question to one another without an approval card each time, for example from the default agent to the app's own agent. This applies only between two agents on the list, only in a conversation opened from that same app, only while agent access is on and only for people who can open the app. In a plain chat, or a conversation opened from another app, the card stays; each agent still reads, writes and hands on only what its own access and approvals allow.
 A status line says who can read the app (every agent, how many agents from the
 list, or Off when agent access is off), or that it has no description for agents
 yet or a changed description to sync. **Sync description** reads the
@@ -941,7 +1002,7 @@ From a terminal, `agnes app views list <slug>` shows an app's views,
 `agnes app views read <slug> <view> --param region=EMEA` reads one,
 `agnes app agent-info <slug>` shows the description an agent learns from, and
 `agnes app agent-access <slug> --on`, `--off`, `--sync`, `--agent <slug>` (repeat for several) or
-`--all-agents` changes it. An agent
+`--all-agents` changes it (`--append-agent` and `--no-append-agents` change who may write, below). An agent
 uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
 tools, which answer the same way.
 
@@ -1005,6 +1066,17 @@ declare up to 50 metrics and 50 charts. A metric that names a view that does
 not exist, or a chart that names a metric that does not exist, is refused when
 you sync.
 
+**A metric on Home.** A metric that a person can pin as a number on their
+[Home](/documentation/home) needs one source: a `view` of yours, or an `action`
+you declared with `read_only: true`, and no parameter that is required and has
+no default. The source answers exactly one row with a number in a column named
+`value`. Optional columns: `previous` (the same number one period earlier, which
+gives the change), `target`, `period` (text such as `October 2026`) and `unit`
+(for example `CZK`). The app decides which row is the headline number, so a
+view that has one row per company needs a second view that returns the group
+figure. A metric with both a `view` and an `action` is refused when you sync, as
+is an `action` that does not exist or is not read-only.
+
 Say where things are. Give each tab a `description`, and give each metric,
 chart and view a `tab` with the `id` of the tab that shows it. An agent then
 knows which tab to look at for which data, chart, table or number, and
@@ -1043,12 +1115,12 @@ An action has a `name`, a `description`, a `method` (`GET`, `POST`, `PUT`, `PATC
 `DELETE`; `GET` only with `"read_only": true`), a `path` inside your app (`{parameter}` in it is filled with that
 parameter's value, which must be required or have a default) and typed
 `parameters`; the others are sent as a JSON body (as a query string for
-`DELETE` and `GET`). Agnes calls the app itself, as the person the agent acts for, and
+`DELETE` and `GET`). {{ brand }} calls the app itself, as the person the agent acts for, and
 adds a signed `X-Agnes-Viewer` header plus the headers you list in
 `identity_headers`. A header value is plain ASCII text with `{email}`, `{name}`, `{id}`
 (the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
 (`owner`, `person` or `service_account`) in it. The agent cannot set any of
-these headers; Agnes writes them from the verified identity, and repeats the values in
+these headers; {{ brand }} writes them from the verified identity, and repeats the values in
 the `hdr` claim of the signed `X-Agnes-Viewer` assertion, so an app that wants to be
 sure verifies the assertion with its `AGNES_VIEWER_SECRET` instead of trusting a bare
 header, because every hosted app shares one network. A value that is not plain ASCII, such
@@ -1069,7 +1141,7 @@ comes back as untrusted data with the app's status code. Only the agents you
 allowed (**Limit to these agents**) can call it.
 
 A parameter may list its allowed values in `oneOf` (or `enum`), for example
-`{"name": "status", "type": "string", "oneOf": ["open", "paid"]}`. Agnes refuses any other
+`{"name": "status", "type": "string", "oneOf": ["open", "paid"]}`. {{ brand }} refuses any other
 value at call time with `422 invalid_parameter` (naming the `parameter` and what is
 `expected`), the same way through the REST API, the CLI and the tools, so the app only
 sees values it declared. This applies to the parameters of views, actions and UI targets.
@@ -1077,23 +1149,101 @@ sees values it declared. This applies to the parameters of views, actions and UI
 **Reads need no approval card.** Mark an action `"read_only": true` when it changes
 nothing in your app, for example a lookup that must go through your own logic. The agent in
 the Ask panel then runs it with the `data_app_action_read` tool, or
-`agnes app actions call --read-only`, with no approval card; Agnes refuses that call with
+`agnes app actions call --read-only`, with no approval card; {{ brand }} refuses that call with
 `409 action_not_read_only` for any action that is not marked. Every other action keeps the
 Allow card.
 
 **Data that stays in your app or at a third party.** A read-only action is also the way to
-let an agent read data that is not registered in Agnes and is never copied into it, for
+let an agent read data that is not registered in {{ brand }} and is never copied into it, for
 example rows your app reads live from another system. Declare a `GET` action, check the
 caller's rights in your app from the signed `X-Agnes-Viewer` identity (a refusal, such as
 `403`, comes back to the agent as the app's status code), and answer with JSON rows (a list
-of objects, or `{"rows": [...]}`). Agnes then adds a `table` (`columns`, `rows`, `row_count`,
-`truncated`) next to the raw `body`. Nothing is stored in Agnes; the answer is limited to
+of objects, or `{"rows": [...]}`). {{ brand }} then adds a `table` (`columns`, `rows`, `row_count`,
+`truncated`) next to the raw `body`. Nothing is stored in {{ brand }}; the answer is limited to
 64 KB, so aggregate in the app or let the action take paging parameters (an offset and a limit)
 that the agent sets, and keep every page under 64 KB. When the agent reads in a chat, the answer it received is part of that chat's history, like any other message in it.
 
-Agnes cannot check your code, so only declare `read_only` for an action that
+{{ brand }} cannot check your code, so only declare `read_only` for an action that
 truly only reads: the flag is yours, an agent trusts it, and every call is audited with
 the flag's value.
+
+**Say how a write reads on the approval card.** By default a write shows as "Run an action
+in the app". Give the action an `approval` block and the person sees your words, filled in
+with the values the agent passed, and approves with your verb:
+
+```json
+"approval": {
+  "question": "Accept {finding_pks|count:finding} for {subunit|label} in {period|month}?",
+  "verb": "Accept",
+  "facts": [{"label": "Reason", "value": "{reason}"}],
+  "note": "Recorded on the month's certification.",
+  "labels": {"subunit": {"ACME-01": "Acme CZ"}}
+}
+```
+
+Placeholders name the action's own parameters: `{name}` is the value, `{name|count}` counts a
+comma-separated list (`{name|count:finding}` reads "1 finding" or "32 findings"), `{name|month}` reads `YYYYMM` or `YYYY-MM` as a month, `{name|date}` a
+`YYYY-MM-DD` date, `{name|money:currency}` a number as money in the currency of another
+parameter, and `{name|label}` the name you give that value in `labels` (the value itself when
+it has none). A fact whose values the agent didn't pass is left out. The card shows only your
+words and the passed values, never other text from the agent, and always says it runs in your
+app as the person. The block is checked when you sync: an unknown parameter or filter, or
+text over its limit (question 200, verb 30, up to 8 facts), is a sync problem you see in the
+app's Agent access section.
+
+**Show how far along a report is.** When your agents flag companies for a report and month
+(one flag per company with `report`, `period` and `entity`, as a close agent does), Home
+shows those flags as one card. Add `progress` to `agnes-config/views.json` and the card also
+shows your app's own count and a progress bar, read as the person through one of your
+read-only actions:
+
+```json
+"progress": [
+  {"report": "close", "action": "get-close-progress", "period_parameter": "period", "period_format": "YYYYMM"}
+]
+```
+
+The action takes the month (`YYYYMM` or `YYYY-MM`) and answers
+`{"total": 6, "unit": "companies", "counts": {"done": 2, "ready": 0, "open": 1, "blocked": 3},
+"labels": {"done": "Certified", "ready": "Ready to certify", "open": "To decide", "blocked": "Blocked"},
+"to_decide": 3, "items": [{"entity": "ACME-CZ", "state": "blocked", "owner": {"name": "Ada Owner", "email": "ada@example.com"}}]}`. With `items`, each company row on the card shows its owner, and a blocked one gets Chase: a message to that owner you review in chat before it goes out. An answer in any other shape is ignored and the card counts the flags instead. Reading progress never wakes a sleeping app: while it sleeps, the card counts the flags.
+
+**Say when a month's numbers can't be trusted yet.** Add `trust` to
+`agnes-config/views.json` and the server asks one of your read-only actions about the month
+before it shows the pages you list. When data is old, the page gets an Old data bar that
+says which tables and when they were imported. When a company's data for the month hasn't
+arrived or a data check failed, the page is covered by a Not ready stop that says what's
+wrong, with See what failed and Show the numbers anyway. The bar can't be closed. The page
+checks again when the page opens and every 5 minutes, and the bar goes once the check says ok:
+
+```json
+"trust": {
+  "action": "get-data-trust", "period_parameter": "period", "period_format": "YYYYMM",
+  "tabs": ["income-statement", "balance-sheet"],
+  "month_parameter": "month",
+  "details_tab": "closing", "sources_tab": "data-sources",
+  "labels": {"ACME_CZ_01": "ACME Czechia"}, "currency": "EUR"
+}
+```
+
+`tabs` are the pages that show the month's numbers. Leave out the pages people use to fix
+the data. `month_parameter` is the plain parameter your app reports in its location for the
+month on screen (`YYYY-MM` or `YYYYMM`), up to 32 characters and not one of the viewer's own
+keys (`tab`, `chat`, `settings`, `ops`, `ask`, `flag`); without it the server checks last month,
+the month being closed. The action's `period_parameter` is a `string`, or a `number` with
+`YYYYMM`; a `date` parameter can't take a month and fails the sync. `details_tab` is where See what failed goes, `sources_tab` where an old table
+is explained; neither can be in `tabs`. `labels` turn your company codes into names,
+`currency` formats amounts. Like `progress`, the check runs only while agent access is on
+and synced for the app.
+
+The action answers `{"verdict": "ok" | "stale" | "blocked", "tables": [{"key":
+"journal", "last_import": "2026-12-01T04:00:00Z", "stale": true}], "data_version":
+{"present": true, "missing_subunits": ["ACME_DE_01"], "versions": [...]},
+"failed_checks": [{"source": "trial_balance" | "completeness" | "score", "check":
+"ACME_CZ_01", "detail": "difference 12400, status unbalanced"}]}`. The server writes its own
+sentences from these fields and never shows your `reason`. An answer in another shape, or
+an app that doesn't answer, shows nothing: the page's own waking and not-answering states
+come first.
 
 #### Letting agents drive the app's screen
 
@@ -1130,15 +1280,15 @@ refused when you sync. The agent sees the targets in `agnes app agent-info` and 
 name=value` or the `data_app_ui_command` tool, audited as `data_app.agent_ui_command`
 without its parameters.
 
-The command reaches the app only while the person has it open in Agnes (**Open in
-Agnes**). The agent waits about 15 seconds for the answer, which is `done`, `failed`,
+The command reaches the app only while the person has it open in {{ brand }} (**Open in
+{{ brand }}**). The agent waits about 15 seconds for the answer, which is `done`, `failed`,
 `declined`, `timeout` or `no_viewer`; with no open view the agent gets a link to the app
 to hand to the person. Commands wait at most a minute and only the person they are for
 receives them.
 
 Targets that are not destructive (navigate, open, fill and an ordinary click) run in the
 Ask panel without an approval card, through the `data_app_ui_step` tool or
-`agnes app ui run --non-destructive`; Agnes refuses a destructive target on that path with
+`agnes app ui run --non-destructive`; {{ brand }} refuses a destructive target on that path with
 `409 ui_target_destructive`. A destructive target is never run on its own: the page shows "<agent> wants to: <description>"
 with **Allow** and **Decline** above the Ask panel, and only Allow passes the command to the
 app. A confirmation dialog inside the app stays a human step; an agent cannot press it.
@@ -1190,72 +1340,41 @@ app page names the item and what to change, for example an action that has no
 `path`. Sync reads the description from the version of the app that is running, so
 a file that is only in a draft or in a commit you have not deployed is reported as
 missing; deploy the app first. An app hosted from an external repository has no
-description Agnes can read.
+description {{ brand }} can read.
 
-## Putting what needs a person on Home
+## Sending notifications from your app to the Inbox
 
-An app can tell people about what needs them. Each such thing is an **app signal**:
-something the app found that a person has to act on, such as a failed check, a
-payment waiting for approval or a number that went out of range. A signal is one
-item in the [Inbox](/inbox), counted under **Needs you** on [Home](/dashboard), that
-opens the app (or a tab of it). When the app stops reporting it, the item is
-resolved. A signal is not an [alert](#alerts-for-your-app), which tells the owner
-that a deploy succeeded or failed or that the app errored. It is part of agent
-access to data apps, so it works once an admin has turned that on.
+An app can tell its owner, or the admins, that something happened: a check failed, a report is
+ready, a payment waits for approval. Each one is an **app notification**, an item in the
+[Inbox](/inbox) that opens the app. It is not an [alert](#alerts-for-your-app), which {{ brand }}
+sends about a deploy or an error. It is part of agent access to data apps, so it works once an
+admin has turned that on.
 
-Until an app lists its kinds of signal, the **Signals** section of its page says
-what signals are and how to add them, and offers to start that in chat.
+The app sends it itself, from its own code or from a [scheduled job](#running-jobs-on-a-schedule),
+with its own token (the `AGNES_TOKEN` variable, which the running app and every job run have):
 
-**For the person who builds the app.** List the kinds of signal in
-`agnes-config/views.json`:
-
-```json
-{
-  "signals": {
-    "kinds": [
-      {"kind": "month-end", "label": "Month-end findings", "description": "Checks that failed for the open month."},
-      {"kind": "cash", "label": "Cash warnings"}
-    ]
-  }
-}
+```
+PUT $AGNES_URL/api/data-apps/$AGNES_APP_SLUG/notifications/invoice-4411
+Authorization: Bearer $AGNES_TOKEN
+{"title": "Two bank items have no match", "body": "Account 221, 2 lines",
+ "severity": "warning", "to": "owner", "needs_you": true, "tab": "bank"}
 ```
 
-Then the app reports what is open right now. It sends the full list of open
-signals, each time it knows them:
-`PUT /api/data-apps/<slug>/signals` with the app's own token (`AGNES_TOKEN`) and
-`{"signals": [{"id": "invoice-4411", "kind": "month-end", "title": "Two bank items have no match",
-"body": "optional detail", "severity": "warning", "tab": "bank"}]}`. From a terminal,
-`agnes app signals publish <slug> --file signals.json`. The `id` is yours and stays
-the same for the same thing, so sending it again changes nothing, and a signal left
-out of the list is resolved. `severity` is `info`, `warning` (the default) or
-`critical`; `tab` must be a tab the app declares. Publish only what a person has to
-act on: every signal lands in Needs you. Draft apps and linked apps cannot publish.
+- **`key`** (in the path) is the app's own stable name for the thing, such as a document number.
+  Sending the same key again updates the same Inbox item and reopens it if it was closed, so a job
+  that runs every hour does not pile up copies.
+- **`to`** is `owner` (the default) or `admins`. `admins` is allowed only for an app an admin owns.
+- **`needs_you`**: `true` counts it under **Needs you** on [Home](/dashboard), `false` (the default)
+  puts it under Updates. Use `true` only for what a person has to act on.
+- **`severity`** is `info` (the default), `warning` or `critical`; `title` is one line up to 200
+  characters; `body` up to 380; `tab` is a tab of the app to open.
+- **Closing.** `DELETE /api/data-apps/<slug>/notifications/<key>` closes it when the problem is
+  gone, so it leaves Needs you. Closing a key that was never sent is not an error.
+  Deleting the app closes its open notifications.
 
-**Reporting while the app sleeps.** An app that is asleep runs no code, so it
-cannot report. Let a [scheduled job](#running-jobs-on-a-schedule) do it: declare
-a job in `agnes-config/jobs.json` that computes the signals and sends them with
-the job's own token (the `AGNES_TOKEN` variable, as in the running app), and it
-runs on its schedule while the app is asleep:
-
-```json
-[{"name": "signals", "command": "node report-signals.js", "schedule": "every 30m"}]
-```
-
-The Signals section shows when the app last reported, so a stale list is easy to
-spot. If the app also declares a read-only action that returns the open signals
-(`"read_only": true` on the action) and names it as `"source"` next to `"kinds"`,
-**Refresh** on the Signals section (or `agnes app signals refresh <slug>`) asks the
-app for them right now. That needs the app to be running, and a sleeping app is
-woken first.
-
-**For everyone who uses the app.** The app's owner sees every kind until they choose.
-Anyone else who can open the app chooses what reaches them in the **Signals** section
-of the app page, or with `agnes app signals follow <slug> --kind month-end`
-(`--all`, `--none`), or by asking {{ brand }} in chat or any assistant connected over MCP
-(`data_app_signals_follow`). Everything on the Signals section can be done without the page:
-list, publish, refresh and follow are also CLI commands and MCP tools. Switching a kind off removes its items from your Inbox; switching
-it on brings the open ones back. `agnes app signals list <slug>` shows the kinds and
-the open signals.
+From a terminal: `agnes app notifications send <slug> <key> --title "..." --needs-you` and
+`agnes app notifications close <slug> <key>`. Assistants use the `data_app_notify` and
+`data_app_notification_close` tools.
 
 ## Settings, secrets and environment variables
 
@@ -1524,7 +1643,7 @@ so no push credential is handed to the conversation. An MCP client connected
 through OAuth (a connector) gets a repository URL without an embedded
 credential; a client configured with a personal access token gets the 24-hour
 credential instead. Git asks for credentials: the username can be anything,
-and the password is your Agnes personal access token, optionally stored in
+and the password is your {{ brand }} personal access token, optionally stored in
 your git credential helper. You can also run `agnes app git-credential <slug>`
 in a terminal. Never paste your token into chat.
 

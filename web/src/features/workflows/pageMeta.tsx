@@ -3,6 +3,7 @@ import { AppLink, formatTimestamp } from '../../patterns'
 import { workflowPage } from './paths'
 import { personLabel, triggerText, type WorkflowState } from './present'
 import type { Definition, NextSchedule, Viewer, WorkflowShow } from './types'
+import { currentBrand } from '../../brand'
 
 interface MetaPart {
   id: string
@@ -50,7 +51,7 @@ export function metaParts({
   schedule: NextSchedule | null | undefined
 }): MetaPart[] {
   const parts: MetaPart[] = []
-  if (show.instance) parts.push({ id: 'owner', node: 'runs as Agnes' })
+  if (show.instance) parts.push({ id: 'owner', node: `runs as ${currentBrand().full}` })
   else if (show.owner_user_id && show.owner_user_id !== viewer.id)
     parts.push({
       id: 'owner',
@@ -68,7 +69,19 @@ export function metaParts({
   const latest = show.versions[0]?.version_number ?? null
   const active = show.active_version ?? null
   if (latest !== null && (active === null ? state.kind !== 'draft' : latest > active))
-    parts.push({ id: 'version', node: `version ${latest} saved, not active` })
+    parts.push({ id: 'version', node: `Version ${latest} is saved, not active` })
+  if (
+    !show.instance &&
+    show.owner_user_id &&
+    show.owner_user_id !== viewer.id &&
+    latest !== null &&
+    active === null &&
+    state.kind === 'draft'
+  )
+    parts.push({
+      id: 'activate',
+      node: `Only ${personLabel(show.owner_name, show.owner_email, show.owner_user_id, viewer)} can activate it`,
+    })
   const grant = show.job_grant
   if (show.instance && grant)
     parts.push({
@@ -86,17 +99,27 @@ export function metaParts({
 }
 
 export function MetaLine({ parts }: { parts: MetaPart[] }) {
+  const sentences = [
+    parts.filter((part) => part.id !== 'version' && part.id !== 'activate'),
+    parts.filter((part) => part.id === 'version'),
+    parts.filter((part) => part.id === 'activate'),
+  ].filter((group) => group.length > 0)
   return (
     <>
-      {parts.map((part, index) => (
-        <Fragment key={part.id}>
-          {index === 0 ? '' : index === parts.length - 1 ? ' and ' : ', '}
-          {index === 0 && typeof part.node === 'string'
-            ? part.node.charAt(0).toUpperCase() + part.node.slice(1)
-            : part.node}
+      {sentences.map((group, at) => (
+        <Fragment key={group[0]?.id}>
+          {at > 0 ? ' ' : ''}
+          {group.map((part, index) => (
+            <Fragment key={part.id}>
+              {index === 0 ? '' : index === group.length - 1 ? ' and ' : ', '}
+              {index === 0 && typeof part.node === 'string'
+                ? part.node.charAt(0).toUpperCase() + part.node.slice(1)
+                : part.node}
+            </Fragment>
+          ))}
+          .
         </Fragment>
       ))}
-      .
     </>
   )
 }

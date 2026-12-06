@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import type { DetailSection } from '../../patterns'
 import {
   useFormSections,
@@ -8,6 +8,9 @@ import {
   type FormValues,
 } from '../../patterns/FormPage'
 import { ReaderSettingsForm } from './ReaderSettingsForm'
+import type { ApiClient } from '../../api/client'
+import { detailTarget } from '../artifact-brain/types'
+import { useMarkFinal, type MarkFinalTarget } from '../artifact-brain/useMarkFinal'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi, type PageContext } from './api'
@@ -26,6 +29,8 @@ import {
 export interface SettingsSections {
   sections: (artifact: ArtifactDetail, context: PageContext, brand: string) => DetailSection[]
   guard: ReactNode
+  markFinalDialog: ReactNode
+  openMarkFinal: (targets: MarkFinalTarget[]) => void
   dirty: boolean
 }
 
@@ -45,11 +50,13 @@ const slidesIntro = (slides: number | null | undefined, presentation: string | n
   ) : null
 
 export function useSettingsSections(
+  api: ApiClient,
   client: ArtifactDetailApi,
   artifactId: string,
   redesigned = false,
   reminderOwner = false,
   agentProfiles = false,
+  statusOn = true,
 ): SettingsSections {
   const forms = useFormSections()
   const formRecord = useRef<{ artifact: ArtifactDetail; context: PageContext } | null>(null)
@@ -58,6 +65,20 @@ export function useSettingsSections(
     queryKey: ['artifact-detail', artifactId, 'reminder-agents'],
     queryFn: () => client.reminderAgents(),
     enabled: redesigned && reminderOwner && agentProfiles,
+  })
+  const [finalKey, setFinalKey] = useState(0)
+  const finalWait = useRef<{ resolve: () => void } | null>(null)
+  const markFinal = useMarkFinal(api, {
+    onDone: () => {
+      void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
+      finalWait.current?.resolve()
+      finalWait.current = null
+    },
+    onCancel: () => {
+      finalWait.current?.resolve()
+      finalWait.current = null
+      setFinalKey((n) => n + 1)
+    },
   })
   const saved = (message: string) => {
     toast.success(message)
@@ -76,6 +97,8 @@ export function useSettingsSections(
   }
 
   return {
+    markFinalDialog: markFinal.element,
+    openMarkFinal: (targets) => markFinal.open(targets),
     guard: redesigned ? <LeaveGuard dirty={forms.dirty} tabParam="page" /> : forms.guard,
     dirty: forms.dirty,
     sections: (currentArtifact, currentContext, brand) => {
@@ -251,19 +274,31 @@ export function useSettingsSections(
                 : 'Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge. Expiry marks the content as out of date; it does not remove access or stop live data.',
               fields: lifecycleFields,
               values: lifecycleInitial,
-              onSubmit: (values) =>
-                save(
-                  lifecycleBody(
-                    values,
-                    lifecycleInitial,
-                    enforced,
-                    redesigned ? reminderOwner : owner,
-                    context.settings_redesign_enabled,
-                  ),
-                  'Saved',
-                ),
+              onSubmit: (values) => {
+                const body = lifecycleBody(
+                  values,
+                  lifecycleInitial,
+                  enforced,
+                  redesigned ? reminderOwner : owner,
+                  context.settings_redesign_enabled,
+                )
+                if (
+                  body.status === 'final' &&
+                  artifact.status !== 'final' &&
+                  artifact.brain_available
+                ) {
+                  return new Promise<void>((resolve) => {
+                    finalWait.current = { resolve }
+                    markFinal.open([detailTarget(artifact.id, artifact)], body)
+                  })
+                }
+                return save(
+                  body,
+                  redesigned ? 'Publication settings saved.' : 'Lifecycle settings saved.',
+                )
+              },
             },
-            recordKey,
+            `${recordKey}:${finalKey}`,
           ),
         },
         {
@@ -309,7 +344,10 @@ export function useSettingsSections(
               fields: readerFields,
               values: readersInitial,
               onSubmit: (values) =>
-                save(readersBody(values, items, artifact.reader_menu_hidden), 'Saved'),
+                save(
+                  readersBody(values, items, artifact.reader_menu_hidden),
+                  'Reader experience saved.',
+                ),
             },
             recordKey,
           ),
@@ -356,12 +394,13 @@ export function useSettingsSections(
                 },
               ],
               values: chatInitial,
-              onSubmit: (values) => save(chatBody(values, chatInitial), 'Saved'),
+              onSubmit: (values) =>
+                save(chatBody(values, chatInitial), `Ask ${brand} settings saved.`),
             },
             recordKey,
           ),
         })
-      return sections
+      return statusOn ? sections : sections.filter((section) => section.id !== 'lifecycle')
     },
   }
 }

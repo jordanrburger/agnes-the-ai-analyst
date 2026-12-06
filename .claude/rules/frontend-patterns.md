@@ -95,7 +95,12 @@ connection cards for other services, and everything else folded into "Advanced
 settings" by group. Edits stay in a draft for that area only and are reviewed in
 a dialog before one save; a change marked `needsConfirmation` needs an
 acknowledgement and shows its consequence, and saved changes that wait for a
-restart show in a banner on both pages. Shared parts live in
+restart show in a banner on both pages. Area notices go in one `Note` list.
+Keep known attention items visible while independent server checks load or fail.
+Use a `readonly` item marked `removeOnly`
+when a stored setting can only be removed. Its removal uses the same draft and
+review as other edits. A setting that shows a valid fallback for an invalid
+saved value can offer an explicit repair through `repairLabel`. Shared parts live in
 `patterns/settingsParts.tsx` (not an archetype). `ConnectionCard` (from
 `patterns/ConnectionCard`) is a connection to another service inside an area:
 a status in words, the address and key it needs (keys are write-only and never
@@ -129,6 +134,8 @@ A list splits its controls by job, one control per job, in this order:
 4. **Act**: in the page header, never the toolbar. The same header rule holds on every page type: at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`. Several things to create become one `New` menu (`PrimaryActionButton` with `menu`). The free-form `PageHeader` `actions` slot and hand-built `h1.page-title` heads are frozen by `web/src/patterns/header-actions-guard.test.ts`; a list title's count goes in `PageHeader` `count`, an explainer button in `help` (it explains the page in a dialog; a docs link goes in the ⋯ `menu`).
 
 A list beside the record it opens (`SplitView`) keeps the same jobs in `ListPaneHeader`: views as a `ToggleGroup` under the title, the search under the views, Filter and Display as icon actions beside the title. Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D22 in `frontend-decisions.md`.
+
+A section that sits under a page whose search already narrows it (Admin › Service workflows' built-in jobs) passes `search` with `joint: true`, so the page has one search box and one Filter and the section draws none.
 
 `IndexPage` and `IndexSection` own list search: a page passes
 `search={{ label, value, onChange, searchText: (row) => string | string[] }}` and
@@ -194,7 +201,9 @@ The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 - **Status by urgency.** Needs you, then failed, then running, then ready; a run in progress shows beside a more urgent status, never instead of it.
 - **A feed of runs or events** is `ActivityList` `layout="feed"` (D36): sticky period headers, one `ListRow` per event, consecutive identical items folded into one danger row, a listbox with one Tab stop and ↑/↓. Never a page's own grouping, fold or period code.
 - **A time or a date** is formatted by `web/src/patterns/moment.ts` (D35): `momentText`, `relativeAgo`, `periodLabel`, `groupByPeriod`; never `toLocaleTimeString`, `toLocaleDateString` or `Intl.DateTimeFormat` outside the patterns (`ux-dates.test.ts` enforces it).
+- **A time in a chat thread** is `ChatTimeMark`, above a stretch of messages, the way a messaging app shows it: the thread places one before a message that comes an hour or more after the one before (`timeMarks.ts`). An answer or a message never carries a time row of its own, and `ChatAnswerActions` has no time slot.
 - **A panel beside the content** is `SidePanel` `docked` (D37): one header row (section `tabs` on the left, a `bar` of actions, Close), a fixed header over a scrolling body; on a phone the same props open the overlay sheet. The workflow designer's dock is the one exception (D93).
+- **A step's details in a workflow run diagram** are the `FlowDiagram` `selectedCard`, never a `SidePanel` (D106).
 - **A clickable row** (a run, an event, a schedule, a search result) is `ListRow` (D34): grows with its content, hover, selected and focus cover the whole row; never a `Button` with row content (one line, 36px at most) or a native `<button>`. An action such as Run now is its `action`, beside the row, never inside it. `list-row-guard.test.ts` rejects a `<Button` whose class names a row in features and routes; its baseline may only shrink.
 - **Status as a dot and a word** is `StatusMark`, with its words from `statusWords.ts` (D32): never a hand-drawn dot, a page's own colour map, a status glyph imported outside `web/src/patterns` or a new word for a state that already has one; map a run with `runStatus(status, report_kind)`.
 - **Empty sections** fold into one line ("No schedules · Add schedule", "Works with nothing yet · Attach data or skills"); the add action is there only for someone who can change it, and the section is left out when there is nothing to say and nothing to add.

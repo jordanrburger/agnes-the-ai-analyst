@@ -85,7 +85,7 @@ class TestGetServerConfigAPI:
         for section in data["editable_sections"]:
             assert section in data["sections"]
         # Danger zone is the documented subset.
-        assert set(data["danger_sections"]) == {"auth", "server"}
+        assert set(data["danger_sections"]) == {"auth", "server", "security"}
 
     def test_get_redacts_secret_fields(self, seeded_app, monkeypatch, tmp_path):
         """Pre-populate instance.yaml with a secret; GET must not leak it."""
@@ -816,10 +816,8 @@ class TestPostServerConfigAuditLog:
             "/api/admin/server-config",
             json={
                 "sections": {
-                    "email": {
-                        "smtp_host": "smtp.example.com",
-                        "smtp_password": "fresh-secret-value-1234",
-                    }
+                    "email": {"from_address": "mail@example.com"},
+                    "ai": {"api_key": "fresh-secret-value-1234"},
                 }
             },
             headers=_auth(token),
@@ -845,19 +843,38 @@ class TestPostServerConfigAuditLog:
         assert resource == "instance.yaml"
         assert user_id == "admin1"  # seeded admin
         params = json.loads(params_raw) if isinstance(params_raw, str) else params_raw
-        assert params["sections"] == ["email"]
+        assert params["sections"] == ["ai", "email"]
         assert isinstance(params["diff"], list)
         # Diff includes the non-secret change verbatim.
-        smtp_diff = next((d for d in params["diff"] if d["path"] == "email.smtp_host"), None)
-        assert smtp_diff is not None
-        assert smtp_diff["after"] == "smtp.example.com"
+        sender_diff = next((d for d in params["diff"] if d["path"] == "email.from_address"), None)
+        assert sender_diff is not None
+        assert sender_diff["after"] == "mail@example.com"
         # Secret diff path is present but value is MASKED — cleartext must
         # never land in audit_log.
         all_text = json.dumps(params)
         assert "fresh-secret-value-1234" not in all_text, f"secret leaked into audit log params: {all_text}"
-        pwd_diff = next((d for d in params["diff"] if d["path"] == "email.smtp_password"), None)
+        pwd_diff = next((d for d in params["diff"] if d["path"] == "ai.api_key"), None)
         assert pwd_diff is not None
         assert pwd_diff["after"] == "***"
+
+    def test_diff_distinguishes_literal_dots_from_nested_settings(self):
+        from app.api.admin import _diff_dicts
+
+        diff = _diff_dicts(
+            {"chat": {"llm.model": "legacy", "llm": {"model": "previous"}}},
+            {"chat": {"llm": {"model": "current"}}},
+            removed_unknown=(("chat", "llm.model"),),
+        )
+        assert diff == [
+            {"path": "chat.llm.model", "before": "previous", "after": "current"},
+            {
+                "path": "chat.llm.model",
+                "before": "***",
+                "after": "<empty>",
+                "ignored_setting": True,
+                "path_parts": ["chat", "llm.model"],
+            },
+        ]
 
     def test_diff_records_dict_to_scalar_replacement(self):
         """Regression: when one side is a dict and the other is a non-None
@@ -1106,7 +1123,7 @@ class TestPostServerConfigAuditLog:
         # First save: set initial secret.
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"email": {"smtp_password": "OLD_secret_value"}}},
+            json={"sections": {"ai": {"api_key": "OLD_secret_value"}}},
             headers=_auth(token),
         )
         assert resp.status_code == 200, resp.text
@@ -1114,7 +1131,7 @@ class TestPostServerConfigAuditLog:
         # Second save: rotate to a different secret.
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"email": {"smtp_password": "NEW_rotated_secret"}}},
+            json={"sections": {"ai": {"api_key": "NEW_rotated_secret"}}},
             headers=_auth(token),
         )
         assert resp.status_code == 200, resp.text
@@ -1132,7 +1149,7 @@ class TestPostServerConfigAuditLog:
         params = json.loads(row[0]) if isinstance(row[0], str) else row[0]
         # The rotation MUST appear as a diff row even though both sides
         # are secrets — pre-fix would have produced an empty diff.
-        pwd_diffs = [d for d in params["diff"] if d["path"] == "email.smtp_password"]
+        pwd_diffs = [d for d in params["diff"] if d["path"] == "ai.api_key"]
         assert len(pwd_diffs) == 1, f"rotation lost from audit diff: {params['diff']}"
         assert pwd_diffs[0]["before"] == "***"
         assert pwd_diffs[0]["after"] == "***"
@@ -2165,6 +2182,65 @@ def test_mcp_redirect_allowlist_is_live_editable(seeded_app):
         assert get_mcp_oauth_redirect_uri_allowlist() == allowlist
         response = client.get("/api/admin/server-config", headers=auth)
         assert response.json()["sections"]["mcp"]["oauth_redirect_uri_allowlist"] == allowlist
+
+
+def test_ssrf_allowlist_is_a_confirmed_live_setting_merged_with_the_legacy_env(seeded_app, monkeypatch):
+    from app.instance_config import get_ssrf_allowed_hosts
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "git.internal")
+    patch = {"security": {"ssrf_allowed_hosts": [" MCP.Corp.Example ", "mcp.corp.example"]}}
+    refused = client.post("/api/admin/server-config", json={"sections": patch}, headers=auth)
+    assert refused.status_code == 400, refused.text
+    saved = client.post("/api/admin/server-config", json={"sections": patch, "confirm_danger": True}, headers=auth)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["restart_required"] is False
+    assert get_ssrf_allowed_hosts() == frozenset({"git.internal", "mcp.corp.example"})
+    for bad in ("https://mcp.corp.example", "mcp.corp.example:443", "*.corp.example"):
+        response = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"security": {"ssrf_allowed_hosts": [bad]}}, "confirm_danger": True},
+            headers=auth,
+        )
+        assert response.status_code == 422, (bad, response.text)
+    assert get_ssrf_allowed_hosts() == frozenset({"git.internal", "mcp.corp.example"})
+
+
+def test_a_private_url_saves_together_with_the_allowlist_entry_that_admits_it(seeded_app, monkeypatch):
+    from app.instance_config import get_ssrf_allowed_hosts
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    monkeypatch.delenv("AGNES_SSRF_ALLOWED_HOSTS", raising=False)
+    url_patch = {"marketplace": {"curators_url": "https://10.0.0.5/curators"}}
+    refused = client.post("/api/admin/server-config", json={"sections": url_patch}, headers=auth)
+    assert refused.status_code == 400, refused.text
+    response = client.post(
+        "/api/admin/server-config",
+        json={
+            "sections": {**url_patch, "security": {"ssrf_allowed_hosts": "10.0.0.5, git.internal"}},
+            "confirm_danger": True,
+        },
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    assert get_ssrf_allowed_hosts() == frozenset({"10.0.0.5", "git.internal"})
+    monkeypatch.setattr(
+        "config.loader.load_instance_config", lambda *a, **k: {"security": {"ssrf_allowed_hosts": ["10.0.0.6"]}}
+    )
+    reset = client.post(
+        "/api/admin/server-config",
+        json={
+            "sections": {
+                "marketplace": {"curators_url": "https://10.0.0.6/curators"},
+                "security": {"ssrf_allowed_hosts": None},
+            },
+            "confirm_danger": True,
+        },
+        headers=auth,
+    )
+    assert reset.status_code == 200, reset.text
 
 
 def test_saving_the_default_redirect_allowlist_keeps_inheriting_it(seeded_app):

@@ -32,6 +32,7 @@ the four connector helpers (introspect/classify/test/materialize).
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
 import re
@@ -61,8 +62,16 @@ from app.switches import switch_value
 from connectors.mcp import classifier as mcp_classifier
 from connectors.mcp.google_oauth import uses_sign_in_client
 from src import mcp_source_health
+from src.agent_credentials import drop_mcp_source_credentials
 from src.audit_helpers import log_safe
 from src.identifier_validation import MAX_IDENTIFIER_CHARS, is_safe_identifier
+from src.mcp_source_update import (
+    McpSourceChanged,
+    McpSourceGone,
+    apply_mcp_source_update,
+    require_unchanged_source,
+    run_source_write,
+)
 from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
 from src.redaction import redact_secret
 
@@ -1613,6 +1622,22 @@ async def update_mcp_source(
     stored ``url`` live for the first time. Editing ``url`` on a row that stays
     ``stdio`` does not — there the secret goes into the subprocess environment
     and the url is never read.
+
+    Every agent's own credential for the source is discarded when the ``url``
+    an http/sse source is called at changes (a ``stdio`` source turned
+    http/sse included) and when ``auth_method`` switches to or from
+    ``oauth``. An OAuth source is always called with a person's own sign-in,
+    so an agent then uses its owner's. The audit row lists
+    ``agent_credentials`` in ``purged_kinds`` when any were removed.
+
+    On Postgres every discard above commits in the same transaction as the
+    update, so an update that fails discards nothing.
+
+    Answers ``404 mcp_source_not_found`` when the source was deleted while
+    the request was in flight; the update never creates a source. Answers
+    ``409 mcp_source_changed`` when another request changed the source after
+    this one read it; nothing is written, so read the source and send the
+    update again.
     """
     repo = mcp_sources_repo()
     existing = repo.get(source_id)
@@ -1758,17 +1783,6 @@ async def update_mcp_source(
     # check asks the same question this purge does — "does this write put a
     # (new) address in front of credentials?" — and two copies of that
     # predicate would be free to drift apart.
-    # The purge runs BEFORE the row is repointed, deliberately. There is no
-    # transaction spanning the sources row and the vault tables, so one of the
-    # two orders has to lose on a mid-sequence failure — and they do not lose
-    # equally. Purge-last leaves the source already pointing at the new host
-    # with the old credentials still on file, i.e. exactly the state the purge
-    # exists to prevent, and the very next forward ships them to that host.
-    # Purge-first leaves credentials gone while the source still points at the
-    # old host: nothing is disclosed, and the recovery is the one this endpoint
-    # already documents — users re-connect. The failure modes an operator can
-    # actually trigger (invalid oauth coupling, name collision) are ruled out
-    # above so they cannot reach the purge (Devin Review on #1124).
     # What the audit records must be what actually RAN, not the predicate that
     # was expected to trigger it. Keying the flag off `url_repointed` alone
     # missed the second branch entirely: flipping `auth_method` off oauth
@@ -1776,34 +1790,18 @@ async def update_mcp_source(
     # `url_repointed` False, so the row said nothing was purged while an
     # operator hunting "why did everyone lose access" saw an ordinary field
     # edit (Devin Review on #1124).
-    purged: list[str] = []
-    if url_repointed:
-        # Per-user secrets go through the factory — a raw repo would write to
-        # the always-DuckDB connection and orphan rows on a PG instance.
-        shared_secrets_repo().delete(source_id)
-        pu_secrets = per_user_secrets_repo()
-        for uid in pu_secrets.list_for_source(source_id):
-            pu_secrets.delete(source_id, uid)
-        purged.append("vault_secrets")
-    if (was_oauth and not still_oauth) or (was_oauth and still_oauth and url_repointed):
-        # Flipping away from oauth strands the OAuth trio — the client
-        # registration, every user's tokens, and in-flight flows are useless
-        # under any other auth_method and must not linger as orphaned
-        # credential material (Devin Review on #1124). Flipping BACK later
-        # means re-registering + users re-connecting, same as a new source.
-        from src.repositories import (
-            mcp_oauth_flows_repo,
-            mcp_source_oauth_clients_repo,
-            mcp_user_oauth_tokens_repo,
-        )
-
-        mcp_user_oauth_tokens_repo().delete_for_source(source_id)
-        mcp_oauth_flows_repo().delete_for_source(source_id)
-        mcp_source_oauth_clients_repo().delete(source_id)
-        purged.append("oauth_client_and_tokens")
-
     try:
-        repo.upsert(**merged)
+        purged = await apply_mcp_source_update(
+            merged,
+            expected_updated_at=existing.get("updated_at"),
+            purge_secrets=url_repointed,
+            purge_oauth=was_oauth and (url_repointed or not still_oauth),
+            drop_agent_credentials=url_repointed or was_oauth != still_oauth,
+        )
+    except McpSourceGone as exc:
+        raise HTTPException(status_code=404, detail="mcp_source_not_found") from exc
+    except McpSourceChanged as exc:
+        raise HTTPException(status_code=409, detail="mcp_source_changed") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (duckdb.ConstraintException, sa_exc.IntegrityError) as err:
@@ -1896,6 +1894,7 @@ async def delete_mcp_source(
     mcp_user_oauth_tokens_repo().delete_for_source(source_id)
     mcp_oauth_flows_repo().delete_for_source(source_id)
     mcp_source_oauth_clients_repo().delete(source_id)
+    await asyncio.to_thread(drop_mcp_source_credentials, source_id)
     _audit(
         conn,
         user["id"],
@@ -1914,6 +1913,14 @@ class SecretBody(BaseModel):
     value: str
 
 
+def _source_row(source_id: str) -> dict | None:
+    return mcp_sources_repo().get(source_id)
+
+
+def _store_shared_secret(source: dict, value: str) -> None:
+    shared_secrets_repo().upsert(source["id"], value, accept_source=functools.partial(require_unchanged_source, source))
+
+
 @router.put("/mcp-sources/{source_id}/secret", status_code=204, dependencies=[Depends(_mutable_source)])
 async def set_mcp_source_secret(
     source_id: str,
@@ -1928,14 +1935,21 @@ async def set_mcp_source_secret(
     pulls it on every call, falling back to the legacy
     ``auth_secret_env`` lookup if the vault has no row, so an operator
     can roll out the vault without a flag-day rewrite of source rows.
+
+    Answers ``409 mcp_source_changed`` when the source's address or sign-in
+    method changed while the secret was being saved; nothing is stored.
     """
-    src_repo = mcp_sources_repo()
-    if not src_repo.get(source_id):
+    source = await asyncio.to_thread(_source_row, source_id)
+    if not source:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     if not body.value:
         raise HTTPException(status_code=400, detail="secret value required")
     try:
-        shared_secrets_repo().upsert(source_id, body.value)
+        await run_source_write(_store_shared_secret, source, body.value)
+    except McpSourceGone as exc:
+        raise HTTPException(status_code=404, detail="mcp_source_not_found") from exc
+    except McpSourceChanged as exc:
+        raise HTTPException(status_code=409, detail="mcp_source_changed") from exc
     except VaultKeyNotConfiguredError as exc:
         raise HTTPException(
             status_code=409,
@@ -2064,6 +2078,7 @@ async def register_oauth_client(
         build_oauth_http_client,
         discover_as_metadata,
         discover_protected_resource_metadata,
+        mcp_oauth_allowed_private_hosts,
         register_dynamic_client,
         require_https_endpoints,
         require_pkce_s256,
@@ -2085,24 +2100,10 @@ async def register_oauth_client(
     clients_repo = mcp_source_oauth_clients_repo()
     existing = clients_repo.get(source_id)
 
-    # This is the fifth path that dials the source's own url, and it
-    # deliberately does NOT take `_check_source_url_or_400`. It does not need
-    # it: `build_oauth_http_client()` is https-only and SSRF-safe, which is a
-    # strictly tighter guard than the source-url policy — adding the policy on
-    # top could only ever loosen nothing and refuse more.
-    #
-    # The two do disagree, in the opposite direction from #1154: the SSRF-safe
-    # client refuses an intranet address that the source-url policy allows on
-    # purpose (see src/net/mcp_source_url.py on why an internal MCP server is
-    # an ordinary deployment). So an OAuth source on an internal address
-    # cannot complete RFC 9728 discovery, whatever `mcp.source_url_strict`
-    # says. That is intended: discovery negotiates with an authorization
-    # server, and relaxing the client to reach one on the intranet would give
-    # up the guard that makes every OAuth hop safe (Devin on #1204).
     as_metadata: dict[str, Any] | None = None
     resource_meta: dict[str, Any] | None = None
     try:
-        async with build_oauth_http_client() as http_client:
+        async with build_oauth_http_client(allowed_private_hosts=await asyncio.to_thread(mcp_oauth_allowed_private_hosts)) as http_client:
             resource_meta = await discover_protected_resource_metadata(src["url"], client=http_client)
             issuer = resolve_issuer(resource_meta)
             as_metadata = await discover_as_metadata(issuer, client=http_client)
@@ -2312,7 +2313,8 @@ async def set_oauth_client_config(
     be rejected at configuration time, not silently accepted and only
     caught when a real caller triggers a forward.
     """
-    from src.net.ssrf_safe_client import resolve_safe
+    from connectors.mcp.oauth_client import mcp_oauth_allowed_private_hosts
+    from src.net.ssrf_safe_client import private_networks_for, resolve_safe
     from src.repositories import mcp_source_oauth_clients_repo
 
     src_repo = mcp_sources_repo()
@@ -2321,6 +2323,7 @@ async def set_oauth_client_config(
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     _require_oauth_source(src)
 
+    allowed_private_hosts = await asyncio.to_thread(mcp_oauth_allowed_private_hosts)
     for field, url in (
         ("authorization_endpoint", payload.authorization_endpoint),
         ("token_endpoint", payload.token_endpoint),
@@ -2329,7 +2332,8 @@ async def set_oauth_client_config(
         # `async def` handler, so calling it inline stalls the whole process's
         # event loop for the resolver timeout, twice per save. Same hazard —
         # and same remedy — as SSRFGuardAsyncTransport (Devin Review on #1124).
-        ok, reason, _ip = await asyncio.to_thread(resolve_safe, url, https_only=True)
+        mode = private_networks_for(url, "refuse", allowed_private_hosts)
+        ok, reason, _ip = await asyncio.to_thread(resolve_safe, url, https_only=True, private_networks=mode)
         if not ok:
             raise HTTPException(status_code=400, detail=f"{field} failed SSRF/https validation: {reason}")
 

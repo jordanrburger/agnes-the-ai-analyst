@@ -1,7 +1,7 @@
 ---
 title: Images, video, audio and files
 summary: Store images, video, audio clips and files for an artifact, show them on its pages and see how much room is left.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 32
 requires: artifact_knowledge_spaces
 ---

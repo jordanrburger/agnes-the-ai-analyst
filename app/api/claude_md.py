@@ -34,7 +34,7 @@ router = APIRouter(tags=["claude_md"])
 # not just that it parses. Mirrors the shape of build_claude_md_context() output.
 # user is an authenticated user so templates that reference user.* are validated.
 _VALIDATION_STUB_CONTEXT = {
-    "instance": {"name": "Example", "subtitle": "Example Org"},
+    "instance": {"name": "Example", "subtitle": "Example Org", "brand": "Example"},
     "server": {"url": "https://example.com", "hostname": "example.com", "public_url": "https://example.com"},
     "sync_interval": "1h",
     "data_source": {"type": "keboola", "source_types": ["keboola"]},
@@ -46,13 +46,16 @@ _VALIDATION_STUB_CONTEXT = {
         "cache_ttl_hours": 24,
     },
     "graph": {"enabled": True},
+    "ontology": {"terms": []},
     "cant_answer_reports": {"enabled": True},
     "metric_governance": {"enabled": True},
     "how_to_talk": HOW_TO_TALK,
     "short_answers": {"enabled": False},
     "texting_style": {"enabled": False},
     "data_app_agent_access": {"enabled": True},
+    "mention_count": {"enabled": True},
     "answer_card": {"enabled": True},
+    "artifacts": {"enabled": True},
     "quick_choices": {"enabled": True},
     "agent_chat_setup": {"enabled": True, "opens_ready": True, "card_rails": ""},
     "chief_of_staff": {"enabled": True},
@@ -101,7 +104,7 @@ _VALIDATION_STUB_CONTEXT = {
     # True here because a validation render stands in for the laptop document.
     "has_cli": True,
     "data_overview": {"shipped": False},
-    "user_memory": {"enabled": False},
+    "user_memory": {"enabled": False, "autopilot": False},
     "company_decisions": {"enabled": False},
     "tool_search": {"enabled": False},
     "chat_icons": list(CHAT_INLINE_ICON_NAMES),

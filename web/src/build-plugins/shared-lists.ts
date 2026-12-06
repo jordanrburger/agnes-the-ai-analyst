@@ -24,4 +24,12 @@ export const SHARED_LISTS: SharedList[] = [
     user: 'apps/index.tsx',
     admin: 'admin/apps.tsx',
   },
+  {
+    name: 'issues',
+    kind: 'hook',
+    export: 'useIssuesList',
+    module: 'features/issues/useIssuesList',
+    user: 'me/issues.tsx',
+    admin: 'admin/issues.tsx',
+  },
 ]

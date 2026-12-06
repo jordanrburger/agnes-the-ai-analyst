@@ -61,6 +61,8 @@ import { topicItemKey } from '../../features/knowledge/TopicItemPanel'
 import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
 import { knowledgeHeader } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
+import { useValidatedSearch } from '../../useValidatedSearch'
+import { useBrand } from '../../brand'
 
 interface KnowledgeDecisionsSearch {
   q?: string
@@ -128,10 +130,11 @@ function splitKey(key: string | undefined): { kind: 'decision' | 'request'; id: 
 }
 
 function KnowledgeDecisionsRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => decisionsApi(api), [api])
   const requestsClient = useMemo(() => decisionRequestsApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const [term, setTerm] = useState(search.q ?? '')
   const [selection, setSelection] = useState<FacetSelection>({})
@@ -327,7 +330,7 @@ function KnowledgeDecisionsRoute() {
           menu: (row: KnowledgeDecisionRow) => [
             { label: 'Open', onSelect: () => open(row) },
             { label: 'Open full page', href: row.href },
-            { label: 'Ask Agnes about it', onSelect: () => askAboutDecision(row) },
+            { label: `Ask ${brand.full} about it`, onSelect: () => askAboutDecision(row) },
             { label: 'Report or ask', onSelect: () => report.open(decisionReportTarget(row)) },
             ...(row.request && canVote(row.request)
               ? [{ label: 'Add your vote', onSelect: () => voting.vote(row.request!) }]

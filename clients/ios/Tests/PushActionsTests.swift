@@ -39,6 +39,21 @@ actor FakePushInbox: PushInboxBackend {
   func markNotificationRead(id: String) async throws { read.append(id) }
 }
 
+actor FakeDecider: ApprovalDeciding {
+  var result: Result<DecideOutcome, Error> = .success(.sent)
+  var hangs = false
+  private(set) var calls: [String] = []
+
+  func answer(_ result: Result<DecideOutcome, Error>) { self.result = result }
+  func hang() { hangs = true }
+
+  func decideApproval(sessionID: String, requestID: String, decision: ApprovalDecision) async throws -> DecideOutcome {
+    calls.append("\(sessionID)/\(requestID)/\(decision.rawValue)")
+    if hangs { try await Task.sleep(nanoseconds: 60_000_000_000) }
+    return try result.get()
+  }
+}
+
 final class FakeConversationLookup: ConversationLookup, @unchecked Sendable {
   var rows: [AgentConversationRow] = []
   var state: Result<String?, APIError> = .success("idle")
@@ -133,7 +148,7 @@ final class PushActionsTests: XCTestCase {
       pushInbox: { [originA] api in api.origin.absoluteString == originA ? inboxA : inboxB },
       dismissSheets: { sheets.dismissals += 1 }, conversationLookup: { _ in lookup })
     model.sceneActive = true
-    model.tab = .agents
+    model.tab = .team
     if restored { await model.restore() }
     return Harness(
       model: model, push: push, tray: tray, system: system, check: check, inboxA: inboxA, inboxB: inboxB, clock: clock,
@@ -188,31 +203,13 @@ final class PushActionsTests: XCTestCase {
     XCTAssertEqual(elsewhere, [])
   }
 
-  func testACancelledDeviceCheckOpensNothingAndTryAgainAsksAgain() async {
+  func testOpeningANeedsYouPushAsksNoDeviceCheck() async {
     let harness = await makeHarness()
     await harness.inboxB.put(workflow("n1"))
     harness.check.outcome = .refused
-
     await harness.model.handleTap(tap("n1"), action: .review)
-
-    XCTAssertEqual(harness.model.session?.origin, originA)
-    XCTAssertEqual(harness.external.urls, [])
-    guard let blocked = harness.model.blockedTap else { return XCTFail("expected a message with Try again") }
-    XCTAssertEqual(blocked.action, .review)
-
-    harness.check.outcome = .allowed
-    await harness.model.retryBlockedTap(blocked)
-
-    XCTAssertNil(harness.model.blockedTap)
-    XCTAssertEqual(harness.check.checks, 2)
-    XCTAssertEqual(harness.external.urls.count, 1)
-  }
-
-  func testAPhoneWithoutAPasscodeOpensTheItem() async {
-    let harness = await makeHarness()
-    await harness.inboxB.put(workflow("n1"))
-    harness.check.outcome = .noPasscode
-    await harness.model.handleTap(tap("n1"))
+    XCTAssertEqual(harness.check.checks, 0)
+    XCTAssertEqual(harness.model.session?.origin, originB)
     XCTAssertEqual(harness.external.urls.count, 1)
     XCTAssertEqual(SystemDeviceOwnerCheck.outcome(LAError(.passcodeNotSet)), .noPasscode)
     XCTAssertEqual(SystemDeviceOwnerCheck.outcome(LAError(.userCancel)), .refused)
@@ -227,32 +224,6 @@ final class PushActionsTests: XCTestCase {
     XCTAssertEqual(harness.external.urls.count, 1)
   }
 
-  func testAnAccountReplacedDuringTheDeviceCheckOpensNothing() async {
-    let harness = await makeHarness()
-    await harness.inboxB.put(workflow("n1"))
-    let model = harness.model
-    let replacement = session(originB, tokenID: "tok-b2")
-    harness.check.during = { model.adopt(replacement) }
-
-    await model.handleTap(tap("n1"))
-
-    let lookups = await harness.inboxB.lookups
-    XCTAssertEqual(lookups, [])
-    XCTAssertEqual(harness.external.urls, [])
-    XCTAssertNil(model.blockedTap)
-  }
-
-  func testASignOutDuringTheDeviceCheckOpensNothing() async {
-    let harness = await makeHarness()
-    await harness.inboxA.put(workflow("n1"))
-    let model = harness.model
-    harness.check.during = { await model.signOut() }
-    await model.handleTap(tap("n1", registration: "dev-a", generation: 1))
-    let lookups = await harness.inboxA.lookups
-    XCTAssertEqual(lookups, [])
-    XCTAssertEqual(harness.external.urls, [])
-  }
-
   func testATapBeforeRestoreKeepsItsActionAndOpensAfterIt() async {
     let harness = await makeHarness(restored: false)
     await harness.inboxB.put(workflow("n1"))
@@ -265,22 +236,20 @@ final class PushActionsTests: XCTestCase {
     await harness.model.restore()
 
     XCTAssertNil(harness.model.pendingTap)
-    XCTAssertEqual(harness.check.checks, 1)
     XCTAssertEqual(harness.model.session?.origin, originB)
     XCTAssertEqual(harness.external.urls.count, 1)
   }
 
-  func testACheckWaitsUntilTheAppIsActive() async {
+  func testANeedsYouTapWaitsUntilTheAppIsActive() async {
     let harness = await makeHarness()
     await harness.inboxB.put(workflow("n1"))
     harness.model.sceneActive = false
     await harness.model.handleTap(tap("n1"))
-    XCTAssertEqual(harness.check.checks, 0)
+    XCTAssertEqual(harness.external.urls, [])
 
     harness.model.sceneActive = true
     await harness.model.didBecomeActive()
 
-    XCTAssertEqual(harness.check.checks, 1)
     XCTAssertEqual(harness.external.urls.count, 1)
   }
 
@@ -304,7 +273,8 @@ final class PushActionsTests: XCTestCase {
   func testAnUnknownNotificationShowsNeedsYouWithAMessage() async {
     let harness = await makeHarness()
     await harness.model.handleTap(tap("gone"))
-    XCTAssertEqual(harness.model.tab, .needsYou)
+    XCTAssertEqual(harness.model.tab, .home)
+    XCTAssertTrue(harness.model.needsYouOpen)
     XCTAssertEqual(harness.model.notice, PhoneText.itemUnavailable)
     XCTAssertEqual(harness.external.urls, [])
 
@@ -388,7 +358,7 @@ final class PushActionsTests: XCTestCase {
     XCTAssertEqual(harness.tray.pending, [])
     XCTAssertEqual(harness.tray.schedules.map(\.delay), [nil])
     XCTAssertNil(harness.tray.schedules.first?.content.sound)
-    XCTAssertEqual(harness.model.tab, .agents)
+    XCTAssertEqual(harness.model.tab, .team)
   }
 
   func testAReminderOfAnotherBindingOrGenerationIsNotScheduled() async {
@@ -520,11 +490,9 @@ final class PushActionsTests: XCTestCase {
   func testATapClosesWhateverCoversTheApp() async {
     let harness = await makeHarness()
     harness.model.beginAddingServer()
-    harness.check.outcome = .refused
     await harness.model.handleTap(tap("n1", registration: "dev-a", generation: 1))
     XCTAssertFalse(harness.model.addingServer)
     XCTAssertEqual(harness.sheets.dismissals, 1)
-    XCTAssertNotNil(harness.model.blockedTap)
   }
 
   func testARegistrationThatChangesDuringTheConversationLookupOpensNothing() async {
@@ -552,13 +520,14 @@ final class PushActionsTests: XCTestCase {
         sessionID: "s1", registrationID: "dev-a", generation: 1, requestID: "r1", deliveryID: "d1", kind: "approval"))
     guard case .agent(let route) = harness.model.path.first else { return XCTFail("expected the conversation") }
     XCTAssertEqual(route.requestID, "r1")
-    XCTAssertEqual(harness.model.tab, .agents)
+    XCTAssertEqual(harness.model.tab, .team)
 
     harness.lookup.rows = []
     harness.lookup.state = .failure(.server(status: 404, code: nil, message: nil))
     await harness.model.handleTap(
       PushPayload(sessionID: "s9", registrationID: "dev-a", generation: 1, deliveryID: "d2", kind: "answer"))
-    XCTAssertEqual(harness.model.tab, .needsYou)
+    XCTAssertEqual(harness.model.tab, .home)
+    XCTAssertTrue(harness.model.needsYouOpen)
     XCTAssertEqual(harness.model.notice, PhoneText.notificationUnavailable)
     for _ in 0..<20 { await Task.yield() }
     let opened = await harness.inboxA.opened
@@ -567,9 +536,6 @@ final class PushActionsTests: XCTestCase {
 
   func testOpenedIsReportedOnlyAfterTheCardOpened() async {
     let harness = await makeHarness()
-    harness.check.outcome = .refused
-    await harness.model.handleTap(tap("n1", delivery: "d1"))
-    harness.check.outcome = .allowed
     await harness.model.handleTap(tap("n1", delivery: "d1"))
     for _ in 0..<20 { await Task.yield() }
     let before = await harness.inboxB.opened
@@ -602,7 +568,8 @@ final class PushActionsTests: XCTestCase {
     await harness.model.handleTap(
       PushPayload(sessionID: nil, registrationID: "dev-b", generation: 5, kind: PushPayload.summaryKind))
     XCTAssertEqual(harness.model.session?.origin, originB)
-    XCTAssertEqual(harness.model.tab, .needsYou)
+    XCTAssertEqual(harness.model.tab, .home)
+    XCTAssertTrue(harness.model.needsYouOpen)
     XCTAssertEqual(harness.check.checks, 0)
     XCTAssertNil(harness.model.notice)
   }
@@ -897,5 +864,171 @@ final class PushActionsTests: XCTestCase {
         "agnes_kind": "retract", "notification_id": "n1", "notification_generation": NSNull(),
         "registration_id": "dev-b", "registration_generation": 5,
       ])?.notificationGeneration)
+  }
+
+  private func decidable(generation: Int = 1, deadline: Date? = nil) -> PushPayload {
+    PushPayload(
+      sessionID: "s1", registrationID: "dev-a", generation: generation, requestID: "r1", kind: "approval",
+      category: PushCategory.approval, deadline: deadline, decidable: true)
+  }
+
+  @MainActor
+  final class DestinationLog {
+    var destinations: [ApprovalDestination] = []
+  }
+
+  private func approvals(
+    _ harness: Harness, decider: FakeDecider, tray: FakeTray, timesOut: Bool = false,
+    log: DestinationLog? = nil, budget: TimeInterval = ApprovalActionHandler.budget
+  ) -> ApprovalActionHandler {
+    let model = harness.model
+    return ApprovalActionHandler(
+      resolve: { model.approvalDestination(for: $0) },
+      decider: { destination in
+        MainActor.assumeIsolated { log?.destinations.append(destination) }
+        return decider
+      }, tray: tray,
+      onUnauthorized: { model.expire(origin: $0, credential: $1) }, budget: budget,
+      sleep: { _ in if !timesOut { try await Task.sleep(nanoseconds: 60_000_000_000) } })
+  }
+
+  private func agentContent() -> UNNotificationContent {
+    let content = UNMutableNotificationContent()
+    content.title = "Ana"
+    return content
+  }
+
+  func testADecisionFromAnOldRegistrationOrALockedPhoneSendsNothing() async {
+    let harness = await makeHarness()
+    let decider = FakeDecider()
+    let tray = FakeTray()
+    let notice = await approvals(harness, decider: decider, tray: tray).handle(
+      decidable(generation: 2), decision: .allow, identifier: "push-1", content: UNNotificationContent())
+    XCTAssertEqual(notice, .openToCheck)
+
+    let locked = await makeHarness(locked: true)
+    let lockedNotice = await approvals(locked, decider: decider, tray: tray).handle(
+      decidable(), decision: .allow, identifier: "push-2", content: UNNotificationContent())
+    XCTAssertEqual(lockedNotice, .openToCheck)
+
+    let calls = await decider.calls
+    XCTAssertEqual(calls, [])
+    XCTAssertEqual(tray.schedules.map(\.content.body), [PhoneText.decideOpenToCheck, PhoneText.decideOpenToCheck])
+  }
+
+  func testTheAnswerUsesTheSignInTokenAndA401ExpiresOnlyThatAccount() async {
+    let harness = await makeHarness()
+    let log = DestinationLog()
+    let decider = FakeDecider()
+    let tray = FakeTray()
+    let sent = await approvals(harness, decider: decider, tray: tray, log: log).handle(
+      decidable(), decision: .allow, identifier: "push-1", content: agentContent())
+    XCTAssertEqual(sent, .sent)
+    let account = harness.model.accounts.first { $0.origin == originA }
+    XCTAssertEqual(log.destinations.first?.token, "secret-tok-a")
+    XCTAssertEqual(log.destinations.first?.account, account?.credential)
+    XCTAssertNotEqual(log.destinations.first?.token, account?.credential)
+
+    await decider.answer(.failure(APIError.unauthorized))
+    let notice = await approvals(harness, decider: decider, tray: tray).handle(
+      decidable(), decision: .allow, identifier: "push-2", content: UNNotificationContent())
+    XCTAssertEqual(notice, .openToCheck)
+    let calls = await decider.calls
+    XCTAssertEqual(calls, ["s1/r1/allow", "s1/r1/allow"])
+    XCTAssertEqual(tray.removed, ["push-1", "push-2"])
+    XCTAssertEqual(tray.schedules.last?.content.body, PhoneText.decideOpenToCheck)
+    XCTAssertEqual(tray.schedules.last?.content.categoryIdentifier, PushCategory.update)
+    XCTAssertFalse(harness.model.accounts.contains { $0.origin == originA })
+    XCTAssertTrue(harness.model.accounts.contains { $0.origin == originB })
+  }
+
+  func testAnAnswerThatLostIsNeverShownAsApproved() async {
+    XCTAssertEqual(DecideOutcome.of(.object(["delivered": .bool(true), "outcome": .string("delivered")])), .sent)
+    XCTAssertEqual(
+      DecideOutcome.of(
+        .object([
+          "delivered": .bool(false), "outcome": .string("failed"), "reason": .string("already_answered"),
+        ])), .alreadyAnswered)
+    XCTAssertEqual(
+      DecideOutcome.of(.object(["delivered": .bool(false), "reason": .string("unknown_request")])), .noLongerWaiting)
+    XCTAssertEqual(DecideOutcome.of(.object(["delivered": .bool(false), "outcome": .string("failed")])), .unconfirmed)
+
+    let harness = await makeHarness()
+    let decider = FakeDecider()
+    await decider.answer(.success(.alreadyAnswered))
+    let tray = FakeTray()
+    let notice = await approvals(harness, decider: decider, tray: tray).handle(
+      decidable(), decision: .allow, identifier: "push-1", content: UNNotificationContent())
+    XCTAssertEqual(notice, .alreadyAnswered)
+    let body = tray.schedules.first?.content.body ?? ""
+    XCTAssertEqual(body, PhoneText.decideAlreadyAnswered)
+    XCTAssertFalse(body.localizedCaseInsensitiveContains("approved"))
+  }
+
+  func testSuccessIsAQuietSentNoticeAndAReusedKeyIsDecidedHere() async {
+    let harness = await makeHarness()
+    let decider = FakeDecider()
+    let tray = FakeTray()
+    _ = await approvals(harness, decider: decider, tray: tray).handle(
+      decidable(), decision: .allow, identifier: "push-1", content: agentContent())
+    await decider.answer(.success(.decidedHere))
+    _ = await approvals(harness, decider: decider, tray: tray).handle(
+      decidable(), decision: .allow, identifier: "push-2", content: UNNotificationContent())
+    XCTAssertEqual(tray.schedules.map(\.content.body), [PhoneText.decideSent("Ana"), PhoneText.decideDecidedHere])
+    XCTAssertEqual(tray.schedules.map(\.content.categoryIdentifier), [PushCategory.update, PushCategory.update])
+    XCTAssertEqual(tray.schedules.map(\.content.interruptionLevel), [.passive, .passive])
+    XCTAssertNil(tray.schedules.first?.content.sound)
+    XCTAssertFalse(tray.schedules.contains { $0.content.body.localizedCaseInsensitiveContains("approved") })
+  }
+
+  func testAPassedPhoneDeadlineStillLetsTheServerDecide() async {
+    let harness = await makeHarness()
+    let decider = FakeDecider()
+    await decider.answer(.success(.noLongerWaiting))
+    let tray = FakeTray()
+    let notice = await approvals(harness, decider: decider, tray: tray).handle(
+      decidable(deadline: harness.clock.date.addingTimeInterval(-60)), decision: .allow, identifier: "push-1",
+      content: UNNotificationContent())
+    XCTAssertEqual(notice, .noLongerWaiting)
+    let calls = await decider.calls
+    XCTAssertEqual(calls, ["s1/r1/allow"])
+    XCTAssertEqual(tray.schedules.map(\.content.body), [PhoneText.decideNoLongerWaiting])
+  }
+
+  func testTheSystemIsToldOnceWhenTheDecisionSucceedsFailsOrTimesOut() async {
+    let harness = await makeHarness()
+    let cases: [(Result<DecideOutcome, Error>, Bool, ApprovalNotice)] = [
+      (.success(.sent), false, .sent),
+      (.failure(APIError.transport("offline")), false, .openToCheck),
+      (.success(.sent), true, .openToCheck),
+    ]
+    for (result, timesOut, expected) in cases {
+      let decider = FakeDecider()
+      await decider.answer(result)
+      if timesOut { await decider.hang() }
+      let tray = FakeTray()
+      let done = expectation(description: "completion")
+      done.assertForOverFulfill = true
+      approvals(harness, decider: decider, tray: tray, timesOut: timesOut).respond(
+        decidable(), decision: .deny, identifier: "push-1", content: UNNotificationContent()
+      ) { done.fulfill() }
+      await fulfillment(of: [done], timeout: 5)
+      try? await Task.sleep(nanoseconds: 50_000_000)
+      XCTAssertEqual(tray.removed, ["push-1"])
+      XCTAssertEqual(tray.schedules.map(\.content.body), [expected.text(agent: "")])
+    }
+  }
+
+  func testAStuckNoticeStillCompletesWithinTheBudget() async {
+    let harness = await makeHarness()
+    let tray = FakeTray()
+    tray.whileScheduling = { try? await Task.sleep(nanoseconds: 60_000_000_000) }
+    let done = expectation(description: "completion")
+    done.assertForOverFulfill = true
+    approvals(harness, decider: FakeDecider(), tray: tray, budget: 0.2).respond(
+      decidable(), decision: .allow, identifier: "push-1", content: UNNotificationContent()
+    ) { done.fulfill() }
+    await fulfillment(of: [done], timeout: 5)
+    try? await Task.sleep(nanoseconds: 300_000_000)
   }
 }

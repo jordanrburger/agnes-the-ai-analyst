@@ -6,10 +6,10 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8-11 below as a **bug**, with the `file:line`
+Report every violation in sections 1-6 and 8-12 below as a **bug**, with the `file:line`
 of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
-suggestion, never as a bug. For code findings, judge only lines the pull
+suggestion, never as a bug, except its `tests/remote/` item, which is a bug. For code findings, judge only lines the pull
 request adds or changes — never flag code the diff does not touch.
 
 ## How to run a review: everything in the first pass
@@ -174,6 +174,7 @@ code is not precedent
 |---|---|---|
 | Read or write app-state | the `*_repo()` factory from `src/repositories/` | instantiating a repository class, raw `get_system_db()` |
 | New app-state table or repository | `src/repositories/<name>_pg.py` registered `PG`-only + an Alembic revision + `src/db_pg.py` model | a DuckDB repository module, a `src/db.py` `_vN_to_v(N+1)` step |
+| Move a migration between branches ([`docs/migrations.md`](docs/migrations.md#a-revision-on-more-than-one-branch)) | the same file with its parents, or a new idempotent revision | a new parent on a revision the target branch has, a renumber |
 | A Postgres-only feature on the DuckDB backend | raise `RequiresPostgresBackend` (a typed `501`) | an unhandled `500` |
 | Gate an endpoint | a gate dependency from `app/auth/access.py` — `require_admin`, `require_admin_all_surface`, `require_resource_access(...)`, `require_collection_access(...)` — or an existing entity-authorizing dependency such as `require_session_principal` (`app/api/agent_sessions.py`) | a hand-written role or group check |
 | Apply an account, credential or access policy (password rules, account state at sign-in, credential surface, admin reach, owner-only operations, name validators) | the one shared policy function, called from every entry point (REST, web form, CLI, MCP, bulk and single route); `is_unrestricted_admin` / `admin_reach` with the user dict (`app/auth/access.py`, `app/auth/elevation.py`) for an admin bypass on a read path whose contract depends on the credential surface (`docs/RBAC.md` names the identity-only paths), and the resource's owner-aware helper for another person's private item | an inline `len(password) < N`, a hand-copied account-state check, `is_user_admin` as an admin bypass on a read path, a bulk route without the single route's validator |
@@ -190,6 +191,8 @@ code is not precedent
 | An on/off/mode knob | a `Switch` in `app/switches.py` `SWITCHES` | a `get_value`/environment pair |
 | Staged enablement or an emergency off control for a feature | a `Switch` read with `switch_value` on every entry point: `purpose="rollout"` (`default=False`, `issue`, `introduced`) or `purpose="kill"` (default on) | a `get_value` pair, a rollout switch with no `issue`, a second switch for the same decision |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
+| A float CLI parameter, and a number parsed from text in a command | `parser=FiniteFloat(...)` (`cli/lib/numbers.py`) with the bounds in the help text; `require_finite` for a number parsed from text ([`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md#bad-input-is-a-usage-error-never-an-internal-error)) | a plain `float` with Typer's `min`/`max`, a float slot in a tuple, a parsed `float()` sent on unchecked |
+| A server response a CLI command or MCP tool shows | every field that says something was hidden, omitted, skipped or truncated reaches the person or the caller ([`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md#show-what-the-server-left-out)) | rendering only the main payload and dropping those fields |
 | A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
 | A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); a list toolbar of view tabs, search, one Filter menu and one Display menu (D22), on an `IndexPage` that supplies the frame, table, group rows, quiet row actions, details panel and dialogs (D31); header actions as at most one `secondaryAction`, the `primaryAction` (one New menu when several things can be created), then the ⋯ `menu` | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar, table frame, details drawer, dialog chrome or name cell (D31), an `IndexPage` sections list for kinds that share columns, a `Modal`/`Sheet`/`AlertModal`/`FullScreenModal` import in a feature or route, a new `bespoke.json` route, a `Select` used as a list filter, stat cards or a segmented control that pick records, a sort `Select` or clickable column headers, an action in the toolbar, a row of more than two visible header buttons or the free-form header `actions` slot, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
 | A card's corner, or a hover, selected, focus or disabled state (decision D21) | `--ds-radius-card` on every card (`--ds-radius-2xl` on a modal card); `--ds-state-hover` / `--ds-state-pressed`; `--ds-state-selected-*`; `--ds-focus-outline`; `--ds-disabled-opacity` | a literal or other radius step on a card; a hover painted with a fixed grey (`--ds-surface-dim`, `--ds-surface-sunken`, `--border-light`) or a hand-mixed wash; a neutral control that turns blue (`--ds-primary-light`, a `--ds-primary` mix) on hover |
@@ -231,7 +234,8 @@ rollout switch for staged enablement, a default-on kill switch for a rapid
 shutdown independent of a deployment. A new outbound destination, a data
 export, a paid external call and a surface reachable without sign-in always
 have an operator off control. One task is one PR, review fixes included; a
-second PR needs the first one deployed and verified. Full text:
+second PR needs the first one deployed and verified, or the single diff too
+large for Devin to review. Full text:
 [`CONTRIBUTING.md` → Dev workflow](CONTRIBUTING.md#dev-workflow) and
 [When a feature needs a rollout switch](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
@@ -254,10 +258,15 @@ second PR needs the first one deployed and verified. Full text:
 - a new rollout or kill switch with neither operational need, or a second
   control for surfaces governed by the same rollout decision;
 - a new rollout switch that has no `issue` or no `introduced`, starts enabled,
-  or lacks its registry, documentation or sweep entry.
+  or lacks its registry, documentation or sweep entry;
+- a new or changed `SWEEP` entry in `tests/remote/test_admin_config.py` whose
+  PR does not show that switch's sweep case passing against a local instance
+  (`docs/feature-flags.md`, *How to add a switch*, step 5); an
+  `EXCLUDED_FROM_SWEEP` entry needs only its reason.
 
 **Do not flag:** missing scenario evidence on a change with no behavior to
-observe (documentation, a refactor, CI or tooling, tests); a permanent
+observe (documentation, a refactor, CI or tooling, tests), except that a new
+or changed `SWEEP` entry still needs its local passing case; a permanent
 configuration switch for a durable per-instance setting, which section 4
 covers; a PR that flips an existing switch to `default=True` or deletes a
 switch past its window, which is the lifecycle working as designed.
@@ -288,6 +297,11 @@ Full text: [`CONTRIBUTING.md` → "Tests are the exception, not the default"](CO
 - an unprotected test rewritten to pin a new incidental detail (copy, markup,
   a list, the shape of the implementation) — it should have been deleted;
 - a second test added beside an existing one for the same use case;
+- (a bug, not advice: a sync-map row) a change to behaviour a `tests/remote/` test asserts (status code,
+  permission, payload, CLI command, MCP tool, page, switch default) without
+  that test updated in the same PR, or an intended change parked in
+  `tests/remote/known_issues.yaml`, which holds confirmed bugs only; grep
+  `tests/remote` for the changed route, command or switch (`CONTRIBUTING.md` sync-map);
 - a raised count in `tests/test_value_ratchet_frozen.json` — the ratchet
   refuses new cases, and raising a count is how a PR would sneak one past it.
 
@@ -302,8 +316,9 @@ for `scripts/verify_syncmap.py`.
 ## 8. Container images come from our private registries
 
 **Rule.** Every image a component, instance, CI job, test harness or
-development environment pulls comes from `agnes-upstream`, `agnes-releases` or
-another private Keboola Artifact Registry repository, and a bumped version
+development environment pulls comes from `agnes-upstream`, `agnes-releases`,
+another private Keboola Artifact Registry repository or a private GitHub
+package listed in `docs/container-images.md`, and a bumped version
 becomes available there without a person copying it (preferred: the
 keboola/agnes-fleet release and platform manifests). A public image is allowed
 only on a branch before the merge; a manual copy needs the approval of the
@@ -313,11 +328,12 @@ details: [`docs/container-images.md`](docs/container-images.md).
 
 **Flag** an added or changed line that:
 
-- references an image on a public registry — `ghcr.io/...`, a bare Docker Hub
+- runs or pulls an image from a public registry — a public `ghcr.io/...` package (a private package counts only when `docs/container-images.md` lists it with its approval), a bare Docker Hub
   name (`postgres:16-alpine`, `redis:7-alpine`) or `docker.io/...`, `gcr.io/...`,
   `quay.io/...`, a public ACR — in a compose file, a Terraform variable
   default, a startup or host script, a `FROM` line, a workflow, or code that
-  pulls an image at runtime, including as a `${VAR:-default}` fallback;
+  pulls an image at runtime, including as a `${VAR:-default}` fallback (the
+  source a copy workflow mirrors into a private registry is not flagged);
 - adds or bumps a private image reference without the pull request
   description naming the mechanism that makes that version available in the
   registry (a fleet manifest, the app build, or a copy workflow with a check);
@@ -447,3 +463,41 @@ redaction, a raw export, the artifact reader's own forms) is not a violation.
   owner-aware helper for another person's private item), or `admin_reach`
   called with the user id where the read's contract depends on the credential
   surface (`docs/RBAC.md` names the identity-only paths).
+
+## 12. Defect classes a test database hides
+
+**Rule.** Release QA keeps finding these on real instances after every test
+passed. Full text in each linked playbook.
+
+**Flag:**
+
+- a new or changed query on a table that grows with content (chunks,
+  vectors, messages, audit, search) whose work can grow with the table — a
+  scan, a filter that inspects a wide value per row, a backlog walk past
+  finished rows — when the PR shows no analyzed plan from a production-size
+  local or staging copy (`EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN
+  ANALYZE` on DuckDB), or shows avoidable work that grows with the table, or
+  candidate rows (an index recheck, rows the result needs) beyond a bounded
+  volume or the statement's time budget (a write's plan comes from a
+  disposable copy, or a rolled-back transaction only when every effect is
+  transactional); a point lookup on a unique
+  key, or an index access that stops after a small bounded number of entries
+  (no deep `OFFSET`), needs none
+  ([`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md#query-cost-at-the-largest-instances-size));
+- a cancel, stop, retry, revoke or similar action that, when there is nothing
+  to act on (no running turn, an already revoked token), changes state or
+  writes a domain record (a message, an event row). It answers with its
+  documented response for that state — the idle success where the contract
+  says so, a documented refusal such as `409 task_not_failed` where it says
+  that — and the audit entry of the request itself stays. A shared idle guard
+  that already exists is used, not bypassed
+  (`ChatManager.cancel(..., running_only=True)` from a public cancel route).
+  Where the contract promises one record per action, racing calls claim it
+  atomically;
+- a change to a renderer whose output is hashed or signed and later verified
+  against a stored value (an export manifest `revision`, a stored checksum or
+  signature; not a cache validator such as an ETag) unless every reader picks
+  the renderer of the stored value's format for every stored shape: a stored
+  format version, a frozen copy of the old renderer, or a migration that
+  verifies each stored value against the old format before rewriting it
+  ([`migration.md`](.claude/skills/agnes-conventions/references/migration.md#persisted-renderings-are-schema-too)).

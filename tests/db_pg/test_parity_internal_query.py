@@ -298,7 +298,10 @@ def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
         reference = _open_duckdb(":memory:")
         rows = pg.exec_driver_sql(source).mappings().all()
         reference.register("frame", pd.DataFrame(list(rows)))
-        reference.execute("CREATE TABLE copied AS SELECT * FROM frame")
+        reference.execute(
+            "CREATE TABLE copied AS SELECT * REPLACE "
+            "(CAST(empty_int AS BIGINT) AS empty_int, CAST(empty_flag AS BOOLEAN) AS empty_flag) FROM frame"
+        )
 
         table = access.INTERNAL_TABLES_BY_ID["agnes_audit"]
         local = access._local_table(table)
@@ -386,3 +389,218 @@ def test_table_over_the_row_cap_is_refused_and_frees_its_slot_pg(_env, monkeypat
         access.execute_internal_query(**query)
     slots.acquire()
     slots.release()
+
+
+def _mark_private(conn, session_id, user_id):
+    import sqlalchemy as sa
+
+    conn.execute(
+        sa.text(
+            "INSERT INTO private_client_sessions (client_session_id, user_id, marked_at) VALUES (:s, :u, now()) "
+            "ON CONFLICT DO NOTHING"
+        ),
+        {"s": session_id, "u": user_id},
+    )
+
+
+def _seed_sessions_by_age():
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    sessions = [
+        ("s-a-new", "a", "ua", 1),
+        ("s-a-old", "a", "ua", 30),
+        ("s-b-new", "b", "ub", 1),
+        ("s-b-new2", "b", "ub", 2),
+        ("s-b-old", "b", "ub", 30),
+        ("s-b-old2", "b", "ub", 40),
+        ("s-b-private", "b", "ub", 1),
+    ]
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_session_summary "
+                "(session_file, session_id, username, user_id, processor_version, started_at) "
+                "VALUES (:f, :s, :u, :uid, 1, now() - make_interval(days => :age))"
+            ),
+            [
+                {"f": f"{uid}/{sid}.jsonl", "s": sid, "u": name, "uid": uid, "age": age}
+                for sid, name, uid, age in sessions
+            ],
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_events (id, session_id, session_file, username, user_id, event_type, source, "
+                "occurred_at, processor_version) "
+                "VALUES ('e-' || :s, :s, :f, :u, :uid, 'tool_use', 'builtin', now() - make_interval(days => :age), 1)"
+            ),
+            [
+                {"f": f"{uid}/{sid}.jsonl", "s": sid, "u": name, "uid": uid, "age": age}
+                for sid, name, uid, age in sessions
+            ],
+        )
+        _mark_private(conn, "s-b-private", "ub")
+
+
+def _everyone_query(sql, **extra):
+    from connectors.internal.access import execute_internal_query
+
+    return execute_internal_query(
+        system_db_path="",
+        user={"id": "ua", "email": "a@example.com"},
+        is_admin=False,
+        sql=sql,
+        limit=100,
+        shared_tables=frozenset({"agnes_sessions_everyone", "agnes_telemetry_everyone"}),
+        **extra,
+    )[1]
+
+
+@pytest.mark.pg_only
+def test_filter_lets_a_query_over_the_row_cap_read_only_matching_rows_pg(_env, monkeypatch):
+    from connectors.internal import access
+
+    _seed_sessions_by_age()
+    monkeypatch.setattr(access, "_PG_MATERIALIZE_ROW_CAP", 4)
+
+    week = "SELECT COUNT(*) FROM agnes_sessions_everyone WHERE started_at >= now() - INTERVAL 7 DAY"
+    assert _everyone_query(week) == [(3,)]
+    assert _everyone_query(week, plan_only=True) == []
+    person = "SELECT session_id FROM agnes_sessions_everyone WHERE username = 'b' ORDER BY 1"
+    assert _everyone_query(person) == [("s-b-new",), ("s-b-new2",), ("s-b-old",), ("s-b-old2",)]
+    assert _everyone_query("SELECT * FROM agnes_sessions_everyone WHERE session_id = 's-b-private'") == []
+    assert _everyone_query("SELECT COUNT(*) FROM agnes_sessions WHERE user_id = 'ub' OR username = 'b'") == [(0,)]
+    for unfiltered in ("SELECT COUNT(*) FROM agnes_sessions_everyone", "SELECT 1 FROM agnes_sessions_everyone"):
+        for plan_only in (False, True):
+            with pytest.raises(access.InternalAccessError, match="time range on started_at"):
+                _everyone_query(unfiltered, plan_only=plan_only)
+    events = "SELECT COUNT(*) FROM agnes_telemetry_everyone WHERE occurred_at >= now() - INTERVAL 7 DAY"
+    assert _everyone_query(events) == [(3,)]
+    with pytest.raises(access.InternalAccessError, match="occurred_at"):
+        _everyone_query("SELECT COUNT(*) FROM agnes_telemetry_everyone")
+
+
+@pytest.mark.pg_only
+def test_pushed_filters_leave_the_answer_unchanged_pg(_env):
+    _seed_sessions_by_age()
+    answers = {
+        "SELECT session_id FROM agnes_sessions_everyone "
+        "WHERE username = 'a' OR started_at < now() - INTERVAL 20 DAY ORDER BY 1": [
+            ("s-a-new",),
+            ("s-a-old",),
+            ("s-b-old",),
+            ("s-b-old2",),
+        ],
+        "SELECT session_id FROM agnes_sessions_everyone WHERE lower(username) = 'b' ORDER BY 1": [
+            ("s-b-new",),
+            ("s-b-new2",),
+            ("s-b-old",),
+            ("s-b-old2",),
+        ],
+        "SELECT e.session_id, s.session_id FROM agnes_sessions_everyone e "
+        "LEFT JOIN agnes_sessions s ON s.session_id = e.session_id "
+        "WHERE e.started_at >= now() - INTERVAL 7 DAY ORDER BY 1": [
+            ("s-a-new", "s-a-new"),
+            ("s-b-new", None),
+            ("s-b-new2", None),
+        ],
+        "SELECT s.session_id, e.session_id FROM agnes_sessions s "
+        "LEFT JOIN agnes_sessions_everyone e ON e.user_id = s.user_id AND e.username = 'b' ORDER BY 1": [
+            ("s-a-new", None),
+            ("s-a-old", None),
+        ],
+        "SELECT count(*) FROM agnes_sessions_everyone "
+        "WHERE username IN ('a', 'b') AND started_at BETWEEN now() - INTERVAL 35 DAY AND now()": [(5,)],
+        "SELECT (SELECT count(*) FROM agnes_sessions_everyone), count(*) FROM agnes_sessions_everyone "
+        "WHERE username = 'b'": [(6, 4)],
+        "SELECT count(*) FROM agnes_sessions_everyone WHERE username = 'b' AND primary_model LIKE 'claude%'": [(0,)],
+    }
+    assert {sql: _everyone_query(sql) for sql in answers} == answers
+
+
+def _seed_events_by_age():
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    events = [
+        ("s-a-new", "ua", 1, "alpha", False),
+        ("s-b-new", "ub", 3, None, True),
+        ("s-b-new", "ub", 20, None, False),
+        ("s-b-new2", "ub", 30, None, False),
+        ("s-b-new2", "ub", 36, None, False),
+        ("s-b-new2", "ub", 40, "beta", False),
+        ("s-b-old", "ub", 96, "alpha", True),
+        ("s-b-old", "ub", 120, None, False),
+        ("s-b-old", "ub", 144, None, False),
+        ("s-b-old2", "ub", 240, "gamma", True),
+        ("s-b-private", "ub", 2, "alpha", True),
+    ]
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_events (id, session_id, session_file, username, user_id, event_type, source, "
+                "skill_name, is_error, occurred_at, processor_version) "
+                "VALUES (:id, :s, :f, :uid, :uid, 'skill', 'builtin', :skill, :error, "
+                "now() - make_interval(hours => :age), 1)"
+            ),
+            [
+                {
+                    "id": f"t-{n}",
+                    "s": sid,
+                    "f": f"{uid}/{sid}.jsonl",
+                    "uid": uid,
+                    "age": age,
+                    "skill": skill,
+                    "error": error,
+                }
+                for n, (sid, uid, age, skill, error) in enumerate(events)
+            ],
+        )
+        _mark_private(conn, "s-b-private", "ub")
+
+
+@pytest.mark.pg_only
+def test_null_checks_booleans_and_now_windows_keep_a_telemetry_query_under_the_cap_pg(_env, monkeypatch):
+    from connectors.internal import access
+
+    _seed_events_by_age()
+    monkeypatch.setattr(access, "_PG_MATERIALIZE_ROW_CAP", 4)
+    week = "occurred_at >= now() - INTERVAL 7 DAY"
+
+    assert _everyone_query(
+        "SELECT count(*) FROM agnes_telemetry_everyone WHERE occurred_at >= now() - INTERVAL 1 DAY"
+    ) == [(3,)]
+    assert _everyone_query(
+        f"SELECT skill_name, count(*) FROM agnes_telemetry_everyone WHERE {week} AND skill_name IS NOT NULL "
+        "GROUP BY 1 ORDER BY 1"
+    ) == [("alpha", 2), ("beta", 1)]
+    assert _everyone_query(f"SELECT count(*) FROM agnes_telemetry_everyone WHERE {week} AND is_error") == [(2,)]
+    with pytest.raises(access.InternalAccessError, match="time range on occurred_at"):
+        _everyone_query(f"SELECT count(*) FROM agnes_telemetry_everyone WHERE {week}")
+
+
+@pytest.mark.pg_only
+def test_null_checks_and_booleans_leave_the_answer_unchanged_pg(_env, monkeypatch):
+    from connectors.internal import access
+
+    _seed_sessions_by_age()
+    _seed_events_by_age()
+    answers = {
+        "SELECT count(*) FROM agnes_telemetry_everyone WHERE skill_name IS NULL AND NOT is_error": [(11,)],
+        "SELECT count(*) FROM agnes_telemetry_everyone WHERE is_error = FALSE AND skill_name IS NOT NULL": [(2,)],
+        "SELECT count(*) FROM agnes_telemetry_everyone WHERE is_error IS NOT TRUE": [(13,)],
+        "SELECT count(*) FROM agnes_telemetry_everyone WHERE is_error IS DISTINCT FROM TRUE OR skill_name = 'x'": [
+            (13,)
+        ],
+        "SELECT s.session_id, count(e.skill_name) FROM agnes_sessions_everyone s "
+        "LEFT JOIN agnes_telemetry_everyone e ON e.session_id = s.session_id AND e.skill_name IS NOT NULL "
+        "WHERE e.skill_name IS NULL GROUP BY 1 ORDER BY 1": [("s-a-old", 0), ("s-b-new", 0)],
+        "SELECT s.session_id, e.skill_name FROM agnes_sessions_everyone s "
+        "LEFT JOIN agnes_telemetry_everyone e ON e.session_id = s.session_id "
+        "WHERE e.is_error AND e.occurred_at >= now() - INTERVAL 1 DAY ORDER BY 1": [("s-b-new", None)],
+    }
+    pushed = {sql: _everyone_query(sql) for sql in answers}
+    monkeypatch.setattr(access, "pushable_filters", lambda *args: {})
+    assert pushed == answers == {sql: _everyone_query(sql) for sql in answers}

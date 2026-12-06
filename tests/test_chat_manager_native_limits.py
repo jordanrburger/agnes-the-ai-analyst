@@ -308,9 +308,10 @@ def test_plugin_revoke_refuses_cached_runner_before_persist(manager, marketplace
                 state.access["subscriptions"] = set()
             else:
                 state.agents.soft_delete("scoped-agent")
-            with pytest.raises(RuntimeError, match="start a new conversation") as caught:
+            with pytest.raises(RuntimeError) as caught:
                 await manager.send_user_message(session.id, "/allowed:revoked")
-            assert caught.value.code == "session_plugins_changed"
+            expected = "agent_deleted" if revoke == "deleted_agent" else "session_plugins_changed"
+            assert caught.value.code == expected
             assert not any(b"/allowed:revoked" in payload for payload in state.handle._stdin_buf)
             assert len(manager._repo.list_messages(session.id)) == count
             assert output.read_text() == "keep me"
@@ -371,9 +372,14 @@ def test_plugin_launch_snapshot_is_required_before_first_turn(
                     raise OSError("repository unavailable")
 
                 monkeypatch.setattr(state.workdirs, "_marketplace_fingerprint", unavailable)
-            with pytest.raises(RuntimeError, match="start a new conversation") as caught:
+            with pytest.raises(RuntimeError) as caught:
                 await manager.send_user_message(session.id, "/allowed:revoked")
-            assert caught.value.code == "session_plugins_changed"
+            expected = (
+                "session_plugins_unverifiable"
+                if snapshot_change == "unreadable_identity"
+                else "session_plugins_changed"
+            )
+            assert caught.value.code == expected
             assert not caught.value.persisted
             assert not any(b"/allowed:revoked" in payload for payload in state.handle._stdin_buf)
             assert manager._repo.list_messages(session.id) == []
@@ -496,7 +502,9 @@ def test_forwarded_plugin_revoke_reports_persisted_refusal_once(manager, marketp
 
 
 @pytest.mark.parametrize("resume", ["live", "row"])
-@pytest.mark.parametrize("change", ["unchanged", "subscription", "content_update", "missing_snapshot"])
+@pytest.mark.parametrize(
+    "change", ["unchanged", "subscription", "content_update", "missing_snapshot", "corrupt_snapshot", "new_owner"]
+)
 def test_a_paused_chat_with_stale_plugins_resumes_on_a_fresh_sandbox(  # noqa: F811
     manager,  # noqa: F811
     marketplace_session,
@@ -534,6 +542,11 @@ def test_a_paused_chat_with_stale_plugins_resumes_on_a_fresh_sandbox(  # noqa: F
                 (state.plugin / "commands/revoked.md").write_text("Return the updated result.")
             elif change == "missing_snapshot":
                 snapshot.unlink()
+            elif change == "corrupt_snapshot":
+                snapshot.write_text("{not json")
+            elif change == "new_owner":
+                assert launched["identity"] == "agent:scoped-agent:scope-owner"
+                snapshot.write_text(json.dumps({**launched, "identity": "agent:scoped-agent:previous-owner"}))
             invalidate_etag_cache()
             output = live.session_dir / "saved-output.txt"
             output.write_text("keep me")
@@ -574,6 +587,138 @@ def test_a_paused_chat_with_stale_plugins_resumes_on_a_fresh_sandbox(  # noqa: F
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()
             fresh.emit_eof()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("resume", ["live", "row"])
+def test_a_paused_chat_whose_plugins_cannot_be_checked_continues_without_plugins_on_request(  # noqa: F811
+    manager,  # noqa: F811
+    marketplace_session,
+    monkeypatch,
+    resume,
+):
+    import json
+
+    from app.chat.manager import SessionPluginsUnverifiable
+    from app.marketplace_server.packager import invalidate_etag_cache
+
+    state = marketplace_session
+    invalidate_etag_cache()
+    monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
+    from src.repositories import users_repo
+
+    async def pause(live):
+        manager._provider.pause = AsyncMock()
+        manager._provider.resume = AsyncMock(return_value=live.handle)
+        manager._provider.destroy = AsyncMock()
+        await manager._pause_live(live)
+
+    async def resumed(live, session_id):
+        if resume == "live":
+            await manager._resume_live(live)
+            return live
+        for task in [*live.tasks, live.inbound_task]:
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
+        manager._live.pop(session_id)
+        return await manager._resume_from_row(manager._repo.get_session(session_id))
+
+    async def run():
+        session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
+        live = await manager._spawn_live(session)
+        snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
+        bare = FakeHandle()
+        bare.sandbox_id = "bare-sbx"
+        restored = FakeHandle()
+        restored.sandbox_id = "restored-sbx"
+        try:
+            await manager.send_user_message(session.id, "first turn")
+            state.handle.emit({"type": "assistant_message", "text": "answer"})
+            state.handle.emit({"type": "done"})
+            assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
+            assert json.loads(snapshot.read_text())["fingerprint"] != ""
+            await pause(live)
+            users_repo().update("scope-owner", active=False)
+            invalidate_etag_cache()
+            with pytest.raises(SessionPluginsUnverifiable) as caught:
+                await manager._resume_live(live)
+            assert caught.value.code == "session_plugins_unverifiable"
+            assert caught.value.detail()["actions"] == ["continue_without_plugins", "retry"]
+            assert SessionPluginsUnverifiable(session.id, "agent_owner_unavailable").detail()["actions"] == ["retry"]
+            assert "start a new conversation" not in str(caught.value)
+            manager._provider.destroy.assert_not_awaited()
+            assert live.state.value == "PAUSED"
+
+            state.workdirs.continue_session_without_plugins(session.id)
+            manager._provider.spawn.return_value = bare
+            current = await resumed(live, session.id)
+            manager._provider.destroy.assert_awaited()
+            assert current.handle is bare
+            assert json.loads(snapshot.read_text())["fingerprint"] == ""
+            await manager.send_user_message(session.id, "without plugins")
+            assert any(b"without plugins" in payload for payload in bare._stdin_buf)
+            bare.emit({"type": "assistant_message", "text": "answer"})
+            bare.emit({"type": "done"})
+            assert await _wait_until(lambda: not current.turns_undone and bare.pump_parked)
+
+            await pause(current)
+            users_repo().update("scope-owner", active=True)
+            invalidate_etag_cache()
+            manager._provider.spawn.return_value = restored
+            current = await resumed(current, session.id)
+            assert current.handle is restored
+            assert state.workdirs.session_runs_without_plugins(session.id) is False
+            assert json.loads(snapshot.read_text())["fingerprint"] != ""
+        finally:
+            await manager.kill(session.id, reason="test_done")
+            for handle in (state.handle, bare, restored):
+                handle.emit_eof()
+
+    asyncio.run(run())
+
+
+def test_an_idle_live_runner_is_replaced_by_one_without_plugins_on_request(  # noqa: F811
+    manager,  # noqa: F811
+    marketplace_session,
+):
+    import json
+
+    from app.chat.manager import SessionPluginsUnverifiable
+    from app.marketplace_server.packager import invalidate_etag_cache
+    from src.repositories import users_repo
+
+    state = marketplace_session
+    invalidate_etag_cache()
+
+    async def run():
+        session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
+        live = await manager._spawn_live(session)
+        snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
+        bare = FakeHandle()
+        bare.sandbox_id = "bare-sbx"
+        try:
+            await manager.send_user_message(session.id, "first turn")
+            state.handle.emit({"type": "assistant_message", "text": "answer"})
+            state.handle.emit({"type": "done"})
+            assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
+            users_repo().update("scope-owner", active=False)
+            invalidate_etag_cache()
+            with pytest.raises(SessionPluginsUnverifiable):
+                await manager.send_user_message(session.id, "refused")
+            assert live.handle is state.handle
+            state.workdirs.continue_session_without_plugins(session.id)
+            manager._provider.spawn.return_value = bare
+            await manager.send_user_message(session.id, "without plugins")
+            assert live.handle is bare
+            assert json.loads(snapshot.read_text())["fingerprint"] == ""
+            assert any(b"without plugins" in payload for payload in bare._stdin_buf)
+            assert not any(b"without plugins" in payload for payload in state.handle._stdin_buf)
+        finally:
+            await manager.kill(session.id, reason="test_done")
+            state.handle.emit_eof()
+            bare.emit_eof()
 
     asyncio.run(run())
 
@@ -638,6 +783,7 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
             monkeypatch.setattr(manager, "_computer_provider", computer)
             monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
             monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
+            monkeypatch.setattr("src.computers.service.host_ready", lambda: True)
             monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers" or switch_value(name))
             for renewal in ("renew_for_resume", "renew_prepared"):
                 original_renewal = getattr(manager._durable, renewal)
@@ -738,6 +884,7 @@ def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_th
             monkeypatch.setattr(manager, "_computer_provider", computer)
             monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
             monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
+            monkeypatch.setattr("src.computers.service.host_ready", lambda: True)
             monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers" or switch_value(name))
             state.access["subscriptions"] = set()
             invalidate_etag_cache()

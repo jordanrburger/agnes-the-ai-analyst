@@ -136,6 +136,7 @@ class TestRoundTrip:
             "source": "agnes",
             "mutating": True,
             "kind": "agnes",
+            "run_names": [],
         }
 
     @pytest.mark.pg_only
@@ -242,7 +243,12 @@ class TestValidation:
             "source": "gh",
             "mutating": True,
             "kind": "passthrough",
+            "run_names": ["gh.t_gh_pr_exposed", "gh_t_gh_pr_exposed"],
         }
+        _seed_passthrough_tool(granted_to_user=None, tool_id="gh_pr", source_id="src_gh_t")
+        available = c.get(_url(agent_id), headers=_h(token)).json()["available"]
+        item = next(i for i in available if i["key"] == "tool:t_gh_pr")
+        assert item["run_names"] == ["gh.t_gh_pr_exposed"]
         r = c.put(_url(agent_id), json={"approvals": ["tool:t_gh_pr", "source:src_gh"]}, headers=_h(token))
         assert r.status_code == 200, r.text
         assert r.json()["approvals"] == ["source:src_gh", "tool:t_gh_pr"]
@@ -406,3 +412,46 @@ class TestLifecycle:
         assert rows["agnes:issue_comment"]["created_by"] == "second"
         assert repo.delete_for_agent(agent_id) == 2
         assert repo.list_keys(agent_id) == []
+
+
+class TestRuntimeFrameNames:
+    @pytest.fixture
+    def approved(self, pg):
+        from src.repositories import agent_tool_approvals_repo, mcp_sources_repo, tool_registry_repo
+
+        mcp_sources_repo().upsert(
+            id="src_a_id",
+            name="src_a",
+            transport="http",
+            url="https://mcp.example/mcp",
+            auth_method="bearer",
+            scope="shared",
+        )
+        tool_registry_repo().upsert(
+            tool_id="t_search_items",
+            source_id="src_a_id",
+            original_name="searchItems",
+            exposed_name="search_items",
+            mode="passthrough",
+            mutating=False,
+            admin_read_only=True,
+        )
+        agent_id = _create_agent(pg["client"], pg["analyst_token"])
+        agent_tool_approvals_repo().replace(agent_id, ["tool:t_search_items"], actor_id="analyst1")
+        return agent_id
+
+    @pytest.mark.pg_only
+    @pytest.mark.parametrize("frame", ["mcp__agnes__src_a_search_items", "mcp__agnes__src_a.search_items"])
+    def test_a_per_tool_approval_covers_the_name_the_runtime_sends(self, approved, frame):
+        from app.chat.tool_approvals import approved_grant_key_for_frame, read_only_tool_for_frame
+
+        assert approved_grant_key_for_frame(frame, approved) == "tool:t_search_items"
+        assert read_only_tool_for_frame(frame) == "t_search_items"
+
+    @pytest.mark.pg_only
+    def test_a_connection_approval_covers_the_same_name(self, approved):
+        from app.chat.tool_approvals import approved_grant_key_for_frame
+        from src.repositories import agent_tool_approvals_repo
+
+        agent_tool_approvals_repo().replace(approved, ["source:src_a_id"], actor_id="analyst1")
+        assert approved_grant_key_for_frame("mcp__agnes__src_a_search_items", approved) == "source:src_a_id"

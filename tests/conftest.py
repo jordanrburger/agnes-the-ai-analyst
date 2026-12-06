@@ -1,9 +1,9 @@
 """Shared test fixtures for E2E tests."""
 
+import atexit
 import contextlib as _contextlib
 import hashlib as _hashlib
 import logging
-import atexit
 import os
 import re as _re
 import shutil as _shutil
@@ -603,6 +603,24 @@ def _guard_real_shell_config():
 _CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER", "AGNES_NO_UPDATE_CHECK")
 
 
+@pytest.fixture
+def chat_setup_off(monkeypatch):
+    from app import switches
+    from src.agent_chat_setup.switch import SWITCH
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == SWITCH else real(name))
+
+
+_AGENT_SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_agent_session(monkeypatch):
+    for name in _AGENT_SESSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _forget_which_embedding_model_was_loaded(monkeypatch):
     monkeypatch.setattr("src.ingest.embeddings._model_name", None)
@@ -737,6 +755,9 @@ def _reset_module_caches():
     Pre-existing flakiness; surfaced by issue #160 PR #168 shifting the
     test bucket distribution on xdist worker gw2.
     """
+    semantic_search = sys.modules.get("src.artifacts.semantic_search")
+    if semantic_search is not None:
+        semantic_search.clear_caches()
     try:
         import app.instance_config as _ic
 
@@ -809,13 +830,10 @@ def _reset_module_caches():
     except ImportError:
         pass
     try:
-        from app.coordination import factory as _coordination_factory
-        from app.services import activity_summary as _act
+        from app.coordination import reset_coordination_for_tests
 
-        if _coordination_factory._instance is not None:
-            for _days in _act.PERIOD_DAYS_CHOICES:
-                _coordination_factory._instance.kv_delete(_act._leaderboard_rows_key(_days))
-    except (ImportError, AttributeError):
+        reset_coordination_for_tests()
+    except ImportError:
         pass
     yield
     try:
@@ -1589,24 +1607,45 @@ def _deterministic_mcp_url_resolver(monkeypatch):
 
     import src.net.mcp_source_url as _m
 
-    _RESERVED_SUFFIXES = (
-        ".example",
-        ".invalid",
-        ".test",
-        ".example.com",
-        ".example.net",
-        ".example.org",
-    )
-
     def _resolver(host: str):
         h = (host or "").lower().rstrip(".")
         if h == "localhost" or h.endswith(".localhost"):
             return ["127.0.0.1"]
-        if h.endswith(_RESERVED_SUFFIXES):
+        if _is_reserved_name(h):
             raise _socket.gaierror(f"Name or service not known: {host}")
         return ["93.184.216.34"]
 
     monkeypatch.setattr(_m, "_default_resolver", _resolver)
+
+
+_RESERVED_SUFFIXES = (
+    ".example",
+    ".invalid",
+    ".test",
+    ".example.com",
+    ".example.net",
+    ".example.org",
+)
+
+
+def _is_reserved_name(host: str) -> bool:
+    return host.endswith(_RESERVED_SUFFIXES)
+
+
+@pytest.fixture(autouse=True)
+def _reserved_names_never_resolve(monkeypatch):
+    import socket as _socket
+
+    real_getaddrinfo = _socket.getaddrinfo
+
+    def _getaddrinfo(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if isinstance(name, str) and _is_reserved_name(name.lower().rstrip(".")):
+            name.encode("idna")
+            raise _socket.gaierror(_socket.EAI_NONAME, f"Name or service not known: {name}")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(_socket, "getaddrinfo", _getaddrinfo)
 
 
 # --------------------------------------------------------------------------
@@ -1678,3 +1717,76 @@ def embedding_endpoint(monkeypatch):
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     yield served, settings
     server.shutdown()
+
+
+@pytest.fixture
+def workdir_mgr(tmp_path: Path):
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from tests._system_db import migrated_system_db
+
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("default")
+    (bundled / ".claude").mkdir()
+    (bundled / ".claude" / "settings.json").write_text("{}")
+    return WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=ChatRepository(migrated_system_db()),
+        bundled_template_dir=bundled,
+        server_url="https://agnes.example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "mkt-sha-1",
+        get_template_status=lambda: None,
+    )
+
+
+@pytest.fixture
+def bound_session(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat import session_identity
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    personas: dict[str, str] = {}
+    monkeypatch.setattr(
+        session_identity,
+        "_scoring_principal",
+        lambda session: {"id": personas[session.id], "email": personas[session.id]},
+    )
+
+    def bind(attempt: str, *, persona: str) -> SimpleNamespace:
+        chat_id = f"{attempt}-chat"
+        personas[chat_id] = persona
+        return SimpleNamespace(
+            id=chat_id,
+            user_email="brain-score-runner@system.local",
+            agent_id=None,
+            acting_user_id=persona,
+            initiator_user_id="admin1",
+            brain_score_run_id="run1",
+            brain_score_attempt_id=attempt,
+        )
+
+    return bind
+
+
+from tests.brain_testing import hidden_reads as _hidden_reads  # noqa: E402
+
+_hidden_reads.install()
+
+
+@pytest.fixture(autouse=True)
+def _brain_reads_skip_hidden_test_data():
+    watcher = _hidden_reads.watch()
+    found = next(watcher)
+    yield
+    problems = list(dict.fromkeys(found))
+    watcher.close()
+    if problems:
+        pytest.fail(
+            "A read of the Brain's tables does not skip hidden test data. Add visible(table) to the query, or "
+            "visible_sql(alias) with with_run(params) for raw SQL (src/brain_testing/visibility.py):\n  "
+            + "\n  ".join(problems),
+            pytrace=False,
+        )

@@ -22,7 +22,6 @@ from src.corporate_memory.open_questions import (
 from src.corporate_memory.retrieval import Embedder, lexical_score
 from src.repositories import memory_question_asks_repo, user_group_members_repo, user_preferences_repo
 
-SWITCH = "memory_question_offers"
 CHAT = "chat"
 INBOX = "inbox"
 WEEKLY_ASKS = 3
@@ -56,7 +55,7 @@ def offers_on() -> bool:
 
     from app.chat.user_memory import chat_user_memory_available
 
-    return bool(switch_value("corporate_memory_v2")) and bool(switch_value(SWITCH)) and chat_user_memory_available()
+    return bool(switch_value("corporate_memory_v2")) and chat_user_memory_available()
 
 
 def wants_offers(user: Mapping[str, Any]) -> bool:

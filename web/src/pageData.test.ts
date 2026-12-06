@@ -15,7 +15,7 @@ const SETTINGS = {
   memory: true,
   watches: false,
   personal_agent: false,
-  personal_agent_href: '/me/personal-agent',
+  personal_agent_href: '/me/artifact-updates',
   inbox: true,
 }
 

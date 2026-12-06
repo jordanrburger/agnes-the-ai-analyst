@@ -4,6 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.chat.profiles import live_profile
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import organization_capture_available
 
@@ -13,10 +14,9 @@ logger = logging.getLogger(__name__)
 def chat_user_memory_available() -> bool:
     try:
         from app.instance_config import get_agent_profiles_enabled
-        from app.switches import switch_value
         from src.repositories import use_pg
 
-        return bool(switch_value("chat_user_memory")) and bool(use_pg()) and bool(get_agent_profiles_enabled())
+        return bool(use_pg()) and bool(get_agent_profiles_enabled())
     except Exception:
         logger.exception("chat user memory: availability could not be resolved; treating it as unavailable")
         return False
@@ -37,6 +37,25 @@ def user_memory_page_visible(user: dict[str, Any] | None, *, resync: bool = True
         return False
 
 
+def _merged_into(merged_id: str, survivor_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, account_merges_repo
+
+    try:
+        return account_merges_repo().merged_into(merged_id) == survivor_id
+    except RequiresPostgresBackend:
+        return False
+    except Exception:
+        logger.exception("chat user memory: the merge record could not be read; refusing")
+        return False
+
+
+def _subject_of(user: dict[str, Any], claims: dict[str, Any]) -> str | None:
+    user_id, subject = str(user.get("id")), str(claims.get("sub"))
+    if user_id == subject or _merged_into(subject, user_id):
+        return user_id
+    return None
+
+
 def _token_claims(authorization: str) -> dict[str, Any]:
     from app.auth.jwt import verify_token
     from app.auth.pat_resolver import resolve_token_to_user
@@ -55,9 +74,10 @@ def _token_claims(authorization: str) -> dict[str, Any]:
         return {}
     if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES):
         return {}
-    if str(user.get("id")) != str(claims.get("sub")):
+    subject = _subject_of(user, claims)
+    if subject is None:
         return {}
-    return claims
+    return {**claims, "sub": subject}
 
 
 def _may_chat(user_id: str) -> bool:
@@ -89,6 +109,15 @@ _ORGANIZATION_MESSAGE = (
     "tell them it will be queued for review, never that it is saved or known to everyone."
 )
 
+AUTOPILOT_ORGANIZATION_MESSAGE = (
+    "Sent to the Brain; there is nothing for the user to choose or approve. It is checked within a few minutes "
+    "and, when it is lasting company knowledge the user stated, added to the Brain for everyone who may see it; "
+    "otherwise it is not added. A few facts wait for people instead: if it disagrees with what the Brain says now, "
+    "nothing changes yet and the people behind each version are asked to pick one; one that touches an agreed "
+    "metric or term, or would reach more people than an item does now, waits for a person. Tell the user this in a sentence or two, and never say it is "
+    "already saved, known to everyone, or waiting for a reviewer."
+)
+
 _OUTCOME_MESSAGES = {
     "active": (
         "Saved. The note is active and applies from the user's next conversation; "
@@ -110,7 +139,7 @@ def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_use
     return bool(
         session is not None
         and not memory_audience_is_public(session)
-        and not getattr(session, "profile", None)
+        and not live_profile(session)
         and agent
         and agent.get("deleted_at") is None
         and agent.get("is_default")
@@ -207,7 +236,7 @@ def _local_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None
     except Exception:
         logger.exception("chat user memory: personal token could not be verified")
         return None, "not_a_chat_session", {}
-    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or str(user.get("id")) != str(claims.get("sub")):
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or _subject_of(user, claims) is None:
         return None, "not_a_chat_session", claims
     if (user.get("credential_surface") or "all") not in ("all", "stack"):
         return None, "not_a_chat_session", claims
@@ -239,6 +268,42 @@ _LOCAL_SUGGESTED_MESSAGE = (
     "Suggested for everyone. It is queued for a reviewer and nothing uses it until they approve it; "
     "tell the user it is queued for review, never that it is saved or known to everyone."
 )
+
+
+def brain_decides_alone() -> bool:
+    from src.corporate_memory.autopilot import autopilot_on
+
+    return autopilot_on()
+
+
+def _organization_message(reviewed: str) -> str:
+    return AUTOPILOT_ORGANIZATION_MESSAGE if brain_decides_alone() else reviewed
+
+
+def _send_to_brain(user_id: str, agent: dict[str, Any], written: dict[str, Any]) -> dict[str, Any]:
+    from app.api.agent_memory import MemoryWriteRefused, current_memory_config
+    from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
+    from src.corporate_memory.notebook import notebook_reader
+    from src.repositories import memory_notes_repo
+
+    repo = memory_notes_repo()
+    reader = notebook_reader(agent, user_id)
+    note = repo.get(written["id"], reader=reader)
+    try:
+        if note is None:
+            raise SuggestRefused(409, "memory_not_pending")
+        signal = suggest_memory_note(note=note, user_id=user_id, content=None, cfg=current_memory_config())
+    except SuggestRefused as exc:
+        repo.erase(written["id"], reader=reader)
+        raise MemoryWriteRefused(exc.status_code, exc.code) from exc
+    log_safe(
+        user_id=user_id,
+        action="agent.memory.suggest",
+        resource=f"agent:{agent['id']}",
+        params={"memory_id": written["id"], "surface": "chat", "signal_id": signal["id"], "autopilot": True},
+        result="success",
+    )
+    return {**written, "status": "suggested", "signal_id": signal["id"]}
 
 
 def _refused(exc: Any) -> dict[str, Any]:
@@ -277,7 +342,9 @@ def _remember_from_local(
     except MemoryWriteRefused as exc:
         return _refused(exc)
     message = (
-        _LOCAL_SUGGESTED_MESSAGE if written["status"] == "suggested" else _LOCAL_SAVED_MESSAGE.format(id=written["id"])
+        _organization_message(_LOCAL_SUGGESTED_MESSAGE)
+        if written["status"] == "suggested"
+        else _LOCAL_SAVED_MESSAGE.format(id=written["id"])
     )
     return {"ok": True, **written, "can_suggest": organization_capture_available(), "message": message}
 
@@ -354,9 +421,15 @@ def remember_from_chat(
             scope=(scope or "").strip() or None,
             confirm_line=True,
         )
+        organization = written.get("scope") == "organization"
+        if organization and brain_decides_alone():
+            written = _send_to_brain(caller["user_id"], agent, written)
     except MemoryWriteRefused as exc:
         return _refused(exc)
-    message = _ORGANIZATION_MESSAGE if written.get("scope") == "organization" else _OUTCOME_MESSAGES[written["status"]]
+    if organization:
+        message = _organization_message(_ORGANIZATION_MESSAGE)
+    else:
+        message = _OUTCOME_MESSAGES[written["status"]]
     return {
         "ok": True,
         **written,

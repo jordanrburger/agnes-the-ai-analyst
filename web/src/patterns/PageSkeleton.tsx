@@ -4,7 +4,15 @@ import { usePaneHost } from './PaneHost'
 import { rememberedShape } from './homeShape'
 import './patterns.css'
 
-export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'builder' | 'home'
+export type PageSkeletonKind =
+  | 'page'
+  | 'index'
+  | 'detail'
+  | 'form'
+  | 'prose'
+  | 'builder'
+  | 'home'
+  | 'viewer'
 
 export interface PageSkeletonProps {
   kind?: PageSkeletonKind
@@ -67,35 +75,48 @@ function Field() {
   )
 }
 
+const HOME_ITEMS = 4
+
+function HomeItem() {
+  return (
+    <div className="page-skeleton__home-item">
+      <div className="page-skeleton__home-mark" />
+      <div className="page-skeleton__home-lines">
+        <Bar slot="meta" />
+        <Bar slot="line" />
+        <Bar slot="line" />
+      </div>
+    </div>
+  )
+}
+
 function Home() {
   return (
     <div className="page-skeleton__home">
       <div className="page-skeleton__home-head">
-        <Bar slot="title" height="md" />
+        <div className="page-skeleton__home-title-row">
+          <Bar slot="title" height="lg" />
+          <Bar slot="customize" />
+        </div>
         <Bar slot="date" />
       </div>
       <div className="page-skeleton__home-ask" />
       <div className="page-skeleton__home-chips">
-        {[0, 1].map((chip) => (
+        {[0, 1, 2].map((chip) => (
           <div className="page-skeleton__home-chip" key={chip} />
         ))}
       </div>
       <div className="page-skeleton__home-section">
         <Bar slot="heading" height="md" />
-        <div className="page-skeleton__home-lanes">
-          <div className="page-skeleton__home-tile" data-lane="needs" />
-          <div className="page-skeleton__home-side">
-            <div className="page-skeleton__home-tile" data-lane="side" />
-          </div>
+        <div className="page-skeleton__home-list">
+          {Array.from({ length: HOME_ITEMS }, (_, item) => (
+            <HomeItem key={item} />
+          ))}
         </div>
       </div>
       <div className="page-skeleton__home-section">
         <Bar slot="heading" height="md" />
-        <div className="page-skeleton__home-tiles">
-          {[0, 1, 2, 3].map((tile) => (
-            <div className="page-skeleton__home-tile" key={tile} />
-          ))}
-        </div>
+        <div className="page-skeleton__home-list" data-empty="" />
       </div>
     </div>
   )
@@ -165,6 +186,25 @@ function HomeClassic() {
   )
 }
 
+function Viewer() {
+  return (
+    <div className="page-skeleton__viewer">
+      <div className="page-skeleton__viewer-bar">
+        <SkeletonShape size="icon" />
+        <span className="page-skeleton__viewer-name">
+          <SkeletonText width={100} />
+        </span>
+        <span className="page-skeleton__viewer-actions">
+          <SkeletonShape size="icon" />
+          <SkeletonShape size="icon" />
+          <SkeletonShape size="icon" />
+        </span>
+      </div>
+      <div className="page-skeleton__viewer-canvas" />
+    </div>
+  )
+}
+
 function Body({
   kind,
   single,
@@ -175,6 +215,7 @@ function Body({
   classic: boolean
 }) {
   if (kind === 'home') return classic ? <HomeClassic /> : <Home />
+  if (kind === 'viewer') return <Viewer />
   if (kind === 'detail' && single)
     return (
       <div className="page-skeleton__main">
@@ -258,7 +299,7 @@ export function PageSkeleton({
       <div aria-hidden="true" className={nav ? 'page-skeleton__with-nav' : undefined}>
         {nav && <div className="page-skeleton__nav" />}
         <div className={nav ? 'page-skeleton__article' : undefined}>
-          {!host && kind !== 'home' && <Header />}
+          {!host && kind !== 'home' && kind !== 'viewer' && <Header />}
           <Body kind={kind} single={single} classic={classic} />
         </div>
       </div>

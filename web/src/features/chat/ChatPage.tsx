@@ -16,6 +16,7 @@ import { RecordTitle } from '../../patterns/RecordTitle'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { withAskContext, type AskContext } from '../../patterns/askContext'
 import { LeaveGuard } from '../../patterns/leaveGuard'
+import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
@@ -72,6 +73,7 @@ import {
   useStartOverSend,
   useWorkflowBridge,
   withoutPendingClear,
+  withPrefill,
 } from './useWorkflowBridge'
 import { CLEAR_COMMAND, type StartOverState } from './workflowPropose'
 import { cannotContinue } from './useWorkflowSession'
@@ -82,7 +84,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import { agentPageMenu, openAgentRunDetails, PERSONAL_AGENT_SETTINGS_HREF } from './agentPage'
+import { agentPageMenu, openAgentRunDetails } from './agentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   afterNextPaint,
@@ -130,7 +132,7 @@ import {
   targetFrom,
 } from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
-import { chatErrorCopy } from './errorCopy'
+import { chatErrorCopy, conversationUnreachableCopy, openEngineSetup } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
@@ -169,14 +171,28 @@ import { BackToAgents, ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { AGENT_CONVERSATIONS_UPDATED, reloadRail, sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
+import {
+  continueTopicError,
+  deleteTopicError,
+  topicMenuHead,
+  topicMenuTail,
+  topicTitle,
+} from './topicMenu'
+import { conversationApi } from '../agent-conversation/api'
+import { startTopic } from '../agent-conversation/startTopic'
 import { copyTranscript } from './transcriptExport'
-import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
+import { answerStarted, askNotSentYet, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
 import { useComposerContext } from './useComposerContext'
 import { useBubbleReactions } from './useBubbleReactions'
-import { BubbleActionsProvider, clipExcerpt, type BubbleTarget } from './bubbleActions'
+import {
+  BubbleActionsProvider,
+  clipExcerpt,
+  COPY_ONLY_BUBBLES,
+  type BubbleTarget,
+} from './bubbleActions'
 import { seedComposerDraft, useComposerDraft } from './useComposerDraft'
 import { useArtifactDock } from './useArtifactDock'
 import { useDiscussPrefill } from './useDiscussPrefill'
@@ -264,10 +280,8 @@ export interface ChatPageProps {
   sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
   agentPanel: boolean
-  agentFirstPrompts?: boolean
   agentChatSetup?: boolean
-  agentOpensReady?: boolean
-  quickChoices?: boolean
+  agentTopics?: boolean
   questionOffers?: boolean
   decisionOffers?: boolean
   onCreated: (chatId: string) => void
@@ -277,6 +291,9 @@ export interface ChatPageProps {
   onClearAgent: () => void
   onNewChat: () => void
 }
+
+const LOOKUP_RETRY_FIRST_MS = 1_000
+const LOOKUP_RETRY_MAX_MS = 10_000
 
 const liveConversation = async (
   client: Pick<ReturnType<typeof chatApi>, 'agentConversations'>,
@@ -298,6 +315,7 @@ export const usePaneMainConversation = ({
   profilePending,
   profile,
   onOpen,
+  onUnreachable,
 }: {
   client: Pick<
     ReturnType<typeof chatApi>,
@@ -310,14 +328,18 @@ export const usePaneMainConversation = ({
   profilePending: boolean
   profile: PickerAgent | undefined
   onOpen: (id: string) => void
+  onUnreachable?: (unreachable: boolean) => void
 }) => {
   const [looked, setLooked] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const queryClient = useQueryClient()
   const looking =
     agentRef !== null && (conversations || profiles) && chatId === null && looked !== agentRef
   const open = useRef(onOpen)
+  const unreachable = useRef(onUnreachable)
   useEffect(() => {
     open.current = onOpen
+    unreachable.current = onUnreachable
   })
   useEffect(() => {
     if (!looking || agentRef === null) return
@@ -342,24 +364,34 @@ export const usePaneMainConversation = ({
           return client.ensureMainConversation(agentRef)
         })
       : liveConversation(client, agentRef, profilePending, profile)
+    let retry: ReturnType<typeof setTimeout> | null = null
     found.then(
       (main) => {
         if (cancelled) return
+        unreachable.current?.(false)
         if (main || !profilePending) setLooked(agentRef)
         if (main) open.current(main.session_id)
       },
-      () => {
-        if (!cancelled) setLooked(agentRef)
+      (error: unknown) => {
+        if (cancelled) return
+        const status = errorStatus(error)
+        if (status === 0 || status >= 500) {
+          unreachable.current?.(true)
+          retry = setTimeout(
+            () => setAttempt((n) => n + 1),
+            Math.min(LOOKUP_RETRY_MAX_MS, LOOKUP_RETRY_FIRST_MS * 2 ** Math.min(attempt, 4)),
+          )
+        } else setLooked(agentRef)
       },
     )
     return () => {
       cancelled = true
+      if (retry !== null) clearTimeout(retry)
     }
-  }, [looking, conversations, agentRef, client, profilePending, profile, queryClient])
+  }, [looking, conversations, agentRef, client, profilePending, profile, queryClient, attempt])
   return looking
 }
 
-const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
 const DESIGNER_QUEUED = 'Sends when the designer finishes'
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 const NO_SCHEDULES: readonly ScheduleRow[] = []
@@ -380,6 +412,7 @@ export const ChatPage = ({
   viewer,
   embeddedAgent,
   agentProfiles,
+  agentTopics = false,
   agentConversations,
   conversationPrewarm = false,
   backgroundRuns = false,
@@ -400,10 +433,7 @@ export const ChatPage = ({
   sendWhileAnswering = false,
   voice,
   agentPanel,
-  agentFirstPrompts = false,
   agentChatSetup = false,
-  agentOpensReady = false,
-  quickChoices = false,
   questionOffers = false,
   decisionOffers = false,
   onCreated,
@@ -437,6 +467,7 @@ export const ChatPage = ({
   const contextDiscard = useRef(composerContext.discard)
   const lockedRef = useRef(false)
   const [renaming, setRenaming] = useState(false)
+  const [deletingTopic, setDeletingTopic] = useState(false)
   const [tool, setTool] = useState<UploadAction | null>(null)
   const sidePane = useSidePane()
   const { open: openSidePane, close: closeSidePane } = sidePane
@@ -515,7 +546,6 @@ export const ChatPage = ({
       (!lookupThread ||
         (!rail.isPending && (railRow !== undefined || !topicsOn || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
-  const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
     mutationFn: (body: { title?: string; closed?: boolean }) =>
       client.patchTopic(chatId ?? '', body),
@@ -708,14 +738,16 @@ export const ChatPage = ({
   const identityPending = chatId !== null && !row && !railRow && sessions.isPending
   const askedFirst = lastUserText(session.state)
   const askedTitle = handoff ?? (askedFirst.length === 1 ? askedFirst[0] : undefined)
-  const knownTitle =
-    session.state.title ??
-    topic.data?.title ??
-    row?.title ??
-    sessionTitle ??
-    (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined)
-  const title = knownTitle ?? 'Untitled chat'
-  const headerTitle = knownTitle ?? (titlePending ? '' : title)
+  const knownTitle = isTopic
+    ? (session.state.title ?? topic.data?.title ?? row?.title ?? undefined)
+    : (session.state.title ??
+      topic.data?.title ??
+      row?.title ??
+      sessionTitle ??
+      (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined))
+  const untitledTopic = isTopic && !knownTitle && topic.data !== undefined
+  const title = untitledTopic ? topicTitle(null) : (knownTitle ?? 'Untitled chat')
+  const headerTitle = untitledTopic ? title : (knownTitle ?? (titlePending ? '' : title))
   const topicClosed = isTopic && !!topic.data?.closed_at
   const history = useMemo(() => lastUserText(session.state), [session.state])
   const hasTurns = session.state.items.some((item) => item.kind === 'message')
@@ -915,9 +947,9 @@ export const ChatPage = ({
     !agentProfiles ||
     (threadKnown && (runsAgent !== null || isTopic || chatId === null) && !session.loading)
   useHostRequest(host?.showRun, (request) => showRunHere(request.id), runsReady)
-  const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const agentWorking =
-    session.state.turnInFlight || runCards.views.some((view) => view.entry.type === 'live')
+    (session.state.turnInFlight && !askNotSentYet(session.state)) ||
+    runCards.views.some((view) => view.entry.type === 'live')
   const headerAgent = pageAgent ? withLiveWork(pageAgent, agentWorking) : null
   const pageLine =
     headerAgent && !isTopic ? statusLine(headerAgent, pageSummary, new Date(), false) : null
@@ -943,7 +975,12 @@ export const ChatPage = ({
   const replyTo = useCallback(
     (target: BubbleTarget) => {
       flushSync(() =>
-        setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label }),
+        setReply({
+          turnId: target.turnId,
+          text: clipExcerpt(target.text),
+          author: target.own ? 'yourself' : agent.label,
+          ...(target.own ? { own: true } : {}),
+        }),
       )
       textareaRef.current?.focus()
     },
@@ -962,7 +999,7 @@ export const ChatPage = ({
   const startOverState: StartOverState =
     chatId === null || readOnly || !talkedSinceClear(session.state.items)
       ? 'empty'
-      : busy || session.state.turnInFlight
+      : session.state.turnInFlight
         ? 'busy'
         : 'ready'
   useReportStartOver(workflow, proposeEdits, startOverState)
@@ -988,7 +1025,20 @@ export const ChatPage = ({
   useEffect(() => {
     if (connectionAgent) reportConnection?.(connectionAgent, canConnect)
   }, [connectionAgent, canConnect, reportConnection])
-  useHostRequest(canConnect ? host?.connectionPick : null, () => setTool('connection'))
+  const pickRequest = host?.connectionPick
+  useHostRequest(canConnect && !pickRequest?.sourceId ? pickRequest : null, () =>
+    setTool('connection'),
+  )
+  useHostRequest(pickRequest?.sourceId ? pickRequest : null, ({ sourceId, fixHref }) => {
+    if (!sourceId || !agentChatSetup || readOnly) {
+      if (fixHref) (sameOriginParent() ?? window).location.assign(fixHref)
+      return
+    }
+    session
+      .ensureChat()
+      .then((sessionId) => chatConnectionsClient.card({ sourceId }, sessionId))
+      .then(picked.add, () => toast.error('The sign-in could not be shown in the chat. Try again.'))
+  })
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -1110,7 +1160,7 @@ export const ChatPage = ({
     client,
     chatId,
     sessions: sessions.data,
-    ready: !session.loading && active && host?.revealed !== false,
+    ready: host === null && !session.loading && active,
     quiet: () => !draft.value.trim() && !session.state.turnInFlight,
   })
 
@@ -1160,6 +1210,12 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onCardSend: (text: string) => {
+      const from = session.currentChatId()
+      afterAppSaved(() => {
+        if (session.currentChatId() === from) session.sendFromCard(text)
+      })
+    },
     onResend: (text: string) => afterAppSaved(() => session.send(text)),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
@@ -1314,10 +1370,9 @@ export const ChatPage = ({
   const mode = landingMode({ workflow, embeddedAgent, started: started || handingOff })
   const showLanding = mode !== 'none'
   const firstPromptsAgent =
-    agentFirstPrompts && embeddedAgent !== null && !started && !handingOff && !showLanding
-      ? embeddedProfile
-      : null
+    embeddedAgent !== null && !started && !handingOff && !showLanding ? embeddedProfile : null
 
+  const [mainUnreachable, setMainUnreachable] = useState(false)
   const lookingForMain = usePaneMainConversation({
     client,
     chatId,
@@ -1330,6 +1385,7 @@ export const ChatPage = ({
       draft.claim(id)
       onCreated(id)
     },
+    onUnreachable: setMainUnreachable,
   })
   const modelChoice = useModelChoice({
     client,
@@ -1348,6 +1404,11 @@ export const ChatPage = ({
     streaming: session.state.turnInFlight,
     off: readOnly || paused || agentsPending || lookingForMain,
   })
+  const modelAsking = modelChoice.asking !== null
+  const cancelModelSwitch = modelChoice.cancel
+  useEffect(() => {
+    if (session.state.turnInFlight && modelAsking) cancelModelSwitch()
+  }, [session.state.turnInFlight, modelAsking, cancelModelSwitch])
   useEffect(() => {
     modelRef.current = modelChoice
   })
@@ -1397,18 +1458,18 @@ export const ChatPage = ({
     (card) => card.kind !== 'admin_change' && card.decision === null,
   )
   const signInBlocked = readOnly || paused || session.state.turnInFlight
-  const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
+  const signedInSource = historyPainted && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({
     chatId,
-    items: session.state.items,
+    items: picked.state.items,
     blocked: true,
-    send: session.send,
+    send: session.sendFromCard,
   })
   signInLive.current = {
     chatId,
-    items: session.state.items,
+    items: picked.state.items,
     blocked: signInBlocked,
-    send: session.send,
+    send: session.sendFromCard,
   }
   useEffect(() => {
     if (!chatId || !signedInSource) return
@@ -1461,16 +1522,16 @@ export const ChatPage = ({
       ? cardDecisions.decisions
       : null
   const decisionsBlocked = signInBlocked || cardsOpen
-  const decisionsReady = historyPainted && !busy && !decisionsBlocked ? decisionsWaiting : null
+  const decisionsReady = historyPainted && !decisionsBlocked ? decisionsWaiting : null
   const decisionsLive = useRef({
     blocked: true,
-    send: session.send,
+    send: session.sendFromCard,
     agentId: boundAgentId,
     maxChars: messageMaxChars,
   })
   decisionsLive.current = {
     blocked: decisionsBlocked,
-    send: session.send,
+    send: session.sendFromCard,
     agentId: boundAgentId,
     maxChars: messageMaxChars,
   }
@@ -1747,11 +1808,12 @@ export const ChatPage = ({
     ready: !session.loading,
     take: workflowBridge.takeAsk,
     prefill: (text) => {
-      setDraft(text)
+      const next = withPrefill(draft.value, text)
+      setDraft(next)
       requestAnimationFrame(() => {
         const box = textareaRef.current
         box?.focus()
-        box?.setSelectionRange(text.length, text.length)
+        box?.setSelectionRange(next.length, next.length)
       })
     },
     send: (text) => sendToDesigner(text),
@@ -1794,7 +1856,7 @@ export const ChatPage = ({
     toast.success(
       detail.tellAdmins ? 'Thanks. The admins got your report.' : 'Thanks for the feedback.',
     )
-    if (detail.fix && !readOnly && !paused && !busy) session.send(fixRequest(detail))
+    if (detail.fix && !readOnly && !paused) session.sendFromCard(fixRequest(detail))
   }
 
   const lastQuestion = history[history.length - 1]
@@ -1812,39 +1874,77 @@ export const ChatPage = ({
       : picked.state
 
   const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
+  const topicsChanged = () => {
+    void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
+    reloadRail()
+    document.dispatchEvent(new CustomEvent(AGENT_CONVERSATIONS_UPDATED))
+  }
+  const openMainConversation = () => {
+    const main = rail.data?.find((r) => r.agent_id === agentId)
+    if (main) onOpen(main.session_id)
+    else host?.onSession(null, false)
+  }
+  const deleteTopic = useMutation({
+    mutationFn: () => conversationApi.deleteTopic(chatId ?? ''),
+    onSuccess: () => {
+      setDeletingTopic(false)
+      topicsChanged()
+      openMainConversation()
+    },
+    meta: { success: 'Topic deleted.', errorShownInline: true },
+  })
+  const continueTopic = useMutation({
+    mutationFn: (turnId: string) => conversationApi.continueTopic(chatId ?? '', turnId),
+    onSuccess: (created) => {
+      topicsChanged()
+      onOpen(created.session_id, true)
+    },
+    onError: (error) => toast.warning(continueTopicError(error)),
+    meta: { success: 'Topic started from that answer.', errorShownInline: true },
+  })
+  const canContinueTopic =
+    agentTopics &&
+    agentId !== undefined &&
+    chatId !== null &&
+    (threadKind === 'main' || threadKind === 'topic')
+  const topicMenu = {
+    topicsOn: agentTopics && agentId !== undefined && chatId !== null,
+    kind: threadKind,
+    closed: topicClosed,
+    onNew: () =>
+      void startTopic(agentId ?? '', (created) => {
+        topicsChanged()
+        onOpen(created.session_id, true)
+      }),
+    onRename: () => setRenaming(true),
+    onDone: () =>
+      patchTopic.mutate(
+        { closed: true },
+        {
+          onSuccess: () => {
+            topicsChanged()
+            openMainConversation()
+          },
+          onError: (error) =>
+            toast.warning(
+              topicErrorMessage(error, 'The topic could not be marked done. Try again.'),
+            ),
+        },
+      ),
+    onDelete: () => setDeletingTopic(true),
+    onMain: openMainConversation,
+  }
   const pageMenu = host && pageAgent ? agentPageMenu(pageAgent, host.actions) : []
   const menuItems: OverflowMenuItem[] = chatId
     ? [
+        ...topicMenuHead(topicMenu),
         ...collab.items,
-        ...(isTopic && !topicClosed
-          ? [
-              { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
-              {
-                label: 'Mark done',
-                onSelect: () =>
-                  patchTopic.mutate(
-                    { closed: true },
-                    {
-                      onError: (error) =>
-                        toast.warning(
-                          topicErrorMessage(
-                            error,
-                            'The topic could not be marked done. Try again.',
-                          ),
-                        ),
-                    },
-                  ),
-              },
-            ]
-          : []),
         {
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
-        ...(personal && !panelInParent
-          ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
-          : []),
         ...pageMenu.map((item, i) => (i === 0 ? { ...item, separator: true } : item)),
+        ...topicMenuTail(topicMenu),
       ]
     : pageMenu
   const menu =
@@ -1856,7 +1956,6 @@ export const ChatPage = ({
     brand: agent.label,
     client,
     memory: userMemory?.on === true,
-    quickChoices,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAdminChange: session.decideAdminChange,
@@ -1897,7 +1996,8 @@ export const ChatPage = ({
       onEscape={shortcuts.arm}
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
-      busy={busy}
+      working={session.state.turnInFlight && !askNotSentYet(session.state)}
+      busy={false}
       sendWhileAnswering={sendWhileAnswering || proposeEdits}
       readOnly={readOnly}
       paused={paused}
@@ -1916,6 +2016,8 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
+      canMentionAgents={discuss.subject === null && !isArtifactBound(row)}
+      selfAgentId={agentId ?? landingAgent?.id ?? embeddedIdentity?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}
@@ -1955,12 +2057,8 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
-      model={
-        <>
-          <ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />
-          <ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />
-        </>
-      }
+      approvals={<ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />}
+      model={<ModelPicker choice={modelChoice} busy={session.state.turnInFlight} />}
       call={
         target ? (
           <CallButton
@@ -2178,6 +2276,7 @@ export const ChatPage = ({
                       embeddedAgent,
                       title: headerTitle,
                       agentLabel: agent.label,
+                      topic: isTopic,
                     })
               }
               showChip={
@@ -2222,6 +2321,8 @@ export const ChatPage = ({
                         agentId={panelAgent}
                         currentId={chatId}
                         onPick={(item) => onOpen(item.id, !item.live)}
+                        topicsOn={agentTopics}
+                        onPickTopic={(sessionId) => onOpen(sessionId, true)}
                       />
                     )}
                     {chatId && !lookNext && (
@@ -2396,7 +2497,11 @@ export const ChatPage = ({
           }
           body={
             contentLoading && !handingOff ? (
-              <ChatLoading />
+              <ChatLoading
+                notice={
+                  lookingForMain && mainUnreachable ? conversationUnreachableCopy(brand) : null
+                }
+              />
             ) : mode === 'designer' ? (
               <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
                 <DesignerLanding
@@ -2476,6 +2581,12 @@ export const ChatPage = ({
               </div>
             ) : (
               <Transcript
+                onSetupEngine={admin ? openEngineSetup : null}
+                onContinueTopic={
+                  canContinueTopic ? (turnId) => continueTopic.mutate(turnId) : undefined
+                }
+                onOpenContinuedSource={(continued) => onOpen(continued.sourceSessionId, true)}
+                answerBubbles={embeddedAgent !== null}
                 chatKey={chatId}
                 state={handingOff && handoffState ? handoffState : shownState}
                 waitingLabel={
@@ -2495,13 +2606,13 @@ export const ChatPage = ({
                   session.resend(clientMsgId)
                 }}
                 onDiscard={session.discard}
-                onContinue={readOnly ? null : () => session.send('continue')}
+                onContinue={readOnly ? null : () => session.sendFromCard('continue')}
+                pluginCheck={readOnly ? null : session.pluginCheck}
                 onFeedback={feedback}
                 onAskAgain={askAgain}
                 onAskAgainMessage={readOnly ? null : session.askAgain}
                 notes={{ client, chatId, agentId: agentId ?? null }}
                 suggest={suggest}
-                setupChoices={agentChatSetup && !agentOpensReady}
                 citations={{ onOpen: citationPane.open }}
                 documentPreview={{
                   open: documentPane.open,
@@ -2513,8 +2624,8 @@ export const ChatPage = ({
                 runCardApi={api}
                 onRunDetails={openRunFacts}
                 pinToHome={pinToHome ? pinHome : undefined}
-                onBadAnswer={quickChoices ? badAnswer : undefined}
-                canFixAnswer={!readOnly && !paused && !busy}
+                onBadAnswer={badAnswer}
+                canFixAnswer={!readOnly && !paused}
                 resultOnly={proposeEdits}
                 artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
                 scheduleProposals={scheduleProposalsClient}
@@ -2522,6 +2633,7 @@ export const ChatPage = ({
                 conversationalAgents={conversationalAgentsClient}
                 chatConnections={chatConnectionsClient}
                 workflowRunCards={workflowRunCardClient}
+                readPrivateDocumentQuery={client.privateDocumentQuery}
                 packageAccess={packageAccessClient}
                 fileChips={
                   chatId
@@ -2639,6 +2751,23 @@ export const ChatPage = ({
           {(contentLoading || !showLanding) && composer}
         </ChatStage>
         {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}
+        {deletingTopic && (
+          <ConfirmAction
+            open
+            title="Delete this topic?"
+            body={`“${title}” and its messages are deleted for good. To keep them, mark the topic done instead.`}
+            confirmLabel="Delete topic"
+            cancelLabel="Cancel"
+            tone="danger"
+            busy={deleteTopic.isPending}
+            error={deleteTopic.error ? deleteTopicError(deleteTopic.error) : undefined}
+            onCancel={() => {
+              deleteTopic.reset()
+              setDeletingTopic(false)
+            }}
+            onConfirm={() => deleteTopic.mutate()}
+          />
+        )}
         {renaming && (
           <RenameTopicDialog
             open
@@ -2662,7 +2791,9 @@ export const ChatPage = ({
   )
   return (
     <StopAskingContext.Provider value={approvalLevel.stopAsking}>
-      <BubbleActionsProvider value={bubbles}>{page}</BubbleActionsProvider>
+      <BubbleActionsProvider value={bubbles ?? (readOnly ? COPY_ONLY_BUBBLES : null)}>
+        {page}
+      </BubbleActionsProvider>
     </StopAskingContext.Provider>
   )
 }

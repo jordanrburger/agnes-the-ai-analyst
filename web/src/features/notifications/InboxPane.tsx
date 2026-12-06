@@ -25,6 +25,7 @@ export interface InboxPaneProps {
   fullScreen: boolean
   agentProfiles: boolean
   now: Date
+  find?: string
   onClose: () => void
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
@@ -67,6 +68,7 @@ export function InboxPane({
   fullScreen,
   agentProfiles,
   now,
+  find,
   onClose,
   onOpenPage,
   onMarkRead,
@@ -213,7 +215,13 @@ export function InboxPane({
               message="This notification is not in your Inbox any more, or it is further down the list."
             />
           ) : nativeHref ? (
-            <div style={{ padding: fullScreen ? '16px 0' : '20px 24px' }}>
+            <div
+              style={{
+                padding: fullScreen
+                  ? '16px max(16px, env(safe-area-inset-left, 0px))'
+                  : '20px 24px',
+              }}
+            >
               <PaneHostContext.Provider value={host}>
                 <NativePage
                   href={nativeHref}
@@ -257,6 +265,7 @@ export function InboxPane({
               now={now}
               onMarkRead={onMarkRead}
               onRemove={onRemove}
+              find={find}
               onViewDetails={setDetailsId}
               onOpenPage={onOpenPage}
               onLeave={onLeave}

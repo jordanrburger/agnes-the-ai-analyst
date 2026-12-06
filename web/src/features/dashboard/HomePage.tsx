@@ -25,7 +25,7 @@ import { authorizeHref } from '../my-connections/ConnectionCard'
 import type { ConnectionSource } from '../my-connections/api'
 import { toolHref } from '../my-connections/toolCard'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
-import { DayPanelProvider } from './DayPanel'
+import { DayPanelProvider } from './DayPanelProvider'
 import { AskPrompts } from '../../patterns/AskBar'
 import { artifactStarters } from './artifactStarters'
 import { Triage, TriageWeek, WhatsNext, WorkspaceSection } from './UpNext'
@@ -50,7 +50,8 @@ import {
 import { InboxMark } from '../notifications/InboxMark'
 import { ALL_ARTIFACTS_HREF } from '../artifacts-filters/rememberedPlace'
 import { CustomizeLink, TodaySources } from './HomeCustomize'
-import { AddTileDialog, Tiles } from './Tiles'
+import { AddTileDialog } from './AddTileDialog'
+import { Tiles } from './Tiles'
 import { lastHomeShape, useRememberHome } from './lastShape'
 import {
   isDefaultLayout,
@@ -70,6 +71,7 @@ import {
   type HomeLayout,
   type HomeSection,
 } from './homeLayout'
+import { currentBrand } from '../../brand'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -172,11 +174,12 @@ export function tasksGroup(summary: HomeSummary): DayGroup {
   )
 }
 
-export function useNoData(client: Client, home: ReturnType<typeof useHomeSummary>): boolean {
+function useNoData(client: Client, home: ReturnType<typeof useHomeSummary>, isAdmin: boolean) {
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const tables = useQuery({
     queryKey: ['home-dashboard', 'tables'],
     queryFn: client.tables,
+    enabled: !isAdmin,
     staleTime: 5 * 60_000,
   })
   return seesNoData({
@@ -434,8 +437,8 @@ function NewForYou({ client, unread }: { client: Client; unread?: number }) {
   )
 }
 
-export function NoDataYet({ askHref }: { askHref: string }) {
-  return (
+export function NoDataYet({ askHref, numbers }: { askHref: string; numbers?: ReactNode }) {
+  const empty = (
     <LandingEmpty
       title="You don’t have access to any data yet"
       action={
@@ -447,6 +450,13 @@ export function NoDataYet({ askHref }: { askHref: string }) {
       Your admin decides which data each team can use. Ask for access and you can start asking
       questions as soon as it’s granted.
     </LandingEmpty>
+  )
+  if (!numbers) return empty
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-6">
+      {empty}
+      {numbers}
+    </div>
   )
 }
 
@@ -539,7 +549,7 @@ function StartHereArea({
         mark={<Bot size={18} />}
         title="Set up an agent"
         hint="An assistant that does a recurring job for you"
-        href="/agents?view=templates"
+        href="/agents"
       />
     ),
     pin: (
@@ -583,7 +593,7 @@ export function HomeBlocks({
   onLayout,
   onTrack,
   onAsk,
-  brand = 'Agnes',
+  brand = currentBrand().full,
   viewer,
 }: {
   client: Client
@@ -603,7 +613,7 @@ export function HomeBlocks({
   const { summary } = home
   const { features } = client
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
-  const noData = useNoData(client, home)
+  const noData = useNoData(client, home, isAdmin)
   const meetingGroup = dayGroups(summary, layout)[0]
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
@@ -717,9 +727,7 @@ export function HomeBlocks({
       recentArtifacts(artifacts.data ?? []).length > 0,
     ),
   }
-  const numbersEntry = features.guidedAdd
-    ? items.find((item) => item.key === 'numbers' && fill.numbers === 'empty')
-    : undefined
+  const numbersEntry = items.find((item) => item.key === 'numbers' && fill.numbers === 'empty')
   const steps = startSteps({
     features,
     canAsk: !!onAsk,
@@ -752,7 +760,7 @@ export function HomeBlocks({
     leadRef,
     viewer,
   )
-  if (blocked) return <NoDataYet askHref={askHref} />
+  if (blocked) return <NoDataYet askHref={askHref} numbers={blocks.numbers} />
   const guess = latch === null && !editing ? remembered : undefined
   const guessed =
     guess?.kind === 'start' && guess.steps.length > 0 && isDefaultLayout(layout) ? guess : undefined
@@ -843,7 +851,7 @@ export function HomeColumn({
   editing = false,
   onLayout,
   onTrack,
-  brand = 'Agnes',
+  brand = currentBrand().full,
 }: {
   api: ApiClient
   client: Client
@@ -859,7 +867,7 @@ export function HomeColumn({
   const now = useNow()
   const { summary } = home
   const { features } = client
-  const noData = useNoData(client, home)
+  const noData = useNoData(client, home, isAdmin)
   const pinned = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const chats = useQuery({
     queryKey: RAIL_SESSIONS_KEY,
@@ -883,7 +891,6 @@ export function HomeColumn({
     [dayGroups(summary, layout)[0], tasksGroup(summary)].some(
       (group) => group?.state === 'ready' && group.items.length > 0,
     ) || recentArtifacts(ownArtifacts.data ?? []).length > 0
-  if (noData && !isAdmin && !hasWork) return <NoDataYet askHref={askHref} />
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
   const blocks: Partial<Record<HomeSection, ReactNode>> = {
     numbers: on('numbers') ? (
@@ -913,6 +920,8 @@ export function HomeColumn({
     triage: on('triage') && isAdmin ? <WorkspaceSection /> : null,
     pickup: on('pickup') ? <PickUp client={client} onAsk={onTrack} column /> : null,
   }
+  if (noData && !isAdmin && !hasWork)
+    return <NoDataYet askHref={askHref} numbers={blocks.numbers} />
   const items = columnOrder(layout).flatMap((key) => {
     const node = blocks[key]
     return node ? [{ key, label: sectionLabel(key), width: 'full' as const, node }] : []

@@ -14,6 +14,8 @@ import {
   WORKFLOW_SAVED_MESSAGE,
   WORKFLOW_TURN_END_MESSAGE,
 } from './designer'
+import userEvent from '@testing-library/user-event'
+import { DOCK_STORAGE_KEY } from './designerDock'
 import { DEFINITION_V2, SHOW, WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch, type Handler } from './testing/harness'
 
@@ -60,9 +62,14 @@ function post(
 }
 
 const designer = () => screen.queryByRole('dialog', { name: 'Designer' })
-const bubble = () => screen.queryByRole('button', { name: 'Ask the designer' })
+const bubble = () =>
+  screen.queryByRole('button', { name: 'Continue: this conversation' }) ??
+  screen.queryByRole('button', { name: /^Ask the designer/ })
 
-async function openFrame(path = `${PAGE}?designer=1`, overrides: Record<string, Handler> = {}) {
+async function openFrame(
+  path = `${PAGE}?tab=diagram&designer=1`,
+  overrides: Record<string, Handler> = {},
+) {
   const view = renderAt(path, { ...EDITING, ...overrides })
   const region = await screen.findByRole('dialog', { name: 'Designer' })
   const frame = region.querySelector('iframe')!
@@ -87,7 +94,7 @@ const proposal = (ops: unknown[], baseVersion = 2) => ({
 
 describe('Designer entry', () => {
   it('is offered to an editor in the header menu and as a bubble on the diagram', async () => {
-    renderAt(PAGE, EDITING)
+    renderAt(`${PAGE}?tab=diagram`, EDITING)
     const trigger = await screen.findByRole('button', { name: 'More actions for Support watch' })
     trigger.focus()
     fireEvent.keyDown(trigger, { key: 'Enter' })
@@ -102,7 +109,7 @@ describe('Designer entry', () => {
     ['a trashed workflow', { artifact_status: 'trashed' }],
     ['a service workflow for someone who is not an admin', { instance: true }],
   ])('is hidden for %s, even through a forged address', async (_name, patch) => {
-    const view = renderAt(`${PAGE}?designer=1&ask=notify`, {
+    const view = renderAt(`${PAGE}?tab=diagram&designer=1&ask=notify`, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, ...patch }),
     })
     await screen.findAllByText(/Support watch|Readiness/)
@@ -112,24 +119,55 @@ describe('Designer entry', () => {
     expect(document.querySelector('iframe')).toBeNull()
   })
 
-  it('opens the Diagram tab with the designer open from its address, and minimizes and closes it', async () => {
+  it('opens the Diagram tab with the designer open from its address, and hides it keeping the conversation', async () => {
     const { view, region } = await openFrame(`${PAGE}?tab=runs&designer=1`)
     expect(view.router.state.location.searchStr).toBe('')
     expect(region.querySelector('iframe')?.getAttribute('src')).toBe(
       `/chat?embedded=1&workflow=${WF_ID}&propose=1`,
     )
-    fireEvent.keyDown(within(region).getByRole('button', { name: 'Close the designer' }), {
-      key: 'Escape',
-    })
+    expect(within(region).queryByRole('button', { name: /Close|Minimize/ })).toBeNull()
+    fireEvent.keyDown(within(region).getByRole('button', { name: 'Hide' }), { key: 'Escape' })
     expect(designer()).toBeNull()
     expect(document.querySelector('iframe')).not.toBeNull()
+    expect(bubble()).toHaveAccessibleName('Continue: this conversation')
     fireEvent.click(bubble()!)
-    fireEvent.click(screen.getByRole('button', { name: 'Minimize the designer' }))
-    expect(document.querySelector('iframe')).not.toBeNull()
-    fireEvent.click(bubble()!)
-    fireEvent.click(screen.getByRole('button', { name: 'Close the designer' }))
-    expect(document.querySelector('iframe')).toBeNull()
+    const frame = document.querySelector('iframe')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide' }))
+    expect(document.querySelector('iframe')).toBe(frame)
     expect(bubble()).not.toBeNull()
+  })
+
+  it('pins the designer to the window bottom, keeps that room free on the page and moves in the same frame', async () => {
+    window.localStorage.removeItem(DOCK_STORAGE_KEY)
+    const { region, frame } = await openFrame()
+    const seam = () => screen.queryByRole('separator', { name: 'Resize the designer' })
+    const pinned = region.parentElement!
+    const room = () => document.querySelector<HTMLElement>('[aria-hidden="true"].tw\\:shrink-0')
+    const before = Number(seam()!.getAttribute('aria-valuenow'))
+    expect(pinned.className).toContain('tw:fixed')
+    expect(pinned.style.bottom).toBe('0px')
+    expect(pinned.style.height).toBe(`${before}px`)
+    expect(room()!.style.height).toBe(`${before}px`)
+    fireEvent.keyDown(seam()!, { key: 'ArrowUp' })
+    expect(Number(seam()!.getAttribute('aria-valuenow'))).toBe(before + 16)
+    expect(pinned.style.height).toBe(`${before + 16}px`)
+    expect(room()!.style.height).toBe(`${before + 16}px`)
+    expect(JSON.parse(window.localStorage.getItem(DOCK_STORAGE_KEY)!)).toMatchObject({
+      height: before + 16,
+    })
+    const place = async (name: RegExp) => {
+      await userEvent.click(within(region).getByRole('button', { name: 'Conversation options' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name }))
+    }
+    await place(/Pop out as a window/)
+    expect(seam()).toBeNull()
+    expect(pinned.style.height).toBe('')
+    expect(region.className).toContain('tw:fixed')
+    expect(document.querySelector('iframe')).toBe(frame)
+    await place(/Move to bottom/)
+    expect(seam()).not.toBeNull()
+    expect(document.querySelector('iframe')).toBe(frame)
+    window.localStorage.removeItem(DOCK_STORAGE_KEY)
   })
 })
 
@@ -147,7 +185,6 @@ describe('Designer conversations', () => {
 
   it('starts over in the same conversation once there is something to forget', async () => {
     const { region } = await openFrame()
-    expect(within(region).queryByRole('button', { name: /New conversation/ })).toBeNull()
     expect(within(region).queryByRole('button', { name: /earlier conversation/ })).toBeNull()
     expect(startOver(region)).toHaveAttribute('aria-disabled', 'true')
     tell(region, 'busy')
@@ -167,7 +204,7 @@ describe('Designer conversations', () => {
 
   it('hands the first message of a new workflow to its frame, never in the address', async () => {
     handFirstAsk(WF_ID, 'Every Monday, tell finance')
-    renderAt(PAGE, EDITING)
+    renderAt(`${PAGE}?tab=diagram`, EDITING)
     const region = await screen.findByRole('dialog', { name: 'Designer' })
     expect(src(region)).toBe(FRAME)
     const frame = region.querySelector('iframe')!
@@ -203,7 +240,7 @@ describe('Ask the designer', () => {
 
   it('opens the designer with the message in the chat composer and drops it from the address', async () => {
     window.sessionStorage.clear()
-    const { view, frame } = await openFrame(`${PAGE}?designer=1&ask=notify`)
+    const { view, frame } = await openFrame(`${PAGE}?tab=diagram&designer=1&ask=notify`)
     expect(composerText(frame)).toBe('Change the step “Notify” (`notify`): ')
     expect(view.router.state.location.searchStr).not.toContain('ask')
   })
@@ -212,7 +249,7 @@ describe('Ask the designer', () => {
     const { view, frame } = await openFrame()
     const told = vi.spyOn(frame.contentWindow!, 'postMessage')
     post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
-    await act(() => view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await act(() => view.router.navigate({ href: `${PAGE}?tab=diagram&designer=1&ask=notify` }))
     await waitFor(() =>
       expect(told).toHaveBeenCalledWith(
         {
@@ -229,21 +266,24 @@ describe('Ask the designer', () => {
     expect(composerText(frame)).toBeNull()
   })
 
-  it('hands an ask to a designer reopened after it was closed, though numbering restarts', async () => {
+  it('hands an ask to a designer reopened after it was hidden, in the same frame', async () => {
     const first = await openFrame()
     const firstTold = vi.spyOn(first.frame.contentWindow!, 'postMessage')
     post(first.frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
-    await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await act(() =>
+      first.view.router.navigate({ href: `${PAGE}?tab=diagram&designer=1&ask=notify` }),
+    )
     await waitFor(() => expect(firstTold).toHaveBeenCalled())
-    fireEvent.click(screen.getByRole('button', { name: 'Close the designer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hide' }))
     fireEvent.click(bubble()!)
     const frame = screen.getByRole('dialog', { name: 'Designer' }).querySelector('iframe')!
-    const told = vi.spyOn(frame.contentWindow!, 'postMessage')
-    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
-    await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    expect(frame).toBe(first.frame)
+    await act(() =>
+      first.view.router.navigate({ href: `${PAGE}?tab=diagram&designer=1&ask=notify` }),
+    )
     await waitFor(() =>
-      expect(told).toHaveBeenCalledWith(
-        expect.objectContaining({ type: WORKFLOW_ASK, id: 'ask-1' }),
+      expect(firstTold).toHaveBeenCalledWith(
+        expect.objectContaining({ type: WORKFLOW_ASK, id: 'ask-2' }),
         window.location.origin,
       ),
     )
@@ -251,7 +291,7 @@ describe('Ask the designer', () => {
 
   it('puts nothing in the composer for a link that names no step of the newest version', async () => {
     window.sessionStorage.clear()
-    const { frame } = await openFrame(`${PAGE}?designer=1&ask=nope`)
+    const { frame } = await openFrame(`${PAGE}?tab=diagram&designer=1&ask=nope`)
     expect(composerText(frame)).toBeNull()
   })
 })
@@ -311,6 +351,22 @@ describe('Designer bridge', () => {
     await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('B')]))
   })
 
+  it('lands a proposal made on Settings in the working copy of the newest version when another version is active', async () => {
+    const view = renderAt(`${PAGE}?tab=settings`, EDITING)
+    const trigger = await screen.findByRole('button', { name: 'More actions for Support watch' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask the designer' }))
+    const region = await screen.findByRole('dialog', { name: 'Designer' })
+    const frame = region.querySelector('iframe')!
+    expect(view.router.state.location.searchStr).toContain('tab=settings')
+    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    post(frame, proposal([goal('From settings')]))
+    expect(await screen.findByText('Changes to version 2')).toBeTruthy()
+    expect(view.router.state.location.searchStr).not.toContain('tab=settings')
+    await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('From settings')]))
+  })
+
   it('ignores proposals from another frame, origin, workflow or version', async () => {
     const { frame } = await openFrame()
     await waitFor(() => expect(requestsTo('POST', PREVIEW).length).toBeGreaterThan(0))
@@ -333,17 +389,17 @@ describe('Restore version K', () => {
     act(() => post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }))
 
   it('is offered only after the designer saved the head version', async () => {
-    const { frame } = await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?tab=diagram&designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
     })
-    await screen.findByRole('button', { name: /Minimize the designer/ })
+    await screen.findByRole('button', { name: 'Hide' })
     expect(screen.queryByRole('button', { name: /Restore version/ })).toBeNull()
     designerSaved(frame)
     expect(await screen.findByRole('button', { name: 'Restore version 1' })).toBeTruthy()
   })
 
   it('asks the server to go back from the head it saw, and says so when someone saved first', async () => {
-    const { frame } = await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?tab=diagram&designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () => json({ detail: { error: 'stale_revision' } }, 409),
     })
@@ -357,7 +413,7 @@ describe('Restore version K', () => {
   })
 
   it('lists the problems of a version that no longer validates and saves nothing', async () => {
-    const { frame } = await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?tab=diagram&designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () =>
         json(

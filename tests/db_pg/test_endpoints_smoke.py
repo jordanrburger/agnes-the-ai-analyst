@@ -335,8 +335,7 @@ class TestPackageAccessRequestsSmoke:
         pat = c.post("/auth/tokens", json={"name": "cli"}, headers=a)
         assert pat.status_code in (200, 201), pat.text
         token_headers = {"Authorization": f"Bearer {pat.json()['token']}"}
-        assert c.post(url, json={"tables": [table_id]}, headers=token_headers).status_code == 403
-        again = c.post(url, json={"tables": [table_id]}, headers=a).json()
+        again = c.post(url, json={"tables": [table_id]}, headers=token_headers).json()
         assert again["created"] is False and again["request"]["id"] == body["request"]["id"]
         assert self._detail(c, seeded_app_both)["tables"][0]["access_request"]["status"] == "opened"
         bad = {"access_requests": {"url_template": "http://tickets.example.org/{table}"}}
@@ -463,6 +462,32 @@ class TestDataAppLabelsSmoke:
             assert [a["slug"] for a in only] == ["labelled"]
         finally:
             instance_config._instance_config = None
+
+
+@pytest.mark.pg_only
+class TestBrainArtifactsSmoke:
+    def test_brain_toggle_and_backfill(self, seeded_app_both, monkeypatch):
+        from tests.artifacts.fakes import FakeObjectStore
+
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+        monkeypatch.setattr("src.artifacts.brain.available", lambda: True)
+        c = seeded_app_both["client"]
+        owner, admin = _analyst_headers(seeded_app_both), _admin_headers(seeded_app_both)
+        made = c.post("/api/artifacts", json={"markdown": "# Smoke\n\nbody\n", "title": "Smoke"}, headers=owner)
+        assert made.status_code == 201, made.text
+        artifact_id = made.json()["id"]
+        assert c.patch(f"/api/artifacts/{artifact_id}", json={"status": "final"}, headers=owner).status_code == 200
+        removed = c.put(f"/api/artifacts/{artifact_id}/brain", json={"added": False}, headers=owner)
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["state"] == "declined"
+        listed = c.post("/api/admin/brain-artifacts/backfill", json={"limit": 1, "dry_run": True}, headers=admin)
+        assert listed.status_code == 200, listed.text
+        assert {"added", "skipped_no_description", "skipped_no_description_total", "failed", "remaining"} <= set(
+            listed.json()
+        )
+        assert c.post("/api/admin/brain-artifacts/backfill", json={}, headers=owner).status_code == 403
 
 
 @pytest.mark.pg_only
@@ -1643,18 +1668,35 @@ class TestMemoryReviewSmoke:
         again = c.post("/api/memory/autopilot/runs", json={"limit": 5, "rejected": True}, headers=h)
         assert again.status_code == 200 and again.json()["open"] == 0, again.text
 
-    def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
+    def test_reach_widening_is_admin_only_and_needs_autopilot_and_everyone_reach(self, seeded_app_both, monkeypatch):
         from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        analyst = c.post("/api/memory/autopilot/widenings", json={}, headers=_analyst_headers(seeded_app_both))
+        assert analyst.status_code == 403, analyst.text
+        off = c.post("/api/memory/autopilot/widenings", json={}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert off.status_code == 501, off.text
+            return
+        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "brain_autopilot" or real(name))
+        monkeypatch.setattr("app.instance_config.get_memory_config", lambda: {"approval_policy": "review"})
+        groups = c.post("/api/memory/autopilot/widenings", json={}, headers=h)
+        assert groups.status_code == 409 and groups.json()["detail"]["error"] == "autopilot_reach_is_groups"
+        monkeypatch.setattr("src.corporate_memory.reach.autopilot_reach", lambda: "everyone")
+        dry = c.post("/api/memory/autopilot/widenings", json={"dry_run": True}, headers=h)
+        assert dry.status_code == 200, dry.text
+        assert dry.json()["dry_run"] is True and dry.json()["widened_items"] == 0
+
+    def test_merge_answers_404_for_an_unknown_proposal(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_proposal_merge" and real(name))
         body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
         r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
         assert r.status_code == 404, r.text
-        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
+        assert r.json()["detail"] == {"error": "proposal_not_found"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -1677,14 +1719,9 @@ class TestMemoryLoopReadsSmoke:
         assert c.get("/api/memory/pipeline", headers=_analyst_headers(seeded_app_both)).status_code == 403
 
     def test_use_report_is_admin_only_and_404_while_its_switch_is_off(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         assert c.get("/api/memory/use-report", headers=_analyst_headers(seeded_app_both)).status_code == 403
-        off = c.get("/api/memory/use-report", headers=h)
-        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_use_report" or real(name))
         on = c.get("/api/memory/use-report", headers=h)
         expected = 501 if seeded_app_both["backend"] == "duckdb" else 200
         assert on.status_code == expected, on.text
@@ -1734,14 +1771,9 @@ class TestMemoryOpenQuestionsSmoke:
 
 class TestMemoryQuestionDecideSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         base = "/api/memory/open-questions"
-        assert c.post(f"{base}/q_x/draft", json={}, headers=h).json()["detail"]["error"] == "not_found"
-        real = switches.switch_value
-        on = {"corporate_memory_v2", "memory_question_decide"}
-        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
         responses = [
             c.post(f"{base}/q_x/draft", json={}, headers=h),
             c.post(f"{base}/q_x/resolution", json={"target": "decision", "text": "Yes."}, headers=h),
@@ -1759,16 +1791,11 @@ class TestMemoryQuestionDecideSmoke:
 
 class TestMemoryQuestionOffersSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         pref = "/api/me/preferences/question-offers"
-        assert c.get(pref, headers=h).status_code == 404
         from app.api import memory_question_offers
 
-        real = switches.switch_value
-        on = {"corporate_memory_v2", "memory_question_offers"}
-        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
         monkeypatch.setattr(memory_question_offers, "offers_on", lambda: True)
         responses = [
             c.get(pref, headers=h),
@@ -1823,6 +1850,7 @@ class TestMemoryQuestionAsksSmoke:
 
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         base = "/api/memory/question-asks"
+        monkeypatch.setattr("app.api.memory_question_asks.asks_on", lambda: False)
         assert c.get(base, headers=h).status_code == 404
         monkeypatch.setattr(question_routing, "asks_on", lambda: True)
         monkeypatch.setattr("app.api.memory_question_asks.asks_on", lambda: True)
@@ -1846,6 +1874,7 @@ class TestMemoryOwnerDigestSmoke:
         from src.corporate_memory import question_routing
 
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        monkeypatch.setattr(question_routing, "owners_on", lambda: False)
         assert c.get("/api/memory/owner-digest", headers=h).status_code == 404
         monkeypatch.setattr(question_routing, "owners_on", lambda: True)
         response = c.get("/api/memory/owner-digest", headers=h)
@@ -1860,13 +1889,9 @@ class TestMemoryOwnerDigestSmoke:
 
 class TestMemorySourceGapsSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         base = "/api/memory/source-gaps"
-        assert c.get(base, headers=h).status_code == 404
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_curator_routing" or real(name))
         responses = [
             c.get(base, headers=h),
             c.put(f"{base}/prop_x/domain", json={"domain_id": None}, headers=h),
@@ -1897,6 +1922,36 @@ class TestMemoryReceivedSmoke:
             return
         assert responses[0].status_code == 200 and responses[0].json() == {"items": []}
         assert [r.status_code for r in responses[1:]] == [404] * 3, [r.text for r in responses]
+
+
+class TestBrainScoreSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/admin/brain-score/summary", headers=h),
+            c.get("/api/admin/brain-score/sets", headers=h),
+            c.get("/api/admin/brain-score/definitions?q=rev", headers=h),
+            c.post("/api/admin/brain-score/sets", json={"title": "Smoke"}, headers=h),
+            c.get("/api/admin/brain-score/sets/bss_missing", headers=h),
+            c.delete("/api/admin/brain-score/personas/bsp_missing", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 6, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+            return
+        assert [r.status_code for r in responses] == [200, 200, 200, 201, 404, 404], [r.text for r in responses]
+        assert responses[0].json() is None
+        assert responses[1].json() == {"data": [], "has_more": False, "next_cursor": None}
+
+    def test_requires_an_admin(self, seeded_app_both):
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip("the Brain Score API answers the typed 501 on DuckDB")
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = [
+            c.get("/api/admin/brain-score/sets", headers=h),
+            c.post("/api/admin/brain-score/sets", json={"title": "A"}, headers=h),
+        ]
+        assert [r.status_code for r in responses] == [403, 403]
 
 
 @pytest.mark.usefixtures("corporate_memory_on")
@@ -2595,6 +2650,40 @@ class TestUsersSmoke:
 # ---------------------------------------------------------------------------
 
 
+class TestAccountEmailChangeSmoke:
+    def test_round_trip(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"email": "renamed@example.com", "dry_run": True}
+        r = c.post("/api/users/analyst1/email", json=body, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["dry_run"] is True
+        assert r.json()["new_email"] == "renamed@example.com"
+
+
+class TestAccountMergeSmoke:
+    def test_round_trip(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        from src.repositories import users_repo
+
+        users_repo().create(id="dup-smoke", email="dup-smoke@example.com", name="Duplicate")
+        body = {"merged_user_id": "dup-smoke", "keep_email": "survivor", "dry_run": True}
+        r = c.post("/api/users/analyst1/merge", json=body, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["dry_run"] is True
+        assert r.json()["merged_id"] == "dup-smoke"
+        refused = c.post("/api/users/analyst1/merge", json={**body, "merged_user_id": "analyst1"}, headers=h)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "same_account"
+
+
 class TestServiceAccountsSmoke:
     def test_create_and_list(self, seeded_app_both):
         r = seeded_app_both["client"].post(
@@ -2711,8 +2800,21 @@ class TestIssueConnectorsSmoke:
         assert filed.status_code == 201, filed.text
         via = client.get(f"/api/issues/{filed.json()['report']['id']}", headers=admin).json()["via"]
         assert via["thread_url"] == "https://chat.example.com/t/1", via
-        comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "Still broken"}
-        assert client.post("/api/issue-connector/v1/comments", json=comment, headers=token).status_code == 201
+        comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "", "attachment_count": 1}
+        commented = client.post("/api/issue-connector/v1/comments", json=comment, headers=token)
+        assert commented.status_code == 201, commented.text
+        octets = {**token, "Content-Type": "application/octet-stream"}
+        uploaded = client.post(
+            f"/api/issue-connector/v1/comments/{commented.json()['comment_id']}/uploads",
+            params={"filename": "log.txt"},
+            content=b"trace",
+            headers=octets,
+        )
+        assert uploaded.status_code == 201 and uploaded.json()["size_bytes"] == 5, uploaded.text
+        shot = client.put(
+            f"/api/issue-connector/v1/reports/{filed.json()['report']['id']}/screenshot", content=b"x", headers=octets
+        )
+        assert shot.status_code == 409 and shot.json()["detail"]["error"] == "screenshot_not_expected", shot.text
         resolve = {"thread_ref": "T1", "actor": poster}
         refused = client.post("/api/issue-connector/v1/resolve", json=resolve, headers=token)
         assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
@@ -6086,11 +6188,12 @@ class TestAgentRunsSmoke:
             prompt="p",
             triggered_by_user_id="admin1",
         )
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "agent_run_cancel" else real(name))
         off = env["client"].post("/api/v1/agent-runs/run_cancel_own/cancel", headers=headers)
         assert off.status_code == 409, off.text
         assert off.json()["detail"]["code"] == "feature_disabled"
 
-        real = switches.switch_value
         monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_run_cancel" else real(name))
         listed = env["client"].get("/api/v1/agents/run-smoke/runs", headers=headers)
         assert listed.status_code == 200, listed.text
@@ -6814,7 +6917,6 @@ class TestSemanticLayerSmoke:
         from cryptography.fernet import Fernet
 
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
-        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: True)
         c = seeded_app_both["client"]
         h = _admin_headers(seeded_app_both)
         created = c.post(
@@ -6895,7 +6997,12 @@ class TestSessionSensitivitySmoke:
 
     def test_ratings_serve_on_pg_and_fail_clean_on_duckdb(self, seeded_app_both, monkeypatch):
         client, headers = self._on(seeded_app_both, monkeypatch)
-        for path in ("/api/me/sessions/ratings", "/api/admin/session-analysis/sensitivity/ratings"):
+        for path in (
+            "/api/me/sessions/ratings",
+            "/api/me/sessions/ratings/history",
+            "/api/admin/session-analysis/sensitivity/ratings",
+            "/api/admin/session-analysis/sensitivity/history",
+        ):
             body = self._pg_or_501(seeded_app_both, client.get(path, headers=headers))
             if body is not None:
                 assert body["rows"] == []
@@ -6973,12 +7080,6 @@ class TestSessionAnalysisSmoke:
         assert body["launch"]["source"] is None
 
     def test_snapshots_round_trip_on_pg_and_fail_clean_on_duckdb(self, seeded_app_both, monkeypatch):
-        from app import switches
-
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "session_analysis_snapshots" else real(name)
-        )
         env = seeded_app_both
         c, h = env["client"], self._headers(env)
         r = c.post("/api/admin/session-analysis/snapshots", json={"label": "At launch"}, headers=h)
@@ -7068,13 +7169,13 @@ class TestSessionAnalysisSmoke:
             return
         assert r.status_code == 200, r.text
         body = r.json()
-        # Off by default; the scheduler follows a config save within a minute (#2855).
-        assert body["enabled"] is False
+        assert body["enabled"] is True
         assert "scheduler_requires_restart" not in body
 
-    def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both):
+    def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both, monkeypatch):
         """A run costs money per conversation; it must not start when off."""
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
         r = env["client"].post("/api/admin/session-analysis/run?corpus=both", headers=self._headers(env))
         if env["backend"] == "duckdb":
             assert r.status_code in (409, 501), r.text
@@ -7104,30 +7205,33 @@ class TestSessionAnalysisSmoke:
         # No facet row stored for this thread — 404, not a 500.
         assert r.status_code == 404, r.text
 
-    def test_reextract_is_refused_while_the_feature_is_off(self, seeded_app_both):
+    def test_reextract_is_refused_while_the_feature_is_off(self, seeded_app_both, monkeypatch):
         """The disabled check runs before any repository read, so both
         backends answer the same way here — unlike the rest of this page."""
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
         r = env["client"].post(
             "/api/admin/session-analysis/facets/chat/does-not-exist/reextract",
             headers=self._headers(env),
         )
         assert r.status_code == 409, r.text
 
-    def test_capture_is_refused_while_session_analysis_is_off(self, seeded_app_both):
+    def test_capture_is_refused_while_session_analysis_is_off(self, seeded_app_both, monkeypatch):
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
         r = env["client"].post(
             "/api/admin/session-analysis/facets/chat/does-not-exist/capture",
             headers=self._headers(env),
         )
         assert r.status_code == 409, r.text
 
-    def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
+    def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both, monkeypatch):
         """Clustering off closes the gate before session_topics_repo() (PG-only)
         is ever resolved, so DuckDB and Postgres answer identically here —
         unlike the summary/facets/status/run routes above, which reach a
         PG-only repo unconditionally and so split 501-vs-200."""
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED", "false")
         r = env["client"].get("/api/admin/session-analysis/topics", headers=self._headers(env))
         assert r.status_code == 200, r.text
         body = r.json()
@@ -7347,72 +7451,6 @@ class TestAgentSharePreviewSmoke:
         assert r.status_code == 403, r.text
 
 
-class TestAgentListingSmoke:
-    def test_shared_agent_is_opt_in_until_used_and_own_agent_refuses(self, seeded_app_both):
-        import uuid as _uuid
-
-        from app.chat.types import Surface
-        from src.repositories import (
-            agents_repo,
-            chat_message_repo,
-            chat_session_repo,
-            resource_grants_repo,
-            user_group_members_repo,
-            user_groups_repo,
-        )
-
-        env = seeded_app_both
-        shared_id, used_id, greeted_id, thread_id, own_id = (str(_uuid.uuid4()) for _ in range(5))
-        group = user_groups_repo().create(name="smoke-listing", description="listing", created_by="test")
-        user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
-        for agent_id, slug in (
-            (shared_id, "listing-shared"),
-            (used_id, "listing-used"),
-            (greeted_id, "listing-greeted"),
-            (thread_id, "listing-thread"),
-        ):
-            agents_repo().create(id=agent_id, owner_user_id="admin1", name=slug, slug=slug)
-            agents_repo().update(agent_id, status="ready")
-            resource_grants_repo().create(group["id"], "agent", agent_id, assigned_by="test")
-        agents_repo().create(id=own_id, owner_user_id="analyst1", name="Own Smoke", slug="own-smoke")
-        for agent_id, role, surface in (
-            (used_id, "user", Surface.WEB),
-            (greeted_id, "assistant", Surface.WEB),
-            (thread_id, "user", Surface.SLACK_THREAD),
-        ):
-            session = chat_session_repo().create_session(
-                user_email="analyst@test.com", surface=surface, agent_id=agent_id
-            )
-            chat_message_repo().append_message(session_id=session.id, role=role, content="hello")
-        analyst = _analyst_headers(env)
-
-        def listed() -> dict[str, bool]:
-            r = env["client"].get("/api/v1/agents/index", headers=analyst)
-            assert r.status_code == 200, r.text
-            return {a["id"]: a["listed"] for a in r.json()["agents"]}
-
-        pg = env["backend"] == "pg"
-        before = listed()
-        assert before[own_id] is True
-        assert before[used_id] is True
-        assert before[shared_id] is not pg
-        assert before[greeted_id] is not pg
-        assert before[thread_id] is not pg
-        added = env["client"].put(f"/api/v1/agents/{shared_id}/listing", json={"listed": True}, headers=analyst)
-        if not pg:
-            assert added.status_code == 501, added.text
-            return
-        assert added.status_code == 200 and added.json() == {"agent_id": shared_id, "listed": True}
-        assert listed()[shared_id] is True
-        removed = env["client"].put(f"/api/v1/agents/{used_id}/listing", json={"listed": False}, headers=analyst)
-        assert removed.status_code == 200, removed.text
-        assert listed()[used_id] is False
-        own = env["client"].put(f"/api/v1/agents/{own_id}/listing", json={"listed": False}, headers=analyst)
-        assert own.status_code == 403, own.text
-        unknown = env["client"].put("/api/v1/agents/nope/listing", json={"listed": True}, headers=analyst)
-        assert unknown.status_code == 403, unknown.text
-
-
 class TestAgentAdminToolsSmoke:
     def test_admin_turns_admin_tools_on_for_an_own_unrestricted_agent_only(self, seeded_app_both):
         import uuid as _uuid
@@ -7515,3 +7553,81 @@ class TestAgentBuilderPageContextSmoke:
         assert body["viewer"]["is_admin"] is False
         assert isinstance(body["knowledge"], list)
         assert body["template_prefill"] is None
+
+
+class TestBrainOverviewSmoke:
+    def _on(self, monkeypatch, **extra):
+        from app import switches
+
+        real = switches.switch_value
+        wanted = {"knowledge": True, "brain_home": True, **extra}
+        monkeypatch.setattr(switches, "switch_value", lambda name: wanted[name] if name in wanted else real(name))
+
+    def test_off_answers_404(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/brain/overview", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["error"] == "brain_home_disabled"
+
+    def test_counts_stay_in_the_callers_reach_and_admins_get_their_block(self, seeded_app_both, monkeypatch):
+        from src.repositories import metric_repo
+
+        self._on(monkeypatch, brain_score=True)
+        metric_repo().create(
+            id="finance/secret_revenue",
+            name="secret_revenue",
+            display_name="Secret revenue",
+            category="finance",
+            sql="SELECT 1",
+            table_name="secret_ledger",
+        )
+        c = seeded_app_both["client"]
+        analyst = c.get("/api/brain/overview", headers=_analyst_headers(seeded_app_both))
+        admin = c.get("/api/brain/overview", headers=_admin_headers(seeded_app_both))
+        assert analyst.status_code == 200, analyst.text
+        assert admin.status_code == 200, admin.text
+
+        def pages(body):
+            out = {}
+            for part in body["parts"]:
+                for page in part["pages"]:
+                    out[page["id"]] = page
+                    out.update({sub["id"]: sub for sub in page["sub_pages"]})
+            return out
+
+        mine, theirs = pages(analyst.json()), pages(admin.json())
+        assert [p["id"] for p in analyst.json()["parts"]] == ["conversations", "learning", "your_brain", "answers"]
+        assert mine["metrics"]["count"] == 0
+        assert theirs["metrics"]["count"] == 1 and theirs["metrics"]["noun"] == "metric"
+        assert mine["review"]["count"] == analyst.json()["waiting"]["count"]
+        assert analyst.json()["admin"] is None and "brain_score" not in mine
+        assert "brain_score" in theirs
+        assert set(admin.json()["admin"]["totals"]) == {"facts", "brain_pages", "domains", "proposals_waiting"}
+
+    def test_a_stack_scoped_admin_token_gets_no_admin_block(self, seeded_app_both, monkeypatch):
+        self._on(monkeypatch, brain_score=True)
+        c = seeded_app_both["client"]
+        stack = TestCliAuthRescopeSmoke._mint_pat("admin1", "admin@test.com", surface="stack")
+        full = TestCliAuthRescopeSmoke._mint_pat("admin1", "admin@test.com", surface="all")
+        scoped = c.get("/api/brain/overview", headers={"Authorization": f"Bearer {stack}"})
+        unscoped = c.get("/api/brain/overview", headers={"Authorization": f"Bearer {full}"})
+        assert scoped.status_code == 200, scoped.text
+        assert unscoped.status_code == 200, unscoped.text
+        assert scoped.json()["admin"] is None
+        assert unscoped.json()["admin"] is not None
+        answers = next(p for p in scoped.json()["parts"] if p["id"] == "answers")
+        assert [page["id"] for page in answers["pages"]] == ["brain_score"]
+
+    def test_conversations_analysed_needs_transcript_access(self, seeded_app_both, monkeypatch, super_admin_on):
+        from src.repositories import use_pg
+
+        self._on(monkeypatch)
+        monkeypatch.setattr("app.instance_config.get_session_analysis_config", lambda: {"model": "m"})
+
+        def analysed():
+            r = seeded_app_both["client"].get("/api/brain/overview", headers=_admin_headers(seeded_app_both))
+            assert r.status_code == 200, r.text
+            return r.json()["admin"]["conversations_analysed"]
+
+        assert (analysed() is not None) == use_pg()
+        super_admin_on(["someone-else@test.com"])
+        assert analysed() is None

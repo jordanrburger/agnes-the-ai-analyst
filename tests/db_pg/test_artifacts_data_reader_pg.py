@@ -539,6 +539,46 @@ def _age_viewer_entries(cache, seconds: int) -> None:
         cache.values[key] = json.dumps(payload)
 
 
+def test_a_per_reader_result_past_its_time_bound_has_no_count_in_the_status_and_zero_in_the_manifest(
+    client, stack, monkeypatch
+):
+    from app.api.artifact_viewer_state import _live
+    from app.auth.jwt import create_access_token
+    from src.artifacts import code_review as cr
+
+    share = stack["artifact"]["share_id"]
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    cr.admin_decide(
+        stack["artifact"], number=None, decision="approve", reason="checked by hand", admin_id=OWNER, repo=stack["repo"]
+    )
+    assert client.post(f"/p/{share}/data/refresh", headers=_auth(stack)).status_code == 200
+
+    bound = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    rule = f"SELECT * FROM orders WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '{bound}'"
+    tables = [{"id": "orders", "query_mode": "local", "access_policy_sql": rule}]
+    monkeypatch.setattr(stack["catalog"], "list_all", lambda: tables)
+    _age_viewer_entries(stack["live"].cache, 900)
+
+    manifest = client.get(f"/p/{share}/data", headers=_auth(stack)).json()
+    assert next(q for q in manifest["queries"] if q["name"] == "revenue")["row_count"] == 0
+
+    client.app.dependency_overrides[_live] = lambda: stack["live"]
+    try:
+        status = TestClient(client.app).get(
+            f"/api/artifacts/{stack['artifact']['id']}/live-data-status",
+            headers={"Authorization": f"Bearer {create_access_token(READER, 'r@example.com')}"},
+        )
+    finally:
+        client.app.dependency_overrides.pop(_live, None)
+    assert status.status_code == 200, status.text
+    body = status.json()
+    revenue = next(q for q in body["queries"] if q["name"] == "revenue")
+    assert (body["scope"], revenue["state"], revenue["row_count"]) == ("personal", "withheld", None)
+    assert body["withheld"] == ["revenue"]
+
+
 def test_an_expired_row_policy_result_next_to_a_kept_one_is_recomputed_not_refused(client, stack, monkeypatch):
     from app.auth.jwt import create_access_token
 

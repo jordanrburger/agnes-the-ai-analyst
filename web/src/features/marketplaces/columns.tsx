@@ -9,6 +9,7 @@ import {
   type Column,
   type RowAction,
 } from '../../patterns'
+import { useBrand } from '../../brand'
 import { safeHttpUrl, shortRef, shortSha, urlParts } from './format'
 import type { Marketplace } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -78,12 +79,13 @@ function CuratorCell({ m }: { m: Marketplace }) {
 }
 
 function UrlCell({ m }: { m: Marketplace }) {
+  const brand = useBrand()
   if (m.is_builtin) {
     return (
       <Badge
         variant="pill"
         color="gray-inverse"
-        title="Content ships with Agnes and is re-seeded on boot — there is no git remote to sync from"
+        title={`Content ships with ${brand.full} and is re-seeded on boot — there is no git remote to sync from`}
       >
         bundled
       </Badge>

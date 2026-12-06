@@ -42,6 +42,8 @@ class PushIntent:
     session_id: str
     target_id: str
     timeout_seconds: int | None = None
+    decide: bool = False
+    summary: str | None = None
 
     def event_key(self) -> str:
         prefix = "answer" if self.kind == KIND_ANSWER else "card"
@@ -89,6 +91,11 @@ def queue_job(jobs: Any, delivery_id: str, arm_generation: int, run_after: datet
 
 
 def enqueue(user_id: str, intent: PushIntent) -> int:
+    from src.brain_testing.holdback import hold, holding
+
+    if holding():
+        hold("push", name=intent.kind, recipient=user_id, target_id=intent.target_id)
+        return 0
     if intent.kind not in KINDS or not apns_enabled():
         return 0
     from src.repositories import RequiresPostgresBackend, jobs_repo, push_deliveries_repo, push_devices_repo
@@ -118,6 +125,8 @@ def enqueue(user_id: str, intent: PushIntent) -> int:
                 session_id=intent.session_id,
                 target_id=intent.target_id,
                 expires_at=expires_at,
+                decide=intent.kind == KIND_APPROVAL and intent.decide,
+                card_summary=intent.summary if intent.kind == KIND_APPROVAL else None,
             )
             if armed is None:
                 continue

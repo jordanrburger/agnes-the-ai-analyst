@@ -8,6 +8,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible_sql, with_run
+from src.brain_testing.context import stamp_value
+
 _COLUMNS = (
     "source",
     "thread_id",
@@ -26,8 +29,8 @@ _COLUMNS = (
     "job_id",
 )
 _INSERT = (
-    f"INSERT INTO fast_path_decisions ({', '.join(_COLUMNS)}) "
-    f"VALUES ({', '.join(':' + c for c in _COLUMNS)}) "
+    f"INSERT INTO fast_path_decisions ({', '.join(_COLUMNS)}, test_run_id) "
+    f"VALUES ({', '.join(':' + c for c in _COLUMNS)}, :test_run_id) "
     "ON CONFLICT (source, thread_id, turn_index) DO NOTHING"
 )
 _KEY = "source = :source AND thread_id = :thread_id AND turn_index = :turn_index"
@@ -42,9 +45,10 @@ class FastPathDecisionsPgRepository:
         with self._engine.connect() as conn:
             value = conn.execute(
                 sa.text(
-                    "SELECT max(turn_index) FROM fast_path_decisions WHERE source = :source AND thread_id = :thread_id"
+                    f"SELECT max(turn_index) FROM fast_path_decisions d WHERE {visible_sql('d')} "
+                    "AND d.source = :source AND d.thread_id = :thread_id"
                 ),
-                {"source": source, "thread_id": thread_id},
+                with_run({"source": source, "thread_id": thread_id}),
             ).scalar()
         return -1 if value is None else int(value)
 
@@ -52,7 +56,8 @@ class FastPathDecisionsPgRepository:
         if not rows:
             return
         with self._engine.begin() as conn:
-            conn.execute(sa.text(_INSERT), [{c: row.get(c) for c in _COLUMNS} for row in rows])
+            run = stamp_value()
+            conn.execute(sa.text(_INSERT), [{**{c: row.get(c) for c in _COLUMNS}, "test_run_id": run} for row in rows])
 
     def mark_analysed(
         self,
@@ -109,10 +114,10 @@ class FastPathDecisionsPgRepository:
         with self._engine.connect() as conn:
             value = conn.execute(
                 sa.text(
-                    "SELECT max(turn_index) FROM fast_path_decisions WHERE source = :source "
-                    "AND thread_id = :thread_id AND flagged AND analysed_at IS NULL"
+                    f"SELECT max(turn_index) FROM fast_path_decisions d WHERE {visible_sql('d')} "
+                    "AND d.source = :source AND d.thread_id = :thread_id AND d.flagged AND d.analysed_at IS NULL"
                 ),
-                {"source": source, "thread_id": thread_id},
+                with_run({"source": source, "thread_id": thread_id}),
             ).scalar()
         return None if value is None else int(value)
 
@@ -137,7 +142,10 @@ class FastPathDecisionsPgRepository:
     def since(self, since: datetime) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT * FROM fast_path_decisions WHERE decided_at >= :since ORDER BY decided_at"),
-                {"since": since},
+                sa.text(
+                    f"SELECT * FROM fast_path_decisions d WHERE {visible_sql('d')} AND d.decided_at >= :since "
+                    "ORDER BY d.decided_at"
+                ),
+                with_run({"since": since}),
             ).mappings()
             return [dict(row) for row in rows]

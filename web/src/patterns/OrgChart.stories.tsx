@@ -8,7 +8,9 @@ import {
   OrgChartControls,
   OrgChartDots,
   OrgChartReserve,
+  OrgChartTeam,
   type OrgChartNode,
+  type OrgChartTeamPerson,
   type OrgChartTree,
 } from './OrgChart'
 
@@ -215,5 +217,54 @@ export const ReservedHeight: Story = {
     <OrgChartReserve>
       <p>The frame keeps the chart's height while its data loads.</p>
     </OrgChartReserve>
+  ),
+}
+
+function teamPerson(
+  id: string,
+  name: string,
+  subtitle: string,
+  counts?: string,
+): OrgChartTeamPerson {
+  return {
+    id,
+    name,
+    subtitle,
+    counts,
+    avatar: <LogoOrMonogram name={name} seed={id} size={36} neutral />,
+  }
+}
+
+export const Team: Story = {
+  render: () => (
+    <OrgChartTeam
+      label="Org chart"
+      trail={[
+        { id: 'ceo', label: 'Alex Morgan' },
+        { id: 'cto', label: 'Priya Nair' },
+      ]}
+      manager={teamPerson('ceo', 'Alex Morgan', 'Chief Executive Officer', '6 reports')}
+      focus={{
+        ...teamPerson('cto', 'Priya Nair', 'Chief Technology Officer', '5 reports · 2 agents'),
+        agents: [
+          { id: 'a1', name: 'Incident summarizer', avatarSeed: 'a1', href: '#' },
+          { id: 'a2', name: 'Cloud cost watcher', avatarSeed: 'a2', href: '#' },
+        ],
+      }}
+      reports={[
+        teamPerson('l1', 'Isabel Duarte', 'Engineering Lead, Infrastructure', '3 reports'),
+        teamPerson('l2', 'Jonas Weber', 'Engineering Lead, Platform', '5 reports · 1 agent'),
+        { ...teamPerson('l3', 'Maya Cohen', 'Engineering Lead, Data', '4 reports'), you: true },
+      ]}
+      reportsLabel="Priya Nair · 3 direct reports"
+      emptyLabel="Nobody reports to Priya Nair."
+      strays={{
+        title: 'Agents with no owner',
+        note: 'Their accountable person is not in the directory.',
+        agents: [{ id: 's1', name: 'Ad spend watcher', avatarSeed: 's1', href: '#' }],
+      }}
+      onFocus={() => undefined}
+      onOpen={() => undefined}
+    />
   ),
 }

@@ -78,8 +78,18 @@ describe('valueGroups', () => {
     ])
     expect(groups[0]!.items).toEqual([
       { label: 'Draft summary, all of it', reference: '$draft.output', separator: false },
-      { label: 'Draft summary: text', reference: '$draft.output.text' },
-      { label: 'Draft summary: severity', reference: '$draft.output.severity' },
+      {
+        label: 'Draft summary: text',
+        reference: '$draft.output.text',
+        source: 'Draft summary',
+        part: 'text',
+      },
+      {
+        label: 'Draft summary: severity',
+        reference: '$draft.output.severity',
+        source: 'Draft summary',
+        part: 'severity',
+      },
     ])
     expect(groups[3]!.items).toEqual([{ label: 'Writer (agent)', reference: '$bindings.writer' }])
     expect(groups[4]!.items.map((item) => item.reference)).toEqual([
@@ -147,5 +157,21 @@ describe('usesFromGroups', () => {
       ),
     ).toEqual(['Recipient (email)', 'Status: headline'])
     expect(usesFromGroups('No values here', groups)).toEqual([])
+  })
+})
+
+describe('the Uses line', () => {
+  it('names the source step once, then its fields', () => {
+    const scope = {
+      steps: [{ name: 'read', fields: ['customer', 'car'] }],
+      loop: [],
+      bindings: [],
+      run: [],
+      rework: false,
+    } as unknown as EditScope
+    const groups = valueGroups(scope, new Map([['read', 'Support desk: read ticket']]))
+    expect(usesFromGroups('$read.output.customer and $read.output.car', groups)).toEqual([
+      'Support desk: read ticket: customer, car',
+    ])
   })
 })

@@ -15,6 +15,7 @@ export interface ReplyTarget {
   turnId: string
   text: string
   author: string
+  own?: boolean
 }
 
 export interface ComposerContext {

@@ -11,7 +11,8 @@ the order to work in and where a person must approve. When the two differ, the p
 wins; fix the skill.
 
 One instance embeds artifact search and collections with one model at a time. A
-configured endpoint (`search.embeddings.url` and `.model`) serves both; empty, the
+configured endpoint (`search.embeddings.url` and `.model`, or `.provider` naming an
+`openai_compat` entry in `ai.providers` instead of `url`) serves both; empty, the
 built-in model of the image does (`search.embeddings.builtin_model`: `bge-small`
 while the rollout switch `bge_m3_default` is off, `bge-m3` once it is on or set explicitly). Notes, corporate memory and session analysis always
 use the built-in model, so their text stays on the instance; say so when the
@@ -44,7 +45,10 @@ person asks what leaves the instance.
    change: every stored text is embedded again, and a collection chunk matches by
    words only until its new vector exists. On a CPU, `bge-m3` embeds about 15
    times slower than `bge-small`; an instance with millions of chunks needs a GPU
-   server or keeps the model it has.
+   server or keeps the model it has. For the **Keboola GPU** preset, follow
+   [Keboola GPU](../../../docs/admin/better-search-setup.md#keboola-gpu): the
+   rollout switch and `search.keboola_gpu` come first and are the server
+   operator's to set.
 3. **Prepare the model server host.** For an endpoint: `host:port` goes on
    `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` (the `llm_base_url_host_allowlist` input of
    the `customer-instance` module for a fleet instance, the instance's `.env`
@@ -53,11 +57,20 @@ person asks what leaves the instance.
    saving the settings is refused. A running container keeps its old value: on
    Compose, recreate `app` (and `extraction-worker` when it runs) after editing
    `.env`; a restart does not re-read it.
+   A new fleet instance given the module's `search_models` input already has the
+   addresses and models in its first `instance.yaml`; it still needs the key.
+   Capacity of the instance itself: resizing the VM does not raise the container
+   CPU caps (`app_cpus` stays at 2.0), and RAM matters more than vCPU. The one
+   search index needs about 2.6 KB per vector (1,024 dimensions, half precision),
+   the older artifact section index about 8 KB, and either must fit in the
+   Postgres limit; see *Sizing from the VM* in `docs/DEPLOYMENT.md`.
 4. **Write the settings to a file** and show the diff:
    `agnes admin config apply search.yaml --dry-run`. Endpoint: `search.embeddings.url`,
-   `.model`, `.dimensions` (and `search.reranker.*` when there is one). Built-in:
+   `.model`, `.dimensions` (and `search.reranker.*` when there is one). A server
+   already in `ai.providers` can be named with `.provider` instead of `.url`; its
+   address is `base_url` plus `/embeddings` or `/rerank`. Built-in:
    `search.embeddings.builtin_model` only, and on an instance that has an endpoint
-   also `url: null` and `model: null` under `search.embeddings`, because a key left
+   also `url: null`, `provider: null` and `model: null` under `search.embeddings`, because a key left
    out of the file keeps its value and the endpoint would stay in use. The
    endpoint variants apply to Postgres app-state instances only; the frozen
    DuckDB backend always uses `bge-small`.
@@ -67,7 +80,9 @@ person asks what leaves the instance.
 6. **Store the key** if the server wants one, right after the apply: the key goes
    to the address saved at that moment, and one key serves both models.
    `agnes admin search-key set --value-stdin < file`, then
-   `agnes admin search-key status` (`set` or `unset`).
+   `agnes admin search-key status` (`set` or `unset`). A part picked with
+   `.provider` gets only that provider's key:
+   `agnes admin ai-key set --provider NAME < file`.
 7. **Check.** `agnes admin search-models check`: embeddings `ok` and the
    re-ranker `ok` or `off`, exit 0. On `failed` or `slow`, read the detail: it
    names the cause, the `hint` names the step, and `paused after N failures` means
@@ -97,8 +112,8 @@ person asks what leaves the instance.
    `better_search` on, wait for `artifacts_to_index` to reach zero too. With it
    off the check does not show that field and the indexer does not rebuild
    artifact vectors, after a rollback either.
-10. **Roll back** when a search misbehaves: set `search.embeddings.url: null` and
-    `.model: null` to return to the built-in model, or set `builtin_model: bge-small`.
+10. **Roll back** when a search misbehaves: set `search.embeddings.url: null`,
+    `.provider: null` and `.model: null` to return to the built-in model, or set `builtin_model: bge-small`.
     Switching `better_search` off only stops artifact search from using vectors,
     and is for the rollout owner to decide. A rollback also embeds the stored
     texts again where the vector length differs.

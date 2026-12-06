@@ -57,9 +57,11 @@ function status(error: unknown): number | undefined {
   return error instanceof ApiError ? error.status : undefined
 }
 
+const NO_GROUPS: readonly PeopleGroup[] = []
+
 export function ReportingTree({
   show,
-  group,
+  groups = NO_GROUPS,
   accessGroups,
   unit,
   layer,
@@ -78,7 +80,7 @@ export function ReportingTree({
   onFocus,
 }: {
   show: ReportingLinesShow
-  group?: PeopleGroup
+  groups?: readonly PeopleGroup[]
   accessGroups?: readonly string[]
   unit?: string
   layer?: GroupsLayer
@@ -103,7 +105,7 @@ export function ReportingTree({
   })
   const above = startCard.data?.manager ?? undefined
   const includeAgents = show === 'agents'
-  const lens = { group, accessGroups, unit }
+  const lens = { groups, accessGroups, unit }
   const {
     first,
     tree,
@@ -138,7 +140,7 @@ export function ReportingTree({
     focus,
     viewer,
     depth: levels - 1,
-    highlight: group,
+    highlights: groups,
     accessGroups,
     unit,
   })
@@ -165,14 +167,14 @@ export function ReportingTree({
   const chartTree = useMemo(
     () =>
       toChartTree(tree, you, {
-        group,
+        groups,
         accessGroups,
         unit,
         layer: membership ? { membership, hovered } : undefined,
         onOpenPerson: opener,
         onOpenAgent: agentOpener,
       }),
-    [tree, you, group, accessGroups, unit, membership, hovered, opener, agentOpener],
+    [tree, you, groups, accessGroups, unit, membership, hovered, opener, agentOpener],
   )
   const stubs = useMemo(() => {
     if (full) return undefined
@@ -310,7 +312,7 @@ export function ReportingTree({
   const [one, many] = lensNoun(lens)
   const where =
     [
-      unit ? `in ${unit}` : group === 'my_unit' ? 'in your unit' : undefined,
+      unit ? `in ${unit}` : groups.includes('my_unit') ? 'in your unit' : undefined,
       from ? `from ${startLabel} down` : undefined,
     ]
       .filter(Boolean)

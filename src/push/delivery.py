@@ -16,6 +16,7 @@ from src.push.service import (
     CARD_KINDS,
     COALESCE_S,
     KIND_ANSWER,
+    KIND_APPROVAL,
     KIND_INBOX,
     KIND_INBOX_SUMMARY,
     KIND_RETRACT,
@@ -38,9 +39,12 @@ BAD_TOKEN_REASONS = frozenset({"BadDeviceToken", "DeviceTokenNotForTopic"})
 RETRYABLE_AUTH_REASONS = frozenset({"ExpiredProviderToken", "InvalidProviderToken"})
 DEFAULT_TITLE = "Agnes"
 CONVERSATION_TITLE_MAX = 80
+CARD_SUMMARY_MAX = 120
 BODY_SEPARATOR = " \u00b7 "
 UNTITLED = frozenset({"untitled chat", "new chat"})
 CATEGORY_NEEDS_YOU = "AGNES_NEEDS_YOU"
+CATEGORY_APPROVAL = "AGNES_APPROVAL"
+ACTIONS_DECIDE = "decide"
 CATEGORY_UPDATE = "AGNES_UPDATE"
 RELEVANCE_DEADLINE = 1.0
 RELEVANCE_NEEDS_YOU = 0.75
@@ -71,6 +75,7 @@ class Alert:
     area: str = ""
     notification_id: str | None = None
     needs_you: bool = True
+    actions: str | None = None
 
 
 EMPTY_ALERT = Alert("", "")
@@ -80,6 +85,10 @@ MAX_RENDERS = 3
 
 def _structured(device: dict[str, Any]) -> bool:
     return ledger.CAPABILITY_STRUCTURED in (device.get("capabilities") or [])
+
+
+def _approval_actions(device: dict[str, Any]) -> bool:
+    return _structured(device) and ledger.CAPABILITY_APPROVAL_ACTIONS in (device.get("capabilities") or [])
 
 
 def _aware(value: datetime | None) -> datetime | None:
@@ -199,7 +208,7 @@ def _render(row: dict[str, Any], user: dict[str, Any], device: dict[str, Any]) -
         return EMPTY_ALERT
     if row["kind"] == KIND_INBOX:
         return _inbox_alert(row, user)
-    return _chat_alert(row, user, _structured(device))
+    return _chat_alert(row, user, _structured(device), _approval_actions(device))
 
 
 def _inbox_alert(row: dict[str, Any], user: dict[str, Any]) -> Alert | Verdict:
@@ -249,12 +258,15 @@ def _card_item(row: dict[str, Any]) -> tuple[str | None, int | None]:
         return None, None
 
 
-def _chat_alert(row: dict[str, Any], user: dict[str, Any], structured: bool) -> Alert:
+def _chat_alert(row: dict[str, Any], user: dict[str, Any], structured: bool, deciding: bool = False) -> Alert:
     kind = row["kind"]
     title, conversation = _alert_parts(user, row["session_id"])
     if not structured:
         return Alert(title, f"{BODIES[kind]}{BODY_SEPARATOR}{conversation}" if conversation else BODIES[kind])
-    body = conversation or STRUCTURED_BODIES[kind]
+    approval = deciding and kind == KIND_APPROVAL
+    summary = clip(str(row.get("card_summary") or ""), CARD_SUMMARY_MAX) if approval else ""
+    decide = approval and bool(row.get("decide"))
+    body = summary or conversation or STRUCTURED_BODIES[kind]
     if kind == KIND_ANSWER:
         return Alert(
             title,
@@ -269,11 +281,12 @@ def _chat_alert(row: dict[str, Any], user: dict[str, Any], structured: bool) -> 
         title,
         body,
         subtitle=BODIES[kind],
-        category=CATEGORY_NEEDS_YOU,
+        category=CATEGORY_APPROVAL if decide else CATEGORY_NEEDS_YOU,
         interruption_level="active",
         relevance_score=RELEVANCE_NEEDS_YOU if deadline is None else RELEVANCE_DEADLINE,
         deadline=deadline,
         notification_id=notification_id,
+        actions=ACTIONS_DECIDE if decide else None,
     )
 
 
@@ -601,6 +614,7 @@ def _send_claimed(
             deadline=alert.deadline,
             notification_id=alert.notification_id,
             delivery_id=claimed["id"],
+            actions=alert.actions,
         ),
         collapse_id=apns.collapse_id_for("card", thread_id)
         if card

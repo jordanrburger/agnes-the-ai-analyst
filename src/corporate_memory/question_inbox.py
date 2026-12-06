@@ -8,9 +8,9 @@ from typing import Any
 
 from src.corporate_memory.curator_routing import is_question
 from src.corporate_memory.open_questions import (
+    QUESTION_OPEN,
     OpenQuestion,
     OpenQuestionError,
-    QUESTION_OPEN,
     find_open_question,
     merge_open_questions,
     routed_open_groups,
@@ -279,11 +279,12 @@ def _group_for(question_id: str, groups: Sequence[OpenQuestion]) -> OpenQuestion
 def visible_lookalikes(
     user: Mapping[str, Any], question: OpenQuestion, groups: Sequence[OpenQuestion]
 ) -> list[tuple[str, str]]:
-    if not question.suggested:
+    by_words = [(other, subject) for other, subject in question.suggested if other not in question.meaning_only]
+    if not by_words:
         return []
-    wanted = {other for other, _ in question.suggested}
+    wanted = {other for other, _ in by_words}
     allowed = meant_for_ids(user, [g for g in groups if g.question_id in wanted])
-    return [(other, subject) for other, subject in question.suggested if other in allowed][:LOOKALIKES_SHOWN]
+    return [(other, subject) for other, subject in by_words if other in allowed][:LOOKALIKES_SHOWN]
 
 
 def _inline_for(
@@ -307,10 +308,17 @@ def _covered_inline(groups: Sequence[OpenQuestion], context: RoutingContext) -> 
 
 
 def unasked_open_question_count() -> int:
+    from src.repositories import instance_mirror_repo
+
     groups = routed_open_groups()
     pending = asked_question_keys()
     covered = _covered_inline(groups, load_context(groups))
-    return sum(1 for g in groups if g.is_question and not pending & set(g.member_keys) and g.question_id not in covered)
+    own = instance_mirror_repo().own_threads([thread for g in groups for thread in g.threads])
+    return sum(
+        1
+        for g in groups
+        if g.is_question and not pending & set(g.member_keys) and g.question_id not in covered and own & set(g.threads)
+    )
 
 
 def close_settled_elsewhere(groups: Sequence[OpenQuestion] | None = None) -> int:
@@ -344,6 +352,8 @@ def _settled_meanwhile(ask_id: str, outcome: str) -> bool:
 
 
 def run_asks(now: datetime | None = None) -> dict[str, int]:
+    from src.repositories import instance_mirror_repo
+
     if not asks_on():
         return {"asked": 0, "expired": 0, "skipped": 1}
     now = now or datetime.now(UTC)
@@ -352,7 +362,10 @@ def run_asks(now: datetime | None = None) -> dict[str, int]:
         groups = routed_open_groups()
         expired += close_settled_elsewhere(groups)
         pending = asked_question_keys() | passed_to_owners()
-        waiting = ask_order([q for q in groups if askable(q) and not pending & set(q.member_keys)])
+        own = instance_mirror_repo().own_threads([thread for q in groups for thread in q.threads])
+        waiting = ask_order(
+            [q for q in groups if askable(q) and not pending & set(q.member_keys) and own & set(q.threads)]
+        )
         context = load_context(groups)
         covered = _covered_inline(groups, context)
         asked = 0

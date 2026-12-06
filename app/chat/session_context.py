@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.chat.memory_rules import RULES_SUBDIR
+from app.chat.profiles import live_profile
 from src.memory_rules import AGENT_NOTES_PATH, USER_NOTES_PATH
 
 logger = logging.getLogger(__name__)
@@ -75,13 +76,20 @@ def _data_overview_members(session: Any, conn: Any = None, owner: dict[str, Any]
     started_at = getattr(session, "started_at", None)
     if not user_email or started_at is None:
         return {}
+    from app.auth.scoring_identity import session_is_scoring
+    from app.chat.session_identity import content_principal, narrows_the_caller
     from src.source_access.channel_reach import is_channel_session
+    from src.source_access.principal import READ_ACTOR_KEY
 
-    if getattr(session, "agent_id", None) or is_channel_session(session):
+    persona = None
+    if session_is_scoring(session):
+        persona = content_principal(session, owner)
+        if not isinstance(persona, dict) or not persona.get("email"):
+            return {}
+        user_email = persona["email"]
+    elif getattr(session, "agent_id", None) or is_channel_session(session):
         if owner is None:
             return {}
-        from app.chat.session_identity import content_principal, narrows_the_caller
-
         principal = content_principal(session, owner)
         if principal is None or narrows_the_caller(principal, owner):
             return {}
@@ -91,6 +99,8 @@ def _data_overview_members(session: Any, conn: Any = None, owner: dict[str, Any]
             return {}
         from app.chat.workspace_prompt import sandbox_reader
 
+        if persona is not None:
+            user = {**user, READ_ACTOR_KEY: persona[READ_ACTOR_KEY]}
         user = sandbox_reader(user)
         inputs = _gather_overview_inputs(user, conn, as_of=started_at)
         if inputs is None:
@@ -335,6 +345,27 @@ def refresh_session_marketplace(session_dir: Path, workspace: Path) -> None:
             shutil.rmtree(staging_name, dir_fd=descriptors[1])
 
 
+CHIEF_OF_STAFF_RULES_FILE = "agnes_chief_of_staff.md"
+
+
+def _chief_of_staff_craft(session: Any) -> str:
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
+        return ""
+    try:
+        from src.chief_of_staff.provisioning import default_craft
+        from src.repositories import agents_repo, users_repo
+
+        agent = agents_repo().get_by_id(str(agent_id))
+        owner = users_repo().get_by_id(str(agent["owner_user_id"])) if agent else None
+        if owner is None or str(owner.get("email") or "").lower() != str(session.user_email or "").lower():
+            return ""
+        return default_craft(agent)
+    except Exception:
+        logger.warning("session context: default agent craft unavailable", exc_info=True)
+        return ""
+
+
 def materialize_session_context(
     session: Any,
     session_dir: Path,
@@ -345,7 +376,7 @@ def materialize_session_context(
 ) -> None:
     _materialize_prompt_links(session_dir, workspace)
     members: dict[str, bytes] = {}
-    if not getattr(session, "profile", None):
+    if not live_profile(session):
         try:
             owner = _overview_user(session.user_email, conn)
         except Exception:
@@ -377,7 +408,13 @@ def materialize_session_context(
         _replace_file(channel_rules, CHANNEL_RULES_TEXT)
     else:
         channel_rules.unlink(missing_ok=True)
-    if not getattr(session, "profile", None):
+    craft_rules = rules_dir / CHIEF_OF_STAFF_RULES_FILE
+    craft = "" if live_profile(session) or is_channel_session(session) else _chief_of_staff_craft(session)
+    if craft:
+        _replace_file(craft_rules, craft)
+    else:
+        craft_rules.unlink(missing_ok=True)
+    if not live_profile(session):
         from src.memory_rules import write_rule_files
 
         rules = {

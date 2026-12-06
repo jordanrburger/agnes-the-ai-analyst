@@ -13,6 +13,7 @@ import { DialogShell } from '../../patterns/DialogShell'
 import type { ImprovementApi } from './api'
 import { DecisionWarnings } from './DecisionWarnings'
 import { DomainPicker } from './DomainPicker'
+import { personReach } from './ReachCell'
 import { draftOfStatement, statementEditChanged, type StatementDraft } from './edit-statement'
 import { retiresText, showsEffects, skipsChecks } from './effects'
 import { decisionWarnings } from './format'
@@ -23,6 +24,11 @@ import { useReachPreview } from './useReachPreview'
 
 const EVERYONE = 'all'
 const GROUP_PREFIX = 'group:'
+
+interface ScopeItem {
+  value: string
+  label: string
+}
 
 interface Draft {
   title: string
@@ -37,7 +43,7 @@ function draftOf(proposal: ProposalSummary): Draft {
   return {
     title: proposal.title,
     statement: proposal.statement,
-    scope: proposal.scope,
+    scope: proposal.suggested_scope?.scope ?? proposal.scope,
     domainIds: [...proposal.domain_ids],
     newText: proposal.semantic?.new_text ?? '',
     note: '',
@@ -48,8 +54,18 @@ function everyoneLabel(domainIds: readonly string[]): string {
   return domainIds.length > 0 && !autopilotOn() ? 'Everyone who receives its domains' : 'Everyone'
 }
 
-function scopeItems(targets: ShareTarget[], current: string, everyone = 'Everyone') {
-  const items = [{ value: EVERYONE, label: everyone }]
+function personItem(proposal: ProposalSummary): ScopeItem | null {
+  const label = personReach(proposal)
+  return label && proposal.suggested_scope ? { value: proposal.suggested_scope.scope, label } : null
+}
+
+function scopeItems(
+  targets: ShareTarget[],
+  current: string,
+  everyone = 'Everyone',
+  person: ScopeItem | null = null,
+) {
+  const items: ScopeItem[] = [...(person ? [person] : []), { value: EVERYONE, label: everyone }]
   for (const target of targets) {
     if (!target.is_everyone) items.push({ value: GROUP_PREFIX + target.id, label: target.name })
   }
@@ -58,8 +74,16 @@ function scopeItems(targets: ShareTarget[], current: string, everyone = 'Everyon
   return items
 }
 
-function scopeLabel(targets: ShareTarget[], scope: string, everyone = 'Everyone'): string {
-  return scopeItems(targets, scope, everyone).find((item) => item.value === scope)?.label ?? scope
+function scopeLabel(
+  targets: ShareTarget[],
+  scope: string,
+  everyone = 'Everyone',
+  person: ScopeItem | null = null,
+): string {
+  return (
+    scopeItems(targets, scope, everyone, person).find((item) => item.value === scope)?.label ??
+    scope
+  )
 }
 
 export function widening(proposal: ProposalSummary, scope: string): boolean {
@@ -77,12 +101,13 @@ export function decisionBody(
   if (proposal.target_kind === 'semantic_model') {
     return { decision: 'approve', new_text: draft.newText, note }
   }
+  const atPerson = personItem(proposal)?.value === draft.scope
   return {
     decision: 'approve',
     title: draft.title,
     statement: draft.statement,
     scope: draft.scope,
-    domain_ids: draft.domainIds,
+    domain_ids: atPerson ? [] : draft.domainIds,
     note,
     expected_statement: seen.statement,
     expected_title: seen.title,
@@ -140,10 +165,14 @@ export function DecisionDialog({
   const effects = showsEffects(proposal) && !semantic
   const unchecked = !semantic && skipsChecks(proposal, draft.statement)
   const retires = effects ? retiresText(proposal) : null
-  const preview = useReachPreview(effects ? reach : undefined, draft.scope, draft.domainIds, {
-    domains,
-    audiences,
-  })
+  const person = personItem(proposal)
+  const atPerson = person !== null && draft.scope === person.value
+  const preview = useReachPreview(
+    effects && !atPerson ? reach : undefined,
+    draft.scope,
+    draft.domainIds,
+    { domains, audiences },
+  )
   const effectNotes = [
     ...(preview?.warning ? [{ id: 'reach', tone: 'warn' as const, title: preview.warning }] : []),
     ...(unchecked
@@ -208,7 +237,7 @@ export function DecisionDialog({
                     label: 'Reaches',
                     value:
                       preview?.text ??
-                      scopeLabel(audiences, draft.scope, everyoneLabel(draft.domainIds)),
+                      scopeLabel(audiences, draft.scope, everyoneLabel(draft.domainIds), person),
                   },
                 ]
               : []),
@@ -276,18 +305,25 @@ export function DecisionDialog({
                 <Label htmlFor="imp-scope">Reaches</Label>
                 <Select
                   id="imp-scope"
-                  items={scopeItems(audiences, draft.scope, everyoneLabel(draft.domainIds))}
+                  items={scopeItems(audiences, draft.scope, everyoneLabel(draft.domainIds), person)}
                   value={draft.scope}
                   onValueChange={(value) => set({ scope: String(value) })}
                 />
               </FormGroup>
-              <DomainPicker
-                id="imp-domains"
-                domains={domains}
-                selected={draft.domainIds}
-                onChange={(domainIds) => set({ domainIds })}
-                disabled={busy}
-              />
+              {atPerson ? (
+                <FormGroup.Help>
+                  Domains are not available for one person's knowledge. Choose a wider reach to add
+                  them.
+                </FormGroup.Help>
+              ) : (
+                <DomainPicker
+                  id="imp-domains"
+                  domains={domains}
+                  selected={draft.domainIds}
+                  onChange={(domainIds) => set({ domainIds })}
+                  disabled={busy}
+                />
+              )}
             </>
           ) : (
             <ButtonInline onClick={() => setChangingReach(true)} disabled={busy}>

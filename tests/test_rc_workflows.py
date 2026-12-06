@@ -14,7 +14,9 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 NAME = "rc-regression.yml"
-NAMES = (NAME,)
+DAILY = "rc-regression-daily.yml"
+NAMES = (NAME, DAILY)
+BROWSERS = "rc-ui-browsers.yml"
 UPLOAD = "actions/upload-artifact@"
 TEST_JOBS = ("suite", "suite-exclusive", "rerun", "rerun-exclusive")
 CANDIDATE_CHECKOUT_JOBS = ("readiness", "align", "suite", "suite-exclusive", "rerun", "rerun-exclusive")
@@ -55,9 +57,11 @@ def test_the_release_regression_runs_only_when_dispatched():
 def test_dispatch_contract_is_the_candidate_build():
     workflow = _workflow()
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"candidate_tag", "candidate_digest", "candidate_commit"}
+    assert set(inputs) == {"candidate_tag", "candidate_digest", "candidate_commit", "target"}
     assert all(spec["required"] is True for spec in inputs.values())
-    assert workflow["run-name"] == "Release regression ${{ inputs.candidate_tag }}"
+    assert inputs["target"]["options"] == ["rc-qa", "daily"]
+    assert inputs["target"]["default"] == "rc-qa"
+    assert workflow["run-name"] == "Release regression ${{ inputs.candidate_tag }} on ${{ inputs.target }}"
 
 
 def test_one_run_at_a_time_owns_both_instances():
@@ -198,9 +202,10 @@ def test_the_codex_shard_installs_the_pinned_cli():
 def test_permissions_are_read_only(name):
     workflow = _workflow(name)
     assert workflow["permissions"] == {"contents": "read"}
+    allowed_writes = {"actions"} if name == DAILY else set()
     for key, job in workflow["jobs"].items():
         for scope, level in (job.get("permissions") or {}).items():
-            assert level == "read", f"{name}:{key} asks for {scope}: {level}"
+            assert level == "read" or scope in allowed_writes, f"{name}:{key} asks for {scope}: {level}"
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -288,6 +293,7 @@ def test_last_green_is_kept_only_for_a_green_verdict():
     keep = next(step for step in _steps("semaphore") if step.get("name") == "Keep the last green digest")
     assert keep["with"]["name"] == "rc-last-green"
     assert "steps.verdict.outputs.verdict == 'GREEN'" in keep["if"]
+    assert "inputs.target == 'rc-qa'" in keep["if"]
 
 
 def test_telemetry_gets_per_test_rows_only_after_its_own_scan_passed():
@@ -322,7 +328,11 @@ def _rc_run_scripts():
 
 
 def test_the_rc_workflows_are_scanned():
-    assert {name.split(":")[0] for name, _ in _rc_run_scripts()} == set(NAMES)
+    assert {name.split(":")[0] for name, _ in _rc_run_scripts()} == {*NAMES, BROWSERS}
+
+
+def test_the_regression_and_the_browser_workflow_name_the_same_repository():
+    assert _workflow(NAME)["env"]["RC_BROWSER_REPOSITORY"] == _workflow(BROWSERS)["env"]["RC_BROWSER_REPOSITORY"]
 
 
 def test_no_cross_repo_gh_workflow_run_without_a_ref():
@@ -388,7 +398,7 @@ def test_the_shards_come_from_the_candidates_tree_and_are_checked_in_readiness()
 def test_a_pending_restart_is_named_in_the_alignment_record_and_nothing_is_restarted():
     steps = _steps("align")
     compare = next(step for step in steps if step.get("id") == "compare")
-    assert "restart pending on rc-qa" in compare["run"]
+    assert '"profile applied, restart pending on " + $target' in compare["run"]
     assert "restart pending on qa-baseline" in compare["run"]
     assert "restart" not in " ".join(step.get("run", "") for step in steps if step.get("id") != "compare").replace(
         "restart pending", ""
@@ -420,6 +430,9 @@ def test_the_baseline_must_not_run_the_candidate_and_its_tests_come_from_its_bui
     assert previous["with"]["ref"] == "${{ steps.prev.outputs.ref }}"
 
 
+FINISHED_SHARD = '{"pytest_exit": "1", "scan": "clean"}'
+
+
 def _rerun_junit(path: Path, outcomes: dict[str, str]) -> None:
     bodies = {"passed": "", "failed": '<failure message="boom">x</failure>'}
     cases = "".join(
@@ -430,8 +443,15 @@ def _rerun_junit(path: Path, outcomes: dict[str, str]) -> None:
     path.write_text(f'<testsuites><testsuite name="s">{cases}</testsuite></testsuites>')
 
 
+@functools.cache
+def _bash_has_mapfile() -> bool:
+    return subprocess.run(["bash", "-c", "type mapfile"], capture_output=True, check=False).returncode == 0
+
+
 def _run_step(job: str, step_id: str, cwd: Path, instance: str) -> str:
     script = next(step for step in _steps(job) if step.get("id") == step_id)["run"]
+    if "mapfile" in script and not _bash_has_mapfile():
+        pytest.skip("the step uses mapfile, which needs bash 4 or newer on PATH; macOS ships bash 3.2")
     bin_dir = cwd / "bin"
     bin_dir.mkdir(exist_ok=True)
     for name in ("python", "python3"):
@@ -468,6 +488,7 @@ def test_reruns_skip_the_nodes_whose_outcome_is_already_settled(tmp_path, job, i
     _rerun_junit(
         shard / "candidate" / "api" / "junit.xml", {"test_a": "failed", "test_b": "failed", "test_c": "failed"}
     )
+    (shard / "candidate" / "api" / "outcome.json").write_text(FINISHED_SHARD)
     _rerun_junit(shard / "baseline" / "api" / "junit.xml", {"test_a": "passed", "test_b": "failed", "test_c": "passed"})
     (shard / "baseline" / "api" / "outcome.json").write_text('{"pytest_exit": "1", "scan": "clean"}')
     listed = _run_step(job, "failed", tmp_path, instance)
@@ -487,6 +508,7 @@ def test_an_unfinished_baseline_shard_settles_nothing_and_every_candidate_failur
     (tmp_path / "scripts").symlink_to(ROOT / "scripts")
     shard = tmp_path / "shard-results" / "s3"
     _rerun_junit(shard / "candidate" / "api" / "junit.xml", {"test_a": "failed", "test_b": "failed"})
+    (shard / "candidate" / "api" / "outcome.json").write_text(FINISHED_SHARD)
     _rerun_junit(shard / "baseline" / "api" / "junit.xml", {"test_a": "failed"})
     if outcome is not None:
         (shard / "baseline" / "api" / "outcome.json").write_text(outcome)
@@ -498,8 +520,19 @@ def test_an_unfinished_baseline_shard_settles_nothing_and_every_candidate_failur
 def test_a_first_pass_that_settles_everything_skips_the_second_and_still_finishes(tmp_path, job, instance, settled):
     (tmp_path / "scripts").symlink_to(ROOT / "scripts")
     _rerun_junit(tmp_path / "shard-results" / "s3" / "candidate" / "api" / "junit.xml", {"test_a": "failed"})
+    (tmp_path / "shard-results" / "s3" / "candidate" / "api" / "outcome.json").write_text(FINISHED_SHARD)
     _run_step(job, "failed", tmp_path, instance)
     _rerun_junit(tmp_path / "passes" / "pass-1.xml", {"test_a": settled})
     assert "exit=0" in _run_step(job, "pass2", tmp_path, instance)
     assert not (tmp_path / "pytest-args.txt").exists()
     assert not (tmp_path / "passes" / "pass-2.xml").exists()
+
+
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+@pytest.mark.parametrize("instance", ["candidate", "baseline"])
+def test_an_unfinished_candidate_shard_reruns_nothing(tmp_path, job, instance):
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    shard = tmp_path / "shard-results" / "s3" / "candidate" / "api"
+    _rerun_junit(shard / "junit.xml", {"test_a": "failed"})
+    (shard / "outcome.json").write_text('{"pytest_exit": "2", "scan": "clean"}')
+    assert "count=0" in _run_step(job, "failed", tmp_path, instance)

@@ -140,9 +140,7 @@ class ProductEventsPgRepository:
                 {"ids": ids, "lease": lease},
             )
 
-    def defer(
-        self, ids: Collection[str], *, error: str, next_at: datetime, lease: datetime | None = None
-    ) -> None:
+    def defer(self, ids: Collection[str], *, error: str, next_at: datetime, lease: datetime | None = None) -> None:
         ids = list(ids)
         if not ids:
             return
@@ -326,6 +324,67 @@ class ProductEventsPgRepository:
                 {"since": since},
             ).all()
         return {r[0]: int(r[1]) for r in rows}
+
+    def home_usage(self, since: datetime, max_persons: int, only: list[str] | None = None) -> dict[str, Any]:
+        totals = sa.text(
+            "WITH ev AS ("
+            " SELECT event, person_id, attrs FROM product_events"
+            " WHERE occurred_at >= :since AND actor_kind = 'person'"
+            " AND event IN ('home.viewed', 'home.item_opened', 'home.pin_changed')),"
+            " viewers AS (SELECT DISTINCT person_id FROM ev WHERE event = 'home.viewed' AND person_id IS NOT NULL)"
+            " SELECT"
+            " count(DISTINCT ev.person_id) FILTER (WHERE event = 'home.viewed') AS people,"
+            " count(*) FILTER (WHERE event = 'home.viewed') AS visits,"
+            " count(DISTINCT ev.person_id) FILTER (WHERE event = 'home.item_opened' AND attrs->>'item' IN ('number', 'needs_you') AND viewers.person_id IS NOT NULL) AS acted_people,"
+            " count(*) FILTER (WHERE event = 'home.item_opened' AND attrs->>'item' IN ('number', 'needs_you')) AS opens,"
+            " count(*) FILTER (WHERE event = 'home.pin_changed' AND attrs->>'change' = 'added') AS pins_added,"
+            " count(*) FILTER (WHERE event = 'home.pin_changed' AND attrs->>'change' = 'removed') AS pins_removed"
+            " FROM ev LEFT JOIN viewers ON viewers.person_id = ev.person_id"
+        )
+        kinds = sa.text(
+            "SELECT attrs->>'item' AS item, attrs->>'kind' AS kind,"
+            " count(*) AS opens, count(DISTINCT person_id) AS people"
+            " FROM product_events"
+            " WHERE occurred_at >= :since AND actor_kind = 'person' AND event = 'home.item_opened'"
+            " GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"
+        )
+        people = sa.text(
+            "SELECT person_id,"
+            " count(DISTINCT (occurred_at AT TIME ZONE 'UTC')::date) FILTER (WHERE event = 'home.viewed') AS days,"
+            " count(*) FILTER (WHERE event = 'home.viewed') AS visits,"
+            " count(*) FILTER (WHERE event = 'home.item_opened' AND attrs->>'item' IN ('number', 'needs_you')) AS opens,"
+            " max(occurred_at) AS last_at"
+            " FROM product_events"
+            " WHERE occurred_at >= :since AND actor_kind = 'person' AND person_id IS NOT NULL"
+            " AND event IN ('home.viewed', 'home.item_opened')"
+            + (" AND person_id = ANY(:only)" if only is not None else "")
+            + " GROUP BY person_id ORDER BY days DESC, opens DESC, last_at DESC"
+            " LIMIT :cap"
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(totals, {"since": since}).mappings().one()
+            rows = conn.execute(kinds, {"since": since}).mappings().all()
+            persons = (
+                conn.execute(people, {"since": since, "cap": max_persons + 1, "only": only or []}).mappings().all()
+            )
+        return {
+            **{k: int(v or 0) for k, v in row.items()},
+            "persons": [
+                {
+                    "person_id": r["person_id"],
+                    "days": int(r["days"]),
+                    "visits": int(r["visits"]),
+                    "opens": int(r["opens"]),
+                    "last_at": r["last_at"],
+                }
+                for r in persons
+            ],
+            "kinds": [
+                {"item": r["item"], "kind": r["kind"], "opens": int(r["opens"]), "people": int(r["people"])}
+                for r in rows
+                if r["item"] in ("number", "needs_you")
+            ],
+        }
 
     def export_rows(self, *, since: datetime, until: datetime) -> Iterator[dict[str, Any]]:
         statement = sa.text(

@@ -5,15 +5,11 @@ section: Working with data
 order: 12
 ---
 
-This page helps you decide how a set of files gets into {{ brand }}: where
-the files belong, what {{ brand }} does with them, which files are worth
-indexing and how to set up who can read them. It applies to files you upload
-and to documents from SharePoint. To connect SharePoint itself, an admin
-follows [Admin guide: connecting SharePoint](/documentation/admin-sharepoint).
+This page explains where files belong, which files are worth indexing and
+how to decide who can read them. An admin can connect SharePoint by following
+[the SharePoint admin guide](/documentation/admin-sharepoint).
 
 ## How files get into {{ brand }}
-
-There are two ways:
 
 - **Upload them yourself.** Add files to a collection in the
   [Library](/library), or attach a file to a chat. The copy in {{ brand }}
@@ -23,13 +19,41 @@ There are two ways:
   changes in SharePoint arrive without anyone uploading them. Optionally,
   the admin can also make {{ brand }} follow the SharePoint permissions:
   each person then sees only the documents they can open in SharePoint.
+- **Connect a pilot document source.** On [Data sources](/admin/data-sources), an
+  admin can choose **Add source** and select **SharePoint**, **Google Drive**,
+  **Confluence Cloud** or **Domino**, as available on the instance. For SharePoint
+  and Google Drive, the pilot requires the instance to enable the reader access
+  option for that source. When both methods are available, choose **Use an
+  existing SharePoint folder**, **Use each reader’s Google account** or **Use each
+  reader’s Atlassian account** under **Connection method**. When reader access is the only method, continuing opens
+  **Scope and destination** directly. An instance that offers only the tenant
+  connection or service account opens that method’s setup.
+  A pilot reader needs access to both the collection and the source documents.
+  The source reader's documents appear after a successful verification and
+  disappear when verification expires or is withdrawn. The admin can see
+  configured readers and their current verification status under **Reader access**.
+  Select a reader to refresh or remove their access, or use **Team member**
+  to add someone. A refresh schedule also checks the configured readers automatically.
+  During verification, that reader's previous inventory is withheld until the new check succeeds.
+  To open documents from the SharePoint pilot, the reader also needs access to the original
+  SharePoint collection and a linked Microsoft Entra account.
+
+With the [Confluence Cloud service account method](/documentation/admin-confluence),
+a Collection’s permissions govern access to the synced pages.
+
+For Confluence Cloud with reader access, fill in **Attachment download hosts** if downloads redirect to
+another host. Enter exact HTTPS hostnames separated by commas or spaces, such as `media.example.com`,
+without schemes, paths, ports or wildcards. Confluence credentials stay with the original site.
+Use **Edit hosts** in the source settings to change the list, or clear the field and save to
+remove it. Saving the change resets access for existing readers. Under **Reader access**,
+re-enter each reader's credential and verify their access to make their documents visible again.
 
 ## Best practices in short
 
-- **Decide who reads what before you upload.** The collection is the unit of
-  access. Everyone who can read a collection can read every document in it.
-  If two groups must not see the same files, put the files in two
-  collections.
+- **Decide who reads what before you upload.** People with access to an
+  ordinary collection can read its uploaded files unless file access is
+  restricted. Connected sources may also require source permissions. If
+  two groups need separate sets of uploads, use separate collections.
 - **Grants only add up.** There is no "everyone except" rule. To keep a
   file from one group, put it in a collection that group does not get.
 - **Index what people ask about.** Good candidates are policies, handbooks,
@@ -126,6 +150,18 @@ crawl's own rules; see
   the reason. When an admin has turned scan OCR off, the file is rejected: run
   it through OCR first (most scanners and PDF tools can add a text layer).
 
+### Prepare scanned PDFs
+
+For a connected pilot source, **Docling on CPU** reads scanned PDF pages
+with the instance's isolated OCR worker. Pages with usable text keep their
+regular extraction. Ask the instance operator to provision the OCR worker
+before selecting this profile. A scan that needs OCR fails preparation when
+the worker is unavailable and there is no matching preprocessed result.
+Changing the preparation profile causes the next sync to revisit the scope.
+Later syncs prepare new or changed files. The operator can use a separate
+GPU batch for the initial import and stage its results for verification
+by the connector.
+
 ## What indexing costs
 
 Reading the text of a document, splitting it and searching it run on the
@@ -199,6 +235,9 @@ The read model is one setting for the whole instance, chosen by an admin. The
 *Document* model needs every reader to sign in with Microsoft. See
 [Which read model to choose](/documentation/admin-sharepoint#which-read-model-to-choose).
 
+A collection name needs at least one visible character. You can rename an
+existing collection whose name looks blank or edit its other details.
+
 **A collection you create is private to you** until you share it (an
 instance can be set to share collections that admins create with *Everyone*
 from the start). You, the
@@ -221,12 +260,11 @@ move the file to another collection, and the table follows it: people who can
 open the collection the file left lose the table, and people who can open the
 collection it joined get it.
 
-**Share one file** from the file's own page when one more group needs one
-document. Like a collection, a file is shared with groups or *Everyone*, by
-its owner or an admin. This lets them open and download that file. It does not show the
-file in their search results and does not share the rest of the collection.
-Use it for exceptions. If you share many single files, split the collection
-instead.
+**Share one document** from its own page when one more group needs access.
+Its owner or an admin can share it with groups or *Everyone*. Recipients
+can find the document in the Library and in search, then open or download
+it. The rest of the collection still requires a collection grant. If you
+share many individual documents, consider splitting the collection.
 
 **Agents** read at most what their owner can read, and an admin's agent does
 not get the admin's access to everything. When someone else uses a shared
@@ -267,7 +305,9 @@ connect two SharePoint folders) and share each with its own team's group.
 
 **Everyone can read it.** One collection, shared with *Everyone*.
 
-**One extra group needs one document.** Share that file from its page.
+**One extra group needs one document.** Share that document from its page.
+The recipients can find it in the Library and in search. To let them browse
+the rest of the collection, share the collection with them too.
 
 **Let SharePoint decide.** The admin connects the SharePoint folders and
 switches the read model to *Document*. Each collection is shared with
@@ -324,3 +364,91 @@ agnes collections search "<words>"                   # search their text
 agnes admin grant create <group> collection <collection id>               # admin: share as Reader
 agnes admin grant create <group> collection <collection id> --level edit  # admin: share as Editor
 ```
+
+
+### Counts over filenames and document text
+
+Ask your agent how many files in a Collection match a title, how many have identical
+prepared content, or how often a whole word occurs in a series. You can specify
+a date range using dates in the filenames, for example `2025-03-14`,
+`20250314` or `14.03.2025`. If a matching title has an ambiguous or missing
+date, the agent reports that the dated count is incomplete. The answer can group
+files by month and show how many contain the word. Without a title, the
+counts cover every file of the Collection, up to 256 files. One file that could not be read
+for search, such as a rejected one, makes such a count incomplete. A Collection total covers
+every matching file you can read there. A folder total requires checking file
+IDs and paths against the complete inventory and counting only the matches in that folder.
+
+For files with the same title, equal SHA-256 hashes confirm identical prepared
+text. Files with different hashes may still be revisions of the same source.
+The agent cites the original URL when available and otherwise identifies the file by its ID.
+
+Use the plain title or the text inside the filename's markers in a search result,
+omitting only the final prepared extension. For example, use `Travel Policy.docx`
+for `Travel Policy.docx.md` and `Travel Policy` for `Travel Policy.md`.
+
+The calculation uses your current visible inventory and the full prepared text
+of each matching file. It works on already indexed files. If the agent cannot
+verify coverage, it reports an incomplete result. The same operation is available
+with `agnes collections document-counts` and the MCP tool `collections_document_counts`.
+
+### How many documents mention something
+
+Ask your agent how many documents mention a word or phrase, or to list every
+one. The agent answers with the number of documents you can read that contain
+it, names up to 50 of them with a passage from each, and tells you when the
+number is incomplete, for example when some files have no searchable text, such
+as spreadsheets or files still being processed. The number
+counts documents that mention the words, not documents that are about the
+subject. Words match whole and exactly, so a plural or another form is counted
+only when the agent asks for it too. In rare cases a longer word split between two
+passages of a file counts as its shorter part, so the number can be a little high.
+On a very large set of files, counting a
+very common word or a phrase of common words can run out of time, and the agent
+then has no number to give. This is on unless your administrator turns it off.
+
+From the command line, repeat the option for each form:
+
+```bash
+agnes collections search "incident" --count-mentions incident --count-mentions incidents
+```
+
+### Cited lists and totals from complete pilot tables
+
+For pilot Collections with a verified source inventory, use
+`agnes collections exhaustive-query` or the MCP tool `collections_exhaustive_query`
+with your own account. It can list distinct values, sum amounts in one unit
+or join related records and cites the source lines and revisions.
+For supported connected XLSX workbooks, citations show the original worksheet
+and cells. Direct UTF-8 CSV files and supported plain HTML tables cite their
+source rows. Use the file name without `.csv` to select a CSV table, the
+heading to select an HTML table and normalized headers to select columns.
+For sums, use the normalized header name for the unit column.
+For specific subjects, select a column with `--where-field` and repeat
+`--where-value` for each exact name or ID. A complete result requires a
+matching record for every requested value.
+
+For original text or Markdown, an exact answer can rely on a Reviewed Evidence Manifest that an
+administrator approved. The agent cites the original lines and relies on the reviewer to record every
+relevant row. An exact answer needs evidence for the full set of documents you can read.
+Mixed units, unverified conversions, unreviewed prose or changes in access
+can make an answer incomplete. The agent withholds partial totals. After a new approval, ask an
+administrator to refresh access for your account.
+
+In a web conversation that you own and can keep private, ask your agent to prepare
+a private document result. The agent can find the table and column names when an
+administrator has published them for the Collection. An Approved Calculation
+lets your agent use the approved scope and unit when you ask in ordinary language.
+The agent can look for an approved list, total or relationship based on what you ask.
+Approved totals of percentage rates can display the sum in percentage points.
+Name the subjects you want included. When the card shows **Selected names**,
+enter or verify the full names, one per line, and select **Confirm names and show result**.
+The agent can prefill complete names you put in quotation marks in your question.
+For other calculations, select **Show private result**. The agent makes the
+conversation private before checking sources under your account and running
+the calculation. Sharing is blocked even if no result appears. When several
+fields identify a record, the result shows each field's original value. Expand
+**Source rows** to see the cited text, line and revision. Only the calculation
+request is saved in the conversation. Edits to selected names stay in the open card.
+The result disappears after 30 seconds or when you leave the window. Open the
+result again for a fresh calculation.

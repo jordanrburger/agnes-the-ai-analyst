@@ -56,6 +56,8 @@ The flow offers:
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
 | Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
+| Google Drive | The Google Docs of one shared folder become documents in a Collection, kept current on a schedule. Setup, limits and what is synced: [Admin guide: Google Drive](/documentation/admin-google-drive) |
+| Confluence Cloud | Sync pages from one space with a service account or check access for each reader. See [Admin guide: Confluence Cloud](/documentation/admin-confluence). |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
@@ -323,6 +325,201 @@ an import an admin loads from the HR system and refreshes by hand. It describes
 the organization and grants nothing. How to import it, check it and keep it
 current: [Admin guide: the directory](/documentation/admin-directory).
 
+### When a person's email changes
+
+A person's address can change (a rename, a move to another identity provider).
+These tools keep their chats, files, tokens and access with them. Both need
+an instance on Postgres. Run them from the CLI as an admin.
+
+1. **No account under the new address yet.** Before the person's first
+   sign-in under the new address, run
+   `agnes admin change-email <old address> <new address>`. Everything stored
+   under the old address follows, and the first sign-in attaches to the
+   original account. `--dry-run` shows what would move and changes nothing.
+   The new address must be a plain address (no spaces or control
+   characters, exactly one `@`, a domain with a dot); otherwise the rename
+   is refused with `invalid_email`. It is also refused with
+   `workdir_collision` when another account's address maps to the same chat
+   workspace folder, for example `a+b@example.com` and `a_b@example.com`.
+2. **An account under the new address already exists** (the person signed in
+   before you renamed them). Run
+   `agnes admin merge-accounts <duplicate> --into <original> --keep-email merged --dry-run`,
+   read the report, then run it again without `--dry-run`. `merged` is the
+   usual choice: the surviving account ends with the duplicate's address,
+   which is the new one. `survivor` keeps the original's address.
+
+If your identity provider creates a new user for the person instead of
+renaming them, run `change-email` with `--relink`. It also removes the
+account's linked sign-in identity, its group-sync links and its SharePoint
+membership snapshot, so the next sign-in links the new one.
+
+With single sign-on, an account follows the address its identity provider
+asserts at sign-in only when nothing is stored under that address yet and the
+instance offers no Google, Microsoft or Keboola sign-in (those find the
+account by email, so renaming it would split the person in two; the audit log
+then records `other_email_sign_in` and you run `change-email` yourself). When
+chats, uploads, access lists, workflow people or connection owners already
+name it, the account keeps its email and the audit log records
+`sso.identity.email_drift` with `address_has_references`; run `change-email`
+with `--dry-run` to see what the account would take over, then run it
+without `--dry-run` if that is what you want.
+
+What to know before you run them:
+
+- **A merge cannot be undone.** The merged account stays deactivated and
+  cannot be reactivated.
+- **Running conversations stop.** A rename or a merge stops the person's
+  running conversations; the conversations themselves are kept.
+- **Brain Score people.** Where the duplicate is a person a Brain Score set
+  asks as, the merge takes them out of that set
+  (`brain_score_people_archived`): their expected answers were written for
+  the duplicate's access, so they do not move. Add the original to the set
+  again and write its expected answers.
+- **If moving the files fails.** The rename is saved first and the
+  person's folders move right after it. When the move fails, the account
+  already has the new address and the unfinished move is recorded: the
+  person's next sign-in finishes it, or run the same
+  `agnes admin change-email <user id> <new address>` again, which then only
+  moves the files and says so. Use the account id, because the old address
+  no longer finds the account.
+- **Computers.** The person's computers mount the renamed workspace folder
+  from their next start. A computer that is running keeps the folder it had
+  until it stops.
+- **Tokens after a merge.** Unless the duplicate was already deactivated
+  (see below), the duplicate's personal access tokens, the tokens of its
+  agents that moved to the original, and its connected MCP clients keep
+  working, as the original account. The duplicate's web
+  sessions end, and so do short-lived tokens tied to one of them, such as
+  the token of a chat that was running. Every chat, agent and channel
+  token issued before the merge to a session of either account
+  stops working, the original's own included; the next turn gets a new one. An agent that stayed with the
+  duplicate (the report counts it as kept, for example because the original
+  already has an agent with the same slug) stays with the deactivated
+  account, and its tokens stop working. An MCP access token issued before
+  the duplicate's sessions were last ended (a sign-out, a password change or
+  reset, or an admin revoking its sessions) is revoked by the merge, so the
+  merge does not bring it back; the report counts these in
+  `oauth_tokens_revoked`, and the client gets a new one by refreshing.
+  To stop one of these after the merge, revoke the credential itself, not
+  the original's sessions: a moved personal access token or agent token is
+  revoked on its own token row. A moved MCP client keeps working until its
+  grant is revoked, which only the client does when you disconnect it there:
+  revoking the original's sessions stops it on the REST API but not on the
+  streamable MCP transport, and its refresh token can get a new access token.
+- **Two personal assistants become one** while the `chief_of_staff` switch
+  is on; with it off a merge leaves both assistants as they were. Each
+  account's default agent is its personal assistant. When only the duplicate
+  has one, it moves to the original whole. When both have one, the
+  duplicate's is merged into the original's, and so is an older separate
+  personal agent or artifact assistant still bound to either account: their
+  conversations, notes, schedules and runs, standing instructions, priorities,
+  artifact follows and saved credentials move over, their agent keys are
+  revoked, their webhooks are turned off, their open tasks that clash are
+  cancelled and they are retired. The ids and slugs of the original's retired
+  assistants keep reaching its assistant. The original keeps its About
+  section; the duplicate's is kept as a standing instruction. The report names
+  the assistant kept (`assistant_kept`) and the ones retired
+  (`assistants_retired`) and counts what moved (`assistant_merged`); the dry
+  run shows all of it without changing anything.
+- **A duplicate that was already deactivated.** A merge never brings back
+  what deactivating it ended:
+  - It revokes all of the duplicate's tokens (personal access and agent
+    tokens, MCP access and refresh tokens, unused setup tokens), counted in
+    `deactivated_credentials_revoked`.
+  - Its phone numbers are released, not carried over: the merge removes
+    each number from the deactivated account (`phone_numbers_released`), so
+    a call from it is not recognised as the original, and the person can
+    verify the number again on the original. Its phone PIN (locked) and
+    pending phone enrolments (expired) stay on the deactivated account.
+  - Its rights stay on the deactivated account, so the original gains none
+    of them, Admin included: its group memberships; shares of artifacts and
+    data apps; chat channel memberships and invitations; workflow approvals
+    and tasks assigned to it; workflow deputy roles; the issues it takes part in;
+    spending mandates it may spend under or funds; wallet allowances; metric
+    ownership; the owned groups it owns, which stay owned by the deactivated
+    account; and the places that name its address (other owners' agent
+    exchange allow-lists, person bindings in other owners' workflows, source
+    connections it owns by address), which keep its placeholder address
+    instead of the original's; bindings in its own workflows, which move to
+    the original paused, follow the original. Deactivating an account
+    already cancels its pending offers to hand an artifact to it or from it;
+    the merge cancels any that are still pending. Its own connections to outside
+    systems (data-source sign-ins, MCP source tokens and secrets, and its
+    computers with the site logins stored on them) stay too; the person
+    connects them again on the original. The report and the
+    dry run list all of these by type and id (`access_kept`); give the
+    original any of them deliberately. Rights kept outside {{ brand }}'s
+    database and keyed by the address follow the address by design: with
+    `--keep-email merged`, row-level policies that compare the caller's email
+    (`eq_caller_email`) and the identity provider's group sync apply to the
+    original. Where Admin or another group is synced from your identity
+    provider, the original's next sign-in can add synced memberships back: a
+    merge does not change group membership at the identity provider.
+  - Its agents move to the original but are paused (`agents_paused`); an
+    admin or the person resumes them. Its default agent cannot be paused, so
+    its schedules and inbound triggers are switched off
+    (`default_agent_disabled`) before it moves or merges like any
+    duplicate's personal assistant (see below). The same happens to a
+    separate assistant still bound to it, and the signing secrets of both
+    agents' inbound triggers are revoked, so earlier senders are refused
+    until the owner rotates the secret.
+  - Its workflows move paused (`workflows_paused`); the person resumes them
+    as their owner. Copies of agents that a workflow uses are not paused:
+    they run only through their workflow, which is paused.
+  - Hosted data apps have no pause, so their scheduled jobs run again as the
+    original. Stop the duplicate's apps (`agnes app stop <slug>`) before the
+    merge if they should not run.
+- **Groups the duplicate brings.** For a duplicate that is still active,
+  its group memberships move to the original. The dry run and the report
+  list the groups the original gains (`groups_brought`) and mark the
+  privileged ones (Admin, Super admin, and groups that grant transcript or
+  audit log access); check them before you merge. Owned groups the
+  duplicate owns pass to the original, which then manages their members;
+  the dry run and the report list them (`owned_groups_brought`).
+- **Links to outside identities move to the original, by design**, also
+  when the duplicate was deactivated. Its single sign-on identity and its
+  Telegram and Teams links move; when both accounts have one, the more
+  recently used one ends up on the original. Its Slack link moves unless the
+  original already has one. Its Google Chat match stays with the duplicate;
+  Google Chat looks the original up again before its next message. Check
+  `identity_swaps` and `user_fields` in the dry run before you merge.
+- **Reading the merge report.** Per column, the merge report counts the rows
+  moved and the rows that stayed on the duplicate: `kept` when the original
+  already has an equal row (in a merge the original's wins), `invalid`
+  (`kept_invalid`) when moving the row would break a check, foreign key or
+  not-null rule. Nothing is deleted, apart from the released phone numbers
+  of a duplicate that was already deactivated. The merge report's
+  `duration_ms` says how long each phase took (`database`, `files`); a merge
+  dry run reports the database phase too, so it times the merge before you
+  run it.
+- **Workflows.** A workflow that names the person (a bound person or a
+  consent) waits until its owner saves it again.
+- **Finishing a merge.** When the report says the files step ended
+  `partial` (a file could not be moved, or the outcome could not be
+  recorded: `merge_record: error:<type>`), repeat the merge with the user ids
+  the CLI prints, not the addresses: they changed in the merge. The repeat
+  prints the original merge's counts, labelled as such, and the files this
+  run moved. If the
+  original account was itself merged into a third one since, repeat it into
+  that account: the refusal (`account_merged`) names it.
+- **Row-level policies.** A policy that compares the caller's email
+  (`eq_caller_email`) sees the new address after a rename, so the person
+  sees rows that carry the new address and stops seeing rows that carry the
+  old one.
+- **Single sign-on follows by itself.** With the switch on, an account linked
+  to an identity provider takes the email that provider asserts at the next
+  sign-in. When another account already holds that address, the account keeps
+  its email and the audit log records why; merge the other account into it.
+  The identity provider is trusted: when a linked identity starts asserting
+  an address that no account holds yet (from an allowed domain), the account
+  takes it, and the person who really owns that address is later refused
+  with `sso_identity_conflict` at their first sign-in. If that happens,
+  correct the address at the identity provider and rename the account back
+  (`agnes admin change-email`); do not unlink its identity, or the owner's
+  next sign-in would attach to that account by email. Renaming back moves
+  everything stored under the contested address to the old one, including
+  anything created under it in the meantime.
+
 ## 6. Add metrics and definitions
 
 Analysts and the agent look up canonical metric definitions before they
@@ -434,7 +631,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Token column then shows who set it and counts down to the expiry, turns
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
-  A repository that keeps a separate manifest for Agnes in a folder can be
+  A repository that keeps a separate manifest for {{ brand }} in a folder can be
   read from that folder with `agnes admin marketplace set-manifest-dir <slug>
   <folder>` once the `marketplace_manifest_dir` switch is on; plugin sources
   in it resolve from that folder, as Claude Code resolves them. Pin such a
@@ -482,7 +679,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   accounts are not included in Everyone. Pick groups before saving to share it
   with those groups instead, or change them later on its edit page. **Register and sign in**
   (or **Save and sign in** when editing) registers its OAuth client and takes
-  you to the service's sign-in page. When you come back, Agnes lists its
+  you to the service's sign-in page. When you come back, {{ brand }} lists its
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
@@ -492,13 +689,13 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   client for an AI-powered agent**, so you enter one by hand, with the
   endpoints and the scopes the server publishes filled in. In Google Cloud,
   create a Web application client with that option on, separate from the
-  client people sign in to Agnes with, add the redirect URL shown in the form
+  client people sign in to {{ brand }} with, add the redirect URL shown in the form
   to it, and enable the service's MCP API in the same project. One such
   client can serve all of your Google MCP sources. A source that still uses
   the instance's Google sign-in app says so on its page; enter a separate
   client there with **Enter manually instead**, and people connect again.
   **Connect an MCP server** also opens a catalog of known servers. Pick one
-  and press **Connect**: Agnes adds the source (asking first for any value
+  and press **Connect**: {{ brand }} adds the source (asking first for any value
   its address needs, such as an account name, and for a token if it uses one),
   then **Enable** asks who gets it. The groups start as **Everyone** and
   **Allow write tools** starts off, so people get the tools that only read.
@@ -531,7 +728,12 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   **Set up sign-in**. The button opens the source to change, or another
   source at the same address that already signs in with OAuth but still
   needs its **Member Access**. People who are not admins, and admins who
-  paused Admin mode, don't see this.
+  paused Admin mode, don't see this. Changing a source to sign people in
+  with OAuth removes any credential an agent had of its own for it: from
+  then on each agent uses its owner's sign-in, so the owner connects once
+  under Settings › Connections. Changing a source's URL, or changing it
+  from OAuth back to a token, also removes agents' own credentials for it,
+  like every other stored credential: the agent's owner sets a new one.
 
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
@@ -547,24 +749,24 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   URL, the credential or the OAuth client starts the record afresh. The same
   page names who created the source: the admin who added it or enabled chat
   tools, or the agent that bought it and the person whose wallet paid. When a
-  call fails, the agent is told that the connection to that source in Agnes
+  call fails, the agent is told that the connection to that source in {{ brand }}
   failed, not the service behind it. The last check needs Postgres; on an
   instance still on the older storage it reads **Unavailable**.
-  An MCP server can send **instructions** when Agnes connects to it, for
+  An MCP server can send **instructions** when {{ brand }} connects to it, for
   example "ask which deal this chat is about before calling anything else".
   With **MCP Source instructions** turned on in
-  [Instance settings](/admin/server-config), Agnes keeps the latest text each
+  [Instance settings](/admin/server-config), {{ brand }} keeps the latest text each
   source sends and shows it in the **Instructions** section of the source's
   page (run **Test connection** to read it the first time). Nothing reaches the
   model until you **Approve** that exact text. From then on the model gets it,
   marked as coming from that source and applying only to its tools, wherever
   the person or agent can use the source's tools: Claude Desktop, Claude Code
-  or claude.ai connected to Agnes, web chat and agent runs. A Per-user MCP
+  or claude.ai connected to {{ brand }}, web chat and agent runs. A Per-user MCP
   Source's text is whatever its server sent to the last person who connected,
   so read it before approving. When the source starts sending different text,
   the page marks what changed and the earlier approved text stays in use until
   you approve the new one; **Stop delivering** withdraws it. Pointing the
-  source at another server drops its instructions, approval included. Agnes keeps the
+  source at another server drops its instructions, approval included. {{ brand }} keeps the
   first 4000 characters of each source's text. A client reads the instructions
   when it connects, so people see a change after they reconnect or start a new
   chat. From the command line: `agnes admin mcp source instructions
@@ -578,7 +780,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   (`keboola_crm`, or `keboola_crm_2` when taken), and `agnes admin mcp source
   add --display-name "Keboola CRM"` does the same. The technical name names the
   source's tables and tools and stays as it is when you rename the source
-  under **Advanced settings**. To register one tool
+  under **Advanced settings**, which, while closed, shows the source's
+  transport, endpoint URL or command, and whether it is enabled. To register one tool
   by hand, `agnes admin mcp tool register` takes the tool's argument schema
   with `--input-schema`, as JSON or `@file.json`; without it the tool is
   offered with no arguments. The schema must be a JSON object whose
@@ -622,7 +825,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   A tool can also return an image, such as a dashboard view rendered as a
   picture. Switch on **Images from MCP tools** in
   [Instance settings](/admin/server-config) and the image reaches the agent
-  as an image. Agnes checks each one first: PNG, JPEG, GIF or WebP, not
+  as an image. {{ brand }} checks each one first: PNG, JPEG, GIF or WebP, not
   animated, and within the image limits in the same group (default 3.5 MB an
   image, 7 MB and 4 images a result, 8,000 pixels a side). An image that
   fails a check is withheld, never cut, and a one-line note in the tool
@@ -646,7 +849,10 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   where you can pick several of each, and by one submitter. The search and
   filters stay in the page address, so a reload or a shared link keeps them.
   Open a submission to read its review findings, override a blocked review,
-  rescan it or download its bundle. Overriding or rescanning an item its
+  rescan it or download its bundle. For a submission held as too large to
+  review in full, raise **Upload review size** in
+  [Instance settings](/admin/server-config) and use **Retry review**.
+  Overriding or rescanning an item its
   owner kept to themselves does not publish it, and a rescan or retry that
   would put a blocked version of such an item back in use is refused:
   override it or ask the owner for a fixed version.
@@ -694,7 +900,7 @@ drafts are stopped. If a credential cannot be revoked, the transfer is refused,
 the owner stays the same and the app may already be stopped; transfer again to
 finish. An app that reads data as its owner needs your confirmation, because
 afterwards it reads what the new owner can reach. Both the previous and
-the new owner get a notice in their Agnes inbox. When an app has collected
+the new owner get a notice in their {{ brand }} inbox. When an app has collected
 tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
 for a number of days (90 by default) and deletes them only after you confirm,
@@ -746,10 +952,22 @@ script; a query with no matching setting shows **Nothing found**. Clear the
 search to return to the normal overview or area controls. Searching does not
 save configuration changes.
 
-For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
-`access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
-The response names the unknown keys and the known settings. You can still
-remove a previously saved unknown key by sending `null`.
+For API patches, unknown settings and unknown keys inside declared
+objects are refused with HTTP 422. You can still remove a previously
+saved unknown key by sending `null`. When a numeric setting is outside
+its allowed range, the save error names the setting and the values it accepts.
+
+If the overview lists stored settings that need attention, choose
+**Review stored settings**. In **Server & operations**, choose **Remove**
+beside each setting you want to clear, then **Review and save**.
+If saving would restore group source settings that change how the source is
+used, the save is refused. Open **Group sources** to review and repair that
+source.
+
+If an old audience hint is invalid, **Knowledge & memory** shows a warning.
+Choose **Review audience settings** to open the field. Select **Keep these
+audiences**, then **Review and save**, to keep the valid choices and clear the
+invalid hint.
 `corporate_memory_v2.auto_audience_hints` accepts only a list of `org-wide`
 and `team`; an empty list uses `org-wide`, and `null` restores the default.
 An invalid hint or a value that is not a list is refused before anything is saved.
@@ -765,8 +983,10 @@ HTTP 422 without saving.
 **Backup schedules.** On a VM deployed with the Terraform module, the nightly
 backup restores everything except the rows of the tables in
 **Tables skipped by the quick check** into a scratch database, and reads those
-rows from the dump without loading them. Also list any table that references a
-skipped table through a foreign key, or the check fails on a healthy dump.
+rows from the dump without loading them. Tables that reference a skipped table
+through a foreign key or are partitions of one, directly or through other tables,
+are skipped too, once the VM runs the current backup script; until then, keep
+listing them, such as `corpus_chunk_vectors`.
 **Full restore test schedule** sets when
 the backup is restored completely, by default every Sunday at 19:00 UTC. It needs
 free disk about the size of the database while it runs. If it fails or is
@@ -1057,6 +1277,88 @@ column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
 
+### Search model
+
+**Search model**, under **Integrations → Advanced settings → Artifact search** in
+[Instance settings](/admin/server-config), picks the model that lets search rank
+by meaning. **BGE-small** and **BGE-M3** are built into {{ brand }} and run on your
+server. **Keboola GPU** is a model service run by Keboola.
+
+What is sent to a model server, whether it is Keboola GPU or an address you enter
+yourself:
+
+- **Embedding model address:** the text of documents and artifacts, search
+  queries and, with a bge-m3 model, the Brain's open knowledge questions, source
+  gaps and the memory items compared with them.
+- **Re-ranking model address:** search queries and the text found for them.
+
+Instead of typing an address, you can pick an **Embedding model provider** and a
+**Re-ranking model provider** from the **Other compatible service** providers on the **AI**
+page, so a model server is entered once. {{ brand }} then calls the provider's
+address with the provider's own key, never the search key, and sends no key when
+none is saved. The server receives the same as above. A typed address wins over
+the picked provider, and you still choose the model name. A provider that only
+search uses needs no models listed, and {{ brand }} refuses to remove or retype a
+provider while search uses it.
+
+**Keboola GPU** is greyed out until whoever runs your server switches it on and
+enters the service's details. The line under it says which of the two is missing,
+or that the service is still in use after it was switched off.
+
+When you choose it and save, {{ brand }} fills in these settings for you:
+
+- **Embedding model address**, **Embedding model** and **Embedding size**
+- **Re-ranking model address**, **Re-ranking model** and **Re-ranking prompt**,
+  left empty when the service has no re-ranker
+- the two waits, **Embedding wait** and **Re-ranking wait**, when the service
+  sets them, otherwise the defaults
+
+They replace what you had there. Your built-in model stays as it was, and notes,
+session analysis and company memory search keep using it.
+
+The one thing left for you is the access key. This page has no field for it. A
+super admin stores it from the command line:
+`agnes admin search-key set --value-stdin`, then checks the models with
+`agnes admin search-models check`. Until the key is stored, new text matches by
+words only. A key already stored for another model service is sent to this one
+until you replace it, so remove it before you choose **Keboola GPU**.
+
+To stop using the service, choose **BGE-small** or **BGE-M3** and save. That
+empties the model and re-ranker settings that still hold what **Keboola GPU**
+filled in; an address you changed yourself stays. Switching the choice off on the
+server does not stop an instance that already chose it.
+
+If the service's setup changes on the server, the page no longer shows
+**Keboola GPU** as selected, while {{ brand }} still calls what it filled in.
+Choose **Keboola GPU** again to take the new details, or choose a built-in model
+to stop.
+
+### Decision model
+
+A decision model is a small model your organization runs on its own GPU that
+answers yes or no questions about a text with a probability. {{ brand }} can use
+one for two jobs, each chosen on its own in Admin › Server config:
+
+- **What scores messages for the fast path**: the decision model instead of the
+  built-in embedding classifier decides which messages look like a correction,
+  so those conversations are analysed at once.
+- **What scores sessions** (session sensitivity, built-in rater): the decision
+  model instead of the AI model rates each piece of a session. It costs nothing
+  in AI spend. Its probabilities differ from the AI model's, so set each
+  category's threshold for it when you switch.
+
+Set **Decision model address** (a server with Kev's `/v1/systemone` API, for
+example Kev's own `kev.serve`) and **Decision model name**. A super admin stores
+the access key from the command line with `agnes admin decision-model-key set`
+and checks it with `agnes admin decision-model-key status --check`. The server's
+host must be on the deployment's model host allowlist. Messages and session
+pieces are sent to it.
+
+When the decision model cannot be reached, the fast path skips those messages
+and says why in [Loop health](/admin/improvement/health); the conversation is
+still analysed after it goes quiet. Sessions it could not rate stay unread by
+others and are tried again.
+
 ### Daily AI budget per person
 
 **Daily AI budget per person**, under Costs in [Instance settings](/admin/server-config),
@@ -1133,7 +1435,8 @@ Under the list, the area says which model does what:
   and checks. It does not change chat.
 - **Model for chat** depends on the chat engine of your instance. On the
   Copilot engine it is a picker whose first option is **Automatic**:
-  {{ brand }} picks the light, standard or heavy tier for each message. The
+  {{ brand }} picks the light, standard or heavy tier for each message. All
+  three tiers are Claude Opus 5.5 until you set them to other models. The
   other options are models of your other providers; picking one runs every
   conversation on that one model. An agent set to its own model keeps it. On the
   other engines it is one line that says which model chat runs on, if
@@ -1143,8 +1446,11 @@ On the Copilot engine the rest of chat's model settings are in the **Chat
 models** group under **Advanced settings**: the model for agent runs, the
 three models **Automatic** picks from (for simple messages, harder work and
 the hardest work), the reasoning efforts and **Models people can choose**.
-They moved there from **Server & operations**. Every picker offers only the models chat can run
-now. A model that needs a switch that is off shows greyed out with the switch
+Every picker offers the models chat can run now. To offer the same model
+from multiple gateways, first add it to **Models people can choose** and
+then add the second gateway. People can choose a provider for the model
+in each conversation. Use a unique model ID for a fixed default, agent
+model or server route. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
 the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
@@ -1226,9 +1532,9 @@ ignored:
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's
-  model. The
-  provider's optional `reasoning_effort` setting (`low`, `medium` or `high`)
-  is sent with those calls; leave it out for a model that takes none. To run
+  model. Set the provider's **Reasoning effort** to **Off** to request that a
+  model that supports it disable reasoning, for example Qwen behind LiteLLM.
+  **Automatic** leaves the provider's reasoning effort unset. To run
   every conversation that has no model of its own on such a model, enter it as
   **Copilot conversation model** (chats with people) and **Copilot work
   model** (agent runs without a person) in the **Chat** group. Those
@@ -1308,13 +1614,36 @@ the stored answers to see that ceiling, then read a few of the disagreeing
 conversations before you route the task. Only `session_facets`
 can be compared.
 
+## Build the knowledge graph from a Collection
+
+The graph can be built from the documents of any Collection, not only from a
+SharePoint connection. Turn on **Extract facts from documents** and the knowledge
+graph in **Server configuration** and save an ontology. From then on every 10
+minutes runs start for Collections shared with a group that have new or
+changed documents, including all documents already there when you turn it on.
+No further run is started while two Collection runs are waiting or running.
+Private Collections (such as a chat upload nobody shared), Collections that a
+SharePoint connection feeds and managed document Collections are left out. To
+start a run yourself, use
+`agnes admin graph collection extract <collection-id>`. Only documents that are
+new or changed since the last run are read, a plain upload counts as a document,
+and the daily spend cap still applies. A Collection that a SharePoint connection
+feeds is refused: use `agnes admin sharepoint facts-extract` for it. The job runs in the extraction lane, so it stays queued unless a worker serves
+that lane: the `extraction-worker` service, or a worker with `extraction` in
+`AGNES_WORKER_LANES`. A worker split from the app has more requirements, listed in
+the multi-process section of the deployment guide. The command needs a
+full admin credential: the token a plain `agnes auth login` issues is refused. Use a
+full-surface personal access token, or run `agnes init --as-admin --server-url <url>`
+(add `--force` in a workspace that is already set up).
+
 ## Merge duplicate entities in the knowledge graph
 
 The knowledge graph can hold one client under several spellings, or fuse two
 different things into one entity. With **Knowledge Graph merge tools** on in
 **Server configuration**, you can repair both by hand. A merge keeps every name,
 quote and relationship, and each person still sees only what their collections
-allow.
+allow. A new instance created from the instance module starts with the setting
+on.
 
 The `agnes admin graph` commands for merging need a full admin credential, because
 they work on entities whatever collection they came from. The token `agnes login`
@@ -1363,8 +1692,9 @@ undo.
 
 ### Keep one entity on one Node as documents are extracted
 
-Two settings in **Server configuration**, both off by default, stop duplicates
-from forming in the first place:
+Two settings in **Server configuration**, both off by default and both on for a
+new instance created from the instance module, stop duplicates from forming in
+the first place:
 
 - **Join new names to the Node they belong to.** When extraction writes a name
   the graph has not seen, it joins the existing entity whose name is the same
@@ -1393,7 +1723,7 @@ from forming in the first place:
   member; the groups that result become review items against each other.
 
 A third setting, **Match names that only start from a different word**, also
-off by default, adds one rule to both: a name of three or more words matches
+off by default and on for such a new instance, adds one rule to both: a name of three or more words matches
 one that differs only in which word it starts from, such as "Grade-B Ripstop
 Polyester" and "Ripstop Polyester Grade-B", or "West Orchard Garden Store" and
 "Garden Store West Orchard". Swapped inner words ("Rubber Cork Grade-B" against
@@ -1519,10 +1849,11 @@ or unassigned.
   uploaded transcript wins for what it contains, and telemetry adds what the
   transcript lacks, such as subagent model calls; for Codex the uploaded
   transcript replaces the telemetry rows. When telemetry came through a
-  proxy that hides request ids, the transcript's model calls replace the
-  ones telemetry recorded for the same session. Opening such a session shows
-  the uploaded transcript, and its token totals include the calls only
-  telemetry recorded; downloading it returns the uploaded file.
+  proxy that hides request ids, each of the transcript's model calls
+  replaces the telemetry call with the same input and cache token counts.
+  Opening such a session shows the uploaded transcript, and its token totals
+  include the calls only telemetry recorded; downloading it returns the
+  uploaded file.
 - When the telemetry and the transcript of one session belong to two
   different verified accounts (a shared machine), they stay two rows. A
   transcript whose name is not its session's own, such as a resumed session
@@ -1540,10 +1871,10 @@ or unassigned.
   and review state. When retention removes the telemetry of a merged
   session, the uploaded transcript keeps its tags, note and review state
   and reappears as a plain upload.
-- Deleting an uploaded transcript also removes its content from a merged
-  session, including the telemetry content the transcript had replaced. For
-  a Codex session that is the whole session; for a Claude Code session only
-  telemetry the transcript never covered remains.
+- Deleting an uploaded transcript, which also happens when its session is
+  marked private, removes its content from a merged session. A Codex session
+  also loses the telemetry recorded before the upload; a Claude Code session
+  goes back to what telemetry recorded, with all its tokens.
 
 ### The telemetry inbox
 
@@ -1588,7 +1919,7 @@ requests cannot start on their machine. With the `quiet_telemetry` switch on
 (the default; [Instance settings](/admin/server-config)), the
 [Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
 everyone who holds a telemetry token minted before the quiet window, had a
-Claude Code or Codex session uploaded within it and from whom no telemetry
+Claude Code or Codex session that ran within it uploaded and from whom no telemetry
 arrived in it, with when their telemetry last arrived (None retained when none of
 their retained sessions carries telemetry)
 and when their last session was uploaded. Using the CLI alone does not count. The
@@ -1667,6 +1998,21 @@ same. Nothing about who called or what was sent is stored, only route
 templates and numbers. Turn the switch off again when you are done: while it
 is off nothing is measured. It needs a Postgres-backed instance.
 
+## How large a server you need
+
+For an instance that holds many documents in Collections and the knowledge
+graph, plan the server by document count. Pass this to whoever runs the server.
+
+| Documents | vCPU / memory | Data disk |
+|---|---|---|
+| 10,000 | 8 / 32 GB | 50 GB |
+| 100,000 | 8 / 64 GB | 250 GB |
+| 500,000 | 16 / 128 GB | 1 TB |
+| 1,000,000 | 32 / 256 GB | 2 TB |
+
+These are estimates from one measured instance of about 370,000 files. Watch the
+**Server resources** card and grow the disk before it fills.
+
 ## After setup: keep an eye on things
 
 - [Audit log](/admin/activity): every admin action and every action that
@@ -1718,7 +2064,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
   part of a name to narrow the list. With super admin mode on, this page and
   Session analysis need Transcript access, like every other way of reading
   other people's conversations.
-- [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
+- [Adoption](/admin/adoption): who is using {{ brand }}, and how often, including
+  who opens Home and acts from it.
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
   Tokens, cost and prompts are the ones each person sees on their own
   Activity page, counted on the day they happened (on an instance that keeps
@@ -1760,10 +2107,35 @@ is off nothing is measured. It needs a Postgres-backed instance.
   review. **Reading** shows reads, visits and what was never read; visits
   are kept only as long as their retention. **Services** shows the preview
   queue now and **Retry failed previews** (at most 500 at a time, with a
-  reason). You see owners, sizes and counts, never content; a title shows
-  only where Artifact handover would show it, everything else is "Hidden
-  artifact". The same numbers: `agnes admin artifacts overview --section usage`
+  reason). You see owners, sizes and counts, never content; in these tabs a
+  title shows only where Artifact handover would show it, everything else is
+  "Hidden artifact". The same numbers: `agnes admin artifacts overview --section usage`
   and the `admin_artifacts_overview` tool.
+  **Inventory** lists every artifact on the instance, trashed and importing
+  ones included, with its title, owner, sharing, status, newest version,
+  opens and readers in the window, and last activity, so you can find what
+  nobody uses or what is shared too widely. Admins see every title here,
+  also from the CLI or an agent and with super admin mode on, and never the
+  content. The one exception is Brain pages: a Brain page you cannot read
+  shows as "Hidden artifact". Search by title, owner, email or artifact id; the Filter menu
+  narrows by sharing, guests, status, kind, owner, live data, opens, how
+  long nothing happened and how long the artifact has been here (an
+  imported artifact is new here even when its source is old); the Display
+  menu orders the list. Sharing names the widest way an artifact is shared
+  now (Public link, Everyone, Groups, Named people, else Private); ended
+  links, grants and guests do not count, a public link of an artifact in
+  Trash or while external access is off does not count, and a Brain page
+  takes its reach from its Brain. **Opens** count reads in the window,
+  one reader once per 15 minutes, and everyone without a sign-in on a public
+  link counts as one reader; "Not recorded" means the artifact's opens are
+  not being recorded (open counts are off and readership is off for it), so
+  0 never proves nobody read it. Under the list you see since when reads are
+  kept. **Download CSV** gets every matching artifact with the same filters,
+  at most 50,000 at a time, all from one moment. **Load more** continues
+  after the last row you have, so an artifact whose activity changed while
+  you paged can move. Filter by owner with a user id or an exact email. The
+  same list:
+  `agnes admin artifacts inventory` and the `admin_artifacts_inventory` tool.
 - [Data approvals](/admin/artifact-data-approvals): shown where **Live data
   decided per person** is on. Everyone an admin allowed to see the live data of
   one artifact although its service account may not serve them: the person, the
@@ -1789,7 +2161,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   folded into it (same Conversation Topic and overlapping wording), and counts
   the people and conversations behind all of them together. Open a row to read
   every wording in full, see who owns its domain, set the domain and see the
-  conversations it came from. On an open question, **Draft with Agnes** opens
+  conversations it came from. On an open question, **Draft with {{ brand }}** opens
   the chat with the question already typed in, quoted as data, asking for a
   draft answer with sources and whether it is really a decision; nothing is
   sent or saved until you send it and answer the question yourself. Answer,
@@ -1801,7 +2173,10 @@ is off nothing is measured. It needs a Postgres-backed instance.
   into one question**. A row marked **similar** has look-alike questions that
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
-  merged until you choose to. When your organization has turned on **Route open
+  merged until you choose to. Look-alikes include questions and source gaps
+  that mean the same thing in other words, not only ones that share words. The
+  same meaning match also helps {{ brand }} find open questions a stored fact
+  answers. When your organization has turned on **Route open
   questions and source gaps to domain owners**, a question with no domain shows a
   **Suggested** domain, taken from the source gaps found in the same
   conversations or from the domain whose description and knowledge match its
@@ -1869,7 +2244,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Candidates are a starting point to look at, not a confirmed count. Searched and cited are told apart only
   in chat, and the searched, cited and candidate numbers need transcript access.
   With **Memory use judge** on, a super admin can check those numbers with a model:
-  `agnes admin memory use-judge --max-usd 2` says how many calls a run would make and what they cost at most,
+  `agnes admin memory use-judge --max-usd 2` (a cap from 0.01 to 50 US dollars) says how many calls a run would make and what they cost at most,
   and adding `--confirm` starts it. The run stops before it would pass the cap, reads only each
   conversation's summary and final answer, never a private conversation, and changes nothing in memory.
   `agnes admin memory use-judge-result JOB_ID` shows, per item, how often it applied and was used when it
@@ -1888,12 +2263,12 @@ is off nothing is measured. It needs a Postgres-backed instance.
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
-  recorded error behind them. With the `brain_use_metric` switch on, the
+  recorded error behind them. The
   Overview tab also shows **Brain definitions**: of the conversations where a
   metric, glossary entry or organisation memory item from the Brain applied,
   the share where the answer used it without a problem, the task succeeded and
   the person did not react negatively (**Used and accepted**), split by kind.
-  Only conversations analysed while the switch is on count. A failed conversation in
+  Only conversations analysed with this check count. A failed conversation in
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
@@ -2097,9 +2472,7 @@ conversations in a week never read as a swing. Since launch starts on the
 same range sets the trend column of the Conversation Taxonomy.
 
 To keep a record of how adoption grew, for example at launch, after two months
-and after three, turn on **Save session analysis snapshots** under Session
-analysis in [Instance settings](/admin/server-config). **Snapshots** then
-appears below Success over time:
+and after three, use **Snapshots** below Success over time:
 
 - **Take snapshot** saves, as of now or of a day you pick, how many
   conversations there were and how many people had them, and the success rate,

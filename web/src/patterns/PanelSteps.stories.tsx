@@ -104,6 +104,20 @@ function ConnectWizard() {
   )
 }
 
+function HoldingStep() {
+  return (
+    <PanelSteps
+      open
+      onOpenChange={() => {}}
+      title="Run the inventory"
+      label="Inventory steps"
+      steps={[{ label: 'Inventory', body: <p>Reading 1,240 of 5,000 pages…</p>, holding: true }]}
+      finishLabel="Done"
+      onFinish={() => {}}
+    />
+  )
+}
+
 const meta = {
   title: 'Patterns/PanelSteps',
   component: PanelStepsIndicator,
@@ -125,6 +139,10 @@ export const AsyncStepsWithResult: Story = {
   render: () => <ConnectWizard />,
 }
 
+export const HoldingWhileItRuns: Story = {
+  render: () => <HoldingStep />,
+}
+
 export const IndicatorInProgress: Story = {}
 
 export const IndicatorSkippedStep: Story = {
@@ -133,4 +151,12 @@ export const IndicatorSkippedStep: Story = {
 
 export const IndicatorFinished: Story = {
   args: { current: 4 },
+}
+
+export const IndicatorSixSteps: Story = {
+  args: {
+    label: 'Builder steps',
+    steps: ['Goal', 'Sample', 'Proposal', 'Review', 'Test', 'Publish'],
+    current: 3,
+  },
 }

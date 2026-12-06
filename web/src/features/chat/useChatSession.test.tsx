@@ -7,8 +7,9 @@ import type { TurnStatus } from './api'
 import { EMPTY_TAKEN } from './attachments'
 import { createJourneys } from './journeys'
 import type { HistoryMessage } from './model'
-import { readPending, writePending } from './pendingSubmits'
+import { forgetPending, readPending, resumable, writePending } from './pendingSubmits'
 import { CLOSE, type OpenSocket, type SocketHandlers } from './stream'
+import { STILL_WAITING_COPY } from './turnStatus'
 import { useChatSession } from './useChatSession'
 
 const response = (body: unknown) =>
@@ -20,6 +21,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   sessionStorage.clear()
+  localStorage.clear()
 })
 
 const preparationSetup = ({
@@ -29,9 +31,12 @@ const preparationSetup = ({
   backgroundRuns = false,
   deferHistory = false,
   deferAllHistory = false,
+  failFirstHistory = false,
+  failLaterHistory = false,
   initialChatId = null as string | null,
   initialNewestFirst = false as boolean | null,
   history = [] as HistoryMessage[],
+  turnStatus = { state: 'idle', turns: [] } as TurnStatus,
 } = {}) => {
   const created: { id: string; body: unknown }[] = []
   const archived: string[] = []
@@ -50,6 +55,11 @@ const preparationSetup = ({
     if (path === '/api/chat/status/ticket') return response({ ws_url: '/status-stream' })
     if (path.endsWith('/messages')) {
       historyReads.push(path)
+      if (
+        (failFirstHistory && historyReads.length === 1) ||
+        (failLaterHistory && historyReads.length > 1)
+      )
+        return new Response('unavailable', { status: 503 })
       if (deferAllHistory || (deferHistory && historyReads.length > 1)) {
         const snapshot = structuredClone(messages)
         await new Promise<void>((resolve) => finishHistory.push(resolve))
@@ -77,11 +87,15 @@ const preparationSetup = ({
     }
     if (path.endsWith('/ticket')) {
       tickets.push(id)
-      return response({ ws_url: `ws://localhost/${id}?ticket=fresh`, turn_in_flight: false })
+      return response({
+        ws_url: `ws://localhost/${id}?ticket=fresh`,
+        turn_in_flight: false,
+        turn_status: turnStatus,
+      })
     }
     if (path.endsWith('/status')) {
       statusReads.push(new URL(request.url).searchParams.get('turn_ids') ?? '')
-      return response({ state: 'idle', turns: [] })
+      return response(turnStatus)
     }
     throw new Error(`Unexpected request: ${path}`)
   })
@@ -291,6 +305,205 @@ it('settles a lost terminal answer while preserving the queued follow-up and its
     await waitFor(() => expect(t.statusReads).toContain('queued-turn'))
     expect(t.sockets[0]!.closed).toBe(false)
     expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(2)
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('sends a message that was still waiting when the page reloaded, by itself', async () => {
+  writePending('c1', [
+    {
+      id: 'held',
+      text: 'Sent while offline',
+      afterMessageId: null,
+      unsent: false,
+      at: Date.now(),
+      plain: true,
+    },
+  ])
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
+  try {
+    await waitFor(() => expect(t.sockets).toHaveLength(1))
+    t.frame(0, { type: 'admission_ready', protocol: 1 })
+    await waitFor(() =>
+      expect(t.sockets[0]!.sent.find((f) => f.type === 'user_msg')).toMatchObject({
+        client_msg_id: 'held',
+        text: 'Sent while offline',
+      }),
+    )
+    expect(t.result.current.state.items.filter((item) => item.kind === 'notice')).toEqual([])
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('shows and sends a stored waiting message once while the history cannot load', async () => {
+  writePending('c1', [
+    {
+      id: 'held',
+      text: 'Sent during a restart',
+      afterMessageId: null,
+      unsent: false,
+      at: Date.now(),
+      plain: true,
+    },
+  ])
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1', failFirstHistory: true })
+  try {
+    await waitFor(() => expect(t.result.current.topNotice?.id).toBe('history-failed'))
+    expect(
+      t.result.current.state.items.some(
+        (item) => item.kind === 'message' && item.message.clientMsgId === 'held',
+      ),
+    ).toBe(true)
+    await waitFor(() => expect(t.sockets.length).toBeGreaterThan(0))
+    t.frame(t.sockets.length - 1, { type: 'admission_ready', protocol: 1 })
+    await waitFor(() =>
+      expect(t.sockets.at(-1)!.sent.find((f) => f.type === 'user_msg')).toMatchObject({
+        client_msg_id: 'held',
+        text: 'Sent during a restart',
+      }),
+    )
+    await act(async () => undefined)
+    const sent = t.sockets.flatMap((socket) =>
+      socket.sent.filter((f) => f.type === 'user_msg' && f.client_msg_id === 'held'),
+    )
+    expect(sent).toHaveLength(1)
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('shows and sends a stored waiting message when only the check against the server fails', async () => {
+  writePending('c1', [
+    {
+      id: 'held',
+      text: 'Sent during a restart',
+      afterMessageId: null,
+      unsent: false,
+      at: Date.now(),
+      plain: true,
+    },
+  ])
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1', failLaterHistory: true })
+  try {
+    await waitFor(() =>
+      expect(
+        t.result.current.state.items.some(
+          (item) => item.kind === 'message' && item.message.clientMsgId === 'held',
+        ),
+      ).toBe(true),
+    )
+    await waitFor(() => expect(t.sockets.length).toBeGreaterThan(0))
+    t.frame(t.sockets.length - 1, { type: 'admission_ready', protocol: 1 })
+    await waitFor(() =>
+      expect(t.sockets.at(-1)!.sent.find((f) => f.type === 'user_msg')).toMatchObject({
+        client_msg_id: 'held',
+      }),
+    )
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('does not send a stored message that was stopped while it was being checked', async () => {
+  const held = {
+    id: 'held',
+    text: 'Sent during a restart',
+    afterMessageId: null,
+    unsent: false,
+    at: Date.now(),
+    plain: true,
+  }
+  writePending('c1', [held])
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1', deferHistory: true })
+  try {
+    await waitFor(() => expect(t.finishHistory).toHaveLength(1))
+    writePending('c1', [{ ...held, unsent: true }])
+    await act(async () => t.finishHistory.shift()?.())
+    await waitFor(() => expect(t.sockets.length).toBeGreaterThan(0))
+    t.frame(t.sockets.length - 1, { type: 'admission_ready', protocol: 1 })
+    await act(async () => undefined)
+    expect(t.sockets.flatMap((socket) => socket.sent).some((f) => f.type === 'user_msg')).toBe(
+      false,
+    )
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('keeps waiting messages a tab stored before the upgrade, and forgets them on log out', () => {
+  sessionStorage.setItem(
+    'agnes-chat-pending:c1',
+    JSON.stringify([{ id: 'old', text: 'Kept', afterMessageId: null, unsent: true }]),
+  )
+  expect(readPending('c1').map((s) => s.id)).toEqual(['old'])
+  expect(sessionStorage.getItem('agnes-chat-pending:c1')).toBeNull()
+  expect(readPending('c1').map((s) => s.id)).toEqual(['old'])
+  sessionStorage.setItem('agnes-chat-pending:c2', JSON.stringify([]))
+  forgetPending()
+  expect(readPending('c1')).toEqual([])
+  expect(sessionStorage.getItem('agnes-chat-pending:c2')).toBeNull()
+  const now = Date.now()
+  const plain = { id: 'a', text: 'Hi', afterMessageId: null, unsent: false, at: now, plain: true }
+  expect(resumable(plain, now)).toBe(true)
+  expect(resumable({ ...plain, plain: false }, now)).toBe(false)
+  expect(resumable({ ...plain, unsent: true }, now)).toBe(false)
+  expect(resumable({ ...plain, at: now - 25 * 60 * 60 * 1000 }, now)).toBe(false)
+})
+
+it('does not send a resumed message that another tab stopped', async () => {
+  const held = {
+    id: 'held',
+    text: 'Sent while offline',
+    afterMessageId: null,
+    unsent: false,
+    at: Date.now(),
+    plain: true,
+  }
+  writePending('c1', [held])
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
+  try {
+    await waitFor(() => expect(t.sockets).toHaveLength(1))
+    await waitFor(() =>
+      expect(
+        t.result.current.state.items.some(
+          (item) => item.kind === 'message' && item.message.clientMsgId === 'held',
+        ),
+      ).toBe(true),
+    )
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'agnes-chat-pending:c1',
+          newValue: JSON.stringify([{ ...held, unsent: true }]),
+        }),
+      )
+    })
+    t.frame(0, { type: 'admission_ready', protocol: 1 })
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toEqual([])
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('says once, quietly, that it is still waiting when no answer comes for two minutes', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const t = preparationSetup({
+    enabled: false,
+    initialChatId: 'c1',
+    turnStatus: { state: 'possibly_running', turns: [] },
+  })
+  try {
+    await waitFor(() => expect(t.sockets).toHaveLength(1))
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(t.result.current.line).toBeNull()
+    await act(async () => vi.advanceTimersByTimeAsync(61_000))
+    expect(t.result.current.line).toEqual({ text: STILL_WAITING_COPY, tone: 'info' })
+    act(() => t.sockets[0]!.handlers.onOpen())
+    t.frame(0, { type: 'ready', turn_in_flight: false })
+    expect(t.result.current.line).toBeNull()
   } finally {
     t.cleanup()
   }
@@ -1021,7 +1234,7 @@ it.each<{
   },
 )
 
-it('distinguishes normal startup progress from a reconnect notice', async () => {
+it('drops the startup progress line quietly when the connection is interrupted', async () => {
   const t = preparationSetup({ enabled: false })
   act(() => t.result.current.send('Actual question'))
   await waitFor(() => expect(t.sockets).toHaveLength(1))
@@ -1030,8 +1243,7 @@ it('distinguishes normal startup progress from a reconnect notice', async () => 
   expect(t.result.current.line).toMatchObject({ tone: 'info', origin: 'startup' })
   act(() => t.sockets[0]!.handlers.onClose(CLOSE.tryAgainLater, 'server_upgrading'))
   expect(t.result.current.phase).toBe('quiescing')
-  expect(t.result.current.line).toMatchObject({ tone: 'info' })
-  expect(t.result.current.line?.origin).toBeUndefined()
+  expect(t.result.current.line).toBeNull()
   t.cleanup()
 })
 

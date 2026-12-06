@@ -206,10 +206,19 @@ def notes_suggest(
     client: str | None = typer.Option(None, "--client", help="claude-code or codex, with --session"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Suggest a fact for everyone. A reviewer decides; nothing uses it until they approve it."""
+    """Suggest a fact for everyone. It is checked before anyone gets it, automatically or by a reviewer."""
     data = _write_note(content, "organization", _source(session, client), as_json)
-    if not as_json:
-        typer.echo(f"Suggested for everyone as note {_plain(data['id'])}. A reviewer decides whether everyone gets it.")
+    if as_json:
+        return
+    note = _plain(data["id"])
+    if data.get("checked_by") == "agnes":
+        typer.echo(
+            f"Sent to the Brain as note {note}. It is checked within a few minutes and either added for "
+            "everyone or turned down; nobody has to approve it. If it disagrees with what the Brain says now, "
+            "the people behind each version are asked to pick."
+        )
+    else:
+        typer.echo(f"Suggested for everyone as note {note}. A reviewer decides whether everyone gets it.")
 
 
 @notes_app.command("remove")

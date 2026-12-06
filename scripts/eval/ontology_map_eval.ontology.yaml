@@ -1,0 +1,33 @@
+name: ontology_map_eval
+purpose: Names a company uses for the same kinds of things, to measure whether the ontology helps a search find documents that use another name.
+node_types:
+  service:
+    description: A running software component that other things depend on.
+    synonyms: [component, application, system, služba, komponenta, aplikace, systém]
+    attrs:
+      name: {type: string, identity: true}
+  runbook:
+    description: A written procedure for operating or repairing something.
+    synonyms: [playbook, procedure, guide, postup, příručka]
+    attrs:
+      name: {type: string, identity: true}
+  incident:
+    description: An unplanned interruption or degradation of a service.
+    synonyms: [outage, disruption, degradation, výpadek, porucha]
+    attrs:
+      name: {type: string, identity: true}
+  decision:
+    description: A recorded choice between options, with its reason.
+    synonyms: [resolution, ruling, verdict]
+    attrs:
+      name: {type: string, identity: true}
+  team:
+    description: A group of people who own a set of services.
+    synonyms: [squad, guild, crew]
+    attrs:
+      name: {type: string, identity: true}
+edge_types:
+  owned_by:
+    src: service
+    dst: team
+    description: The team owns and operates the service.

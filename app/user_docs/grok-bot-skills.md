@@ -1,7 +1,7 @@
 ---
 title: Your {{ brand }} skills in Grok Bot
 summary: Set up a Grok Bot from Home so the skills you can use in {{ brand }} are on the Bot's own computer and stay current.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 25
 requires: grok_bot_skills
 ---

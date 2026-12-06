@@ -130,6 +130,9 @@ even while you are typing. When your instance has Home turned on, the shortcut
 opens **Ask or search** instead, with **New chat** at the top. **Keyboard shortcuts** in the Help menu lists every
 shortcut.
 
+When two side panels are open over the page, **Escape** closes the top panel
+even while its button tooltip is visible.
+
 ### Search
 
 Choose **Search** in the navigation, or press **Ctrl+K** (**Cmd+K** on a
@@ -201,7 +204,7 @@ are typing):
   you already use, on [Use {{ brand }} in your AI tool](/connect).
 - **What's new** — what changed in the version your instance runs — and
   **News** if your instance has news turned on. When your instance has
-  [Agnes features](/features) turned on, Help also
+  [{{ brand }} features](/features) turned on, Help also
   explains what {{ brand }} can do and what is new in plain language.
 - **Keyboard shortcuts** — the shortcuts for Search, a new chat, collapsing
   the navigation and opening Help.
@@ -215,8 +218,9 @@ Your account menu (your name or picture) holds your personal pages:
 - [Settings](/settings/profile) — one place for everything personal: your
   profile (details and your display name, the name other people see next to
   your work, also editable from the terminal with `agnes auth set-name "Your
-  Name"`; it is plain text of at most 120 characters, your email address stays
-  the same, and signing in again does not undo the change), notifications, connections (see
+  Name"`; use plain text with at least one visible character and at most 120
+  characters. Your email address stays the same, and signing in again does not
+  undo the change), notifications, connections (see
   [Connecting your accounts](/documentation/connect-your-accounts)), what
   {{ brand }} remembers,
   the groups you belong to and your effective access, and the access tokens

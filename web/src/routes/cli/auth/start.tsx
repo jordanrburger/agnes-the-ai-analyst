@@ -3,24 +3,27 @@ import { useMemo } from 'react'
 import {
   cliAuthApi,
   parseLoopbackRequest,
+  validateLoopbackSearch,
   type LoopbackRequest,
 } from '../../../features/cli-auth/api'
 import { Note, pluralize, StateView } from '../../../patterns'
 import { FormPage, type FormSection } from '../../../patterns/FormPage'
 import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/cli/auth/start')({
+  validateSearch: validateLoopbackSearch,
   component: CliAuthStartRoute,
 })
 
 function CliAuthStartRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const client = useMemo(() => cliAuthApi(api), [api])
   const brand = brandNames(bootstrap.instance).full
   const parsed = parseLoopbackRequest(search)
   const elevateMinutes = parsed.kind === 'ready' ? parsed.request.elevate_minutes : undefined
-  const asksElevation = (search as Record<string, unknown>).elevate !== undefined
+  const asksElevation = search.elevate !== undefined
   const elevationBlocked = elevateMinutes !== undefined && !bootstrap.user.is_admin
   const query =
     parsed.kind === 'ready' && !elevationBlocked
@@ -38,12 +41,12 @@ function CliAuthStartRoute() {
         <>
           Approving creates a personal access token (valid 90 days) and hands it back to the
           terminal automatically. Only continue if you just ran <code>agnes auth login</code> on
-          this machine or pressed Sign in in the Agnes app.
+          this machine or pressed Sign in in the {brand} app.
         </>
       ),
       note: (
         <>
-          Didn&rsquo;t just run <code>agnes auth login</code> or press Sign in in the Agnes app?
+          Didn&rsquo;t just run <code>agnes auth login</code> or press Sign in in the {brand} app?
           Cancel and nothing is created.
         </>
       ),
@@ -163,7 +166,7 @@ function CliAuthStartRoute() {
               <>
                 This sign-in came from an older Agnes CLI. Cancel it in the terminal (Ctrl-C), run{' '}
                 <code>agnes self-upgrade</code>, then <code>agnes auth login</code> again. If it
-                came from the Agnes app, update the app.
+                came from the {brand} app, update the app.
               </>
             }
           />

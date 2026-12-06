@@ -149,6 +149,7 @@ from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
 from connectors.sharepoint.facts_retry import merge_retry_facts
 from connectors.sharepoint.facts_quotes import empty_quote_stats, quote_length_bucket
+from src.sharepoint_access.graph_ingest import has_managed_document_collections, ordinary_graph_collection_files
 from connectors.sharepoint.facts_quotes import retry_listing_entry, trim_evidence_quote_markup
 from connectors.sharepoint.facts_pass_limits import (
     PASS_STOP_REASONS,
@@ -3746,7 +3747,7 @@ def _plan_documents(
     pass nothing to skip.
     """
     for collection_id in collection_ids_for(connection):
-        rows = files_repo.list_for_corpus(collection_id)
+        rows = ordinary_graph_collection_files(files_repo, collection_id)
         for file_row in included_files(rows, connection, report, partition, docs_state, named=bool(wanted_doc_ids)):
             file_id = str(file_row["id"])
             mapping = sources_repo.get(file_id) or {}
@@ -4742,13 +4743,12 @@ def run_facts_extraction(
 
     Returns the pass report (see :meth:`_Report.render`).
     """
-    from src.repositories import corpus_file_sources_repo, corpus_files_repo, source_connections_repo
-
-    connection = source_connections_repo().get(connection_id)
-    if connection is None or connection.get("source_type") != "sharepoint":
-        raise FactsExtractionUnavailable(
-            f"facts extraction: connection {connection_id!r} not found or not a sharepoint connection"
-        )
+    from src.facts.collection_scope import resolve_scope
+    from src.repositories import corpus_file_sources_repo, corpus_files_repo, use_pg
+    if (connection := resolve_scope(connection_id)) is None:
+        raise FactsExtractionUnavailable(f"facts extraction: unknown SharePoint connection {connection_id!r}")
+    if use_pg() and has_managed_document_collections(set(collection_ids_for(connection))):
+        raise FactsExtractionUnavailable("facts extraction: managed Collections require a reader-scoped producer")
 
     ontology_models = _ontology_models()
     if not ontology_models:
@@ -6050,7 +6050,7 @@ def enqueue_facts_extraction_passes(
     *,
     extra_payload: Optional[Dict[str, Any]] = None,
     pending: Optional[int] = None,
-    run_after: Optional[datetime] = None,
+    **job_options: Any,
 ) -> List[Dict[str, Any]]:
     """Enqueue this connection's ``sharepoint-facts-extraction`` pass,
     fanned out into however many partitions the current backlog and
@@ -6114,7 +6114,7 @@ def enqueue_facts_extraction_passes(
         job = repo.enqueue(
             "sharepoint-facts-extraction",
             payload,
-            run_after=run_after,
+            **job_options,
             idempotency_key=facts_extraction_idempotency_key(connection_id, index=index, count=count),
             max_attempts=max_attempts,
         )

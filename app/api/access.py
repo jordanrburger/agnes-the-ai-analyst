@@ -26,9 +26,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
+from app import switches
 from app.auth.access import is_user_admin, require_admin, require_admin_not_agent_token
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.group_names import GROUP_NAME_MAX_LENGTH, find_name_clash, name_clash_message
+from app.auth.group_sources import group_labels
+from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
 from app.auth.read_scope import get_management_scope, get_read_scope
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
@@ -61,6 +64,7 @@ from app.auth.super_admin import (
     super_admin_status,
     with_listed_super_admin_membership,
 )
+from app.instance_config import get_instance_brand_short, with_brand
 from app.resource_types import ResourceType, list_resource_types
 from app.services.library_sharing import (
     approve_pending_for_grant,
@@ -70,7 +74,9 @@ from app.services.library_sharing import (
 )
 from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
+from src import owned_groups
 from src.audit_helpers import log_safe
+from src.directory.unit_groups import definitions as unit_group_definitions
 from src.grant_access_levels import EDIT as EDIT_LEVEL
 from src.grant_access_levels import of as level_of
 from src.grant_access_levels import parse as parse_access_level
@@ -88,12 +94,8 @@ from src.grant_scopes import normalize as normalize_scope
 from src.grant_sources import ACCESS_PAGE, resolve_source
 from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import section_for as grant_section
-from app import switches
-from app.auth.group_sources import group_labels
-from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
-from src import owned_groups
 from src.owned_groups import SWITCH as OWNED_GROUPS_SWITCH
-from src.repository_errors import RequiresPostgresBackend
+from src.plain_text import has_visible_character
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -109,8 +111,8 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
+from src.repository_errors import RequiresPostgresBackend
 from src.request_memo import request_memo_scope
-from src.directory.unit_groups import definitions as unit_group_definitions
 from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
 from src.source_anchors import is_anchor_collection
@@ -190,9 +192,7 @@ def _search_corpus_files(q: str, limit: int, scope: ReadScope) -> list[dict]:
         import dataclasses
 
         scope = dataclasses.replace(scope, managing=False)
-    files = corpus_files_repo().search_across_corpora(
-        q, limit=limit, scope=None if scope.reads_all_collections else scope
-    )
+    files = corpus_files_repo().search_across_corpora(q, limit=limit, scope=scope.without_managed_files())
     if not files:
         return []
     corpora_repo = file_corpora_repo()
@@ -689,7 +689,7 @@ def access_overview(
         {
             "type_key": spec.key.value,
             "type_display": spec.display_name,
-            "type_description": spec.description,
+            "type_description": with_brand(spec.description),
             "family": spec.family.value,
             "family_display": RESOURCE_FAMILIES[spec.family].display_name,
             "blocks": list_blocks_for(spec, scope),
@@ -712,7 +712,7 @@ def access_overview(
         {
             "key": fam.value,
             "display_name": fspec.display_name,
-            "blurb": fspec.blurb,
+            "blurb": with_brand(fspec.blurb),
         }
         for fam, fspec in RESOURCE_FAMILIES.items()
     ]
@@ -1099,7 +1099,7 @@ async def create_group(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     name = payload.name.strip()
-    if not name:
+    if not has_visible_character(name):
         raise HTTPException(status_code=400, detail="Group name is required")
     _reject_reserved_name(name)
     repo = user_groups_repo()
@@ -1145,9 +1145,12 @@ async def update_group(
     if not g or _hidden_from_viewer(g, is_super_admin_session(user, conn)):
         raise HTTPException(status_code=404, detail="Group not found")
     guard_group_write(g, user, confirmed)
-    if payload.name is not None and not payload.name.strip():
+    name = payload.name.strip() if payload.name is not None and payload.name != g["name"] else None
+    if name == g["name"]:
+        name = None
+    if name == "":
         raise HTTPException(status_code=400, detail="Group name is required")
-    if g.get("is_system") and payload.name is not None and payload.name.strip() != g["name"]:
+    if g.get("is_system") and name is not None:
         # System groups: block renames (the canonical names "Admin" /
         # "Everyone" are referenced from app.auth.access and the
         # marketplace filter), but description edits are cosmetic and
@@ -1159,9 +1162,9 @@ async def update_group(
             detail="System groups cannot be renamed",
         )
     updates: dict = {}
-    if payload.name is not None and payload.name.strip() != g["name"]:
+    if name is not None:
         guard_protected_group(g, user, conn)
-        updates["name"] = payload.name.strip()
+        updates["name"] = name
     if payload.description is not None:
         updates["description"] = payload.description
     if updates:
@@ -1184,6 +1187,8 @@ async def update_group(
                         }
                     ]
                 )
+            if not has_visible_character(new_name):
+                raise HTTPException(status_code=400, detail="Group name is required")
             _reject_reserved_name(new_name)
             await run_in_threadpool(_reject_taken_name, new_name, group_id)
         try:
@@ -1311,7 +1316,7 @@ def _grant_super_admin(target: dict, actor: dict) -> bool:
             status_code=409,
             detail={
                 "error": "super_admin_must_be_a_person",
-                "message": "A service account or an identity Agnes runs as cannot be a super admin.",
+                "message": f"A service account or an identity {get_instance_brand_short()} runs as cannot be a super admin.",
             },
         )
     try:
@@ -1703,8 +1708,15 @@ def _live_agent(resource_id: str) -> dict | None:
 
 
 def _grantable_corpus_file(resource_id: str) -> dict | None:
+    from src.ingest.document_source_access import reserved_connection_id
+
     row = corpus_files_repo().get(resource_id)
-    return None if row is None or is_anchor_collection(str(row.get("corpus_id"))) else row
+    if row is None:
+        return None
+    corpus_id = str(row.get("corpus_id"))
+    if is_anchor_collection(corpus_id) or reserved_connection_id(corpus_id) is not None:
+        return None
+    return row
 
 
 def _registered_marketplace(resource_id: str) -> dict | None:

@@ -2,6 +2,7 @@ import { Button, HoverCard, Kbd, ThinkingIndicator } from '@keboola/design'
 import {
   ArrowRight,
   ChevronDown,
+  Clock,
   Info,
   MessageCircle,
   Pencil,
@@ -22,8 +23,10 @@ import { AgentAvatar } from './AgentAvatar'
 import { AppLink } from './AppLink'
 import { ListRow } from './ListRow'
 import { useLookNext } from './look'
+import { dateTime, dayAndClock, daysFrom, toDate } from './moment'
 import { ThinkingOrb, type ThinkingMoment } from './motion'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import { Timestamp } from './Timestamp'
 import './ChatThread.css'
 
 export const chatColumn: CSSProperties = { maxWidth: 752 }
@@ -56,13 +59,22 @@ export function ChatAnswerFrame({
   )
 }
 
-export function ChatAnswerActions({ time, children }: { time?: ReactNode; children: ReactNode }) {
+export function ChatTimeMark({ value, now = new Date() }: { value: string; now?: Date }) {
+  const at = toDate(value)
+  if (!at) return null
   return (
-    <div className="chat-answer-actions">
-      {time && <span className="chat-answer-actions__time">{time}</span>}
-      {children}
+    <div className="chat-time-mark">
+      <Timestamp
+        value={value}
+        label={daysFrom(at, now) > -7 ? dayAndClock(at, now) : dateTime(at, now)}
+        focusable={false}
+      />
     </div>
   )
+}
+
+export function ChatAnswerActions({ children }: { children: ReactNode }) {
+  return <div className="chat-answer-actions">{children}</div>
 }
 
 export function ChatThinking({
@@ -545,6 +557,7 @@ const NOTICE_ICON = {
   warn: TriangleAlert,
   info: Info,
   stopped: Square,
+  waiting: Clock,
 } as const
 
 export type ChatNoticeAction =
@@ -601,11 +614,18 @@ export function ChatInlineNotice({
 }) {
   const [open, setOpen] = useState(false)
   const detailsId = useId()
+  const notice = useRef<HTMLDivElement>(null)
   const Icon = NOTICE_ICON[tone]
-  const quiet = tone === 'stopped'
+  const quiet = tone === 'stopped' || tone === 'waiting'
   const variant = quiet ? 'invisible' : 'secondary'
+  useEffect(() => {
+    const el = notice.current
+    if (open && el && typeof el.scrollIntoView === 'function')
+      el.scrollIntoView({ block: 'nearest' })
+  }, [open])
   return (
     <div
+      ref={notice}
       className="chat-notice"
       data-tone={tone}
       role={tone === 'info' || quiet ? 'status' : 'alert'}

@@ -465,7 +465,7 @@ def test_needs_you_counts_only_your_own_rows_once_each(repo, pg_engine_at_head):
     from app.notifications import NEEDS_YOU_KINDS, UPKEEP_KINDS
 
     _add(repo, key="mine:1", kind="artifact_access_request")
-    _add(repo, key="mine:2", kind="data_app_signal")  # a finding from an app you follow still counts
+    _add(repo, key="mine:2", kind="app_notice_needs_you")
     _add(repo, key="metric_owner:m1", kind="metric_owner")  # a repeating item counts as one row
     with pg_engine_at_head.begin() as conn:
         conn.execute(

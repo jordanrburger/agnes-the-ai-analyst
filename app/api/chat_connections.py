@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_admin_not_agent_token
 from app.auth.agent_management import person_agent_credential
-from app.auth.agent_surface_parity import enabled as surface_parity_enabled
 from app.auth.agent_surface_parity import require_session_or_own_person_credential
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
@@ -59,8 +58,6 @@ def _browser_context(session: str, user: dict[str, Any]) -> offers.ChatContext:
 def _agent_context(agent_id: str, user: dict[str, Any]) -> offers.ChatContext:
     from app.api.agents_admin import _load_agent
 
-    if not surface_parity_enabled():
-        raise _err("session_required", 422)
     person = _person(str(user["id"]), str(user.get("email") or ""))
     agent = _load_agent(agent_id, user, None, require_owner=False)
     return offers.ChatContext(session_id="", user=person, agent=agent, own_credential=True)
@@ -123,7 +120,7 @@ def list_chat_connections(
     else, whoever asks.
     `attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat
     session's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`
-    switch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one
+    switch (`404 agent_chat_setup_disabled`). `?agent=<agent id>` lists them for one
     agent the person may use, with the person's own credential (CLI login token, personal token, Claude connector)."""
     _require_available()
     if agent and not session:
@@ -191,7 +188,7 @@ def attach_chat_connection(
 ) -> dict[str, Any]:
     """Let the chat's agent use a connection the person can use, at once. The person's click on the card in their
     own browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).
-    Undo with DELETE on the same path. With `agent_surface_parity` on, `?agent=<agent id>` instead of `?session=`
+    Undo with DELETE on the same path. `?agent=<agent id>` instead of `?session=`
     attaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection
     attach`); never a Claude connector or an agent run."""
     _require_available()
@@ -218,12 +215,15 @@ def detach_chat_connection(
     user: dict = Depends(require_session_or_own_person_credential),
 ) -> Response:
     """Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes
-    `?agent=` like the PUT."""
-    _require_available()
+    `?agent=` like the PUT. Removes only that connection, also one an admin deleted or no longer shares with the
+    owner, and leaves the agent's other access as it is. With `?agent=` it is plain agent management, like
+    `PUT /api/v1/agents/{agent_id}`, so it works whether or not agent chat setup is available; with `?session=`
+    it needs agent chat setup like the rest of this router."""
+    if session:
+        _require_available()
     context = _target_context(session, agent, user)
     if not context.owns_agent:
         raise _err("not_agent_owner", 403)
-    _reachable_offer(context, source_id)
     offers.detach(context, source_id)
     return Response(status_code=204)
 
@@ -250,7 +250,7 @@ def create_connection_access_request(
 ) -> dict[str, Any]:
     """Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox
     item to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).
-    `409 already_granted` when the person can already use it in a chat (admin rights do not count there). With `agent_surface_parity` on, also with the
+    `409 already_granted` when the person can already use it in a chat (admin rights do not count there). Also with the
     person's CLI login token or personal token (`agnes agent connection request-access`)."""
     _require_available()
     person = _person(str(user["id"]), str(user.get("email") or ""))

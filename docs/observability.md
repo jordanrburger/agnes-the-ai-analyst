@@ -169,6 +169,7 @@ their own usage with `agnes query` instead of an admin page:
 | `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
 | `agnes_sessions_everyone` | `usage_session_summary` (fixed column list) | only with `usage_visible_to_everyone` on: every session except other people's private ones, for every signed-in person including admins |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
+| `agnes_telemetry_everyone` | `usage_events` (fixed column list) | only with `usage_visible_to_everyone` on: every event except those of other people's private sessions, for every signed-in person including admins |
 | `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off), except another person's personal-capture rows |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
 | `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
@@ -333,32 +334,38 @@ What this does not cover:
   duplicate written before version 13 and sorts after the other holder, both
   rows stay.
 
-The first five tables are filtered to the caller's own rows (a full-surface
+The `agnes_sessions`, `agnes_telemetry`, `agnes_audit`, `agnes_turns` and
+`agnes_llm_calls` tables are filtered to the caller's own rows (a full-surface
 admin sees everyone; a `surface='stack'` admin credential sees its own rows).
 With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_everyone`,
-off by default), a further table, `agnes_sessions_everyone`, lists everyone's
-sessions to every signed-in person on any credential surface, admins included.
-It reads `usage_session_summary` through a fixed column list (who, where, when,
-activity counters, main model, tokens; no session file, upload time or processor
-columns). Another person's sessions marked private (`private_client_sessions`,
-set by `/agnes-private` and `agnes mark-private`) are filtered out in the
-Postgres read, matched on `session_id` or the session file's name, and the
-`row_scope` note says so; the caller's own private sessions stay.
-`agnes_sessions` keeps its own-rows meaning whatever the switch says, so a
-query, artifact or dashboard written against it never starts counting other
-people. With the switch off the table is left out of the catalog and of the
-package's table list, and a query on it answers 403. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
-`agnes_audit`, the issue tables, the two run tables and another person's
-personal-memory LLM calls are not covered, because they carry working
-directories, suggestion text, tool and MCP names, per-turn timing and per-call
-costs; chat-agent and channel principals, service accounts and
-system identities keep their usual scope (principals get 403 on the table).
-Whoever should see usage data still needs the `agnes-usage` grant, which the
+off by default), two further tables list everyone's usage to every signed-in
+person on any credential surface, admins included. `agnes_sessions_everyone`
+reads `usage_session_summary` through a fixed column list (who, where, when,
+activity counters, main model, tokens, Claude account; no session file, upload
+time or processor columns). `agnes_telemetry_everyone` reads `usage_events` the same way (who,
+when, session, event type, tool, skill, sub-agent, command, error flag, source,
+reference, model; no working directory, friction tags, session file or
+processor columns). Rows of another person's sessions marked private
+(`private_client_sessions`, set by `/agnes-private` and `agnes mark-private`)
+are filtered out in the Postgres read, matched on `session_id` or the session
+file's name, and the `row_scope` note says so; the caller's own private
+sessions stay. `agnes_sessions` and `agnes_telemetry` keep their own-rows
+meaning whatever the switch says, so a query, artifact or dashboard written
+against them never starts counting other people. With the switch off the
+tables are left out of the catalog and of the package's table list, and a
+query on them answers 403. `agnes_turns`, `agnes_llm_calls`, `agnes_audit`,
+the issue tables, the two run tables and another person's personal-memory LLM
+calls are not covered, because they carry suggestion text, per-turn timing and
+per-call costs; chat-agent and channel principals, service accounts and
+system identities keep their usual scope (principals get 403 on the tables).
+Whoever should see usage data still needs the `agnes-usage` grant, which a
 table joins on the first boot that registers it, so for "everyone sees
-everyone's sessions" grant the package to Everyone as well. A query over
-`agnes_sessions_everyone` copies every visible session row
-per request, as an admin's query already does, up to the 1,000,000-row
-materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+everyone's usage" grant the package to Everyone as well. A query over either
+table copies the visible rows its `WHERE` keeps through a time range, an
+`=`/`IN` on a text column, an `IS NOT NULL` on a text, time or boolean column
+or a true/false test of a boolean column, up to the 1,000,000-row materialisation cap;
+`usage_events` is large, so a query over `agnes_telemetry_everyone` needs a
+range on `occurred_at`. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to
@@ -812,8 +819,8 @@ see *Dual-backend discipline* in `CLAUDE.md`) is the single place "an LLM
 call happened" is recorded. The chat broker writes one row per forwarded
 completion, and `trace_generation` (`src/observability/llm_tracing.py`)
 writes one per server-side generation — the same call sites the OTel spans
-above come from, wrapped at every one of: the five builder endpoints
-(`entity_builder`, `agent_builder`, `mcp_builder`, `package_builder`,
+above come from, wrapped at every one of: the four builder endpoints
+(`entity_builder`, `mcp_builder`, `package_builder`,
 `semantic_model_builder`), document fact extraction (including one row per
 document result fetched back from a batch job), OCR, vision captioning, the
 NER anonymizer, auto-title, chat readiness probes, corporate memory,
@@ -827,7 +834,7 @@ Each row carries the call's **context**
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
 `session_analysis`, `artifacts`, `wallet`, `personal_agent`, `chat_channels`, `agent_review`,
-`issue_triage`, `home`, `voice_summary`, `voice_call`; the vocabulary is `WORKLOADS` in that file),
+`issue_triage`, `home`, `voice_summary`, `voice_call`, `brain_score`; the vocabulary is `WORKLOADS` in that file),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -844,6 +851,14 @@ A call a model route sent to its cascade or to a fallback model carries
 `route_hop` (`cascade` or `fallback`, null otherwise; span attribute
 `agnes.route_hop`). A fallback is its own row beside the call that failed,
 which keeps its `status` and `error_type` (see [Fallback](llm-routing.md#fallback)).
+
+Brain Score runs write the `brain_score` workload with four purposes:
+`derive_checks` (reading an expected answer when a question is saved),
+`answer` (the model turns of a scored chat as the persona),
+`answer_judge` (grading an answer against its expected answer) and
+`diagnosis` (why a miss happened). A run's calls carry its `job_id`, so
+`agnes admin telemetry llm-calls --job-id <id>` shows what one run cost; the
+run's own cost figure sums the same rows.
 
 ### Reading it
 
@@ -967,8 +982,8 @@ caller cannot key feedback on another session's turn) writes one
 user_id)` — a second submit updates it rather than piling up a second
 opinion. Audited as `chat.feedback` (session, turn, verdict, reasons — never
 the comment). The web chat renders thumbs on every completed assistant bubble
-(the frame carries `turn_id`) and a short optional comment on thumbs-down, or,
-with the `quick_choices` switch on, a "What was wrong?" card with the reasons;
+(the frame carries `turn_id`) and, on thumbs-down, a "What was wrong?" card
+with the reasons;
 read the queue with `agnes admin telemetry feedback` (never prints the comment
 text in its table — use `--json` for that). The queue also lists external
 outcomes reported for agent runs (`POST /api/v1/agents/{slug}/runs/{run_id}/outcome`),
@@ -1157,6 +1172,25 @@ and the Gemini runtime (`connectors/llm/runtime.py`) constructs
 `create_vertex_client` or `create_async_vertex_client`, whose HTTP client sets
 the label headers on every request. Aliases and other indirection are left to review.
 
+## Browser activity
+
+The browser reports what people do in the web app to the instance, and nothing leaves the instance. `app/web/static/js/client_diag.js` is loaded on every page and posts batches to `POST /api/telemetry/web-events` (at most 50 events per call, flushed every 15 seconds and when the page is hidden). Clicks and form submits share a budget of 120 per rolling minute, pageviews and timings one of 30; what is over the budget is dropped and the page keeps running, so a tab open for hours keeps reporting. Errors never count against the budget: each distinct one is sent once, at most 20 per page load. Each signed-in session or credential may send 30 calls a minute (the limit is per credential, not per IP, so people behind one proxy do not share it, and one account with several sessions has one bucket per session). Every event has its own random `id`, kept across retries, and the server stores an event with a given `id` once, so a batch resent after a dropped connection is not counted twice (an event without an `id`, from a page loaded before this existed, is accepted and stored as it is). On a `429` the page keeps the batch and retries after the `Retry-After` delay (30 seconds, doubling up to 5 minutes). On a network error or a server error it retries the same way; after three consecutive failures it drops each failed batch but keeps running, with the delay capped at 5 minutes, so a restart of a couple of minutes does not silence a tab. On `401`/`403` it stops for the page, and on any other `4xx` it drops only that batch and carries on:
+
+- `pageview` when a page loads and whenever the path changes (a query string alone does not count);
+- `action`: `click` on buttons, tabs, menu items and links, `rage_click` for three or more clicks on one element within a second, and `submit` for a form, each named by its test id, name, id or link path, and otherwise by the kind of element;
+- `error`: a script error, a rejected promise or a failed request, each distinct one once per page and at most 20 per page load. A failed request's detail is stored as the method and the routed path (`GET /api/catalog/profile/:id`), without origin, query string or the id, so one endpoint groups as one error;
+- `timing`: `page_load` once per hard load and `page_time`, the time the tab was visible on the previous path (time in the background does not count).
+
+Each event carries a random id for the browser tab (`visit`, kept in the tab's session storage), the path without query string or fragment, and a few small fields (`name`, `detail`, `status`, `duration_ms`).
+
+**What is stored.** When the app-state backend is Postgres and the `web_journey_metrics` switch (Instance settings, on by default) is on, every event is stored in the table `web_events` with the id of the signed-in user, so an admin can follow one person's visit. Retention is shared with the journey timings: `retention.web_journeys_days`, default 90 days. On a DuckDB instance, or with the switch off, nothing is stored and the endpoint answers `X-Agnes-Web-Events: errors-only` so the page stops sending the rest.
+
+**What goes to the log.** Every `error` event, whatever the switch, becomes one `event: client_error` record (level `WARNING` for script errors, rejections and failed requests with a `5xx` or no answer, `INFO` for a failed request with a `4xx`) with `client_error_kind` (`error`, `rejection`, `fetch`), `client_error_message`, `client_error_status` and `client_error_path` (the page's route, not its raw path), and no user or visit id. Find them in Cloud Logging with `jsonPayload.event="client_error"`, or in Datadog on `@event:client_error`.
+
+**How an admin reads it.** `GET /api/admin/telemetry/web-events?window=1d|7d|30d&user=<email or id>&limit=20` returns the busiest pages, where visits ended, errors, actions (rage clicks first), page load p50/p95 and, with `user`, that person's timeline, newest first. The CLI is `agnes admin telemetry web-events [--window] [--user] [--limit] [--json]`. Each read is audited as `usage.web_events`. Postgres only (typed `501` otherwise).
+
+**What is not recorded.** Session replay, anything typed into a field, the text on a page, query strings and fragments. A click never records a label or a visible text, because a label can be a chat title. One visit is one browser tab, so moving between pages with a full reload stays one visit. A request the page cancelled itself is not an error. Deleting an account erases its browser events. An element inside `[data-no-track]`, the "Report a problem" dialog, a text area or an editable field is skipped.
+
 ## Web journey metrics — client-measured, no content, no user id
 
 Phase 1 of #2951: the browser measures four web-chat journeys and posts
@@ -1173,7 +1207,7 @@ nothing else. No message content, no user id, no session id.
 
 `POST /api/telemetry/web-journeys` accepts 1-20 samples per call, same auth
 as the chat API (a restricted/agent principal is refused), rate limited
-60/minute, `extra="forbid"` so an unknown key is a `422` rather than a
+30/minute per signed-in user, `extra="forbid"` so an unknown key is a `422` rather than a
 silently-accepted smuggling channel. It returns `204` and stores nothing
 when `features.web_journey_metrics` is off, and a typed `501
 requires_postgres_backend` on the frozen DuckDB app-state backend — resolved
@@ -1409,6 +1443,17 @@ colour and tracebacks instead.
   its credentials is not. Alert on a count of these records over a short window to learn
   that users cannot start chats.
 
+For Copilot web and API conversations, a fresh sandbox startup that takes at
+least one second emits a `chat_timing_v1` record with `kind: cold_attach`,
+the surface, and elapsed times from startup. The interval from
+`workspace_lock_wait` to `workspace_lock_acquired` is time waiting for the
+user's workspace lock. From lock acquisition to `workspace_worker_begin`
+is dispatch and executor wait. Each Marketplace export records resolution
+of the permitted plugin set and its contents' fingerprint, collection of
+plugin files, and writing the packaged files. The ordered points show
+whether this work took place in the personal workspace or in the session.
+The record has no plugin names, file contents or chat text.
+
 ### Splitting traffic by environment
 
 Set `AGNES_DEPLOYMENT_ENV` per deployment (`production`, `staging`, a
@@ -1483,7 +1528,8 @@ sample identically — see the table below.
 | `agnes_artifact_preview_outcomes_total` | Counter | `reason` (`new_version`, `backfill`), `outcome` | Per-replica | `sum() by (...)` — additive. |
 | `agnes_artifact_preview_recycles_total` | Counter | `reason` | Per-replica | `sum() by (...)` — additive. |
 | `agnes_artifact_searches_total` | Counter | `mode` (`semantic`, `degraded`), `partial` (`true`, `false`) | Per-replica | `sum() by (...)` — additive. Artifact searches ranked by relevance; the share of `degraded` is the first abort figure of a `better_search` rollout. Shipped to Datadog as `agnes.artifact.searches.count`. |
-| `agnes_artifact_live_phase_seconds` | Histogram | `phase` (`version`, `audience`, `hold`, `manifest`, `viewer_cache`, `entitlement`, `fetch_gate`, `approvals`, `refresh_state`, `frame`) | Per-replica | `sum() by (phase)` — additive. Time each step of answering an artifact's live-data state took, recorded only when the step ran; `manifest` covers `viewer_cache`, `entitlement` and `fetch_gate`, and the steps inside `manifest` also run for the artifact data routes. What runs before `version` (the read-access check, the rate limit and building the live-data service) is not timed as a step: it is the rest of the route's `agnes_http_request_duration_seconds`. Shipped to Datadog as `agnes.artifact.live_phase_seconds.sum` and `.count`, without buckets. |
+| `agnes_artifact_live_phase_seconds` | Histogram | `phase` (`version`, `audience`, `hold`, `manifest`, `manifest_cache_hit`, `manifest_cache_miss`, `manifest_cache_wait`, `manifest_validate`, `manifest_validate_failed`, `viewer_cache`, `entitlement`, `fetch_gate`, `approvals`, `refresh_state`, `frame`; per-reader refresh runs: `refresh_admit`, `refresh_deps`, `refresh_handler_wait`, `refresh_handler`, `refresh_thread_start`, `refresh_setup`, `refresh_lease_wait`, `refresh_prepare`, `refresh_queue_wait`, `refresh_slot_wait`, `refresh_ready`, `refresh_entry_prepare`, `refresh_query`, `refresh_entry_finish`, `refresh_publish`, `refresh_pg_wait`, `refresh_certified`, `refresh_certified_join`, `refresh_fetches`, `refresh_commit`, `refresh_keep`, `refresh_finish`, `refresh_total`) | Per-replica | `sum() by (phase)` — additive for the live-data-state steps only. Time each step of answering an artifact's live-data state took, recorded only when the step ran; `manifest` covers `viewer_cache`, `entitlement` and `fetch_gate`, and the steps inside `manifest` also run for the artifact data routes. With `artifact_live_direct` on, `manifest_validate` is one observation per validation of an artifact version's query set, failed ones included, `manifest_validate_failed` one per validation that raised, `manifest_cache_hit` one per answer from the kept copy, `manifest_cache_miss` one per answer that was not (it covers `manifest_validate` and `manifest_cache_wait`), and `manifest_cache_wait` one per caller that waited for another request's validation; these overlap the steps they run inside and are not additive. What runs before `version` (the read-access check, the rate limit and building the live-data service) is not timed as a step: it is the rest of the route's `agnes_http_request_duration_seconds`. The `refresh_*` labels get one observation per per-reader refresh run when it ends: `refresh_admit` is `refresh_deps` + `refresh_handler_wait` + `refresh_handler`, the per-query labels (`refresh_queue_wait` through `refresh_pg_wait`) observe the run's sum over its queries, which run in parallel and overlap, and `refresh_pg_wait` overlaps every other phase, so the `refresh_*` labels do not add up to `refresh_total`. The per-run record is the `artifact.data.viewer_refresh_timed` audit row ([artifacts](artifacts.md)). Shipped to Datadog as `agnes.artifact.live_phase_seconds.sum` and `.count`, without buckets. |
+| `agnes_artifact_viewer_ledger_accesses_total` | Counter | `consumer` (`reader_snapshot`, `refresh_viewer`, `agent_access`, `agent_unsupported`, `home_pins`, `monitoring`, `prepared_numbers`, `numbers_page`, `chat_grounding`, `render_trace`, `action_inputs`, `certified_input`, `unattributed`), `op` (`read`, `write`) | Per-replica | `sum() by (consumer)` — one count per attempt to read or write a per-reader live-data cache key (`artdata:`, `artvr-ledger:`, `artvr-r:`, `artcert:`, `artfetch:`), misses and failures included; a delete counts as a write. The consumer is the one the live-data service was built for (the reader host maps its data, refresh, numbers and prepared-numbers routes; a number trace and the filtered-run lookup behind it count under the feature that asked, `chat_grounding` or `render_trace`), or `certified_input` inside the certified-input cache. A direct open through the compute core reads and writes none, and neither does an agent read of a report that computes on read (`artifact_live_direct`); an agent read of a per-reader report the core cannot compute yet (MCP tool fetches, passthrough BigQuery under certified inputs) keeps the kept-result path and counts under `agent_unsupported`, so the counts per consumer are the burn-down of the per-reader result cache; `unattributed` stays at zero unless a new caller builds the service without naming its consumer. Shipped to Datadog as `agnes.artifact.viewer_ledger_accesses.count`. |
 | `agnes_search_model_calls_total` | Counter | `endpoint` (`embeddings`, `reranker`), `result` (`ok`, `error`, `timeout`, `paused`) | Per-replica | `sum() by (...)` — additive. Search-time calls to the embedding and re-ranking models, Collections retrieval through the same endpoint included (not indexing, not the admin check); a call cut short by the search deadline counts as `timeout`, an answer the checks reject as `error`; `paused` is a search that skipped the model because it is paused after repeated failures. Shipped as `agnes.search.model_calls.count`. |
 | `agnes_workflow_runs_open` | Gauge | `state` (`queued`, `running`, `waiting_for_approval`, `blocked`, `outcome_unknown`) | **Global.** Live root workflow runs that have not ended, sampled at scrape time from `workflow_runs` (`_WorkflowRunsCollector`). Shipped as `agnes.workflow.runs_open`. | `max() by (state)`; alert on `blocked` or `outcome_unknown` staying above zero. |
 | `agnes_workflow_runs_oldest_open_age_seconds` | Gauge | `state` | **Global.** Age of the oldest open live run in each state, 0 when none: from its creation, and for `blocked` from when it became blocked (`blocked_since`). A blocked run fails after `workflows.blocked_run_max_minutes`, so `blocked` stays under that limit plus about 15 minutes; a run waiting for a person may age for days. Shipped as `agnes.workflow.runs_oldest_open_age_seconds`. | `max() by (state)` |
@@ -1946,6 +1992,15 @@ does.
   event `agnes.feedback` (`agnes.verdict`, `agnes.has_comment`), parented
   under the turn's own span context when it is still the turn the feedback
   is about.
+- **One `agnes.brain.step <step>` span per Brain loop decision** (kind
+  `INTERNAL`, `src/observability/brain_step.py`): `fast_path`, `analyse`,
+  `capture`, `propose`, `judge`, `store` and `page_placement`. It carries
+  `agnes.brain.decision` (the step's outcome, such as `held` or `stored`),
+  `agnes.brain.reason`, `agnes.brain.subject_ids` (the conversation,
+  proposal and item ids, at most 50), the step's counts as `agnes.brain.<name>`,
+  and `agnes.test_run_id` when a Brain Score run is bound. The model calls the
+  step makes open as its children. Labels and ids only, never text; a span
+  that cannot be opened or described never fails the step.
 
 | attribute | on | carries |
 |---|---|---|
@@ -1961,7 +2016,7 @@ does.
 | `agnes.response_truncated` | broker | the usage was recovered from the stream's head/tail edges because the full mirror overflowed — tokens, cost and stop reason are still exact; only the content SUMMARY (never exported unless the policy allows it) was cut |
 | `agnes.prompt_chars`, `agnes.completion_chars` | both | sizes of the exchange, never text |
 | `agnes.cost_usd` | both | the price `src/llm_pricing.py` computed for the call, at the same rates the matching `llm_calls` row was priced at — a collector never has to re-implement the price table |
-| `agnes.kind` | both | `completion` (the broker), `generation` (a server-side call), `turn`, `tool`, or `feedback` |
+| `agnes.kind` | both | `completion` (the broker), `generation` (a server-side call), `turn`, `tool`, `feedback`, or `brain_step` |
 | `agnes.tool_calls` | turn | how many tool calls the turn made, set when the turn span closes |
 
 **Identity minimisation.** `agnes.user_email` is not exported on any span —
@@ -2262,7 +2317,7 @@ lists are in the Alembic revisions under `migrations/versions/`.
 | Daily totals | `llm_daily`, `llm_user_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily`, `turn_outcomes_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, the four token kinds (input, output, cache read, cache write), USD cost with its estimated cache share, provider, batch-priced calls and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts; `turn_outcomes_daily` counts chat turns per day by how they ended, with the turns that had a failed call and their cost, so totals do not depend on the window of `turn_outcomes_recent` |
 | People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
 | Recent lists | `llm_errors_recent`, `llm_error_links_recent`, `llm_calls_recent`, `cap_refusals_recent`, `turn_outcomes_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures, chat turns and sessions, one row each, with opaque trace, span, turn, session, correlation and job ids; `llm_error_links_recent` joins a failed call to its turn and counts the calls of the same purpose around it, `turn_outcomes_recent` gives each turn's outcome, total call cost, model (`mixed` when its calls asked for more than one) and the four token counts (private conversations left out); no account, prompt or response |
-| Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source`, `brain_use_daily` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; `brain_use_daily` counts, per day, source and kind (`metric`, `glossary`, `memory`, `all`), the conversations analysed with `brain_use_metric` on, those with an applying Brain definition, those whose answer used one and those that count toward **Brain definitions used and accepted** ([`session-analysis.md`](session-analysis.md#brain-definitions-used-and-accepted)); no conversation text, definition id or person |
+| Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source`, `brain_use_daily` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; `brain_use_daily` counts, per day, source and kind (`metric`, `glossary`, `memory`, `all`), the conversations judged for Brain use, those with an applying Brain definition, those whose answer used one and those that count toward **Brain definitions used and accepted** ([`session-analysis.md`](session-analysis.md#brain-definitions-used-and-accepted)); no conversation text, definition id or person |
 | Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_checks_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only, with the sample size and cost of each proposal's latest check and, per day, how many check evaluations ended with both arms at 0 %; a person's own memory and agent notebooks are excluded, and no note text is carried |
 
 Every table except `llm_user_daily`, the `account_id` column of `llm_calls_recent` and `cap_refusals_recent` is an aggregate or a list with no account id, e-mail address, path

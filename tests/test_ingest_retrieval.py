@@ -133,7 +133,7 @@ def test_search_idf_ranks_distinctive_term_over_common_term(e2e_env):
     # "kubernetes" is unique to kube.txt (high IDF); "data" is common to the
     # other four files (low IDF) — the distinctive-term match must win.
     assert res[0]["filename"] == "kube.txt"
-    assert res[0]["score"] > res[1]["score"]
+    assert all(res[0]["score"] > other["score"] for other in res[1:])
 
 
 def test_search_tiny_corpus_small_margin_is_low_confidence(e2e_env):
@@ -523,6 +523,8 @@ def test_search_with_meta_over_cap_stopword_only_query_raises(e2e_env, monkeypat
         retrieval.search_with_meta(collection_scope([cid]), "the and is")
     assert excinfo.value.cap == 1
     assert excinfo.value.chunk_count == 2
+    counted = _seed("rs-cap-counting", [{"ordinal": 0, "text": "all hands"}, {"ordinal": 1, "text": "all reports"}])
+    assert retrieval.search_with_meta(collection_scope([counted]), "all")["truncated"] is True
 
 
 def test_search_with_meta_stopword_only_query_under_cap_is_not_refused(e2e_env, monkeypatch):
@@ -871,10 +873,14 @@ def test_relevance_floor_drops_weak_chunks():
         {"id": "weak", "file_id": "f2", "text": "what is the plan for the quarter", "embedding": weak},
         {"id": "unembedded", "file_id": "f3", "text": "starter motor wiring diagram for the plan", "embedding": None},
     ]
-    query = "what is the sourdough starter"
-
-    on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
-    assert [ch["id"] for _s, ch in on] == ["match", "unembedded"]
+    for query in (
+        "what is the sourdough starter",
+        "every sourdough starter",
+        "how many sourdough starter",
+        "kolik sourdough starter",
+    ):
+        on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
+        assert [ch["id"] for _s, ch in on] == ["match", "unembedded"], query
 
 
 def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(embedding_endpoint):

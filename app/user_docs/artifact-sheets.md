@@ -1,7 +1,7 @@
 ---
 title: Sheets
 summary: Keep a spreadsheet with formulas as an artifact, edit it together in the browser, and publish it as a read-only table people can download.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 31
 requires: artifact_sheets
 ---

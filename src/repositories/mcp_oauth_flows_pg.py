@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from app.secrets_vault import decrypt_optional, encrypt_secret
 from src.repositories.mcp_oauth_flows import DEFAULT_TTL_SECONDS
@@ -67,14 +67,13 @@ class MCPOAuthFlowPgRepository:
             "created_at": row["created_at"],
         }
 
-    def delete_for_source(self, source_id: str) -> int:
+    def delete_for_source(self, source_id: str, conn: Connection | None = None) -> int:
         """Drop in-flight flows for ``source_id`` (source-delete cascade)."""
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text("DELETE FROM mcp_oauth_flows WHERE source_id = :source_id"),
-                {"source_id": source_id},
-            )
-            return result.rowcount or 0
+        statement = sa.text("DELETE FROM mcp_oauth_flows WHERE source_id = :source_id")
+        if conn is not None:
+            return conn.execute(statement, {"source_id": source_id}).rowcount or 0
+        with self._engine.begin() as own:
+            return own.execute(statement, {"source_id": source_id}).rowcount or 0
 
     def sweep_expired(self, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> int:
         threshold = datetime.now(timezone.utc) - timedelta(seconds=ttl_seconds)

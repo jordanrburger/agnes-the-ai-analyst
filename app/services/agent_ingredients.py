@@ -212,11 +212,14 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
     return sources
 
 
-def knowledge_source_names_for(user: dict) -> Dict[str, str]:
+def knowledge_source_names_for(user: dict, *, refs: set[str] | None = None) -> Dict[str, str]:
     from app.auth.access import accessible_collection_ids
     from app.resource_types import ResourceType
     from app.services.stack_resolver import StackResolver
     from src.repositories import file_corpora_repo
+
+    if refs is not None and not refs:
+        return {}
 
     resolver = StackResolver()
     names: Dict[str, str] = {}
@@ -224,7 +227,7 @@ def knowledge_source_names_for(user: dict) -> Dict[str, str]:
     for resource_type in (ResourceType.DATA_PACKAGE, ResourceType.MEMORY_DOMAIN):
         try:
             for entry in resolver.stack(user["id"], resource_type):
-                if entry.id:
+                if entry.id and (refs is None or str(entry.id) in refs):
                     names[str(entry.id)] = str(entry.name or "")
         except Exception as e:
             logger.warning("agent ingredients: could not resolve %s names: %s", resource_type, e)
@@ -232,11 +235,22 @@ def knowledge_source_names_for(user: dict) -> Dict[str, str]:
     try:
         from src.sharepoint_access.scope import file_count_scope
 
+        corpora = file_corpora_repo()
+        selected = corpora.names_for_ids(sorted(refs)) if refs is not None else None
+        if selected is not None and not selected:
+            return names
+
         allowed = accessible_collection_ids(user)
         count_scope = file_count_scope(user, None, allowed)
         if count_scope is not None:
+            if selected is not None:
+                count_scope = count_scope.narrowed(selected)
             allowed = count_scope.accessible_collection_ids
-        for col in file_corpora_repo().list_all():
+        if selected is not None:
+            names.update((key, name) for key, name in selected.items() if allowed is None or key in allowed)
+            return names
+
+        for col in corpora.list_all():
             if allowed is not None and col["id"] not in allowed:
                 continue
             if col.get("id"):

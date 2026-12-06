@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { currentBrand } from '../../brand'
 import { isEmptyValue } from '../../patterns/settings'
 import {
   SettingsConfirmationRequired,
@@ -79,16 +80,16 @@ export function patchFor(
   changes: SettingsChange[],
   sectionOf: (key: string) => { section: string; path: string[] } | undefined,
 ): Record<string, Record<string, unknown>> {
-  const sections: Record<string, Record<string, unknown>> = {}
+  const sections: Record<string, Record<string, unknown>> = Object.create(null)
   for (const change of changes) {
     const at = sectionOf(change.item.key)
     if (!at) continue
     const fallsBack = isEmptyValue(change.after) && isEmptyValue(change.item.resetValue)
     const value = change.reset || fallsBack ? null : leafPatch(change.before, change.after)
-    let node = (sections[at.section] ??= {})
+    let node = (sections[at.section] ??= Object.create(null))
     at.path.forEach((part, i) => {
       if (i === at.path.length - 1) node[part] = value
-      else node = (node[part] ??= {}) as Record<string, unknown>
+      else node = (node[part] ??= Object.create(null)) as Record<string, unknown>
     })
   }
   return sections
@@ -128,8 +129,9 @@ async function plain<T>(request: Parameters<typeof unwrap<T>>[0]): Promise<T> {
   } catch (err) {
     if (err instanceof ApiError) {
       const raw = typeof err.detail === 'string' ? err.detail : (codeOf(err.detail) ?? '')
-      const known = Object.keys(KEY_ERRORS).find((code) => raw.startsWith(code))
-      throw new Error(known ? KEY_ERRORS[known] : messageOf(err.detail, err.message), {
+      const keyErrors = keyErrorTexts(currentBrand().full)
+      const known = Object.keys(keyErrors).find((code) => raw.startsWith(code))
+      throw new Error(known ? keyErrors[known] : messageOf(err.detail, err.message), {
         cause: err,
       })
     }
@@ -137,8 +139,8 @@ async function plain<T>(request: Parameters<typeof unwrap<T>>[0]): Promise<T> {
   }
 }
 
-export const KEY_ERRORS: Record<string, string> = {
-  unknown_datasource_secret: "Agnes doesn't know that key. Reload the page and try again.",
+export const keyErrorTexts = (brandName: string): Record<string, string> => ({
+  unknown_datasource_secret: `${brandName} doesn't know that key. Reload the page and try again.`,
   invalid_gws_client_id: "That doesn't look like a Google client ID.",
   invalid_service_account_json:
     "That isn't a Google service account key. Paste the whole JSON file you downloaded from Google Cloud.",
@@ -146,7 +148,7 @@ export const KEY_ERRORS: Record<string, string> = {
     "This server can't store keys yet. Ask whoever runs it to set AGNES_VAULT_KEY.",
   llm_model_routing_disabled:
     "Route AI calls by task is off, so named providers can't be changed. Turn it on and save first.",
-}
+})
 
 function testFailure(err: unknown, service: string): string {
   if (!(err instanceof ApiError)) return err instanceof Error ? err.message : String(err)
@@ -158,14 +160,14 @@ function testFailure(err: unknown, service: string): string {
     case 'invalid_token':
       return `${service} turned the key down. Check it, or paste a new one.`
     case 'auth_failed':
-      return `Agnes couldn't sign in to Google Cloud. ${hint}`.trim()
+      return `${currentBrand().full} couldn't sign in to Google Cloud. ${hint}`.trim()
     case 'cross_project_forbidden':
     case 'bq_forbidden':
       return `${service} said no: the account doesn't have permission. ${hint}`.trim()
     case 'timeout':
       return `${service} didn't answer in time. Try again in a moment.`
     default:
-      return `Agnes couldn't reach ${service}. ${hint}`.trim()
+      return `${currentBrand().full} couldn't reach ${service}. ${hint}`.trim()
   }
 }
 
@@ -246,9 +248,10 @@ export function serverConfigApi(api: ApiClient) {
       const r = await plain(
         api.POST('/api/admin/artifacts/code-review/test', { body: { model: '' } }),
       )
+      const brand = currentBrand().full
       return r.ok
-        ? { ok: true, text: `Agnes reached the AI company${r.model ? ` with ${r.model}` : ''}.` }
-        : { ok: false, text: r.detail || "Agnes couldn't use the key." }
+        ? { ok: true, text: `${brand} reached the AI company${r.model ? ` with ${r.model}` : ''}.` }
+        : { ok: false, text: r.detail || `${brand} couldn't use the key.` }
     },
     datasourceSecrets: (): Promise<DatasourceSecrets> =>
       unwrap(api.GET('/api/admin/datasource-secrets')),
@@ -270,7 +273,7 @@ export function serverConfigApi(api: ApiClient) {
         const r = await unwrap(api.POST('/api/admin/keboola/test-connection'))
         return {
           ok: true,
-          text: `Agnes reached Keboola and can see ${pluralize(r.bucket_count, 'bucket')}.`,
+          text: `${currentBrand().full} reached Keboola and can see ${pluralize(r.bucket_count, 'bucket')}.`,
         }
       } catch (err) {
         return { ok: false, text: testFailure(err, 'Keboola') }
@@ -314,12 +317,13 @@ export function serverConfigApi(api: ApiClient) {
             params: { path: { connection_id: id } },
           }),
         )) as { ok?: boolean; project_name?: string; error?: string; detail?: string }
+        const brand = currentBrand().full
         if (r.ok)
           return {
             ok: true,
-            text: `Agnes reached ${service}${r.project_name ? ` (project ${r.project_name})` : ''}.`,
+            text: `${brand} reached ${service}${r.project_name ? ` (project ${r.project_name})` : ''}.`,
           }
-        return { ok: false, text: r.error || r.detail || `Agnes couldn't reach ${service}.` }
+        return { ok: false, text: r.error || r.detail || `${brand} couldn't reach ${service}.` }
       } catch (err) {
         return { ok: false, text: testFailure(err, service) }
       }
@@ -327,7 +331,10 @@ export function serverConfigApi(api: ApiClient) {
     testBigQuery: async (): Promise<{ ok: boolean; text: string }> => {
       try {
         const r = await unwrap(api.POST('/api/admin/bigquery/test-connection'))
-        return { ok: true, text: `Agnes reached BigQuery (project ${r.data_project}).` }
+        return {
+          ok: true,
+          text: `${currentBrand().full} reached BigQuery (project ${r.data_project}).`,
+        }
       } catch (err) {
         return { ok: false, text: testFailure(err, 'BigQuery') }
       }

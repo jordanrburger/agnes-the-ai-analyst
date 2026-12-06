@@ -68,8 +68,8 @@ def create_access_request(
     access_request_destination_invalid` when the URL template is not a valid https address); a destination of
     `webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver
     cannot be reached after three attempts. The request only reaches the operator; it never grants access.
-    Only a browser session can file it. A person's CLI login token or personal token is accepted only while the
-    `agent_surface_parity` switch is on (it is off by default), and a chat sandbox's credential is refused.
+    A browser session, a person's CLI login token or their personal token can file it; a chat sandbox's
+    credential is refused.
     One open request per reader, package and table: tables that already have a pending or opened request are
     not filed again, and `requests` lists every request that covers the submission (the new one first) with
     `created` true when a new one was filed. A declined request does not block a new one. Answers `404

@@ -11,7 +11,7 @@ With Google Chat notifications on, {{ brand }} sends people direct messages in
 Google Chat as a Chat app of your organization, next to Slack and Telegram:
 the notices those already carry (an artifact shared with someone, an access
 request and its answer, an expiry reminder) and the important messages of a
-person's artifact agent. A notice goes to the first of Telegram, Slack and
+person's Artifact updates. A notice goes to the first of Telegram, Slack and
 Google Chat that reaches the person.
 
 The messages go one way. {{ brand }} does not read what people write back to
@@ -130,5 +130,5 @@ other notifications are unchanged.
 | `chat_forbidden` | Check the Chat app configuration (step 2) and that the app is installed. |
 | `key_invalid` | Store a new key from the service account (step 1). |
 | `not_in_directory` | Your {{ brand }} email address is not a user of your Workspace. |
-| `identity_mismatch` | The Workspace user for the email address changed (before a message goes out, Agnes checks the Workspace user again when the last check is more than an hour old). Run the test with `--rebind` for yourself, or `forget-binding` for someone else. |
+| `identity_mismatch` | The Workspace user for the email address changed (before a message goes out, {{ brand }} checks the Workspace user again when the last check is more than an hour old). Run the test with `--rebind` for yourself, or `forget-binding` for someone else. |
 | `unavailable` | {{ brand }} cannot reach Google; check outbound HTTPS to the three addresses above. |

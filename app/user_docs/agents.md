@@ -1,7 +1,7 @@
 ---
 title: Agents
 summary: Build a named, focused agent over your own access — its role, the data and tools it may use, its schedule — and run it from chat, the CLI or the API.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 10
 requires: agent_profiles
 ---
@@ -17,10 +17,10 @@ Two rules hold for every agent:
 - **It can never see more than you.** An agent works on *your* access,
   narrowed to what you attach to it. If you lose access to a table, your
   agent loses it too, straight away.
-- **The builder sees what you see; the agent sees what you attach.** The
-  conversation that helps you build an agent works on your whole access, like
-  your chat. The finished agent reaches only the data packages, memory and
-  files you attach under **Data & resources**, plus the semantic models you
+- **Your chat sees what you see; the agent sees what you attach.** The
+  conversation where you set an agent up works on your whole access, like
+  your chat. The agent itself reaches only the data packages, memory and
+  files you attach under **Works with**, plus the semantic models you
   hold or that belong to an attached data package. Semantic models you hold
   directly are not narrowed by what you attach. A collection you attach
   brings the tables made from spreadsheets and CSV files uploaded to it. Any
@@ -42,50 +42,61 @@ Two rules hold for every agent:
 
 {{ brand }} itself is the ordinary chat: every conversation starts with it, it
 uses everything you can reach, and it cannot be deleted. It is not listed on
-[Agents](/agents), which shows only the agents you build and the ones shared
-with you, unless your administrator has switched on the simple agents list
+[Agents](/agents) among your agents, which shows the agents you made and the
+ones shared with you; the simple agents list shows it on its own at the top
 (see [The simple agents list](#the-simple-agents-list)). In the chat's agent
-picker it comes first, above **Your agents**; with agent conversations on, a
-new chat has no picker and is always with it.
+picker it comes first, above **Your agents**; where agent conversations are on,
+a new chat has no picker and is always with it.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
-in a sentence and **Build it** opens the builder with your sentence ready
-to send, or start from one of the templates shown below it.
+in a sentence and {{ brand }} opens with your sentence ready to send, or choose
+**+** to create an agent at once.
 
 ## Creating an agent in conversation
 
-When your administrator has enabled this feature, you can ask {{ brand }} in your own web conversation to create a named agent: “Create an Invoice Helper that checks late invoices using my finance resources.” Describe its lasting responsibility and the data and connections it should use. {{ brand }} saves the agent and gives you a link to its ongoing conversation. You can return to it from [Agents](/agents).
+Unless your administrator turned agent chat setup off, you can ask {{ brand }} in your own web conversation to create a named agent: “Create an Invoice Helper that checks late invoices using my finance resources.” Describe its lasting responsibility and the data and connections it should use. {{ brand }} saves the agent and gives you a link to its ongoing conversation. You can return to it from [Agents](/agents).
 
 The new agent uses only the resources both you and the agent helping you can already access, narrowed to what you explicitly attach. Creation does not add a schedule or approve unattended actions. A shared conversation, delegated agent or scheduled run cannot create agents for you.
 
-## Building an agent
+## Creating and setting up an agent
 
-Open [Agents](/agents) and choose **+** (New agent). One window opens:
-describe the job in a sentence and **Build it** hands it to the builder,
-or pick a template. Templates are grouped as **From your team**, **Yours** and
-**From {{ brand }}**, each with what it does, who made it and how many agents
-were made from it. Selecting one shows what you get (its role and
-instructions) and what you still choose (the data, files and connections it
-can use, and when it runs); **Use template** creates your own agent from it.
-**Start blank** sets one up from scratch. With the simple agents list on,
-**+** asks only for a name instead. You get a copy: later changes to the
-template don't change your agent. Nothing is saved until you choose **Save
-draft** or **Mark ready**, preview it, or send the builder a message, so
-leaving before then keeps nothing and asks nothing unless you typed something.
+**+** on [Agents](/agents) creates an agent at once and opens its conversation. It is called
+**New agent** and asks what it should do for you.
+When you answer, it names itself after the job, and the answer shows **Rename** and **Undo**.
+A New agent you never wrote to is removed after a day, so a stray click leaves nothing behind.
+Where your administrator turned agent chat setup off, **+** asks for a name instead.
+
+The [agent panel](#the-agent-panel) beside the conversation is where you set the agent up:
+
+- **About**: its name, what it's for, what it is responsible for and its instructions (how it
+  works and how it talks to you);
+- **Works with**: data and files, skills and plugins, connections, its Git access, for your own
+  agent the artifacts it watches for Artifact updates and, as an admin, the **Admin tools** switch;
+- **When it runs**: its schedules (add, edit, pause, run now, delete) and the triggers that start it
+  when another system sends an event, each with its address and **Copy**;
+- **Where you reach it**: team channels and voice calls;
+- **Where it belongs**: who the agent answers to, where [People](/people) is on.
+
+Everything else (what it may do in runs nobody watches, which actions it may take, its run
+limits, its runtime, its instruction sources, its CLI address) you change by asking the agent in
+its chat. Git tokens are asked for through a secure card, never in the chat. The CLI and the API
+change the same settings. Asking {{ brand }} in a chat to create or change an agent works too.
+
+## Your agent's conversation
 
 You have one ongoing conversation with each agent, the same one every time you
 open it. Opening an agent you have not talked to yet shows its greeting and an
 empty message box, plus up to three suggested first prompts from the data it reaches
-when first prompts are switched on (click one to send it; one with a blank to fill in
+(click one to send it; one with a blank to fill in
 fills the message box instead); if it is yours and runs on a schedule, its recent results
-show there too. Opening the agent prepares its conversation while you write;
+show there too. The selected conversation's history loads when you open it.
+Opening the agent prepares its conversation while you write;
 it does not send a message or start a scheduled run. The conversation starts
 with your first message. It is never replaced or archived. For a clean slate,
 start a plain chat with {{ brand }}.
 
 An open agent keeps its actions in its header. If it is yours, **Share…** sits next
-to **More actions**, which holds **Edit agent**, **Save as template…**,
-**Duplicate** and **Delete…**. The side panel beside its chat shows what the
+to **More actions**, which holds **Duplicate** and **Delete…**. The side panel beside its chat shows what the
 agent does, its instructions, what it works with, its activity, its outputs and
 its schedules (see [The agent panel](#the-agent-panel)).
 
@@ -94,114 +105,46 @@ role, instructions, tone and greeting, plus the data you can access. An agent se
 reach all your data, skills, connections or memory stays that way on the copy, where
 "all" means everything you can access yourself. Schedules and sharing aren't copied. People an agent is shared with can duplicate it too.
 
-To turn an agent you built into a template, choose **Save as template** from
-its **More actions** menu. The template copies the role, instructions, tone and greeting, and
-never the agent's data, connections, memory, schedules or sharing. It stays
-private until you share it. Saving again under a name you already use creates
-another template with the next free name (`-2`, `-3`, ...).
+## What you can set
 
-**Manage templates** in the New agent window opens your own templates. There
-you can **Edit** a template's name and description, **Update from agent** to
-copy the role, instructions, tone and greeting again from the agent you saved
-it from, **Share** it with groups or with everyone after a review, or
-**Delete** it. Deleting a template doesn't change the agents already made from
-it. If the store's review flagged a template, the template says so and you can't
-delete it until an admin resolves it.
-
-The builder pairs a conversation with the configuration. Describe what you
-need ("an agent that answers revenue questions from our sales data") and it
-fills in the configuration for you, grounded in things you can actually
-access. The configuration panel is always editable by hand. The builder also
-sees the **Tools for you** check shown in the panel, so you can ask it why a
-tool is marked *Not available* and what to do about it; the reason comes from
-grants and connection settings, which the builder cannot change for you.
-
-Already written it down? Attach your notes instead of retyping them: use the
-paperclip in the conversation, drop the file on it, or paste it in. The builder
-reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
-(the first 20,000 characters of a longer file) and drafts the configuration
-from them. Pasting a long text works the same way: anything longer than a
-message can be (20,000 characters) is attached as notes instead. When the
-builder runs as a chat it also takes a screenshot (PNG, JPEG, GIF or WebP up
-to 640 KB): paste or drop it in, and the builder opens the picture and answers
-about what it shows, such as the tool check in the panel or an error.
-
-The builder reads the file with that one message; when the builder
-runs as a chat, the message stays in this conversation's history, which only
-you can see. The agent gets only what you save, and nothing is saved until you
-press **Save**. A file fills in what is still empty. Where the configuration
-already has something, such as instructions, the builder shows what the file
-would change and asks: **Replace** or **Keep current**. Anything it wrote can
-be undone from the same card, and a file never switches a surface off.
-
-The configuration panel opens with **Identity**, **Data & resources**,
-**Capabilities** and **Schedules**. Everything else, including the agent's
-address, is under **More settings**, which opens on its own when one of those
-settings is already in use. Triggers, approvals, credentials and run limits
-appear there once the agent is saved.
-
-The configuration panel's sections:
-
-| Section | What you set |
+| Setting | Where |
 |---|---|
-| **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
-| **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Someone you share the agent with gets a connection's tool only if their own groups may use it too (see [Sharing an agent](#sharing-an-agent)). Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
-| **Schedules** | Unattended runs on a cadence (see below). Available once the agent is saved |
-| **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
-| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. Where your admin has turned on GitHub App identities, the git credential can instead be a GitHub App the agent pushes as: install the App on the organization first, then store its private key with `agnes agent credential set <agent> --git-host github.com --allow-repo <owner/repo> --github-app-id <id> --github-app-installation-id <id> --private-key-file <key.pem>`; the builder shows it and replaces its key from a new `.pem` file. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
-| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's; a cap of 0 shows as 0 and blocks every run), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
+| Name, what it's for, **Responsible for**, instructions | **About** in the agent panel |
+| Data, memory and files it may reach | **Works with** in the panel. An agent can reach only what you attach; a collection you attach brings the tables made from spreadsheets and CSV files uploaded to it |
+| Plugins, skills and connections (MCP servers) | **Works with** in the panel. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Someone you share the agent with gets a connection's tool only if their own groups may use it too (see [Sharing an agent](#sharing-an-agent)). Each connection says what it signs in with: one shared login, the agent's own token, or your own sign-in |
+| Git access | **Works with**. Ask the agent in its chat to set it up; it asks for the token through a secure card. Where your admin has turned on GitHub App identities, the git credential can instead be a GitHub App the agent pushes as: install the App on the organization first, then store its private key with `agnes agent credential set <agent> --git-host github.com --allow-repo <owner/repo> --github-app-id <id> --github-app-installation-id <id> --private-key-file <key.pem>` |
+| Schedules | **When it runs** in the panel (see [Using an agent](#using-an-agent)) |
+| Triggers | **When it runs** in the panel lists each trigger with its address. Ask the agent in its chat to add or change one. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
+| Team channels and voice calls | **Where you reach it** in the panel |
+| Unattended approvals, allowed actions, run limits, model and monthly token cap, runtime, tone, greeting | Ask the agent in its chat, or use `agnes agent update` |
 
-The builder's **Name** field takes up to 40 characters. Through the API or
+A connection, plugin or memory domain you attach or remove in **Works with**
+reaches a conversation that is already open in the web at your next message
+there: the agent then has the tools of a connection you just attached, without
+starting a new conversation (see
+[Long conversations](/documentation/agent-conversations#long-conversations)).
+
+When the agent's data includes a table with an access policy or a SharePoint collection, a schedule, **Run now** or an inbound trigger runs the agent with your access. A table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint.
+
+A name set in the panel takes up to 40 characters. Through the API or
 `agnes agent create` / `agnes agent update`, a name is one line of at most
-120 characters, without control characters, invisible formatting marks or
-invalid Unicode, and a description is at most 500 characters; a request that breaks either rule is
-refused and says which. A schedule's name follows the same rule for line
+120 characters with at least one visible character. Control characters, invisible
+formatting marks and invalid Unicode are refused. A description is at most
+500 characters. A schedule's name follows the same rule for line
 breaks, control characters and invalid Unicode. Accents and emoji remain valid
-in these names. Agent template names also reject invalid Unicode.
+in these names.
 The monthly token cap cannot be negative. A cap of 0 is a real cap: every run
-of the agent is refused, and the Boundaries section shows it as 0 with runs
-blocked, not as no cap.
+of the agent is refused, and it shows as 0 with runs blocked, not as no cap.
 
-Try it in **Preview** before you finish. Preview is a real conversation with
-the agent. Your changes are saved before each message, and the conversation
-keeps the configuration it started with: if you change the configuration
-afterwards, Preview says so. Choose **Restart preview** to start a fresh
-conversation with the configuration as it now stands. If a save fails
-before a conversation is running, Preview does not start, says why the save
-was refused, and your message comes back to the box. On an agent shared with
-you, Preview runs the owner's saved configuration and saves nothing.
-While the agent works on an answer, Preview says what it is doing and lists
-the tools it has already used in this answer, for example
-"Thinking… · ran agnes_catalog, agnes_schema". The list starts again with
-your next message.
-If the agent asks you a question, Preview shows it as a card: pick an option
-or type your own answer and choose **Answer**, or choose **Skip**, and the
-agent carries on from there. A tool the agent may only run with your
-permission shows an approval card instead, asking a question with buttons
-named for what happens, such as **Share** / **Don't share**. If your answer cannot be delivered because too
-many of your conversations are open, the card stays, says so, and keeps what
-you picked, so you can close a conversation and answer again.
+Your conversations with an agent, including setting it up in its chat, count
+against **your daily AI spend limit**: one limit per person, set by your admin for
+the whole workspace, covering every chat you have here. When the limit is used
+up, they stop answering until it resets at midnight UTC. It is not the agent's
+monthly token cap, which is set on the agent itself.
 
-Preview and the builder's own conversation run as chats whenever you have
-chat access, and then count against **your daily AI spend limit** — one limit
-per person, set by your admin for the whole workspace, covering every chat you
-have here. (Without chat access the builder answers through a simpler
-assistant that this limit does not meter.) When the limit is used up, both
-stop answering until it resets at midnight UTC; **Boundaries** shows how much
-of it you had used when you opened the page. It is not the agent's monthly
-token cap, which is set on the agent itself.
-
-When you are happy, **Mark ready**. An agent needs a name and a role before
-it can be marked ready. Marking it ready does two things: it puts the agent
-in the agent picker for new chats, and it **fixes the agent's address** (the
-short name scripts and the CLI use to reach it, under **More settings**). While the agent is a draft
-the address follows the name; after that it never changes. Until then you
-can **Save draft** and come back later.
-
-New addresses generated from names are at most 64 characters, including any
-suffix needed to make them unique among your agents. Existing longer addresses
-keep working. Saving a draft without changing its name keeps its address too.
+An agent's address is the short name that scripts and the CLI use to reach it. New
+addresses generated from names are at most 64 characters, including any suffix needed
+to make them unique among your agents. Existing longer addresses keep working.
 
 ## Writing good instructions
 
@@ -222,7 +165,7 @@ task — not how to query data.
 - **Attach only what the job needs.** A tight scope makes answers faster and
   more reliable, and keeps the agent from wandering into unrelated data.
 
-Then test it in Preview with the questions real users will ask, including
+Then try it in its chat with the questions real users will ask, including
 one it should refuse.
 
 {{ brand }} also tells every agent how to talk: like a colleague texting, with
@@ -241,11 +184,11 @@ On instances with voice calls, people can also call an agent. See
 ### Instructions from an artifact
 
 An agent's owner can make the agent follow an artifact instead of the
-instructions typed into the agent: in the agent's settings, choose **From an
-artifact** under **Instructions from artifact**. The agent then follows the
+instructions typed into the agent: ask the agent in its chat, or use the CLI
+command below. The agent then follows the
 artifact's latest version in chat, in team channels, in workflow steps and in
-voice calls, and each call keeps the version it started with. The agent's
-settings list the artifact's Editors, because they are the people who can
+voice calls, and each call keeps the version it started with. The agent
+lists the artifact's Editors, because they are the people who can
 change how the agent behaves. The owner
 must be able to read the artifact; it does not need to be added to the
 agent's data, and the agent cannot browse it through its tools.
@@ -268,14 +211,14 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
 ## Using an agent
 
 - **In chat:** choose the agent in the agent picker when you start a new
-  chat, or use **Chat** on its card at [Agents](/agents). With agent
-  conversations on, open the agent on [Agents](/agents) and write in its
+  chat, or use **Chat** on its card at [Agents](/agents). Where agent
+  conversations are on, open the agent on [Agents](/agents) and write in its
   conversation instead; a new chat is always with {{ brand }}.
-- **On a schedule:** in **Schedules**, add a run with a name, a cadence and
+- **On a schedule:** in **When it runs** in the agent panel, add a run with a name, a cadence and
   a prompt. Cadences are `every 30m` / `every 2h`, `daily 07:00` (several
   times comma-separated) or `cron 0 7 * * 1-5`. Daily and cron times are in
   the schedule's time zone, so "weekdays at 09:00" in `Europe/Prague` stays
-  09:00 there before and after a daylight-saving change; the builder uses
+  09:00 there before and after a daylight-saving change; the panel uses
   your browser's time zone for a new schedule, and `agnes agent schedule add
   --timezone Europe/Prague` sets it from the CLI. A schedule created before
   time zones existed has none and keeps running in UTC until you give it one
@@ -300,7 +243,7 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
   **Create schedule**, or **Decline**. A proposal expires after a day. The
   agent must be ready (not a draft or paused), and this works in a web chat
   only, not in Slack, Teams or a scheduled run. Your time zone is the one in
-  your personal agent settings, else the instance default. In a chat with the
+  your [Artifact updates](/me/artifact-updates) settings, else the instance default. In a chat with the
   default assistant (a new chat, not one of your named agents) you can ask the
   same way, for example "send me the actual ARR every morning". Each run of
   that schedule then shows as a run card in the chat where you asked for it,
@@ -333,12 +276,12 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
 a successful check saves its final answer in your main conversation with the
 agent, even while the chat is closed. You can ask about that result in your next
 message. Delivery reuses the saved answer; it does not ask the AI to generate it
-again. Automatic result delivery stays inside Agnes.
+again. Automatic result delivery stays inside {{ brand }}.
 
 You see one saved result if delivery has to retry. Earlier progress updates
 remain separate. The saved message replaces its temporary result card once it
-loads; **Show in chat** finds that message, and **Copy answer** and **Save as
-artifact** act on the result itself. Reloading keeps the saved result and its
+loads; **Show in chat** finds that message, and **Copy** and **Run details**
+in its **⋯** menu act on the result itself. Reloading keeps the saved result and its
 link to the run. If posting is delayed, the completed run
 still keeps its answer in **Run details**. A posting problem does not repeat
 the check.
@@ -357,24 +300,25 @@ with one next step:
 - **Run again** for a problem that is usually temporary (the model was busy,
   a restart). The card says what went wrong. A run that a server restart cut
   short says "Interrupted by a server restart before it finished. Run it
-  again." Agnes cannot tell how far such a run got, so if it was buying
+  again." {{ brand }} cannot tell how far such a run got, so if it was buying
   something or sending messages, check those before you run it again.
 - **Answer** opens a run that asked you something, with its question and the
   conversation it had.
 - A run that asked a contact, not you, is not counted: it finished with a
   question, the contact answers it, and the task carries on from the answer.
   It does not clear an earlier failure of the same schedule.
-- **Allow the tool it needed** opens the agent's Unattended approvals on the
-  refused tool.
-- **Raise the run budget** / **See its monthly token cap** open the part of
-  the agent that sets them; a cause only an admin can fix says so.
+- A run that could not use a tool because nobody was there to approve it says
+  which one ("Couldn't use Linear's whoami tool"). **Allow** with the tool's
+  name opens the agent's Unattended approvals on that tool.
+- **Raise budget** opens the part of the agent that sets its run budget or its
+  monthly token cap; a cause only an admin can fix says so.
 
 When one of your own agent's schedules has a problem you have not handled, the
 same notice with the same next steps sits at the top of its conversation, under
 the header, so you can fix it on a phone without opening the agent's panel.
 Mark it as handled with the × beside it. In the panel's **Schedules** list a run
-that waits for a tool approval reads **Needs you** with **Allow the tool** or
-**See why**.
+that waits for a tool approval reads **Needs you** with **Allow** and the
+tool's name, or **See why**.
 
 **Run details** on a card opens the run in the agent's panel, with what
 happened and its full conversation. **Continue in chat** there opens that
@@ -427,7 +371,7 @@ When {{ brand }} has no row of its own on the Agents page, a link to one of its 
 
 Where your admin has turned agent looks on, each named agent appears as a small bot with its own colour and shape, and an accessory that shows its role. {{ brand }} picks a look from what the agent is for and keeps it different from your other agents. The bot also shows what the agent is doing: thinking, working, waiting on you, failed or paused.
 
-To choose a look yourself, open the agent's menu and pick **Change look…**, then a shape and a colour. **Let Agnes choose** hands the choice back. Only someone who may edit the agent can change its look. If you prefer less motion, your system's reduced-motion setting keeps every bot still.
+To choose a look yourself, open the agent's menu and pick **Change look…**, then a shape and a colour. **Let {{ brand }} choose** hands the choice back. Only someone who may edit the agent can change its look. If you prefer less motion, your system's reduced-motion setting keeps every bot still.
 
 ## Which tools will my agent get?
 
@@ -461,7 +405,7 @@ trail.
 
 When your administrator turns on agent looks, each named agent you see is
 drawn as a small glass bot with its own colour and one of six shapes, so your
-agents are easy to tell apart in lists and chats. Agnes picks the look for
+agents are easy to tell apart in lists and chats. {{ brand }} picks the look for
 you and avoids repeating a colour and shape you already use on another
 agent. The bot's face and motion show what the agent is doing:
 thinking, working, waiting for you, failed or paused. In lists the bots stay
@@ -472,11 +416,11 @@ keeps the plain round avatar.
 To choose the look yourself, open an agent you own on [Agents](/agents), open
 its **⋯** menu and pick **Change look…**. Pick a shape and a colour, check the preview and
 select **Save look**. Your choice stays until you change it. To hand the
-choice back, open **Change look…** again and select **Let Agnes choose**.
+choice back, open **Change look…** again and select **Let {{ brand }} choose**.
 
 Only the agent's owner can change its look, and the default agent keeps
-Agnes's own mark. Choosing a look by hand needs an instance that stores app
-state in Postgres; on other instances Agnes still picks a look, but
+{{ brand }}'s own mark. Choosing a look by hand needs an instance that stores app
+state in Postgres; on other instances {{ brand }} still picks a look, but
 **Change look…** is not shown.
 
 ## Sharing an agent
@@ -521,7 +465,7 @@ its triggers is refused with `403 agent_owner_deactivated`; both resume when the
 account is active again or the agent has a new owner.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
-the sharing status on the card, or from the builder header. Search for a group
+the sharing status on the card, or from the agent's header. Search for a group
 under **Add a group**; you can share only with groups you are in, or with
 everyone. **Who can use it** lists the groups that have the agent, are waiting
 for approval, were declined, or are about to be added. Nothing changes until you
@@ -531,7 +475,7 @@ save, and the line next to **Save** says what saving will do.
   approval step, a group you add gets the agent when you save. Otherwise it
   waits for an admin to approve it, and the card shows it as waiting. Groups
   that already had the agent keep it meanwhile.
-- **Everyone already covers it.** Once an agent or template is shared with
+- **Everyone already covers it.** Once an agent is shared with
   everyone, a group request on it has nothing left to approve: it closes on its
   own, without a decline, and the group no longer shows as waiting.
 - **You are told.** An approval lands in your Inbox under Updates. A decline
@@ -640,7 +584,7 @@ owner has approved it in advance. Which tools need approval depends on the
 engine the instance runs agents on: on the default engine, a tool that changes
 data; on the Docker engine, every connected-service tool, including read-only
 ones, unless your admin marked the tool read-only and turned on read-only
-connected tools running without asking. On the Docker engine an agent can reach an Agnes tool in two ways; a tool
+connected tools running without asking. On the Docker engine an agent can reach an {{ brand }} tool in two ways; a tool
 approved in advance counts for both, so a scheduled agent does not stop on a
 card for it. On a chat, whether someone can approve it depends on who is connected
 when the tool is called, so no approval state is shown. The Docker engine gets
@@ -663,45 +607,36 @@ or `--each-person <connection>`.
 
 ## The simple agents list
 
-Where your administrator has switched on the simple agents list, the list on
+Unless your administrator turned the simple agents list off, the list on
 [Agents](/agents) starts with {{ brand }}, on her own above the others with a star
 on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
-shows among **Chats**. Below her are your other agents in one list, ordered by
+shows among **Chats**, except where your administrator has turned on the
+[one agent per person](/documentation/your-agent): then it is your home conversation and stays pinned in
+your chat list too. Below her are your other agents in one list, ordered by
 the newest message from you or another agent, its opening message, or the
 newest finished run: an agent that just received work, such as a handoff, or
 that {{ brand }} just created for you, moves up under {{ brand }}.
-Changing an agent's settings doesn't move it. Each row shows the agent's
+Changing an agent's settings doesn't move it. **Display** (the sliders beside
+**+**) orders the list by **Name** instead, hides the preview line (the rows then shrink to one line) and chooses
+whether topics and done topics show under the open agent; the list remembers your choice in this browser. Each row shows the agent's
 picture, name and a one-line preview of its last message. A dot and a bold
 name mean it posted something you haven't read yet, including the greeting of
 an agent {{ brand }} created for you; opening the agent clears it. A separate mark shows when it needs you: a question, a failed run or one
 running too long. The **⋯** menu, or a right-click on the row, has **Mark as
 unread** (**Mark as read** while it is unread) and, on your own agents,
-**Rename** and **Delete**. **+** asks for a name, and Enter creates the agent
-and opens its chat; with no name it gets one. The magnifier next to **+**
+**Rename** and **Delete**. **+** creates a New agent and opens its chat; where
+agent chat setup is off it asks for a name first, and Enter creates the agent. The magnifier next to **+**
 opens a search box. The list shows no hint about **Admin → Agents** to
 admins.
-
-In this list, agents other people shared with you show only once you add
-them or write to them directly (in chat or a Slack or Teams DM), so it holds your own agents and the shared ones you
-use. **Shared
-with you** at the bottom of the list says how many agents are shared with you
-and how many of them are in your list; it opens all of them, each with
-**Add** or **Remove**. Click an agent's name there to open it without adding
-it. A shared agent in your list has **Remove from your list** in its **⋯**
-menu, and a shared agent you opened from a link has **Add to your list** in
-the menu at the top of its page. Removing an agent from your list changes
-only your list: the agent stays shared with you, its link still works and you
-can still reach it in chat, Slack or the CLI; writing to it again does not
-bring it back, only **Add** does.
 
 ## The agent panel
 
 The panel beside an agent's chat on [Agents](/agents) is a narrow column of
 small cards. A card shows only once it has something in it:
 
-- **About**: open from the start. **What I do** (one line on what it is
-  for), its instructions and **Asks before**: which of its actions wait for
+- **About**: open from the start. On your own agent, its name, **What I do** (one line on
+  what it is for), **Responsible for**, its instructions and **Asks before**: which of its actions wait for
   your approval. Asks before applies to you only, also on an agent shared
   with you. Click What I do or the instructions to edit them (a pencil shows
   when you point at them), then click away to save; Escape keeps the old
@@ -709,7 +644,8 @@ small cards. A card shows only once it has something in it:
   message that follows puts the earlier value back. To rename the agent, use
   **Rename** in its row menu in the list. When you
   change the agent from its chat, the card shows the new values right away.
-  **Edit agent** opens all its settings, including its monthly token cap.
+  Settings the panel does not show, such as its monthly token cap, you change by asking the
+  agent in its chat.
 - **Works with**: the data and connections the agent uses. Its header says
   how many connections need you to sign in again, for example *2 to
   reconnect*.
@@ -725,13 +661,13 @@ small cards. A card shows only once it has something in it:
   once and stays paused), **Pause** or **Resume** and **Delete…** (it asks
   first). With more than six schedules a search box finds one. Your default
   agent gets the same card where it is listed on Agents (the simple agents
-  list with lasting conversations); **Manage schedules** and **Edit…** open
-  the agent builder, which the default agent does not have.
+  list with lasting conversations).
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
-- **Place** and **Responsibilities**: where [People](/people) is on, who the
-  agent answers to, its backup and what it answers for. The agent's owner
-  changes them here.
+- **Where it belongs** and **Responsibilities**: where [People](/people) is on,
+  who the agent answers to, its backup and what it answers for. The agent's owner
+  changes them here. What the agent answers for sits in **About** as
+  **Responsible for**.
 - **Admin tools**: for an admin, on their own agent. Turn it on and the agent
   can read and change what needs admin rights, with your admin rights, in your
   own conversations with it; some changes ask you on a card first. Nobody else
@@ -740,7 +676,7 @@ small cards. A card shows only once it has something in it:
   data, connections, memory and plugins can have them; on a narrowed agent the
   card says so. The change reaches an open conversation with your next
   message, and an agent without admin tools tells you where to turn them on
-  when you ask it for an admin task.
+  when you ask it for an admin task. The switch is a row in **Works with**.
 
 A run that is still going has **Stop** in its details, for the agent's owner
 when the instance allows stopping runs; it asks first and the run ends at its
@@ -749,21 +685,23 @@ next safe point.
 Click a card's title to fold it; it stays folded the next time, and a folded
 card shows a short summary beside its title, such as when the agent runs. The
 panel button in the chat header hides the whole panel until you open it again,
-and Agnes remembers that too. On a narrower window the panel opens over the
+and {{ brand }} remembers that too. On a narrower window the panel opens over the
 chat instead, with its own **Hide panel** (×).
 
 ## One lasting conversation
 
-Where your administrator has turned it on, you keep one lasting conversation
+Unless your administrator turned it off, you keep one lasting conversation
 with each agent instead of starting a new chat every time. See
 [Talking to an agent in one conversation](/documentation/agent-conversations).
 
-## Your personal artifact agent
+## Artifact updates
 
-If your administrator has turned on the personal artifact agent for you, you
-get one agent of your own that you did not build: **My artifact agent**. An
-administrator can offer it to some groups only; if you are not among them, its
-page is not shown and `agnes artifact follow` answers that it is not available
+If your administrator has turned on Artifact updates for you, an agent of
+your own that you did not build watches the artifacts you follow: your Default
+agent where your administrator gives everyone one, otherwise a separate agent
+made for you. An administrator can offer Artifact updates to some groups only;
+if you are not among them, the [Artifact updates](/me/artifact-updates) page is
+not shown and `agnes artifact follow` answers that it is not available
 to you. Your follows, rules and the agent itself are kept, and it carries on
 when you are included again. It appears on
 [Agents](/agents) once you follow an artifact, belongs to you alone and cannot be
@@ -790,9 +728,9 @@ is nothing to confirm. Otherwise, to tell it what matters to you, chat with it
 and ask: "tell me when the pricing
 artifact changes". It proposes the rule and you see the exact wording. The rule
 only takes effect when you confirm it yourself, outside the chat: run
-`agnes personal-agent rules` to list your rules and the proposals waiting for
-you, then `agnes personal-agent rules confirm ID` to apply one or
-`agnes personal-agent rules reject ID` to drop it. The agent cannot confirm its
+`agnes artifact updates rules` to list your rules and the proposals waiting for
+you, then `agnes artifact updates rules confirm ID` to apply one or
+`agnes artifact updates rules reject ID` to drop it. The agent cannot confirm its
 own proposal. To remove a rule, ask the agent in a chat to propose its removal
 and confirm that the same way.
 
@@ -809,7 +747,7 @@ resumes on its own when your administrator raises the allowance or on the 1st
 of the next month. Your daily digest still arrives meanwhile. Nothing is lost
 while it is paused: it picks up where it stopped. It has no daily message
 limit; if it messages you too often, tell it in a chat what you want to hear
-about. `agnes personal-agent runs` shows each of its recent wakes,
+about. `agnes artifact updates runs` shows each of its recent wakes,
 how many changes it messaged you about and how many it left alone.
 
 **Your daily digest.** Once a day, at the time and in the time zone you choose,
@@ -817,17 +755,16 @@ or your instance's defaults until you choose, your agent sends one digest with w
 parked for you and a short list of the changes it judged not worth a message.
 When your agent writes to you in a conversation, the digest is posted there in
 full, with links to the artifacts; otherwise you get one notification. You can
-also read it at [Your artifact agent](/me/personal-agent), which also shows
+also read it at [Artifact updates](/me/artifact-updates), which also shows
 the agent's state, this month's spend, your rules, its latest wakes and your
-settings. The agent builder's **Schedules** section for this agent also names your
-digest time and links to these settings. A digest posted in your conversation is checked against what you can
+settings. A digest posted in your conversation is checked against what you can
 read at the moment it is posted, and stays in the conversation afterwards. The
-digest on [Your artifact agent](/me/personal-agent) is checked every time you
+digest on [Artifact updates](/me/artifact-updates) is checked every time you
 open it: something you lost access to is only counted as no longer
 available. Ask your agent "what did you skip?" or to "show the rest" to go
 through what a digest left out. If the agent left alone a change you wanted to hear about, press
-**Report a missed change** next to it, or run `agnes personal-agent missed
-EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time on
+**Report a missed change** next to it, or run `agnes artifact updates missed
+EVENT_ID`; `agnes artifact updates digests` lists them. Set the digest time on
 the same page and pick the time zone from the list (choose the instance default
 to go back to it), with `agnes artifact follow settings --digest-time 11:00
 --timezone Europe/Prague` (`default` instead of a value goes back to the
@@ -959,7 +896,7 @@ Every run of an agent normally starts a sandbox with a shell, files, skills
 and plugins. An agent that only needs to look things up and act
 through {{ brand }}'s own tools (query data, search documents, read and
 comment on artifacts, call a connected system) can skip it. Choose where its
-unattended runs execute under **Runtime** in the builder's **Execution** section:
+unattended runs execute by asking the agent in its chat:
 
 | Runtime | What its runs get |
 |---|---|
@@ -1162,6 +1099,10 @@ This also happens when the answer was still being written at the deadline, so
 you never get part of an answer. Send `"background": true` to get the `202` at
 once.
 
+A replay with the same `Idempotency-Key` can return a cached 503 without
+running the agent again. Its `request_id` and `X-Request-ID` identify the
+current request.
+
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.
 
@@ -1281,8 +1222,8 @@ arguments like a destination channel. Report actions do not need a policy: they
 open an ordinary chat with the agent. A saved policy limits the agent's connection
 tools to the listed ones everywhere (chats, schedules and report actions), not
 only in report actions, so any other connection tool it can reach today stops
-being available; built-in tools are not affected. The builder names the tools
-that read data you would lose before you save, and the command line lists them
+being available; built-in tools are not affected. The agent names the tools
+that read data you would lose before it saves, and the command line lists them
 after saving.
 Only the agent's owner or an admin sets this:
 
@@ -1315,7 +1256,7 @@ Another agent's message reaches yours as described in [Agents messaging other ag
 - One agent, one job. Two narrow agents beat one that does everything.
 - Name it last, once you know what it is for — the address is fixed when
   you mark it ready.
-- Re-test in Preview after you change instructions or scope.
+- Re-test in its chat after you change instructions or scope.
 - Test a new schedule with **Run now** before you rely on it.
 - If a schedule keeps asking the same question, answer it in the prompt.
 

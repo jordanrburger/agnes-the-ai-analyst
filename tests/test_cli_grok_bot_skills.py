@@ -182,6 +182,7 @@ def test_the_update_step_needs_the_bot_folder_the_opt_in_and_the_server_switch(b
 
 
 def test_a_named_profile_says_why_nothing_was_written(box, monkeypatch):
+    monkeypatch.chdir(box)
     (box / "agent-data").mkdir()
     monkeypatch.setenv("AGNES_PROFILE", "other")
     store_server_features({GROK_BOT_SKILLS})

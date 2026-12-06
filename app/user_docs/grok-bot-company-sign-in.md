@@ -1,7 +1,7 @@
 ---
 title: Connect Grok Bot with your company sign-in
 summary: Add {{ brand }} to Grok Bot through your company's sign-in page, so the Bot works as you with the tools your admin allows and no token to paste.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 26
 requires: mcp_edge_identity
 ---
@@ -53,7 +53,7 @@ from the start.
 
 | What you see | What it means | What to do |
 |---|---|---|
-| `Authentication required` | The request did not come through your company sign-in, or the sign-in ran out. | Reconnect the connector and sign in again. |
+| `Authentication required` | The connector received a request without your company sign-in. | Reconnect the connector and sign in again. Follow these steps if the message also suggests using a token. |
 | `invalid_edge_assertion` | {{ brand }} rejected the sign-in proof, for example because it expired. | Reconnect and sign in again. If it keeps happening, tell your admin. |
 | `no_active_account` | {{ brand }} has no active account with your sign-in email. | Sign in to {{ brand }} once, or ask your admin to check your account. |
 | `This tool is not available to this client` | The tool is not on the list your admin allows for cloud agents. | Ask your admin whether it can be added. |

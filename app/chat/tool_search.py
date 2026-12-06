@@ -58,9 +58,9 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
         id="admin",
         sentence=(
             "For administering this instance (background jobs, the people directory, telemetry, artifacts, "
-            "knowledge digests) there are dedicated admin tools: find them with tool search."
+            "knowledge digests, Brain Score runs) there are dedicated admin tools: find them with tool search."
         ),
-        prefixes=("admin_",),
+        prefixes=("admin_", "brain_score_"),
         admin=True,
     ),
     ToolGroup(
@@ -117,7 +117,14 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
             "my_share",
         ),
         names=frozenset(
-            {"brain_page", "record_help", "past_conversations_search", "shared_with_me", "cant_answer_reports_list"}
+            {
+                "brain_overview",
+                "brain_page",
+                "record_help",
+                "past_conversations_search",
+                "shared_with_me",
+                "cant_answer_reports_list",
+            }
         ),
     ),
     ToolGroup(
@@ -224,9 +231,11 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
                 "server_info",
                 "telemetry_status",
                 "session_ratings",
+                "session_rating_report",
                 "activity",
                 "chat_suggestions",
                 "chat_upload_file",
+                "chat_continue_without_plugins",
             }
         ),
     ),

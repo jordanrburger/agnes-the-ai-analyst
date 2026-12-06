@@ -1,11 +1,11 @@
 ---
 name: connect-this-tool
-description: Connect an outside AI tool (Claude Code, Cursor, VS Code/Copilot, Claude Desktop or claude.ai, ChatGPT, or another MCP client) to this Agnes instance, over chat instead of a page of instructions. Use whenever a chat user asks to connect, hook up, or use Agnes from their editor, terminal, IDE, or another AI client, or says an existing connection stopped working.
+description: Connect an outside AI tool (Claude Code, Cursor, VS Code/Copilot, Claude Desktop or claude.ai, ChatGPT, or another MCP client) to this {{ brand }} instance, over chat instead of a page of instructions. Use whenever a chat user asks to connect, hook up, or use {{ brand }} from their editor, terminal, IDE, or another AI client, or says an existing connection stopped working.
 ---
 
 # Connect this tool
 
-The user wants their own AI tool talking to this Agnes instance. Do it as a
+The user wants their own AI tool talking to this {{ brand }} instance. Do it as a
 conversation: find out which tool, hand them what that tool needs, confirm
 it landed.
 
@@ -33,11 +33,11 @@ in proxy logs and browser history.
 Which one depends on what the client lets the person enter.
 
 **A client that signs in (OAuth).** Claude Desktop, claude.ai and ChatGPT add
-Agnes as a connector from one URL and then open a sign-in window:
+{{ brand }} as a connector from one URL and then open a sign-in window:
 
 - **The connector URL**: this instance's origin plus `/api/mcp/http`, the
   same URL the connector picker at **/home#connect** shows.
-- **No token.** The person signs in to Agnes in the window the client opens;
+- **No token.** The person signs in to {{ brand }} in the window the client opens;
   the client registers itself, so there is no client id or secret to enter.
 
 **A client that takes a header.** Claude Code, Cursor and VS Code read a
@@ -50,7 +50,7 @@ skill walks, and the one for a setup that cannot finish a browser sign-in:
    at **/mcp-connect** (shown once; generating again revokes the previous one).
 
 **A client that asks for an OAuth Client ID and Client Secret**, such as
-Gemini Enterprise, connects once someone registers it with Agnes by hand. See
+Gemini Enterprise, connects once someone registers it with {{ brand }} by hand. See
 *Gemini, and clients that want a Client ID* below; do not hand such a client
 the header recipe, it has nowhere to put it.
 
@@ -62,26 +62,27 @@ they name something not listed here, that is fine: go to *Any other MCP
 client* below. If they name Gemini, go to *Gemini, and clients that want a
 Client ID* below.
 
-**Claude Desktop, claude.ai or ChatGPT**: skip Step 2. Give them
+**Claude Desktop, claude.ai or ChatGPT**: these reach this instance from
+their vendor's cloud. First have them open **/home?tool=<id>#connect** with
+`claude-desktop`, `claude-ai` or `chatgpt` as `<id>`; if the guide that
+opens is not for their tool, this instance is not reachable from there, so
+offer Claude Code, Cursor or VS Code instead and stop here. Otherwise skip
+Step 2. Give them
 `<BASE_URL>/api/mcp/http` as the connector URL, or send them to
 **/home#connect**, which shows it and has the steps for their tool.
 `<BASE_URL>` is this instance's public origin, as Step 3 says: if you are
 unsure of it, ask them to read it out of their browser's address bar. They
-add it as a custom connector in the client and sign in to Agnes when the
+add it as a custom connector in the client and sign in to {{ brand }} when the
 client asks. No token is involved, so there is nothing to generate and
 nothing to paste. On a Claude Team or Enterprise plan only a workspace admin
 can add a custom connector; if the button is greyed out, that is why, and
-the admin may already have added Agnes for everyone. Then go to Step 4.
+the admin may already have added {{ brand }} for everyone. Then go to Step 4.
 
 ## Step 2 — send them for a token
 
 Point them at **/mcp-connect** in the browser and tell them to click
 **Generate connector token**, then come back and say "got it". Do not ask
 them to show it to you.
-
-If /mcp-connect is not reachable for them, stop — this instance has the
-connector UI switched off and there is nothing you can do from here. Tell
-them to ask an admin about `mcp.connector_ui_enabled`.
 
 ## Step 3 — give them the config for their tool
 
@@ -144,12 +145,14 @@ and do not invent a setting or a config path.
 
 - **Gemini Enterprise** (a custom MCP server data store, set up in Google
   Cloud, whose form asks for a Client ID and Client Secret): it can connect.
-  Whoever manages Gemini Enterprise for their company registers it with Agnes
+  Whoever manages Gemini Enterprise for their company registers it with {{ brand }}
   once and enters the two values in that form; after that each person signs
-  in with their own Agnes account. Send them to
-  **/documentation/connect-your-tools#gemini-enterprise**, which has the one-off
-  command and every field of the form. Do not retype the command from
-  memory.
+  in with their own {{ brand }} account. It reaches this instance from Google's
+  cloud, so first check that
+  **/documentation/connect-cloud-assistants#gemini-enterprise** opens; if it
+  does not, this instance is not reachable from there: say so and stop.
+  Otherwise send them there: it has the one-off command and every field of
+  the form. Do not retype the command from memory.
 - **Another client that asks for a Client ID and Client Secret**: the same
   one-off registration can work, but only when that client's callback
   address is allowed on this instance, which is an admin setting; see *When
@@ -161,17 +164,18 @@ and do not invent a setting or a config path.
   work*.
 - **The Gemini app** (gemini.google.com) is not Gemini Enterprise. Google
   offers custom connectors in it only to personal Google accounts in the US,
-  so a work account cannot add Agnes there.
+  so a work account cannot add {{ brand }} there.
 
-When it cannot connect, offer a client that works: Claude Desktop, claude.ai
-or ChatGPT with the connector URL, or Claude Code, Cursor or VS Code.
+When it cannot connect, offer a client that works: Claude Code, Cursor or
+VS Code, or, where their **/home?tool=<id>#connect** guide opens, Claude
+Desktop, claude.ai or ChatGPT with the connector URL.
 
 ## Step 4 — confirm it actually landed
 
 This is the step that makes it a conversation rather than a leaflet.
 
 **A client that signs in** leaves no token for you to look at. Ask them to
-have the client list its Agnes tools (or run one); tools showing up is the
+have the client list its {{ brand }} tools (or run one); tools showing up is the
 proof. If the sign-in window never opened or failed, ask for the exact error.
 
 **A client that takes a header**: a token records when it was last used, so

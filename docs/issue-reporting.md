@@ -506,7 +506,12 @@ agnes admin issue rubric set rubric.json
 
 `rubric.json` holds `responders` (`id`, `name`, `description`, `kind` of
 `group` or `support_tracker`, and `group_id` for a group), an optional
-`coordinators_group_id`, and `enabled`. Saving refuses a responder naming a
+`coordinators_group_id`, an optional `coordinators_description`, and
+`enabled`. Triage reads `coordinators_description` (at most 2,000 characters,
+like a responder's) on the default responder's line as what the coordinators
+also take, so an instance can send a kind of report to them on purpose, such
+as an action only an admin can run, instead of adding a "Does not take" line
+to every responder. Saving refuses a responder naming a
 group that does not exist (`400`), and a coordinators group with no active
 members (`409 coordinators_empty`), because reports nobody else takes would
 reach nobody. The new-instance doctor's `issue-triage` check warns when that
@@ -645,7 +650,8 @@ person assigns it to a group they alone are in.
 
 **The queue.** `/me/issues` gets a second scope, **Assigned to my teams**, for
 anyone who responds to at least one responder (`GET /api/issues/assigned`;
-`/api/issues/mine` says whether to offer it, as `responder_queue`). It lists
+`/api/issues/mine` and `/api/issues/shared` say whether to offer it, as
+`responder_queue`). It lists
 the reports currently assigned to the caller's responders, with the same
 restricted-report rights filter the admin queue applies, so a member without
 the matching right does not see a report filed from a restricted page. A

@@ -31,6 +31,8 @@ import re
 import shlex
 import sys
 
+BRAND = "Agnes"
+
 ALLOWED_HOSTS = {
     "127.0.0.1",
     "localhost",
@@ -1279,7 +1281,7 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
             verdicts.append(
                 (
                     "ask",
-                    "This command mutates the Agnes access-control layer; confirm before running.",
+                    f"This command mutates the {BRAND} access-control layer; confirm before running.",
                 )
             )
 
@@ -1333,11 +1335,11 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
 
 def _egress_reason(host: str) -> str:
     return (
-        f"Outbound network to {host!r} is not in the Agnes egress allowlist. Allowed: "
+        f"Outbound network to {host!r} is not in the {BRAND} egress allowlist. Allowed: "
         + ", ".join(sorted(ALLOWED_HOSTS))
-        + ". To read an Agnes artifact from its link, pass the link to `agnes artifact read` or"
+        + f". To read an {BRAND} artifact from its link, pass the link to `agnes artifact read` or"
         " `agnes artifact knowledge`, or use the artifact_knowledge and artifact_read tools;"
-        " they reach the artifact through the Agnes server."
+        f" they reach the artifact through the {BRAND} server."
     )
 
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ServerFrame, WorkingCopy } from '../../api/chatFrames'
+import type { JsonValue, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import {
   WORKFLOW_RENAMED_MESSAGE,
   WORKFLOW_SAVED_MESSAGE,
@@ -36,6 +36,16 @@ interface PreviewCall {
   turnId: string | null
 }
 
+const refusedPreview = (result: JsonValue | undefined): boolean => {
+  const outcome = unwrapped(result ?? null)
+  return (
+    typeof outcome === 'object' &&
+    outcome !== null &&
+    !Array.isArray(outcome) &&
+    (outcome as Record<string, unknown>).refused === true
+  )
+}
+
 const versionOf = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
 
@@ -45,6 +55,14 @@ export interface WorkflowBridge {
   asks: readonly DesignerAsk[]
   takeAsk: (id: string) => void
   startOvers: number
+}
+
+// What the box holds after an ask fills it. What the person already typed is
+// never thrown away: a single letter typed on the folded dock carries on the
+// draft, a longer ask goes after it.
+export function withPrefill(draft: string, text: string): string {
+  if (!draft.trim()) return text
+  return text.length === 1 ? draft + text : `${draft}\n\n${text}`
 }
 
 export function useDesignerAsks({
@@ -203,6 +221,7 @@ export function useWorkflowBridge(
       previews.current.delete(id)
       sent.current.add(id)
       if (!call || frame.is_error || call.artifactId !== artifactId) return
+      if (refusedPreview(frame.result)) return
       const ops = proposedOps(call.ops)
       if (!ops) return
       tell({

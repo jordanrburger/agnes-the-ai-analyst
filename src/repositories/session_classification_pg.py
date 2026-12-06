@@ -10,6 +10,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.instance_mirror.gate import own_sql
+from src.brain_testing.visibility import visible_sql, with_run
 from src.models.session_classification import (
     SessionClassification,
     SessionClassificationHistory,
@@ -18,6 +20,7 @@ from src.models.session_classification import (
 from src.models.session_classification_chunk import SessionClassificationChunk
 from src.models.session_sensitivity_answer import SessionSensitivityAnswer
 from src.session_telemetry.clients import STORED_CLIENTS
+from src.term_search import escape_like
 
 _TABLE = SessionClassification.__table__
 _CHUNKS = SessionClassificationChunk.__table__
@@ -42,6 +45,8 @@ _REQUESTIONED = (
 _WINDOW_REQUESTIONED = (
     "(c.end_at between cast(:window_from as timestamptz) and cast(:window_to as timestamptz) and " + _REQUESTIONED + ")"
 )
+_OWN_STORE = own_sql("s", source="'analyst'", thread="s.client_session_id")
+_OWN_CHAT = own_sql("cs", source="'chat'", thread="cs.id")
 _DUE_CANDIDATES = sa.text(
     "with tracked as (select source, thread_id from session_classification "
     "where source = any(:sources) and purged_at is null and " + _ATTENTION + "), "
@@ -61,7 +66,7 @@ _DUE_CANDIDATES = sa.text(
     "min(coalesce(s.first_event_at, s.first_received_at)) as first_at, "
     "max(coalesce(s.last_event_at, s.last_received_at)) as end_at, max(s.last_received_at) as changed_at "
     "from client_sessions s join store_keys k on k.thread_id = s.client_session_id "
-    "where s.client = any(:clients) and s.owner_user_id is not null "
+    "where s.client = any(:clients) and s.owner_user_id is not null and " + _OWN_STORE + " "
     "group by s.client_session_id), "
     "files as (select cast(:analyst as text) as source, u.session_id as thread_id, min(u.user_id) as user_id, "
     "count(distinct u.user_id) as owners, "
@@ -75,7 +80,7 @@ _DUE_CANDIDATES = sa.text(
     "group by u.session_id), "
     "chats as (select cast(:chat as text) as source, cs.id as thread_id, " + _CHAT_OWNER + " as user_id, 1 as owners, "
     "cs.last_message_at as first_at, cs.last_message_at as end_at, cs.last_message_at as changed_at "
-    "from chat_sessions cs join chat_keys k on k.thread_id = cs.id where " + _CHAT_RATABLE + "), "
+    "from chat_sessions cs join chat_keys k on k.thread_id = cs.id where " + _CHAT_RATABLE + " and " + _OWN_CHAT + "), "
     "sessions as (select * from store union all select * from files "
     "union all select * from chats where user_id is not null) "
     "select c.source, c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "
@@ -252,6 +257,7 @@ class SessionClassificationPgRepository:
                     sa.insert(_HISTORY).values(
                         source=source,
                         thread_id=thread_id,
+                        user_id=previous["user_id"],
                         rated_at=previous["rated_at"],
                         provider=previous["provider"],
                         status=previous["status"],
@@ -318,7 +324,10 @@ class SessionClassificationPgRepository:
         stmt = stmt.on_conflict_do_update(
             index_elements=["source", "thread_id"],
             set_={
-                "user_id": sa.func.coalesce(stmt.excluded.user_id, _TABLE.c.user_id),
+                "user_id": sa.case(
+                    (_TABLE.c.rated_at.is_not(None), _TABLE.c.user_id),
+                    else_=sa.func.coalesce(stmt.excluded.user_id, _TABLE.c.user_id),
+                ),
                 "provider": stmt.excluded.provider,
                 "status": "error",
                 "error": stmt.excluded.error,
@@ -644,9 +653,10 @@ class SessionClassificationPgRepository:
             rows = conn.execute(
                 sa.text(
                     "select thread_id from session_facets "
-                    "where source = :source and user_id = :user_id and thread_id = any(:ids)"
+                    f"where {visible_sql('session_facets')} and source = :source and user_id = :user_id "
+                    "and thread_id = any(:ids)"
                 ),
-                {"source": source, "user_id": user_id, "ids": ids},
+                with_run({"source": source, "user_id": user_id, "ids": ids}),
             )
             return {row.thread_id for row in rows}
 
@@ -671,9 +681,10 @@ class SessionClassificationPgRepository:
                         conn.execute(
                             sa.text(
                                 "select thread_id, user_id from session_facets "
-                                "where source = :source and thread_id = any(:ids)"
+                                f"where {visible_sql('session_facets')} and source = :source "
+                                "and thread_id = any(:ids)"
                             ),
-                            {"source": source, "ids": unclassified},
+                            with_run({"source": source, "ids": unclassified}),
                         ).all()
                     )
                     held.update({thread: owners.get(thread) for thread in unclassified})
@@ -843,13 +854,14 @@ class SessionClassificationPgRepository:
             unclassified.update(
                 conn.execute(
                     sa.text(
-                        "select f.source, count(*) from session_facets f where f.source = any(:sources) "
+                        "select f.source, count(*) from session_facets f "
+                        f"where {visible_sql('f')} and f.source = any(:sources) "
                         "and not (f.source = :analyst and exists (select 1 from chat_sessions x "
                         "where x.id = f.thread_id)) "
                         "and not exists (select 1 from session_classification c "
                         "where c.source = f.source and c.thread_id = f.thread_id) group by f.source"
                     ),
-                    {"sources": list(SOURCES), "analyst": ANALYST_SOURCE},
+                    with_run({"sources": list(SOURCES), "analyst": ANALYST_SOURCE}),
                 ).all()
             )
         return {
@@ -928,10 +940,14 @@ class SessionClassificationPgRepository:
             per_session = conn.execute(_CHUNKS_PER_SESSION, {"sources": list(SOURCES)}).scalar()
         return {"sessions": int(sessions), "chunks_per_session": float(per_session or 1.0)}
 
-    def ratings_page(self, *, user_id: str | None, limit: int, offset: int) -> tuple[int, list[dict[str, Any]]]:
+    def ratings_page(
+        self, *, user_id: str | None, limit: int, offset: int, q: str | None = None
+    ) -> tuple[int, list[dict[str, Any]]]:
         conditions = [_TABLE.c.rated_at.is_not(None)]
         if user_id is not None:
             conditions.append(_TABLE.c.user_id == user_id)
+        if q:
+            conditions.append(_TABLE.c.thread_id.ilike(f"%{escape_like(q)}%", escape="\\"))
         with self._engine.connect() as conn:
             total = conn.execute(sa.select(sa.func.count()).select_from(_TABLE).where(*conditions)).scalar_one()
             rows = conn.execute(
@@ -952,6 +968,51 @@ class SessionClassificationPgRepository:
                 .offset(offset)
             ).mappings()
             return int(total), [dict(row) for row in rows]
+
+    def history_page(
+        self,
+        *,
+        source: str | None,
+        thread_id: str | None,
+        limit: int,
+        after: tuple[datetime, int] | None = None,
+        user_id: str | None = None,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Earlier ratings, the newest rating first, resuming after the `(rated_at, id)` of `after`.
+
+        Returns the page and whether more rows follow. Keyset, not offset: a deep page costs no more than the first.
+        """
+        conditions = []
+        if user_id is not None:
+            conditions.append(_HISTORY.c.user_id == user_id)
+        if source is not None:
+            conditions.append(_HISTORY.c.source == source)
+        if thread_id is not None:
+            conditions.append(_HISTORY.c.thread_id == thread_id)
+        if after is not None:
+            conditions.append(sa.tuple_(_HISTORY.c.rated_at, _HISTORY.c.id) < sa.tuple_(*after))
+        with self._engine.connect() as conn:
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    sa.select(
+                        _HISTORY.c.id,
+                        _HISTORY.c.source,
+                        _HISTORY.c.thread_id,
+                        _HISTORY.c.user_id,
+                        _HISTORY.c.rated_at,
+                        _HISTORY.c.provider,
+                        _HISTORY.c.status,
+                        _HISTORY.c.decision,
+                        _HISTORY.c.categories,
+                        _HISTORY.c.versions,
+                    )
+                    .where(*conditions)
+                    .order_by(_HISTORY.c.rated_at.desc(), _HISTORY.c.id.desc())
+                    .limit(limit + 1)
+                ).mappings()
+            ]
+            return rows[:limit], len(rows) > limit
 
     def restrict_chat(self, chat_id: str) -> bool:
         with self._engine.begin() as conn:
@@ -990,8 +1051,11 @@ class SessionClassificationPgRepository:
             ).first()
             if row is None:
                 owner = conn.execute(
-                    sa.text("select user_id from session_facets where source = :source and thread_id = :thread"),
-                    {"source": source, "thread": thread_id},
+                    sa.text(
+                        "select user_id from session_facets "
+                        f"where {visible_sql('session_facets')} and source = :source and thread_id = :thread"
+                    ),
+                    with_run({"source": source, "thread": thread_id}),
                 ).scalar()
                 if owner is None or str(owner) != user_id or not restricted:
                     return False

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
@@ -10,6 +12,8 @@ import sqlalchemy as sa
 from src.artifacts.errors import ArtifactError
 from src.semantic import certified_query as binder
 from src.semantic import certified_query_inputs as query_inputs
+from tests.artifacts.test_compute import review  # noqa: F401
+from tests.artifacts.test_filtered_runs import direct_switch  # noqa: F401
 from tests.artifacts.test_live_data import _artifact
 from tests.metric_governance_helpers import enable_metric_governance
 from tests.artifacts.test_verified_numbers import (  # noqa: F401
@@ -33,6 +37,8 @@ from tests.artifacts.test_verified_numbers import (  # noqa: F401
     svc,
     sync_states,
 )
+from tests.artifacts.test_verified_numbers import ENTRY as METRIC_ENTRY
+from tests.artifacts.test_verified_numbers import METRIC_ID, metrics  # noqa: F401
 
 SLUG = "big_values"
 SQL = "SELECT SUM(amount) AS total FROM subs WHERE amount > $n"
@@ -782,3 +788,193 @@ def test_the_cli_sends_a_relative_date_param_as_an_object():
         "as_of": "today",
         "label": "months_ago:1",
     }
+
+
+def test_a_capped_certified_entry_shows_the_same_timing_in_both_views_after_its_certification_is_revoked(
+    svc, repos, certified, live, runner, limits
+):
+    certified["check"](certified["certify"]())
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    limits["max_rows_per_query"] = 1
+    runner.default = FakeResult(truncated=True)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "big")["last_attempt_status"] == "failed"
+    certified["repo"].revoke_active(certified["query"]["id"], "u1", "wrong")
+
+    timing = ("result_duration_ms", "last_attempt_duration_ms", "last_attempt_status")
+    snapshot = live.snapshot(pub, "big")
+    entry = live.manifest_for(pub)["queries"][0]
+    assert snapshot["rows"] == [] and snapshot["result_duration_ms"] is None
+    assert [snapshot[k] for k in timing] == [entry[k] for k in timing]
+
+
+def _open_directly(live, pub, viewer=VIEWER, names=("big",), cancel=None) -> dict:
+    from types import SimpleNamespace
+
+    from app.artifacts.reader_auth import DataContext
+    from src.artifacts import compute
+
+    verified = DataContext(
+        artifact=pub,
+        user=viewer,
+        level="read",
+        claims={"ver": pub.get("head_version"), "bnd": {"sb": "cookie"}},
+        current_version=pub.get("head_version"),
+    )
+    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None))
+    context = compute.ComputeContext.for_reader(verified, request)
+    lines: dict = {}
+
+    def collect(item) -> None:
+        run.taken(item)
+        if item is compute.END:
+            run.close("done")
+            return
+        line = json.loads(item.wire)
+        lines[line["name"]] = (line, item.meta)
+
+    run = compute.ArtifactCompute(live).compute(
+        context, list(names), generation=1, purpose="open", emit=collect, cancel=cancel
+    )
+    run.start()
+    run.producer.join(30)
+    return lines
+
+
+def _data_as_of(sync_states, age: timedelta) -> None:
+    as_of = datetime.now(UTC) - age
+    sync_states.states["subs_tbl"]["last_sync"] = as_of
+    parquet = Path(os.environ["DATA_DIR"]) / "extracts" / "local" / "data" / "subs.parquet"
+    older = (as_of - timedelta(hours=1)).timestamp()
+    os.utime(parquet, (older, older))
+
+
+_PARITY = {
+    "metric_verified": ("verified", None),
+    "metric_verified_narrowed": ("verified_narrowed", None),
+    "metric_provenance_unknown": ("unverified", "provenance_unknown"),
+    "metric_remote_table": ("unverified", "remote_table"),
+    "metric_source_changed_during_the_run": ("unverified", "provenance_unknown"),
+    "metric_data_too_old": ("lapsed", "data_too_old"),
+    "metric_approval_revoked_during_the_run": ("lapsed", "approval_revoked"),
+    "metric_governance_off": ("unverified", "feature_disabled"),
+    "metric_invalid_time_values": ("unverified", "invalid_time_values"),
+    "metric_invalid_time_check_failed": ("unverified", "invalid_time_check_failed"),
+    "certified_verified": ("verified", None),
+    "certified_verified_narrowed": ("verified_narrowed", None),
+    "certified_check_missing": ("unverified", "check_missing"),
+    "certified_check_mismatch": ("lapsed", "check_mismatch"),
+    "certified_check_error": ("lapsed", "check_error"),
+    "certified_check_overdue": ("lapsed", "check_overdue"),
+    "certified_provenance_unknown": ("unverified", "provenance_unknown"),
+    "certified_source_changed_during_the_run": ("unverified", "provenance_unknown"),
+    "certified_data_too_old": ("lapsed", "data_too_old"),
+    "certified_revoked_during_the_run": ("lapsed", "certification_revoked"),
+    "certified_governance_off": ("unverified", "feature_disabled"),
+    "certified_locked_behind": ("unverified", "locked_to_earlier_definition"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_PARITY))
+def test_a_direct_open_draws_the_label_the_stored_result_draws_for_the_same_reader(
+    svc,
+    repos,
+    certified,
+    metrics,
+    live,
+    runner,
+    catalog,
+    sync_states,
+    pg_engine,
+    review,
+    direct_switch,
+    monkeypatch,
+    case,
+):
+    from src.semantic.metric_compiler import compile_invalid_time_check
+
+    kind = case.split("_", 1)[0]
+    name = "mrr_by_country" if kind == "metric" else "big"
+    during = None
+    if kind == "metric":
+        approval = metrics["approve"](
+            max_age_s=60 if case == "metric_data_too_old" else 3600,
+            time_column_cast="DATE" if "invalid_time" in case else None,
+        )
+        pub = _artifact(svc, repos, mode="viewer", queries=[dict(METRIC_ENTRY)])
+        if case == "metric_invalid_time_check_failed":
+            check_sql = compile_invalid_time_check(approval["contract"], relation="subs")
+            runner.results[check_sql] = RuntimeError("scan cap")
+        if case == "metric_approval_revoked_during_the_run":
+
+            def during() -> None:
+                metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+
+    else:
+        certification = certified["certify"]()
+        if case != "certified_check_missing":
+            status = case.removeprefix("certified_check_") if case.startswith("certified_check_") else "ok"
+            overdue = status == "overdue"
+            certified["check"](
+                certification, status="ok" if overdue else status, age=timedelta(hours=30 if overdue else 0)
+            )
+        pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+        if case == "certified_data_too_old":
+            _data_as_of(sync_states, timedelta(hours=30))
+        if case == "certified_revoked_during_the_run":
+
+            def during() -> None:
+                certified["repo"].revoke_active(certified["query"]["id"], "u1", "wrong")
+
+        if case == "certified_locked_behind":
+            svc.set_data_settings(actor={"id": "u1"}, artifact_id=pub["id"], certified_locks={"big": True})
+            certified["change"](NEW_SQL)
+            certified["certify"]()
+            pub = repos["pub"].get(pub["id"])
+    if case.endswith("_verified_narrowed"):
+        runner.default = FakeResult(row_scope={"policied_tables": ["subs_tbl"]})
+    if case.endswith("_provenance_unknown"):
+        sync_states.states.clear()
+    if case == "metric_remote_table":
+        catalog.rows[0]["query_mode"] = "remote"
+        repos["pub"].set_data_settings(pub["id"], remote_allowed=True)
+        pub = repos["pub"].get(pub["id"])
+    if case.endswith("_source_changed_during_the_run"):
+
+        def during() -> None:
+            sync_states.states["subs_tbl"]["hash"] += "x"
+
+    if case.endswith("_governance_off"):
+        monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: False)
+    if during is not None:
+        plain_run = runner.run
+
+        def run(sql, **kwargs):
+            outcome = plain_run(sql, **kwargs)
+            during()
+            return outcome
+
+        monkeypatch.setattr(runner, "run", run)
+
+    line, meta = _open_directly(live, pub, names=(name,))[name]
+    with pg_engine.begin() as conn:
+        for table in ("metric_approvals", "certified_query_certifications"):
+            conn.execute(sa.text(f"UPDATE {table} SET revoked_at = NULL, revoked_by = NULL, revoke_reason = NULL"))
+    live.refresh_viewer(pub, viewer=VIEWER)
+    stored = live.snapshot(pub, name, viewer=VIEWER)
+    legacy = stored["verification"]
+
+    assert (legacy["status"], legacy["reason"]) == _PARITY[case]
+    assert (meta.verification["status"], meta.verification["reason"]) == _PARITY[case]
+    withheld = stored["rows"] == [] and legacy["status"] == "lapsed" and legacy["reason"] != "data_too_old"
+    if withheld:
+        assert "rows" not in line and "verification" not in line
+        assert line["error"]["status"] == 409 and line["error"]["code"].endswith("_lapsed")
+        return
+    assert line["rows"] == stored["rows"]
+    shown = line["verification"]
+    assert list(shown) == list(legacy)
+    assert shown["result_id"] is None and legacy["result_id"]
+    unlike = ("checked_at", "result_id")
+    assert {k: v for k, v in shown.items() if k not in unlike} == {k: v for k, v in legacy.items() if k not in unlike}
+    assert (shown["status"], shown["reason"]) == (meta.verification["status"], meta.verification["reason"])

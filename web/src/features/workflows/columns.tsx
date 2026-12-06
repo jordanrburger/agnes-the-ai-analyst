@@ -1,15 +1,18 @@
 import {
   StatusMark,
+  STATUS_WORDS,
   TitleCell,
   Timestamp,
   type Column,
   type Facet,
   type IndexOrdering,
+  ORDER_LABELS,
 } from '../../patterns'
 import { whenShort } from '../agents-list/when'
-import { workflowPage, workflowRunDiagramHref, workflowRunHref } from './paths'
+import { workflowPage, workflowRunHref } from './paths'
 import { personLabel, workflowState } from './present'
-import { runMark } from './runs'
+import { rejectedWord, runMark } from './runs'
+import { useWaitingRunIds } from './waitingRuns'
 import type { Viewer, WorkflowListItem } from './types'
 
 export const UNTITLED = 'Untitled workflow'
@@ -39,6 +42,10 @@ function activityOf(row: WorkflowListItem): number {
   return Date.parse(row.latest_run_activity_at ?? row.updated_at)
 }
 
+function createdOf(row: WorkflowListItem): number {
+  return Date.parse(row.created_at ?? row.updated_at)
+}
+
 export function byStateThenActivity(a: WorkflowListItem, b: WorkflowListItem): number {
   return (
     stateRank(a) - stateRank(b) ||
@@ -47,16 +54,10 @@ export function byStateThenActivity(a: WorkflowListItem, b: WorkflowListItem): n
   )
 }
 
-export function cannotSeeDefinition(row: WorkflowListItem): boolean {
-  return row.viewer_is_deputy === true && !row.preview && (row.steps ?? []).length === 0
-}
-
 export function workflowHref(row: WorkflowListItem): string {
   const page = workflowPage(row.artifact_id, row.instance)
   if (!row.open_live_run) return page
-  return cannotSeeDefinition(row)
-    ? workflowRunHref(row.artifact_id, row.open_live_run.id, row.instance)
-    : workflowRunDiagramHref(row.artifact_id, row.open_live_run.id, row.instance)
+  return workflowRunHref(row.artifact_id, row.open_live_run.id, row.instance)
 }
 
 export const ORDERINGS: IndexOrdering<WorkflowListItem>[] = [
@@ -67,8 +68,14 @@ export const ORDERINGS: IndexOrdering<WorkflowListItem>[] = [
   },
   {
     id: 'name',
-    label: 'Name',
+    label: ORDER_LABELS.name,
     compare: (a, b) => workflowTitle(a).localeCompare(workflowTitle(b)),
+  },
+  {
+    id: 'created',
+    label: ORDER_LABELS.created,
+    compare: (a, b) =>
+      createdOf(b) - createdOf(a) || workflowTitle(a).localeCompare(workflowTitle(b)),
   },
   {
     id: 'next',
@@ -85,15 +92,24 @@ export function ownerColumnShown(rows: readonly WorkflowListItem[], viewer: View
 
 export function LastRun({ row, stacked = false }: { row: WorkflowListItem; stacked?: boolean }) {
   const run = row.last_run
+  const waitingIds = useWaitingRunIds()
   if (!run) return <span className={QUIET}>{row.active_version ? "Hasn't run yet" : '—'}</span>
-  const mark = runMark({ state: run.status, cancel_requested_at: null })
   const open = !run.finished_at
+  const mark =
+    open && waitingIds.has(run.id)
+      ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
+      : runMark({ state: run.status, cancel_requested_at: null })
   const at = open ? (run.started_at ?? null) : run.finished_at
   const marked = MARKED_TONES.has(mark.tone)
   if (stacked)
     return (
-      <span className="tw:inline-flex tw:flex-col tw:items-start">
+      <span className="tw:inline-flex tw:max-w-full tw:min-w-0 tw:flex-col tw:items-start">
         {marked ? <StatusMark tone={mark.tone} label={mark.label} /> : null}
+        {run.status === 'rejected' ? (
+          <span className="tw:block tw:max-w-full tw:truncate" title={rejectedWord(run.reason)}>
+            {rejectedWord(run.reason)}
+          </span>
+        ) : null}
         {at ? <Timestamp value={at} /> : null}
       </span>
     )
@@ -102,6 +118,7 @@ export function LastRun({ row, stacked = false }: { row: WorkflowListItem; stack
       {marked ? (
         <>
           <StatusMark tone={mark.tone} label={mark.label} />
+          {run.status === 'rejected' ? <span>{rejectedWord(run.reason)}</span> : null}
           {at ? <span>·</span> : null}
         </>
       ) : null}

@@ -685,7 +685,13 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
         "runs": [_summary(r) | {"parent_run_id": r["parent_run_id"], "depth": r["depth"]} for r in tree],
         "steps": [
             _step_view(s)
-            | {"agent_text_fields": agent_text_fields(bodies.get(s["run_id"], {}).get(s["step_path"]), s.get("output"))}
+            | {
+                "agent_text_fields": agent_text_fields(
+                    bodies.get(s["run_id"], {}).get(s["step_path"]), s.get("output")
+                ),
+                "answer_schema": person_answer_schema(bodies.get(s["run_id"], {}).get(s["step_path"])),
+                "person_step": is_person_step(bodies.get(s["run_id"], {}).get(s["step_path"])),
+            }
             for s in shown
         ],
         "invocations": invocations,
@@ -699,6 +705,10 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     )
     if not at_least(_level(user, tree[0]["artifact_id"]), "read"):
         result["console"]["definition"] = None
+        result["console"]["agent_runs"] = {}
+        for step in result["steps"]:
+            if artifacts.get(step["run_id"]) == tree[0]["artifact_id"]:
+                step["answer_schema"] = None
     return result
 
 
@@ -754,6 +764,27 @@ def agent_text_fields(body: Any, output: Any) -> list[str] | None:
     return [name for name in names if isinstance(output.get(name), str)]
 
 
+def is_person_step(body: Any) -> bool:
+    from src.workflows.human_tasks import asks_no_answer
+
+    return isinstance(body, dict) and "human" in body and not asks_no_answer(body)
+
+
+def person_answer_schema(body: Any) -> dict[str, Any] | None:
+    from src.workflows.human_tasks import answer_schema_of
+    from src.workflows.shorthand import ShorthandError, compile_shorthand
+
+    if not is_person_step(body):
+        return None
+    schema = answer_schema_of(body)
+    if not schema:
+        return None
+    try:
+        return compile_shorthand(schema)
+    except ShorthandError:
+        return None
+
+
 def _step_view(step: dict[str, Any]) -> dict[str, Any]:
     keys = (
         "id",
@@ -790,7 +821,11 @@ def paths_report(
         for name in (step_names(definitions.get(run["id"]) or {}) if definitions.get(run["id"]) else [])
     }
     shown = [s for s in steps if not internal_step(s["step_path"]) and s["run_id"] in owners]
-    ran = {label(s["run_id"], s["step_path"]) for s in shown if s["state"] != "pending"}
+    ran = {
+        label(s["run_id"], s["step_path"])
+        for s in shown
+        if s["state"] != "pending" and not (s["state"] == "cancelled" and s.get("output") is None)
+    }
 
     def flagged(key: str) -> list[str]:
         return sorted({label(s["run_id"], s["step_path"]) for s in shown if (s["decision"] or {}).get(key)})

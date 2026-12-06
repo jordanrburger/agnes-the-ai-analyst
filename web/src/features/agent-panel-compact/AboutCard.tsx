@@ -1,8 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
-import { ButtonInline } from '@keboola/design'
-import { AppLink, ReadMore, StateView } from '../../patterns'
-import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
+import { useState, type ReactNode } from 'react'
+import { ReadMore, StateView } from '../../patterns'
+import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { CompactPanelApi } from './api'
 import { AsksBeforeField } from './AsksBeforeField'
 import { BoundInstructions } from './BoundInstructions'
@@ -15,10 +14,12 @@ export function AboutCard({
   agent,
   api,
   onEditingChange,
+  responsibilities,
 }: {
   agent: AgentIndexRow
   api: CompactPanelApi
   onEditingChange?: (editing: boolean) => void
+  responsibilities?: ReactNode
 }) {
   const canEdit = !isRecipient(agent) && agent.editable && !agent.is_default
   const [revision, setRevision] = useState(0)
@@ -52,8 +53,19 @@ export function AboutCard({
         {canEdit ? (
           <>
             <EditableText
+              id="agent-panel-name"
+              label="Name"
+              value={current.name}
+              placeholder="Name this agent"
+              lines={{ min: 1, max: 2 }}
+              tone="body"
+              singleLine
+              onEditingChange={onEditingChange}
+              onSave={(name) => save('name', { ...current, name })}
+            />
+            <EditableText
               id="agent-panel-role"
-              label="What I do"
+              label="What it’s for"
               value={current.role}
               placeholder="Add one line on what this agent is for"
               lines={{ min: 1, max: 6 }}
@@ -61,6 +73,7 @@ export function AboutCard({
               onEditingChange={onEditingChange}
               onSave={(role) => save('role', { ...current, role })}
             />
+            {responsibilities}
             {current.boundPath ? (
               <BoundInstructions instructions={current.instructions} path={current.boundPath} />
             ) : (
@@ -79,12 +92,13 @@ export function AboutCard({
         ) : (
           <>
             {current.role ? (
-              <PanelField label="What I do">
+              <PanelField label="What it’s for">
                 <p className="agent-panel-field__text" data-tone="lead">
                   {current.role}
                 </p>
               </PanelField>
             ) : null}
+            {responsibilities}
             {current.instructions ? (
               <PanelField label="Instructions">
                 <ReadMore lines={6}>
@@ -101,13 +115,6 @@ export function AboutCard({
             value={current.asksBefore}
             onSave={(asksBefore) => save('asksBefore', { ...current, asksBefore })}
           />
-        ) : null}
-        {canEdit ? (
-          <div>
-            <ButtonInline color="link" asChild>
-              <AppLink href={builderHref(agent)}>Edit agent</AppLink>
-            </ButtonInline>
-          </div>
         ) : null}
       </div>
     </PanelCard>

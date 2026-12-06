@@ -1,7 +1,7 @@
 ---
 title: Finding artifacts you opened recently
 summary: See the artifacts you opened in the browser, newest first, remove one or clear the list, and choose how long it is kept.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 37
 requires: artifact_recently_opened
 ---
@@ -38,7 +38,7 @@ link; on the web tab it shows as a single line, "No longer available to you",
 and cannot be opened from the list. Being in the list never gives you access: opening an artifact always checks
 your access again.
 
-Your own personal artifact agent can read the list when you ask it about
+Your own agent, which runs Artifact updates, can read the list when you ask it about
 something you looked at earlier. It sees only the artifacts it can reach itself,
 and it does not copy the list into its digests.
 

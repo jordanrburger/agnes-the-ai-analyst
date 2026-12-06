@@ -1,11 +1,3 @@
-import type {
-  AgentTemplateDetail,
-  AgentTemplateItem,
-  AgentTemplateSection,
-  TemplateCatalog,
-  TemplateDraft,
-} from './templateModel'
-import { dataNames } from './templateModel'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
@@ -28,8 +20,6 @@ export interface AgentRunsPage {
   has_more: boolean
   next_cursor: string | null
 }
-
-export type AgentTemplate = Pick<AgentTemplateItem, 'id' | 'name' | 'description'>
 
 export function agentsListApi(api: ApiClient) {
   return {
@@ -95,20 +85,19 @@ export function agentsListApi(api: ApiClient) {
       ),
     remove: (agentId: string) =>
       unwrap(api.DELETE('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } })),
-    create: async (name: string): Promise<CreatedAgent> =>
-      createdAgent.parse(await unwrap(api.POST('/api/v1/agents', { body: { name } }))),
+    create: async (name: string, opts?: { createdVia?: 'agents_plus' }): Promise<CreatedAgent> =>
+      createdAgent.parse(
+        await unwrap(
+          api.POST('/api/v1/agents', {
+            body: { name, ...(opts?.createdVia ? { created_via: opts.createdVia } : {}) },
+          }),
+        ),
+      ),
     rename: (agentId: string, name: string) =>
       unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {
           params: { path: { agent_id: agentId } },
           body: { name },
-        }),
-      ),
-    setListed: (agentId: string, listed: boolean) =>
-      unwrap(
-        api.PUT('/api/v1/agents/{agent_id}/listing', {
-          params: { path: { agent_id: agentId } },
-          body: { listed },
         }),
       ),
     markReady: (agentId: string) =>
@@ -118,48 +107,6 @@ export function agentsListApi(api: ApiClient) {
           body: { status: 'ready' },
         }),
       ),
-    templateCatalog: async (): Promise<TemplateCatalog> => {
-      const data = await unwrap(api.GET('/api/v1/agent-templates'))
-      return {
-        sections: data.sections as AgentTemplateSection[],
-        categories: data.categories ?? [],
-        approvalRequired: data.share_approval_required ?? false,
-      }
-    },
-    template: (templateId: string): Promise<AgentTemplateDetail> =>
-      unwrap(
-        api.GET('/api/v1/agent-templates/{template_id}', {
-          params: { path: { template_id: templateId } },
-        }),
-      ) as Promise<AgentTemplateDetail>,
-    saveTemplate: (
-      agentId: string,
-      draft: { name: string; description: string },
-    ): Promise<AgentTemplateItem> =>
-      unwrap(
-        api.POST('/api/v1/agents/{agent_id}/template', {
-          params: { path: { agent_id: agentId } },
-          body: { ...draft, access: 'private' },
-        }),
-      ) as Promise<AgentTemplateItem>,
-    editTemplate: (templateId: string, draft: Partial<TemplateDraft>): Promise<AgentTemplateItem> =>
-      unwrap(
-        api.PATCH('/api/v1/agent-templates/{template_id}', {
-          params: { path: { template_id: templateId } },
-          body: {
-            ...draft,
-            suggested_data:
-              draft.suggested_data === undefined ? undefined : dataNames(draft.suggested_data),
-          },
-        }),
-      ) as Promise<AgentTemplateItem>,
-    updateTemplateFromAgent: (templateId: string, agentId?: string): Promise<AgentTemplateItem> =>
-      unwrap(
-        api.POST('/api/v1/agent-templates/{template_id}/update-from-agent', {
-          params: { path: { template_id: templateId } },
-          body: agentId ? { agent_id: agentId } : undefined,
-        }),
-      ) as Promise<AgentTemplateItem>,
     setLook: (
       agentId: string,
       look: { colour?: string; accessory?: string; shape?: string },
@@ -173,12 +120,6 @@ export function agentsListApi(api: ApiClient) {
     resetLook: (agentId: string): Promise<AgentLook> =>
       unwrap(
         api.DELETE('/api/v1/agents/{agent_id}/avatar', { params: { path: { agent_id: agentId } } }),
-      ),
-    deleteTemplate: (templateId: string) =>
-      unwrap(
-        api.DELETE('/api/v1/agent-templates/{template_id}', {
-          params: { path: { template_id: templateId } },
-        }),
       ),
   }
 }

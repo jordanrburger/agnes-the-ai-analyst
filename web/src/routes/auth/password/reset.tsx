@@ -5,11 +5,14 @@ import {
   ResetRequestForm,
   type PasswordOutcomeMessage,
 } from '../../../features/login/passwordForms'
-import { searchString } from '../../../features/password/api'
+import { termParams } from '../../../patterns/listState'
 import { SignInBackLink, SignInPage } from '../../../patterns/SignInPage'
 import { useSignInBrand } from '../../../features/login/api'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/auth/password/reset')({
+  validateSearch: (raw: Record<string, unknown>) =>
+    termParams(raw, ['email', 'token', 'reason', 'next']),
   component: PasswordResetRoute,
 })
 
@@ -18,11 +21,9 @@ const BACK = '/login/password'
 function PasswordResetRoute() {
   const { api } = Route.useRouteContext()
   const signIn = useSignInBrand(api)
-  const search = Route.useSearch()
+  const { email = '', token = '', reason, next = '' } = useValidatedSearch(Route)
   const [done, setDone] = useState<PasswordOutcomeMessage | null>(null)
-  const email = searchString(search, 'email')
-  const token = searchString(search, 'token')
-  const forced = searchString(search, 'reason') === 'must_change'
+  const forced = reason === 'must_change'
   const withLink = Boolean(email && token)
   const head = done
     ? { title: done.title, description: done.message }
@@ -50,13 +51,7 @@ function PasswordResetRoute() {
       view={done ? 'done' : withLink ? 'choose' : 'request'}
     >
       {done ? null : withLink ? (
-        <NewPasswordForm
-          api={api}
-          email={email}
-          token={token}
-          next={searchString(search, 'next')}
-          onDone={setDone}
-        />
+        <NewPasswordForm api={api} email={email} token={token} next={next} onDone={setDone} />
       ) : (
         <ResetRequestForm api={api} email={email} onDone={setDone} />
       )}

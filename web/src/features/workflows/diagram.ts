@@ -1,4 +1,4 @@
-import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
+import { DONE_WORD, type StatusTone } from '../../patterns/statusWords'
 import type {
   FlowEdgeSpec,
   FlowGlyph,
@@ -24,8 +24,17 @@ import {
 } from './present'
 import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
+import { pluralize } from '../../patterns/pluralize'
 import { stepMark, stepState } from './runs'
 import type { Definition, RunStep } from './types'
+import { currentBrand } from '../../brand'
+
+function repeatText(max: number | string, verb: string): string {
+  if (max === 1) return `${verb} once`
+  return typeof max === 'number'
+    ? `${verb} up to ${pluralize(max, 'time')}`
+    : `${verb} up to ${max} times`
+}
 
 export interface DiagramInfo {
   path: string
@@ -33,6 +42,8 @@ export interface DiagramInfo {
   gate?: boolean
   gated?: boolean
   validatorPath?: string
+  outcomes?: Readonly<Record<string, string | null>>
+  outcomeWords?: Readonly<Record<string, string>>
 }
 
 export interface ListRef {
@@ -63,6 +74,7 @@ export interface ActionInfo {
 export interface DiagramOptions {
   edit?: boolean
   selectable?: boolean
+  openRepeats?: boolean
   appNames?: ReadonlyMap<string, string>
   actions?: ReadonlyMap<string, ActionInfo>
 }
@@ -97,7 +109,14 @@ export const WORKFLOW_LANES: readonly FlowLane[] = [
   { id: 'people', label: 'People', color: 'violet', glyph: 'person' },
   { id: 'agents', label: 'Agents', color: 'navy', glyph: 'agent' },
   { id: 'checks', label: 'Checks', color: 'amber', glyph: 'decision' },
-  { id: 'data', label: 'Agnes data', color: 'aqua', glyph: 'database' },
+  {
+    id: 'data',
+    get label() {
+      return `${currentBrand().full} data`
+    },
+    color: 'aqua',
+    glyph: 'database',
+  },
   { id: 'artifacts', label: 'Artifacts', color: 'sky', glyph: 'artifact' },
   { id: 'actions', label: 'Actions', color: 'slate', glyph: 'action' },
 ]
@@ -148,6 +167,8 @@ function indexed(steps: unknown): [string, Obj, number][] {
 export function diagramModel(definition: Definition, options: DiagramOptions = {}): DiagramModel {
   const edit = options.edit === true
   const selectable = edit || options.selectable === true ? { openable: true } : {}
+  const repeatOpen =
+    edit || options.selectable === true || options.openRepeats === true ? { openable: true } : {}
   const nodes: FlowNodeSpec[] = []
   const edges: FlowEdgeSpec[] = []
   const info = new Map<string, DiagramInfo>()
@@ -259,6 +280,13 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
       if (pill) pill.unit = decision
       const exits: Link[] = []
       let endsHere = false
+      const outcomes: Record<string, string | null> = {}
+      const outcomeWords: Record<string, string> = {}
+      const ending: string[] = []
+      const frameOf = (made: Link[]) => {
+        const id = made[0]?.id
+        return id !== undefined && id !== decision ? id : null
+      }
       const framed = (
         steps: [string, Obj, number][],
         entry: Link,
@@ -297,29 +325,39 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
                 ? { text: entry.when ? 'Always' : 'Never', exact: String(entry.when) }
                 : { text: `Option ${index + 1}`, exact: '' }
           const when = clip(said.text, WHEN_MAX)
-          exits.push(
-            ...framed(
-              indexed(entry.do),
-              { id: decision, label: when, title: said.exact },
-              clip(when, BRANCH_MAX),
-              {
-                list: { owner: name, part: `case:${index}` },
-                at: `${at}.switch[${index}].do`,
-                start: `Add a step at the start of “${when}” in “${title}”`,
-              },
-            ),
+          const made = framed(
+            indexed(entry.do),
+            { id: decision, label: when, title: said.exact },
+            clip(when, BRANCH_MAX),
+            {
+              list: { owner: name, part: `case:${index}` },
+              at: `${at}.switch[${index}].do`,
+              start: `Add a step at the start of “${when}” in “${title}”`,
+            },
           )
+          exits.push(...made)
+          outcomes[index] = frameOf(made)
+          outcomeWords[index] = said.text
         }
         if ('default' in entry) {
-          if (Array.isArray(entry.default))
-            exits.push(
-              ...framed(indexed(entry.default), { id: decision, label: 'otherwise' }, 'otherwise', {
+          outcomeWords[index] = 'otherwise'
+          if (Array.isArray(entry.default)) {
+            const made = framed(
+              indexed(entry.default),
+              { id: decision, label: 'otherwise' },
+              'otherwise',
+              {
                 list: { owner: name, part: 'default' },
                 at: `${at}.switch[${index}].default`,
                 start: `Add a step at the start of “otherwise” in “${title}”`,
-              }),
+              },
             )
-          else endsHere = true
+            exits.push(...made)
+            outcomes[index] = frameOf(made)
+          } else {
+            endsHere = true
+            ending.push(String(index))
+          }
         }
       }
       const hasDefault = cases.some((entry) => isObj(entry) && 'default' in entry)
@@ -343,7 +381,11 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           `${name}~end`,
           { path },
         )
-      }
+        for (const key of ending) outcomes[key] = frame
+        if (!hasDefault) outcomes.none = frame
+      } else outcomes.none = null
+      const meta = info.get(decision)
+      if (meta) info.set(decision, { ...meta, outcomes, outcomeWords })
       if (exits.length === 0) return exits
       const after = add(
         {
@@ -390,9 +432,9 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           tone: 'flow',
           glyph: 'repeat',
           title,
-          detail: `repeat up to ${max} times`,
+          detail: repeatText(max, 'repeat'),
           parent,
-          ...selectable,
+          ...repeatOpen,
         },
         name,
         { path, stepKey: name, validatorPath: at },
@@ -418,9 +460,9 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           tone: 'flow',
           glyph: 'repeat',
           title,
-          detail: `Repeats up to ${max} times when rejected`,
+          detail: `${repeatText(max, 'Repeats')} when rejected`,
           parent,
-          ...selectable,
+          ...repeatOpen,
         },
         name,
         { path, stepKey: name, validatorPath: at },
@@ -495,7 +537,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           kindLabel: 'Person step',
           lane: 'people',
           title,
-          detail: `Waits for ${clip(answeredBy(definition, body), 48)}`,
+          detail: `${body.answer === 'none' ? 'Tells' : 'Waits for'} ${clip(answeredBy(definition, body), 48)}`,
           parent,
           openable: true,
         },
@@ -605,15 +647,15 @@ function insertsOnEdges(
   })
 }
 
-const RANK: Record<string, number> = { failed: 4, 'needs-you': 3, running: 2 }
+const RANK: Record<string, number> = { failed: 5, 'needs-you': 4, waiting: 3, running: 2 }
 const WAITING_FOR_PERSON = new Set(['waiting_for_approval'])
 const NOT_SENT = new Set(['waiting_for_approval', 'rejected'])
 
-function worst(states: readonly string[]): FlowStatus | undefined {
+function worst(marked: readonly OverlayMark[]): FlowStatus | undefined {
   let top: { tone: StatusTone; label: string } | undefined
   let finished = false
   let skipped = false
-  for (const state of states) {
+  for (const { state, waits_for } of marked) {
     if (state === 'pending') continue
     if (state === 'succeeded') {
       finished = true
@@ -623,11 +665,11 @@ function worst(states: readonly string[]): FlowStatus | undefined {
       skipped = true
       continue
     }
-    const mark = stepMark({ state })
+    const mark = stepMark({ state, waits_for })
     if (!top || (RANK[mark.tone] ?? 0) > (RANK[top.tone] ?? 0)) top = mark
   }
   if (top) return { tone: top.tone, label: top.label }
-  if (finished) return { tone: 'stopped', label: FINISHED_WORD, finished: true }
+  if (finished) return { tone: 'ready', label: DONE_WORD, finished: true }
   if (skipped) return { ...stepMark({ state: 'skipped' }), skipped: true }
   return undefined
 }
@@ -638,8 +680,12 @@ export type OverlayStep = Pick<RunStep, 'step_path' | 'state'> & {
   waits_for?: RunStep['waits_for']
 }
 
-const overlayState = (step: OverlayStep): string =>
-  step.waits_for && stepState(step) === 'running' ? 'waiting_for_approval' : stepState(step)
+type OverlayMark = { state: string; waits_for?: RunStep['waits_for'] }
+
+const overlayState = (step: OverlayStep): OverlayMark => ({
+  state: step.waits_for && stepState(step) === 'running' ? 'waiting_for_approval' : stepState(step),
+  waits_for: step.waits_for,
+})
 
 const refused = (step: OverlayStep): boolean =>
   step.state === 'rejected' || step.decision?.rejected === true
@@ -647,7 +693,8 @@ const refused = (step: OverlayStep): boolean =>
 const rank = (status: Pick<FlowStatus, 'tone'>): number => RANK[status.tone] ?? 0
 
 function approvalMark(mine: readonly OverlayStep[]): FlowStatus | undefined {
-  const state = mine.some((s) => WAITING_FOR_PERSON.has(s.state))
+  const waiting = mine.find((s) => WAITING_FOR_PERSON.has(s.state))
+  const state = waiting
     ? 'waiting_for_approval'
     : mine.some(refused)
       ? 'rejected'
@@ -655,7 +702,7 @@ function approvalMark(mine: readonly OverlayStep[]): FlowStatus | undefined {
         ? 'cancelled'
         : null
   if (state === null) return undefined
-  const mark = stepMark({ state })
+  const mark = stepMark({ state, waits_for: waiting?.waits_for })
   return { tone: mark.tone, label: mark.label }
 }
 
@@ -681,7 +728,7 @@ export function overlayFor(
   }
   if (Object.keys(out).length > 0) {
     const first = model.nodes[0]
-    if (first) out[first.id] = { tone: 'stopped', label: FINISHED_WORD, finished: true }
+    if (first) out[first.id] = { tone: 'ready', label: DONE_WORD, finished: true }
   }
   return out
 }

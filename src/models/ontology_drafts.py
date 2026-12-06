@@ -43,6 +43,9 @@ class OntologyDraft(Base):
     # [{"collection_id", "file_id", "name"}, ...] — references only, never
     # document content (spec §13.2 "document sample").
     document_sample: Mapped[list] = mapped_column(JSONB, server_default=sa.text("'[]'::jsonb"), nullable=False)
+    type_undo: Mapped[dict] = mapped_column(JSONB, server_default=sa.text("'{}'::jsonb"), nullable=False)
+    questions: Mapped[list] = mapped_column(JSONB, server_default=sa.text("'[]'::jsonb"), nullable=False)
+    auto: Mapped[dict] = mapped_column(JSONB, server_default=sa.text("'{}'::jsonb"), nullable=False)
     # Rendered text of the last translate_ontology() TranslationReport, shown
     # in the "source" section (spec §13.2 "import + translation leftovers").
     leftover_report: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -13,6 +13,8 @@ from typing import Any
 
 from src.repository_errors import RequiresPostgresBackend
 
+PERMANENT_DELETE_KILL_REASON = "user_delete"
+
 logger = logging.getLogger(__name__)
 
 CHAT_TRANSCRIPT_PREFIX = "chat-"
@@ -32,6 +34,7 @@ class PurgeReport:
     transcript_files: int = 0
     usage_events: int = 0
     usage_turns: int = 0
+    web_events: int = 0
     processor_state: int = 0
     annotations: int = 0
     facets: int = 0
@@ -53,6 +56,7 @@ class PurgeReport:
     knowledge_repositories: int = 0
     data_request_reports: int = 0
     fast_path_decisions: int = 0
+    brain_score_answers: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
 
@@ -114,6 +118,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         agent_schedule_proposals_repo,
         agent_schedules_repo,
         agents_repo,
+        brain_score_repo,
         chat_card_facts_repo,
         company_decision_usage_repo,
         improvement_proposals_repo,
@@ -165,6 +170,9 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         report, "agent_run_shadows", lambda: agent_run_shadows_repo().delete_for_sessions(ids)
     )
     report.card_frames += _attempt(report, "chat_card_facts", lambda: chat_card_facts_repo().scrub_sessions(ids))
+    report.brain_score_answers += _attempt(
+        report, "brain_score_attempts", lambda: brain_score_repo().scrub_sessions(ids)
+    )
     return report
 
 
@@ -182,6 +190,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         memory_signals_repo,
         usage_repo,
         usage_turns_repo,
+        web_journeys_repo,
     )
 
     erased_lessons = PurgeReport()
@@ -203,6 +212,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
 
     report.usage_events += _attempt(report, "usage_events", lambda: usage_repo().purge_for_user(user_id))
     report.usage_turns += _attempt(report, "usage_turns", lambda: usage_turns_repo().delete_for_user(user_id))
+    report.web_events += _attempt(report, "web_events", lambda: web_journeys_repo().delete_events_for_user(user_id))
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().purge_user(user_id))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_user_identity(user_id))
     report.llm_calls += _attempt(report, "llm_calls", lambda: llm_calls_repo().scrub_user_identity(user_id))
@@ -445,7 +455,31 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
     cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).timestamp()
     report = PurgeReport()
     expired = _listing(report, "transcript_files", lambda: _expired_keys(cutoff))
+    report.brain_score_answers += _attempt(report, "brain_score_attempts", lambda: _scrub_scoring(expired))
     return report.add(purge_session_files(expired, keep_files_on_failure=True))
+
+
+def _scrub_scoring(keys: list[str]) -> int:
+    from src.repositories import brain_score_repo
+
+    return brain_score_repo().scrub_sessions([chat_id for key in keys if (chat_id := _owned_chat_id(key))])
+
+
+def _owned_chat_id(key: str) -> str | None:
+    from src.repositories import chat_session_repo, users_repo
+
+    parts = _split_key(key)
+    if parts is None:
+        return None
+    owner_dir, name = parts
+    if not (name.startswith(CHAT_TRANSCRIPT_PREFIX) and name.endswith(TRANSCRIPT_SUFFIX)):
+        return None
+    chat_id = name[len(CHAT_TRANSCRIPT_PREFIX) : -len(TRANSCRIPT_SUFFIX)]
+    session = chat_session_repo().get_session(chat_id)
+    owner = users_repo().get_by_id(owner_dir)
+    if session is None or owner is None or not owner.get("email"):
+        return None
+    return chat_id if str(owner["email"]).lower() == str(session.user_email).lower() else None
 
 
 def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_content: bool) -> PurgeReport:

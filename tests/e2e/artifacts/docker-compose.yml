@@ -101,7 +101,7 @@ services:
     build:
       context: ../../..
       dockerfile: tests/e2e/Dockerfile.e2e
-    command: ["/opt/venv/bin/alembic", "upgrade", "head"]
+    command: ["/opt/venv/bin/alembic", "upgrade", "heads"]
     depends_on:
       postgres:
         condition: service_healthy

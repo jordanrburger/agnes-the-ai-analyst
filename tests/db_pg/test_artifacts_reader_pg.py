@@ -438,8 +438,9 @@ def test_space_return_position_and_page_are_bounded_presentation_hints(client, p
     assert menu["data-space-title"] == parent["title"]
     assert menu["data-space-return"] == anchor["href"]
     copied = urlsplit(menu["data-copy-path"])
-    assert copied.path == path
+    assert copied.path == f"/p/{member['share_id']}"
     assert parse_qs(copied.query) == {
+        "latest": ["1"],
         "space": [parent["share_id"]],
         "space_path": [parent["share_id"]],
         "space_offset": ["50"],
@@ -468,6 +469,20 @@ def test_head_document_streams_with_the_menu_appended(client, published):
     assert QUOTE in response.text
     assert 'src="/_static/reader-menu.js"' in response.text
     assert response.headers["content-security-policy"].startswith("sandbox allow-scripts")
+
+
+def test_copy_link_opens_the_latest_and_keeps_the_readable_link(client, published, monkeypatch):
+    from bs4 import BeautifulSoup
+
+    from app.api import artifacts_reader
+
+    share = published["artifact"]["share_id"]
+    monkeypatch.setattr(artifacts_reader, "_share_url", lambda pub: "https://agnes.example.com/a/spot-trek-slab-shaft")
+    menu = BeautifulSoup(client.get(f"/p/{share}").text, "html.parser").select_one(
+        'script[src="/_static/reader-menu.js"]'
+    )
+    assert menu["data-copy-path"] == f"/p/{share}?latest=1"
+    assert menu["data-share-url"] == "https://agnes.example.com/a/spot-trek-slab-shaft"
 
 
 def test_direct_grant_new_badge_clears_on_open_even_with_readership_off(client, published, monkeypatch):
@@ -922,7 +937,7 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     document = BeautifulSoup(response.text, "html.parser")
     menu = document.select_one('script[src="/_static/reader-menu.js"]')
     assert menu["data-page"] == page["id"] and menu["data-version"] == "1"
-    assert menu["data-copy-path"] == base + "/v/1"
+    assert menu["data-copy-path"] == base
     assert not any(menu.has_attr(name) for name in ("data-ask", "data-discuss", "data-numbers", "data-edit"))
     assert menu["data-may-comment"] == "0"
     assert not menu.has_attr("data-open-comments")
@@ -1375,7 +1390,7 @@ def test_edit_entry_routes_a_sheet_to_the_sheet_editor(monkeypatch, on, status, 
     from app import switches
     from app.artifacts.edit_entry import edit_entry, sheet_editor_path
 
-    flags = {"artifact_sheets": on, "artifact_settings_redesign": redesign}
+    flags = {"artifact_sheets": on, "artifact_settings_redesign": redesign, "artifact_status": True}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags.get(name, False))
     artifact = {"id": "art_1", "share_id": "art_1", "title": "Budget", "status": status, "content_kind": "sheet"}
     entry = edit_entry(None, {"id": OWNER}, artifact, "manage")

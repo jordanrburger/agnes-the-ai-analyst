@@ -206,6 +206,139 @@ class TestOwnerLifecycle:
 
         assert agent_credentials_repo().list_for_agent(agent_id) == []
 
+    def test_switching_the_source_to_oauth_removes_the_agents_credential(self, pg):
+        c = pg["client"]
+        agent_id = _create_agent(c, pg["owner"])
+        sid = _source(scope="per_user")
+        assert _put(c, pg["owner"], agent_id, "mcp_source", sid, {"value": _SECRET}).status_code == 204
+
+        r = c.put(f"/api/admin/mcp-sources/{sid}", json={"auth_method": "oauth"}, headers=_auth(pg["admin"]))
+        assert r.status_code == 200, r.text
+
+        from src.repositories import agent_credentials_repo, audit_repo
+
+        assert agent_credentials_repo().list_for_agent(agent_id) == []
+        rows, _ = audit_repo().query(action="mcp_source.update", limit=5)
+        assert "agent_credentials" in repr(rows[0]["params"])
+
+    @pytest.mark.parametrize(
+        ("auth_method", "change"),
+        [("bearer", {"url": "https://moved.example.com/mcp"}), ("oauth", {"auth_method": "bearer"})],
+        ids=["url_change", "oauth_to_bearer"],
+    )
+    def test_repointing_or_leaving_oauth_removes_the_agents_credential(self, pg, auth_method, change):
+        from src.repositories import agent_credentials_repo, audit_repo, per_user_secrets_repo
+
+        c = pg["client"]
+        agent_id = _create_agent(c, pg["owner"])
+        sid = _source(auth_method=auth_method, scope="per_user")
+        agent_credentials_repo().upsert(agent_id, "mcp_source", sid, _SECRET, actor_id="owner1")
+        per_user_secrets_repo().upsert(sid, "owner1", "personal-token")
+
+        r = c.put(f"/api/admin/mcp-sources/{sid}", json=change, headers=_auth(pg["admin"]))
+        assert r.status_code == 200, r.text
+
+        assert agent_credentials_repo().list_for_agent(agent_id) == []
+        assert per_user_secrets_repo().has(sid, "owner1") is ("url" not in change)
+        rows, _ = audit_repo().query(action="mcp_source.update", limit=5)
+        assert "agent_credentials" in repr(rows[0]["params"])
+
+    def test_updating_a_source_deleted_meanwhile_does_not_recreate_it(self, pg, monkeypatch):
+        import app.api.admin_mcp as admin_mcp
+        from src.repositories import mcp_sources_repo
+
+        sid = _source()
+        validate = admin_mcp.validate_source_fields
+
+        def delete_then_validate(**fields):
+            mcp_sources_repo().delete(sid)
+            validate(**fields)
+
+        monkeypatch.setattr(admin_mcp, "validate_source_fields", delete_then_validate)
+        r = pg["client"].put(f"/api/admin/mcp-sources/{sid}", json={"enabled": False}, headers=_auth(pg["admin"]))
+
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "mcp_source_not_found"
+        assert mcp_sources_repo().get(sid) is None
+
+    def test_an_update_that_loses_to_another_writes_and_discards_nothing(self, pg, monkeypatch):
+        import app.api.admin_mcp as admin_mcp
+        from src.repositories import (
+            agent_credentials_repo,
+            mcp_sources_repo,
+            per_user_secrets_repo,
+            shared_secrets_repo,
+        )
+
+        agent_id = _create_agent(pg["client"], pg["owner"])
+        sid = _source()
+        agent_credentials_repo().upsert(agent_id, "mcp_source", sid, _SECRET, actor_id="owner1")
+        shared_secrets_repo().upsert(sid, "shared-token")
+        per_user_secrets_repo().upsert(sid, "owner1", "personal-token")
+        validate = admin_mcp.validate_source_fields
+
+        def disable_then_validate(**fields):
+            row = mcp_sources_repo().get(sid)
+            kept = {k: v for k, v in row.items() if k not in ("created_at", "updated_at", "enabled")}
+            assert mcp_sources_repo().update(**kept, enabled=False)
+            validate(**fields)
+
+        monkeypatch.setattr(admin_mcp, "validate_source_fields", disable_then_validate)
+        r = pg["client"].put(
+            f"/api/admin/mcp-sources/{sid}", json={"url": "https://moved.example.com/mcp"}, headers=_auth(pg["admin"])
+        )
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "mcp_source_changed"
+        row = mcp_sources_repo().get(sid)
+        assert (row["url"], row["enabled"]) == ("https://mcp.example.com/mcp", False)
+        assert shared_secrets_repo().has(sid) and per_user_secrets_repo().has(sid, "owner1")
+        assert len(agent_credentials_repo().list_for_agent(agent_id)) == 1
+
+    @pytest.mark.parametrize(
+        ("change", "code"),
+        [
+            ({"url": "https://moved.example.com/mcp"}, "mcp_source_changed"),
+            ({"auth_method": "oauth"}, "oauth_source_not_supported"),
+        ],
+        ids=["url_change", "to_oauth"],
+    )
+    def test_a_credential_save_in_flight_during_a_source_change_waits_and_is_refused(self, pg, change, code):
+        import threading
+
+        from src.repositories import agent_credentials_repo, mcp_sources_repo
+
+        c = pg["client"]
+        agent_id = _create_agent(c, pg["owner"])
+        sid = _source(scope="per_user")
+        credentials, sources = agent_credentials_repo(), mcp_sources_repo()
+        fields = {
+            "id": sid,
+            "name": f"name-{sid}",
+            "transport": "http",
+            "url": "https://mcp.example.com/mcp",
+            "auth_method": "bearer",
+            "scope": "per_user",
+            **change,
+        }
+        answers: list[tuple[int, str]] = []
+
+        def save():
+            r = _put(c, pg["owner"], agent_id, "mcp_source", sid, {"value": _SECRET})
+            answers.append((r.status_code, r.json()["detail"]["code"]))
+
+        writer = threading.Thread(target=save)
+
+        with credentials.begin() as conn:
+            assert sources.update(**fields, conn=conn)
+            writer.start()
+            writer.join(0.25)
+            assert writer.is_alive()
+        writer.join(10)
+
+        assert answers == [(409, code)]
+        assert credentials.list_for_agent(agent_id) == []
+
 
 class TestValidation:
     def test_oauth_source_is_refused(self, pg):

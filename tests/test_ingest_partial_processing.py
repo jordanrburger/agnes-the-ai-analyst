@@ -189,7 +189,7 @@ def _enable_upload_scan_ocr() -> None:
     (state / "instance.yaml").write_text("extraction:\n  scan_ocr:\n    enabled: true\n")
 
 
-def test_scanned_pdf_upload_is_transcribed_when_upload_scan_ocr_is_on(e2e_env, tmp_path, monkeypatch, no_docling):
+def test_scanned_pdf_upload_is_transcribed_when_scan_ocr_is_on(e2e_env, tmp_path, monkeypatch, no_docling):
     from src.ingest import scan_ocr
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo
@@ -315,6 +315,34 @@ def test_a_forked_child_gets_a_free_pdfium_lock_while_the_parent_holds_it():
         release.set()
         thread.join()
     assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "kept"), [("ScanOcrCapped", "indexed", True), ("ScanOcrUnavailable", "needs_review", False)]
+)
+def test_only_a_reingest_paused_by_the_ocr_spend_cap_keeps_the_indexed_text(
+    e2e_env, tmp_path, monkeypatch, no_docling, failure, status, kept
+):
+    from src.ingest import scan_ocr
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo
+
+    def _fail(path, *, source_path=None):
+        raise getattr(scan_ocr, failure)("daily spend cap reached")
+
+    _enable_upload_scan_ocr()
+    corpus_id = _new_corpus("scan-pdf-ocr-cap")
+    monkeypatch.setattr(scan_ocr, "transcribe_upload_scan", _fail)
+    never_read = _add_file(corpus_id, "new.pdf", "pdf", _scanned_pdf(tmp_path))
+    assert ingest_file(never_read) == "needs_review"
+    monkeypatch.setattr(scan_ocr, "transcribe_upload_scan", lambda path, *, source_path=None: "Invoice total due 42")
+    file_id = _add_file(corpus_id, "scan.pdf", "pdf", _scanned_pdf(tmp_path))
+    assert ingest_file(file_id) == "indexed"
+
+    monkeypatch.setattr(scan_ocr, "transcribe_upload_scan", _fail)
+    assert ingest_file(file_id) == status
+    assert bool(corpus_chunks_repo().list_for_file(file_id)) is kept
+    assert "daily spend cap reached" in _detail(file_id)["note" if kept else "reason"]
 
 
 def test_scanned_pdf_upload_with_failed_ocr_needs_review(e2e_env, tmp_path, monkeypatch, no_docling):
@@ -670,8 +698,8 @@ def test_a_workbook_note_names_only_the_sheets_read_as_text(e2e_env, tmp_path, m
 
     real_open_xlsx = tabular.open_xlsx
 
-    def notes_fall_back_to_text(conn, path, *, sheet=None):
-        reader = real_open_xlsx(conn, path, sheet=sheet)
+    def notes_fall_back_to_text(conn, path, *, sheet=None, workbook=None):
+        reader = real_open_xlsx(conn, path, sheet=sheet, workbook=workbook)
         if sheet == "Notes":
             return XlsxReader(relation=reader.relation, columns_read_as_text=True)
         return reader

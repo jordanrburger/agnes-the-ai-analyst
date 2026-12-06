@@ -12,7 +12,6 @@ BUILDERS = [
     "app.api.package_builder",
     "app.api.mcp_builder",
     "app.api.semantic_model_builder",
-    "app.api.agent_builder",
     "app.api.entity_builder",
 ]
 
@@ -400,7 +399,7 @@ def _two_stage_review(tmp_path, second_error=None):
         return {"error": second_error, "blocked_by": [], "reviewed_by_model": model}
 
     with (
-        patch.object(llm_review, "build_review_payload", return_value=("p", {})),
+        patch.object(llm_review, "build_review_payload", return_value=("p", {"omitted_files": []})),
         patch.object(llm_review, "_review_once", fake),
     ):
         verdict = llm_review.review_bundle(

@@ -1,7 +1,7 @@
 ---
 title: Purchased Access
 summary: Let an agent buy prepaid access to a service such as Apify, share it with colleagues, and call its tools through {{ brand }}. Experimental.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 45
 requires: wallet
 ---

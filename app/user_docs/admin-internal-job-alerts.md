@@ -1,6 +1,6 @@
 ---
 title: "Admin guide: built-in jobs"
-summary: The jobs Agnes runs on its own schedule, where admins see their last runs, and which ones alert in the Inbox when they fail.
+summary: The jobs {{ brand }} runs on its own schedule, where admins see their last runs, and which ones alert in the Inbox when they fail.
 section: For admins
 order: 56
 audience: admin
@@ -50,6 +50,7 @@ off, that page shows only **Built-in jobs**. The same list is
 - Knowledge repository relabel sweep (every 15 minutes)
 - Collection embedding backfill (every 15 minutes)
 - Knowledge graph record reconcile (hourly)
+- Document source sync (checked every 5 minutes; each Google Drive connection runs on its own schedule)
 
 ## What counts as a failure
 

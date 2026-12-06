@@ -28,6 +28,7 @@ from src.db_pg import Base
 
 class ClientSession(Base):
     __tablename__ = "client_sessions"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     client: Mapped[str] = mapped_column(String, nullable=False)
@@ -101,6 +102,7 @@ class ClientSessionEvent(Base):
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    telemetry_row: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         Index("ix_client_session_events_order", "session_id", "occurred_at", "rank", "seq"),

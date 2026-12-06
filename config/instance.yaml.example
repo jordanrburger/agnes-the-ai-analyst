@@ -311,18 +311,15 @@ auth:
 
 # --- Security (optional) ---
 # security:
-#   # Hostnames exempt from the private/reserved-network SSRF guard on admin-
-#   # configured URLs. The check lives in the shared validator, so a listed host
-#   # is exempt on EVERY admin URL that routes through it — the marketplace +
-#   # initial-workspace clone URLs (git-cloned server-side), the Keboola
-#   # stack_url, and URL-bearing server-config fields (data_source.keboola.
-#   # stack_url, marketplace.curators_url) — not just clone URLs. By default any
-#   # host resolving to a private/reserved/loopback/link-local address is
-#   # rejected; list an internal host here (e.g. an on-prem GitHub Enterprise on
-#   # a private network) to allow it. Accepts a YAML list ([git.internal,
-#   # ghe.corp]) or a comma-separated string ("git.internal,ghe.corp").
-#   # Empty/unset (default) keeps the guard fail-closed. Env override:
-#   # AGNES_SSRF_ALLOWED_HOSTS.
+#   # Host names that may resolve to a private network address: admin URLs
+#   # (marketplace and initial-workspace clone URLs, the Keboola stack_url,
+#   # URL-bearing server-config fields), the SSO issuer, the MCP source URL
+#   # policy and MCP OAuth sign-in. Use for an internal git server or MCP
+#   # server. Loopback, link-local and metadata addresses stay refused. Edit it
+#   # live in /admin/server-config (Server & operations). Accepts a YAML list
+#   # ([git.internal, mcp.corp]) or a comma-separated string. Empty/unset keeps
+#   # the guard fail-closed. AGNES_SSRF_ALLOWED_HOSTS, set by older
+#   # deployments, adds its hosts to this list.
 #   ssrf_allowed_hosts: []
 
 # --- MCP sources (optional) ---
@@ -345,13 +342,11 @@ auth:
 #   # Env override: AGNES_MCP_SOURCE_URL_STRICT.
 #   source_url_strict: false
 #
-#   # Expose the user-facing MCP connector surface — Agnes's OWN server, i.e.
-#   # the /me/ai-connector and /mcp-connect install-instruction pages, the MCP
-#   # tab of /home#connect, and their nav/palette entries. On by
-#   # default (current behavior). Set false on a VPN/intranet-only instance
-#   # whose cloud-side MCP clients (e.g. a hosted connector resolved from
-#   # outside the network) can never reach the endpoint, so users are not
-#   # shown a setup path that cannot work for them. UI only — the MCP
+#   # Show setup for MCP clients that reach this server from their vendor's
+#   # cloud: the Claude connector (claude.ai, Claude desktop) and ChatGPT. On
+#   # by default. Set false on a VPN/intranet-only instance, which those
+#   # clients can never reach; in-network setups (Claude Code, Codex, Cursor,
+#   # VS Code, /mcp-connect, the CLI) stay. UI only — the MCP
 #   # protocol endpoints (/api/mcp/http, /api/mcp/sse) keep serving in-network
 #   # clients regardless. See docs/DEPLOYMENT.md. Env override:
 #   # AGNES_MCP_CONNECTOR_UI_ENABLED.
@@ -463,12 +458,12 @@ auth:
 # --- On-instance conversation facet extraction (optional) ---
 # Distils every conversation into structured, PII-free facets — what the user
 # wanted, whether it worked, why it failed — and surfaces the aggregate at
-# /admin/session-analysis. Off unless `enabled: true`. Unlike
+# /admin/session-analysis. On unless `enabled: false`. Unlike
 # observability.conversation_export above, the analysis stays ON the instance:
 # the only outbound call is to the LLM provider already configured under `ai`.
 #
 # session_analysis:
-#   enabled: false
+#   enabled: true
 #   model: ""              # blank = the instance's own ai.model, which may
 #                          # be a frontier model — NOT a cheap default.
 #                          # One call per conversation, so pinning a small
@@ -514,6 +509,7 @@ auth:
 #       mnpi: restrict
 #       personal: erase
 #       pii_high: erase
+#       secrets: record
 #     erase_hold_days: 7
 #     owner_reads_restricted: true
 #     triggers:
@@ -569,7 +565,7 @@ auth:
 # regardless of observability.content_export — see docs/session-analysis.md.
 
 # corporate_memory_v2:
-#   enabled: false
+#   enabled: true
 #   model: ""
 #   approval_policy: review      # review | auto
 #   min_distinct_users: 2        # under auto only, 1-50
@@ -580,7 +576,16 @@ auth:
 #   recheck_interval_days: 14     # re-run each item's checks this often; 0 = only when asked
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
-#   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
+
+# brain_score:
+#   weights:
+#     trusted: 1.0              # share of a question's points, each 0-1
+#     sourced: 0.75
+#     improvised: 0.5
+#     wrong: 0.0
+#   default_budget_usd: 15.0    # per run, 0-1000
+#   parallel_attempts: 8        # answers at once, across questions and people, 1-25
+#   attempt_timeout_s: 600      # per question, 60-3600
 
 # company_decisions:
 #   enabled: false
@@ -629,7 +634,7 @@ auth:
 #                                      # rollup tables are never touched.
 
 # --- Feature flags (optional) ---
-# See docs/feature-flags.md for the full inventory and resolution order.
+# The registry, app/switches.py, lists every switch; docs/feature-flags.md gives the resolution order.
 # features:
 #   stack_auto_membership: false     # Stack membership mode. true (the default since
 #                                    # Wave 0, 2026-08): auto-membership — every granted
@@ -861,8 +866,6 @@ data_source:
   #                                      # statement RESULT size via the API's byte_limit (no dry-run
   #                                      # primitive exists, unlike BigQuery); a truncated result is
   #                                      # rejected, never written. Default 10 GiB. Set 0 to disable.
-  #   statement_timeout_seconds: 900     # Client-side deadline on a materialize statement; on expiry the
-  #                                      # statement is cancelled on the warehouse. Default 900. 0 disables.
   #   semantic_layer_catalogs: []        # Optional extra catalogs (list or comma string) the metric-view
   #                                      # sync should enumerate; defaults to [catalog].
   #   max_bytes_per_remote_query: 1073741824
@@ -1144,6 +1147,8 @@ ai:
 #   # opus   — ~$0.075/review, only for high-stakes deployments
 #   review_model: "haiku"
 #
+#   review_max_bytes: 262144   # bytes the LLM review reads, 65536-1968000
+#
 #   # Per-submitter daily cap on inline-blocked uploads. Bounds disk +
 #   # admin-queue spam. Set to 0 to disable. Default 50.
 #   blocked_quota_per_day: 50
@@ -1185,6 +1190,14 @@ ai:
 #   alert_missing_pct: 5.0           # Alert threshold for missing %
 #   alert_imbalance_pct: 60.0        # Alert threshold for imbalance %
 #   alert_high_cardinality: 50       # Alert threshold for high cardinality columns
+
+# --- Query limits (optional) ---
+# query:
+#   timeout_s: 600                 # Execution deadline in seconds
+#   max_rows: 1000000              # Ceiling for /api/query rows. AGNES_MAX_QUERY_ROWS is the legacy fallback.
+#   max_result_bytes: 268435456    # Approximate response row size cap (256 MiB)
+#   max_sql_bytes: 1048576         # Largest SQL statement accepted (1 MiB)
+#   max_inspected_sql_bytes: 262144 # Largest SQL statement inspected for access rules (256 KiB)
 
 # --- Remote query (optional) ---
 # Limits for the server-side hybrid query path (POST /api/query/hybrid), which
@@ -1344,22 +1357,24 @@ chat:
   # window): pause (default) keeps the session resumable; kill tears the
   # sandbox down immediately.
   # on_detach: pause
-  harness: "claude-code"
+  # Chat engine: copilot or claude-code. Unset, it is copilot on Postgres
+  # app-state and claude-code otherwise.
+  # harness: "copilot"
   copilot:
     routing:
       max_changes: 8
       light:
-        model: "claude-haiku-5-5"
-        reasoning_effort: "low"
+        model: "claude-opus-5-5"
+        reasoning_effort: "high"
       standard:
-        model: "claude-sonnet-5-5"
-        reasoning_effort: "medium"
+        model: "claude-opus-5-5"
+        reasoning_effort: "high"
       heavy:
         model: "claude-opus-5-5"
         reasoning_effort: "high"
     conversation:
-      model: "claude-sonnet-5-5"
-      reasoning_effort: "low"
+      model: "claude-opus-5-5"
+      reasoning_effort: "high"
     work:
       model: "claude-opus-5-5"
       reasoning_effort: "high"
@@ -1383,7 +1398,8 @@ chat:
   # tool call, so a busy conversation bills several hundred thousand tokens
   # per turn and a value near the model's context size trips mid-conversation.
   # A runaway-conversation guard, not the cost control (that is
-  # daily_anthropic_spend_usd). 0 disables.
+  # daily_anthropic_spend_usd). An agent's conversation is never refused by
+  # it, only renewed. 0 disables.
   max_session_tokens: 2000000
   rate_messages_per_hour: 100
   replay_stream_ttl_hours: 24
@@ -1710,6 +1726,10 @@ sharepoint:
 # `JWT_SECRET_KEY`/`SESSION_SECRET`, and `coordination.backend: redis`.
 # Without those, `app/startup_guards.py::validate_deployment` refuses to
 # boot the worker container.
+document_sources:
+  available_types: []
+  reviewed_manifests: {}
+
 extraction:
   image_transcription:
     enabled: true
@@ -2308,6 +2328,13 @@ extraction:
     max_pages: 50
     # Pages transcribed in parallel; clamped to [1, 8], 1 = one at a time.
     concurrency: 3
+    # Most scan OCR may spend in one UTC day, in US dollars (the same ledger as
+    # the extraction.facts cap). At the cap the run pauses like a provider
+    # refusal: documents stay `convert_empty` and `extraction/retry-empty`
+    # replays them after 00:00 UTC. Empty = 25; 0 = no scan OCR; a value that
+    # is not a number of 0 or more stops scan OCR until it is fixed. Needs the
+    # Postgres app-state backend: without it a set amount also stops scan OCR.
+    # daily_spend_cap_usd: 25
     # Triage: before paying to transcribe a scan up to max_pages, transcribe
     # just a short preview and let a cheap classification call decide
     # whether the rest is worth it. ON by default once scan_ocr.enabled is
@@ -2616,6 +2643,11 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   prepared_numbers:                 # morning preparation of readers' own numbers (switch
+#                                     # artifact_prepared_numbers); editable in /admin/server-config
+#     window_start: "05:00"           # start of the two-hour window, working days only
+#     timezone: UTC                   # IANA zone of the window and of the working days
+#     inactive_working_days: 3        # pause after this many working days without an open
 #   handover:                         # bulk reassign of a leaver's artifacts; editable in
 #                                     # /admin/server-config, read per call
 #     request_budget_s: 20            # seconds one request keeps starting new artifacts

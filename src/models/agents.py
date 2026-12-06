@@ -333,6 +333,10 @@ class AgentScheduleProposal(Base):
     before: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     applied_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     applied_in_turn: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    tool_names: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    tool_grants: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    granted_keys: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    tool_apps: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False

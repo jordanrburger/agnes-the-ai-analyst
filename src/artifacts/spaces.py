@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC
 from typing import Any
 
 from sqlalchemy.engine import Connection
 
+from src.artifacts import lifecycle
 from src.artifacts.errors import ArtifactError, InsufficientLevel, InvalidContent, InvalidState, NotFound
 from src.repositories.artifact_spaces_pg import SpaceNotEmpty, SpaceNotFound
 
@@ -45,6 +46,32 @@ def curation_conflict() -> ArtifactError:
     )
 
 
+def brain_admission(user: Any, space: dict, audience: Any, covered: Any) -> Callable[[dict], bool] | None:
+    if audience is None or not covered or not isinstance(user, dict):
+        return None
+    from app.auth.system_users import brain_user_id, is_brain_artifact
+
+    if not is_brain_artifact(space) or str(user.get("id")) != brain_user_id():
+        return None
+    from src.brain_pages.brain_artifacts import covers
+    from src.repositories import brain_pages_repo
+
+    if brain_pages_repo().audience_key_of(str(space["id"])) != audience.key:
+        return None
+    allowed = frozenset(str(key) for key in covered)
+
+    def admit(member: dict) -> bool:
+        return (
+            str(member.get("id")) in allowed
+            and member.get("brain_state") == "added"
+            and member.get("status") == "final"
+            and not member.get("import_state")
+            and covers(member, audience)
+        )
+
+    return admit
+
+
 class Spaces:
     def __init__(self, repo: Any, artifacts: Any):
         self.repo = repo
@@ -75,6 +102,7 @@ class Spaces:
         *,
         member_ids: list[str] | None = None,
         curation_base: tuple[int, str] | None = None,
+        admit: Callable[[dict], bool] | None = None,
     ) -> Iterator[tuple[Connection, dict, Any]]:
         from app.artifacts.access import at_least, effective_level
         from app.auth.elevation import admin_reach
@@ -108,6 +136,8 @@ class Spaces:
                 if key == artifact_id:
                     continue
                 level = effective_level(fresh, artifact) if artifact is not None else None
+                if level is None and artifact is not None and admit is not None and admit(artifact):
+                    level = "read"
                 if artifact is None or artifact.get("status") == "trashed" or level is None:
                     if key in existing_ids:
                         raise curation_conflict()
@@ -129,19 +159,23 @@ class Spaces:
         except SpaceNotEmpty as exc:
             raise InvalidState("remove the space's members before disabling it") from exc
 
-    def _visible(self, user: Any, rows: list[dict], id_key: str) -> tuple[list[dict], bool, int]:
+    def _visible(
+        self, user: Any, rows: list[dict], id_key: str, admit: Callable[[dict], bool] | None = None
+    ) -> tuple[list[dict], bool, int]:
         from app.artifacts.access import at_least, effective_level
         from app.auth.session_principal import PRINCIPAL_TYPES
         from app.switches import switch_value
 
         editor_on = bool(switch_value("artifact_web_editor")) and not isinstance(user, PRINCIPAL_TYPES)
-        final_frozen = not switch_value("artifact_settings_redesign")
+        status_on = lifecycle.status_enabled()
         visible = []
         partial = False
         locked = 0
         for row in rows:
             artifact = self.artifacts.get(row[id_key])
             level = effective_level(user, artifact) if artifact is not None else None
+            if level is None and artifact is not None and admit is not None and admit(artifact):
+                level = "read"
             if artifact is None or artifact.get("status") == "trashed" or level is None:
                 partial = True
                 locked += int(artifact is not None and artifact.get("status") != "trashed")
@@ -151,11 +185,11 @@ class Spaces:
                     "id": artifact["id"],
                     "title": artifact["title"],
                     "share_id": artifact["share_id"],
-                    "status": artifact["status"],
+                    "status": lifecycle.visible_status(artifact["status"], enabled=status_on),
                     "position": row["position"],
                     "can_edit": editor_on
                     and at_least(level, "manage")
-                    and not (artifact["status"] == "final" and final_frozen),
+                    and not lifecycle.content_frozen(artifact, enabled=status_on),
                 }
             )
         if reader_enabled():
@@ -215,7 +249,7 @@ class Spaces:
             "id": member["id"],
             "title": member["title"],
             "share_id": member["share_id"],
-            "status": member["status"],
+            "status": lifecycle.visible_status(member["status"]),
             "position": row["position"],
         }
 
@@ -243,11 +277,14 @@ class Spaces:
         with self._mutation(user, artifact_id) as (conn, _, _fresh):
             self.repo.remove_member(artifact_id, member_artifact_id, conn=conn)
 
-    def curation(self, *, user: Any, artifact_id: str) -> dict:
+    def curation(
+        self, *, user: Any, artifact_id: str, audience: Any = None, audience_covered: Any = frozenset()
+    ) -> dict:
         from src.artifacts.space_map import map_enabled
 
         require_reader_enabled()
-        self._require(user, artifact_id)
+        space = self._require(user, artifact_id)
+        admit = brain_admission(user, space, audience, audience_covered)
         with self.repo.engine.connect() as conn:
             current = self.repo.get(artifact_id, conn=conn)
             if current is None:
@@ -255,7 +292,7 @@ class Spaces:
             rows = self.repo.list_index_members(artifact_id, conn=conn)
             if len(rows) > 1000:
                 raise curation_conflict()
-            visible, partial, _locked = self._visible(user, rows, "member_artifact_id")
+            visible, partial, _locked = self._visible(user, rows, "member_artifact_id", admit)
         labels = {row["member_artifact_id"]: row.get("group_label") for row in rows}
         return {
             "home_mode": current["home_mode"],
@@ -281,6 +318,8 @@ class Spaces:
         members: list[dict],
         navigation_enabled: bool | None = None,
         map_initially_open: bool | None = None,
+        audience: Any = None,
+        audience_covered: Any = frozenset(),
     ) -> dict:
         from app.artifacts.access import effective_level, human_id
 
@@ -308,8 +347,11 @@ class Spaces:
         ids = [row["id"] for row in normalized]
         if len(ids) != len(set(ids)) or artifact_id in ids:
             raise InvalidContent("Members must be unique artifacts other than the space itself")
-        self._require(user, artifact_id, editor=True)
-        with self._mutation(user, artifact_id, member_ids=ids, curation_base=(base_revision, base_incarnation)) as (
+        space = self._require(user, artifact_id, editor=True)
+        admit = brain_admission(user, space, audience, audience_covered)
+        with self._mutation(
+            user, artifact_id, member_ids=ids, curation_base=(base_revision, base_incarnation), admit=admit
+        ) as (
             conn,
             _,
             fresh,
@@ -321,7 +363,9 @@ class Spaces:
             self._refuse_loop(artifact_id, [key for key in ids if key not in current_ids], conn)
             for row in existing:
                 member = self.artifacts.get_in(conn, row["member_artifact_id"])
-                if member is None or member.get("status") == "trashed" or effective_level(fresh, member) is None:
+                if member is None or member.get("status") == "trashed":
+                    raise curation_conflict()
+                if effective_level(fresh, member) is None and not (admit is not None and admit(member)):
                     raise curation_conflict()
             self.repo.replace_curation(
                 artifact_id,
@@ -333,7 +377,9 @@ class Spaces:
                 created_by=human_id(user),
                 conn=conn,
             )
-        return self.curation(user=user, artifact_id=artifact_id)
+        return self.curation(
+            user=user, artifact_id=artifact_id, audience=audience, audience_covered=audience_covered
+        )
 
     def _index_projection(
         self,

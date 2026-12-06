@@ -267,6 +267,42 @@ def test_a_list_rendering_that_changes_the_statement_fails_the_tree_comparison(m
     assert _code(lambda: bind("SELECT a FROM s WHERE x IN ($p)", specs, {"p": ["A"]})) == "bind_mismatch"
 
 
+DATE_PARAM = [{"name": "rpt", "type": "date", "required": False, "default": "2026-11-30"}]
+
+
+@pytest.mark.parametrize(
+    ("unit", "expected"),
+    [("month", "2026-11-01"), ("year", "2026-01-01"), ("quarter", "2026-10-01"), ("week", "2026-11-30")],
+)
+def test_date_trunc_over_a_date_parameter_binds_and_reads_the_truncated_date(unit, expected):
+    specs = normalize_parameters(DATE_PARAM)
+    bound = bind(f"SELECT CAST(date_trunc('{unit}', $rpt) AS DATE) AS x FROM range(1)", specs, {})
+    assert "DATE '2026-11-30'" in bound.sql
+    assert duckdb.sql(bound.sql).fetchone()[0].isoformat() == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT CASE WHEN date_trunc('month', $rpt) <= DATE '2023-02-01' THEN 1 END AS x FROM t",
+        "SELECT d FROM t WHERE d >= date_trunc('month', $rpt) - INTERVAL 1 YEAR",
+        "SELECT date_part('year', $rpt) AS x FROM t",
+        "SELECT extract(year FROM $rpt) AS x FROM t",
+        "SELECT date_diff('month', d, $rpt) AS x FROM t",
+        "SELECT strftime($rpt, '%Y-%m') AS x FROM t",
+    ],
+)
+def test_date_functions_over_a_date_parameter_bind(sql):
+    assert bind(sql, normalize_parameters(DATE_PARAM), {"rpt": "2026-11-30"}).values == {"rpt": "2026-11-30"}
+
+
+def test_a_date_rendering_that_changes_the_statement_fails_the_tree_comparison_next_to_date_trunc(monkeypatch):
+    specs = normalize_parameters(DATE_PARAM)
+    monkeypatch.setattr(certified_query, "literal", lambda value: "DATE '2026-11-30' OR TRUE")
+    sql = "SELECT a FROM s WHERE d = $rpt AND date_trunc('month', $rpt) <= d"
+    assert _code(lambda: bind(sql, specs, {})) == "bind_mismatch"
+
+
 def test_dependency_discovery_keeps_list_placeholders_parseable():
     discovered = dependency_sql(GUARDED)
     assert discovered == "SELECT COUNT(*) FROM s WHERE (NULL IS NULL OR x IN (NULL))"
@@ -462,3 +498,74 @@ def test_tolerance_on_several_unordered_rows_needs_an_order_by():
 def test_expected_result_shape_and_caps(raw):
     with pytest.raises(CertifiedQueryError):
         normalize_expected(raw)
+
+
+YEAR_MONTH_SQL = "SELECT a FROM s WHERE m = $m"
+
+
+@pytest.mark.parametrize("value", ["2026-01", "2026-12", "1999-10"])
+def test_r10_year_month_accepts_a_four_digit_year_and_month_01_to_12(value):
+    specs = normalize_parameters([{"name": "m", "type": "string", "format": "year_month"}])
+    assert bind(YEAR_MONTH_SQL, specs, {"m": value}).values == {"m": value}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-13",
+        "2026-1",
+        "26-01",
+        "2026-00",
+        "2026-01-01",
+        "2026-01\n",
+        " 2026-01",
+        "\u0662\u0660\u0662\u0666-01",
+        "\uff12\uff10\uff12\uff16-01",
+    ],
+)
+def test_r10_year_month_refuses_every_other_shape(value):
+    specs = normalize_parameters([{"name": "m", "type": "string", "format": "year_month"}])
+    with pytest.raises(CertifiedQueryError) as caught:
+        bind(YEAR_MONTH_SQL, specs, {"m": value})
+    assert caught.value.code == "invalid_parameter_value"
+    assert "YYYY-MM" in caught.value.message
+
+
+@pytest.mark.parametrize(
+    ("spec", "fragment"),
+    [
+        ({"name": "m", "type": "string", "format": "^.*$"}, "must be one of year_month"),
+        ({"name": "m", "type": "string", "format": "month"}, "must be one of year_month"),
+        ({"name": "m", "type": "string", "format": None}, "must be one of year_month"),
+        ({"name": "m", "type": "date", "format": "year_month"}, "applies only to string and string[]"),
+        ({"name": "m", "type": "string", "format": "year_month", "required": False, "default": "2026-13"}, "YYYY-MM"),
+        ({"name": "m", "type": "string", "format": "year_month", "allowed": ["2026-01", "2026-1"]}, "YYYY-MM"),
+    ],
+)
+def test_a_format_is_checked_at_declaration(spec, fragment):
+    with pytest.raises(CertifiedQueryError) as caught:
+        normalize_parameters([spec], allow_lists=True)
+    assert fragment in caught.value.message
+
+
+def test_a_parameter_without_a_format_keeps_its_certified_definition_shape():
+    plain = normalize_parameters([{"name": "m", "type": "string"}])[0].as_dict()
+    formatted = normalize_parameters([{"name": "m", "type": "string", "format": "year_month"}])[0].as_dict()
+    assert "format" not in plain
+    assert formatted == {**plain, "format": "year_month"}
+
+
+def test_r10_year_month_checks_every_member_of_a_reader_list():
+    from types import SimpleNamespace
+
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.reader_params import bind_entry
+
+    query = SimpleNamespace(
+        sql="SELECT a FROM s WHERE m IN ($months)",
+        parameters=[{"name": "months", "type": "string[]", "format": "year_month", "default": ["2026-01"]}],
+    )
+    assert bind_entry(query, {"months": ["2026-02", "2026-03"]}).values == {"months": ["2026-02", "2026-03"]}
+    with pytest.raises(ArtifactError) as caught:
+        bind_entry(query, {"months": ["2026-02", "2026-13"]})
+    assert caught.value.code == "invalid_parameter_value"

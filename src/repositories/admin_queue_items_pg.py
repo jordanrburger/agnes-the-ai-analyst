@@ -7,6 +7,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible_sql, with_run
 from src.repositories.agent_place_pg import ORPHAN_PREDICATE, ORPHAN_SOURCE
 from src.repositories.cant_answer_reports_pg import SESSION_ANALYSIS_SURFACE
 from src.repositories.certification_requests_pg import OPEN_PREDICATE as OPEN_CERTIFICATION_REQUEST
@@ -57,6 +58,7 @@ class _Queue:
     waiting: str
     display: str
     state: str
+    gate: str = "TRUE"
 
 
 def _submission_statuses() -> list[str]:
@@ -135,6 +137,7 @@ _QUEUES: dict[str, _Queue] = {
         f"COALESCE({_actor('p.created_by')}, p.created_by) AS finder",
         state=f"p.status AS state, p.policy_decision AS policy, {_actor('p.decided_by')} AS actor, "
         f"{_actor_id('p.decided_by')} AS actor_id, ({_FINDING_ROUTED}) AS routed",
+        gate=visible_sql("p"),
     ),
     "semantic_reports": _Queue(
         source="semantic_feedback f",
@@ -169,6 +172,7 @@ _QUEUES: dict[str, _Queue] = {
         "WHERE r.destination_kind = 'data_request' AND r.destination_id = p.id AND h ->> 'kind' = 'user_hint' "
         "ORDER BY r.created_at, r.id LIMIT 1) AS source_hint",
         state=f"p.status AS state, {_actor('p.decided_by')} AS actor, {_actor_id('p.decided_by')} AS actor_id",
+        gate=visible_sql("p"),
     ),
     "directory_corrections": _Queue(
         source="directory_corrections c",
@@ -218,18 +222,18 @@ class AdminQueueItemsPgRepository:
             from src.semantic.metric_owner_routes import live_owners
 
             params["routed_metric_ids"] = sorted(live_owners())
-        return params
+        return with_run(params)
 
     def waiting_ids(self, queue_key: str) -> set[str]:
         q = self._queue(queue_key)
-        sql = f"SELECT {q.item_id} FROM {q.source} WHERE {q.waiting}"
+        sql = f"SELECT {q.item_id} FROM {q.source} WHERE {q.gate} AND {q.waiting}"
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), self._params(queue_key, {})).all()
         return {str(r[0]) for r in rows}
 
     def waiting_count(self, queue_key: str) -> int:
         q = self._queue(queue_key)
-        sql = f"SELECT count(*) FROM {q.source} WHERE {q.waiting}"
+        sql = f"SELECT count(*) FROM {q.source} WHERE {q.gate} AND {q.waiting}"
         with self._engine.connect() as conn:
             return int(conn.execute(sa.text(sql), self._params(queue_key, {})).scalar() or 0)
 
@@ -245,7 +249,7 @@ class AdminQueueItemsPgRepository:
         only = "" if only_ids is None else f"AND {q.item_id} = ANY(CAST(:only AS text[])) "
         sql = (
             f"SELECT {q.item_id} AS id, {q.since} AS since, {q.display} FROM {q.source} "
-            f"WHERE {q.waiting} AND NOT ({q.item_id} = ANY(CAST(:exclude AS text[]))) {only}"
+            f"WHERE {q.gate} AND {q.waiting} AND NOT ({q.item_id} = ANY(CAST(:exclude AS text[]))) {only}"
             f"ORDER BY {q.since} DESC, {q.item_id} LIMIT :limit"
         )
         extra: dict[str, Any] = {"exclude": list(exclude_ids), "limit": int(limit)}
@@ -261,7 +265,7 @@ class AdminQueueItemsPgRepository:
         q = self._queue(queue_key)
         sql = (
             f"SELECT {q.item_id} AS id, ({q.waiting}) AS waiting, {q.state} FROM {q.source} "
-            f"WHERE {q.item_id} = ANY(CAST(:ids AS text[]))"
+            f"WHERE {q.gate} AND {q.item_id} = ANY(CAST(:ids AS text[]))"
         )
         params = self._params(queue_key, {"ids": list(item_ids)})
         with self._engine.connect() as conn:
@@ -274,7 +278,7 @@ class AdminQueueItemsPgRepository:
             "p.payload ->> 'address' AS address, p.payload ->> 'model_id' AS model_id, "
             "COALESCE(p.payload -> 'domain_ids', '[]'::jsonb) AS domain_ids, p.created_at "
             "FROM improvement_proposals p "
-            f"WHERE (p.target_kind = 'semantic_model' OR ({_FIX_GAP})) "
+            f"WHERE {visible_sql('p')} AND (p.target_kind = 'semantic_model' OR ({_FIX_GAP})) "
             f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
             "AND p.payload ->> 'metric_id' = :metric_id ORDER BY p.created_at DESC, p.id"
         )
@@ -284,7 +288,7 @@ class AdminQueueItemsPgRepository:
             "ORDER BY f.created_at DESC, f.id"
         )
         with self._engine.connect() as conn:
-            findings = conn.execute(sa.text(findings_sql), {"metric_id": metric_id}).mappings().all()
+            findings = conn.execute(sa.text(findings_sql), with_run({"metric_id": metric_id})).mappings().all()
             reports = conn.execute(sa.text(reports_sql), {"metric_id": metric_id}).mappings().all()
         return {"findings": [dict(r) for r in findings], "reports": [dict(r) for r in reports]}
 
@@ -297,10 +301,12 @@ class AdminQueueItemsPgRepository:
             "SELECT m.metric_id, "
             "(SELECT COALESCE(NULLIF(d.display_name, ''), d.name) FROM metric_definitions d WHERE d.id = m.metric_id) "
             "AS name, "
-            "(SELECT count(*) FROM improvement_proposals p WHERE p.target_kind = 'semantic_model' "
+            f"(SELECT count(*) FROM improvement_proposals p WHERE {visible_sql('p')} AND p.mirrored_from IS NULL "
+            "AND p.target_kind = 'semantic_model' "
             f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
             "AND p.payload ->> 'metric_id' = m.metric_id) AS findings, "
-            f"(SELECT count(*) FROM improvement_proposals p WHERE {_FIX_GAP} "
+            f"(SELECT count(*) FROM improvement_proposals p WHERE {visible_sql('p')} AND p.mirrored_from IS NULL "
+            f"AND {_FIX_GAP} "
             f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
             "AND p.payload ->> 'metric_id' = m.metric_id) AS fixes, "
             "(SELECT count(*) FROM semantic_feedback f WHERE f.kind = 'issue' AND f.status <> 'resolved' "
@@ -308,7 +314,7 @@ class AdminQueueItemsPgRepository:
             "FROM m"
         )
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), {"ids": ids}).mappings().all()
+            rows = conn.execute(sa.text(sql), with_run({"ids": ids})).mappings().all()
         return {
             str(r["metric_id"]): {
                 "name": r["name"] or str(r["metric_id"]),
@@ -325,10 +331,10 @@ class AdminQueueItemsPgRepository:
             return 0
         sql = (
             "SELECT p.payload ->> 'metric_id' AS metric_id, COALESCE(p.payload -> 'domain_ids', '[]'::jsonb) AS domain_ids "
-            f"FROM improvement_proposals p WHERE {_FIX_GAP} "
+            f"FROM improvement_proposals p WHERE {visible_sql('p')} AND {_FIX_GAP} "
             f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
             "AND p.payload ->> 'metric_id' = ANY(CAST(:ids AS text[]))"
         )
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), {"ids": ids}).mappings().all()
+            rows = conn.execute(sa.text(sql), with_run({"ids": ids})).mappings().all()
         return sum(1 for r in rows if set(r["domain_ids"] or []) <= owner_domains[str(r["metric_id"])])

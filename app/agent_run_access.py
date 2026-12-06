@@ -11,6 +11,8 @@ STARTERLESS_KINDS = frozenset({"schedule", "webhook", "task"})
 BASIS_STARTER = "starter"
 BASIS_OWNER = "owner"
 BASIS_ADMIN = "admin"
+BASIS_PRINCIPAL = "principal"
+WORKFLOW_TRIGGER_PREFIX = "workflow:"
 
 
 @dataclass(frozen=True)
@@ -20,11 +22,18 @@ class RunProvenance:
     starter_id: str | None
     owner_id: str
     trigger_kind: str
+    trigger_ref: str = ""
+
+    @property
+    def workflow_launched(self) -> bool:
+        return self.trigger_kind == "event" and self.trigger_ref.startswith(WORKFLOW_TRIGGER_PREFIX)
 
     @property
     def clear(self) -> bool:
         if self.principal_id is None:
             return False
+        if self.workflow_launched:
+            return True
         if self.starter_id:
             return self.starter_id == self.principal_id
         return self.trigger_kind in STARTERLESS_KINDS and self.principal_id == self.owner_id
@@ -51,13 +60,17 @@ def run_provenance(
         starter_id=run.get("triggered_by_user_id") or None,
         owner_id=str(agent["owner_user_id"]),
         trigger_kind=str(run.get("trigger_kind") or ""),
+        trigger_ref=str(run.get("trigger_ref") or ""),
     )
 
 
 def transcript_basis(provenance: RunProvenance, caller_id: str, conn: Any = None) -> str | None:
-    if provenance.clear and caller_id == provenance.starter_id == provenance.principal_id:
+    if provenance.workflow_launched:
+        if caller_id == provenance.principal_id:
+            return BASIS_PRINCIPAL
+    elif provenance.clear and caller_id == provenance.starter_id == provenance.principal_id:
         return BASIS_STARTER
-    if provenance.clear and caller_id == provenance.owner_id == provenance.principal_id:
+    elif provenance.clear and caller_id == provenance.owner_id == provenance.principal_id:
         return BASIS_OWNER
     session = provenance.session
     if (
@@ -88,6 +101,11 @@ def started_and_ran_as(
     if not run.get("session_id"):
         return True
     return run_provenance(run, agent, cache).principal_id == caller_id
+
+
+def ran_as_owner(run: dict[str, Any], agent: dict[str, Any], cache: dict[str, str | None]) -> bool:
+    provenance = run_provenance(run, agent, cache)
+    return provenance.clear and provenance.principal_id == provenance.owner_id
 
 
 def transcript_scope(run: dict[str, Any]) -> str:

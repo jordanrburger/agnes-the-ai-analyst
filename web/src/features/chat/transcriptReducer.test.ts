@@ -449,6 +449,48 @@ describe('transcript reducer', () => {
     ])
   })
 
+  it('settles a step the admin change card took over as done, stored or live', () => {
+    const waiting =
+      'Error executing tool admin_knowledge_digest_delete: 409 Conflict — waits on a card. (admin_change_waiting_on_card) Details: {"request_id": "c1"}'
+    const stored = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: '',
+            parts: [
+              {
+                type: 'tool',
+                tool: 'admin_knowledge_digest_delete',
+                tool_use_id: 't1',
+                state: 'output-error',
+                args: {},
+                result: waiting,
+                is_error: true,
+              },
+            ],
+          },
+        ],
+      },
+    ])
+    const live = run([
+      frame({
+        type: 'tool_call',
+        tool: 'admin_knowledge_digest_delete',
+        tool_use_id: 't2',
+        args: {},
+      }),
+      frame({ type: 'tool_result', tool_use_id: 't2', result: waiting, is_error: true }),
+    ])
+    const states = [stored, live].flatMap((state) =>
+      messages(state).flatMap((m) => m.parts.flatMap((p) => (p.type === 'tool' ? [p.state] : []))),
+    )
+    expect(states).toEqual(['output-available', 'output-available'])
+  })
+
   it('streams tokens, tool calls and results into one assistant message', () => {
     const state = run([
       { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
@@ -541,6 +583,17 @@ describe('transcript reducer', () => {
     ])
     expect(messages(state)[0]?.streaming).toBe(false)
     expect(state.turnInFlight).toBe(false)
+  })
+
+  it.each([
+    ['session_plugins_changed', readOnlyCopy('session_plugins_changed'), undefined],
+    ['artifact_not_found', 'That artifact is gone.', undefined],
+    ['engine_error', 'boom', 'engine_error: boom'],
+    ['session_plugins_changed', '', 'session_plugins_changed'],
+  ])('shows %s details only when "%s" adds to the shown copy', (kind, message, details) => {
+    const shown = notices(run([frame({ type: 'error', kind, message })]))
+    expect(shown).toHaveLength(1)
+    expect(shown[0]?.details).toBe(details)
   })
 
   it.each(['session_plugins_changed', 'session_awaiting_import', 'computers_disabled'])(
@@ -788,6 +841,67 @@ describe('transcript reducer', () => {
       ['db-2', undefined],
       ['local-m1', 'failed'],
     ])
+  })
+
+  describe('when no chat engine is set up', () => {
+    const engineMissing = frame({
+      type: 'error',
+      kind: 'provider_not_configured',
+      message: 'no chat engine',
+      client_msg_id: 'm1',
+      persisted: true,
+    })
+    const awaitingImport = frame({
+      type: 'error',
+      kind: 'session_awaiting_import',
+      message: readOnlyCopy('session_awaiting_import'),
+      client_msg_id: 'm1',
+      persisted: true,
+    })
+
+    it('says so once, without an Ask again that cannot work', () => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'Why did revenue drop?', at: 'now' },
+        engineMissing,
+      ])
+      expect(notices(state)).toEqual([
+        expect.objectContaining({
+          text: "Chat isn't set up on this instance yet, so Agnes can't answer. Your question is saved.",
+          cause: 'engine',
+          retry: false,
+          askAgainId: undefined,
+        }),
+      ])
+    })
+
+    it('drops the misleading "started before the upgrade" notice that follows it', () => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'Why did revenue drop?', at: 'now' },
+        engineMissing,
+        awaitingImport,
+      ])
+      expect(notices(state).map((n) => n.cause)).toEqual(['engine'])
+      expect(state.readOnly).toBeFalsy()
+    })
+
+    it('replaces it when the engine notice arrives second', () => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'Why did revenue drop?', at: 'now' },
+        awaitingImport,
+        engineMissing,
+      ])
+      expect(notices(state).map((n) => n.cause)).toEqual(['engine'])
+      expect(state.readOnly).toBeFalsy()
+    })
+
+    it('keeps the upgrade notice when the engine is fine', () => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'Hi', at: 'now' },
+        awaitingImport,
+      ])
+      expect(notices(state)).toHaveLength(1)
+      expect(state.readOnly).toBe(true)
+    })
   })
 
   it('finalises the answer an error cut short instead of opening a second one', () => {
@@ -1112,10 +1226,67 @@ describe('transcript reducer', () => {
     expect(messages(state).map((m) => m.id)).toEqual(['u1', 'live-t9'])
   })
 
-  it('keeps the restart notice across a history reload', () => {
+  it('says nothing about a restart while nothing is running', () => {
     const state = run([
+      frame({ type: 'ready', turn_in_flight: false }),
       frame({ type: 'error', kind: 'server_restarting' }),
       frame({ type: 'ready', turn_in_flight: false }),
+    ])
+    expect(notices(state)).toHaveLength(0)
+  })
+
+  it('shows the restart notice only until the conversation is back', () => {
+    const during = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+    ])
+    expect(notices(during).map((n) => n.id)).toEqual(['restarting'])
+    const after = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      frame({ type: 'ready', turn_in_flight: false }),
+    ])
+    expect(notices(after)).toHaveLength(0)
+    const answering = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      { type: 'serverBack' },
+    ])
+    expect(notices(answering)).toHaveLength(0)
+    const idleAgain = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      { type: 'serverBack' },
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+    ])
+    expect(notices(idleAgain)).toHaveLength(0)
+  })
+
+  it('explains a message sent while an idle restart is still under way', () => {
+    const steps = [
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      { type: 'send', clientMsgId: 'q1', text: 'q', at: '2026-11-05T09:00:00Z' },
+    ] as const
+    expect(notices(run([...steps])).map((n) => n.id)).toEqual(['restarting'])
+    expect(notices(run([...steps, frame({ type: 'ready', turn_in_flight: true })]))).toHaveLength(0)
+    const sentAfterBack = run([
+      steps[0],
+      steps[1],
+      frame({ type: 'ready', turn_in_flight: false }),
+      steps[2],
+    ])
+    expect(notices(sentAfterBack)).toHaveLength(0)
+    expect(notices(run([steps[0], steps[1], { type: 'serverBack' }, steps[2]]))).toHaveLength(0)
+    const retried = run([steps[0], steps[1], { type: 'resend', clientMsgId: 'q0' }])
+    expect(notices(retried).map((n) => n.id)).toEqual(['restarting'])
+  })
+
+  it('keeps the restart notice across a history reload', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'q1', text: 'q', at: '2026-11-05T09:00:00Z' },
+      frame({ type: 'error', kind: 'server_restarting' }),
       { type: 'history', brand: 'Agnes', messages: [{ id: 'u1', role: 'user', content: 'q' }] },
     ])
     const restart = notices(state).find((n) => n.id === 'restarting')
@@ -1547,5 +1718,38 @@ describe('a clear acknowledged and echoed to the tab', () => {
       frame({ type: 'user_msg', content: '/clear', message_id: 'marker', client_msg_id: 'c1' }),
     ])
     expect(state.items.map((item) => item.kind)).toEqual(['cleared'])
+  })
+})
+
+describe('continued topic marker', () => {
+  it('turns a continued_from row into a continued item', () => {
+    const row = {
+      id: 'm9',
+      role: 'system',
+      content: '',
+      created_at: '2026-11-30T10:44:00Z',
+      parts: [
+        {
+          type: 'continued_from',
+          source_session_id: 'chat_main',
+          source_message_id: 'msg_a1',
+          source_title: 'Revenue analyst',
+          at: '2026-11-30T10:44:00Z',
+        },
+      ],
+    } as unknown as HistoryMessage
+    const state = run([{ type: 'history', brand: 'Agnes', messages: [row] }])
+    expect(state.items).toEqual([
+      {
+        kind: 'continued',
+        continued: {
+          id: 'm9',
+          sourceSessionId: 'chat_main',
+          sourceMessageId: 'msg_a1',
+          sourceTitle: 'Revenue analyst',
+          at: '2026-11-30T10:44:00Z',
+        },
+      },
+    ])
   })
 })

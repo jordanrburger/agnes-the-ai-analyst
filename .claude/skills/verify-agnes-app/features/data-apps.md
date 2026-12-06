@@ -31,11 +31,10 @@ Preconditions:
   answers `data_apps.enabled cannot be changed here`, and adding it to the
   run's base `instance.yaml` is not read until a restart. Launch in the
   background instead of through `preview_start`:
-  `mkdir -p "$TMPDIR/agnes-verify-9100" && AGNES_DATA_APPS_ENABLED=true AGNES_VERIFY_SKIP_WEB_BUILD=1 nohup .claude/skills/verify-agnes-app/scripts/launch.sh >"$TMPDIR/agnes-verify-9100/launch.log" 2>&1 &`
-  (the `mkdir` is needed on a fresh run: the shell opens the log before
-  `launch.sh` creates the run dir; skip the build only when a bundle exists),
-  then poll `/api/health`. Stop it with `scripts/cleanup.sh`, which kills the
-  PID in `uvicorn.pid`.
+  `AGNES_DATA_APPS_ENABLED=true AGNES_VERIFY_SKIP_WEB_BUILD=1 nohup .claude/skills/verify-agnes-app/scripts/launch.sh >"$TMPDIR/agnes-verify-launch.log" 2>&1 &`
+  (an exported `AGNES_*_ENABLED` switch reaches the app; skip the build only
+  when a bundle exists), then wait for `launch: READY` in the log. Stop it
+  with `scripts/cleanup.sh`, which kills the PID in `uvicorn.pid`.
 - `doctor: OK`, and `curl http://127.0.0.1:9100/api/data-apps` answers `[]`
   (without the switch it answers `{"detail":"data_apps_disabled"}`).
 - A group to share with, for example `cli admin group create verify-team`.
@@ -72,7 +71,7 @@ Preconditions:
 - **Delete.** `cli app delete verify-bi --yes` prints `Deleted: verify-bi`;
   `cli app list` no longer lists it.
 
-- **Secret card in chat.** Needs a real chat turn (there is no stand-in engine): launch with `AGNES_VERIFY_AUTH=real`, `AGNES_DATA_APPS_ENABLED=true`,
+- **Secret card in chat.** Needs a real chat turn (there is no stand-in engine): launch with `AGNES_VERIFY_ONLINE=1` (the model and the runner are outside the isolated instance), `AGNES_VERIFY_AUTH=real`, `AGNES_DATA_APPS_ENABLED=true`,
   an `ANTHROPIC_API_KEY`, a Fernet `AGNES_VAULT_KEY`, the `apps_runner` sidecar
   on the host (`uvicorn services.apps_runner.api:app` with `APPS_RUNNER_TOKEN`
   and `CHAT_SANDBOX_IMAGE_PREFIX=agnes-chat-sandbox`), `APPS_RUNNER_URL`,

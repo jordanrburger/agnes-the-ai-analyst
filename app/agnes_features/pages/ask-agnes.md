@@ -1,6 +1,6 @@
-# Chat with Agnes
+# Chat with {{ brand }}
 
-**In Agnes:** Chat, Slack
+**In {{ brand }}:** Chat, Slack
 
 Ask about your organization's data in plain language and get an answer that shows what it was built from.
 
@@ -15,13 +15,13 @@ region dropped in March. Answering them usually takes someone who knows which
 table and which definition apply, and the person asking often cannot see how
 the number was made.
 
-In the chat you ask in your own words. Agnes looks up the tables, definitions
+In the chat you ask in your own words. {{ brand }} looks up the tables, definitions
 and documents **you** may see, runs the queries and answers with a figure, a
 chart or a file. Under the answer it lists the sources it declares and warns
 when a figure has none, so you know what to check before passing it on.
 
 **Scenario.** A sales lead asks "How did revenue develop over the last 12
-months, by region?". Agnes uses the registered revenue definition, draws a
+months, by region?". {{ brand }} uses the registered revenue definition, draws a
 chart and lists the revenue table and the metric under it. She asks "Why did
 Europe drop in March? Check refunds.", then "Export it to Excel". Later she
 asks a follow-up from Slack on her phone; both conversations sit in one list.
@@ -31,7 +31,7 @@ Chat, agent, artifact or data app? See [Which should I use?](/features#which).
 ## What you can do {#can-do}
 
 **Ask in the web chat** · Admin turns on [chat] — Type a question and watch the steps
-Agnes takes. Starter questions suggest what to ask.
+{{ brand }} takes. Starter questions suggest what to ask.
 
 **Check what an answer was built from** · Admin turns on [chat] — An answer with a
 figure has a **Sources** row: the tables, definitions and documents it
@@ -40,7 +40,7 @@ figure with no declared source shows **none declared**.
 
 **Use the official definitions** · Available — Definitions are on for every
 instance (see [Metrics and business definitions](/features/metrics)). In
-the chat, Agnes looks for the registered definition before calculating a
+the chat, {{ brand }} looks for the registered definition before calculating a
 metric; a definition guides the answer, it does not guarantee it.
 **Requires:** the web chat, which an admin turns on.
 
@@ -63,7 +63,7 @@ once**, **Allow for session** or **Deny**. Denying is always safe.
 **Keep conversations in order** · Admin turns on [chat] — **Chats** lets you search,
 pin, rename, archive and delete them.
 
-**Let the chat remember your preferences** · Available [chat_user_memory] — The chat saves
+**Let the chat remember your preferences** · Available [user_memory] — The chat saves
 a note such as "answer in Czech" and shows it under the answer, where you can undo or edit
 it. **Settings › My memory** lists every note and lets you choose to be asked first.
 
@@ -119,7 +119,7 @@ table, the metric chip its definition. Ask "Export that to Excel" and choose
   daily AI spend limit. An unusually expensive answer pauses until you press
   **Continue**.
 - **Privacy.** Admins can read transcripts. Everyone in a shared conversation
-  sees everything said there. Agnes keeps a call's text, not its audio.
+  sees everything said there. {{ brand }} keeps a call's text, not its audio.
 
 ---
 
@@ -130,17 +130,17 @@ table, the metric chip its definition. Ask "Export that to Excel" and choose
 ```diagram
 title: A chat turn
 kind: sequence
-nodes: User; Web chat; Gateway (ChatManager); Sandbox; Broker; LLM provider; Agnes tools and data (MCP / REST, DuckDB)
-edges: User -> Web chat: question; Web chat -> Gateway (ChatManager): message over WebSocket; Gateway (ChatManager) -> Sandbox: start or resume session; Sandbox -> Broker: model call, short-lived ticket; Broker -> LLM provider: request with real key; Sandbox -> Broker: tool call; Broker -> Agnes tools and data (MCP / REST, DuckDB): replayed as the session; Gateway (ChatManager) -> Web chat: streamed steps and answer
+nodes: User; Web chat; Gateway (ChatManager); Sandbox; Broker; LLM provider; {{ brand }} tools and data (MCP / REST, DuckDB)
+edges: User -> Web chat: question; Web chat -> Gateway (ChatManager): message over WebSocket; Gateway (ChatManager) -> Sandbox: start or resume session; Sandbox -> Broker: model call, short-lived ticket; Broker -> LLM provider: request with real key; Sandbox -> Broker: tool call; Broker -> {{ brand }} tools and data (MCP / REST, DuckDB): replayed as the session; Gateway (ChatManager) -> Web chat: streamed steps and answer
 caption: The sandbox holds no credentials. Every model and tool call goes through the broker, which checks the model and budget before it adds the real key, and replays tool calls under the session's identity with access checked live.
 ```
 
-Each conversation runs in its own sandbox. Before it starts, Agnes prepares a
+Each conversation runs in its own sandbox. Before it starts, {{ brand }} prepares a
 workspace for the person: instructions filtered to their access, the plugins
 and skills in their stack, corporate memory, saved notes and, if chosen, the
 agent's profile. The sandbox holds no real credential. Model calls go to the
 **broker**, which checks the pinned model and budget and adds the provider key
-server-side. Tool calls are replayed inside Agnes under the session's
+server-side. Tool calls are replayed inside {{ brand }} under the session's
 principal, rebuilt on every request:
 
 - an ordinary session acts as the signed-in user;

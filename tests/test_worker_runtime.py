@@ -249,7 +249,7 @@ def test_worker_loop_default_spawns_heavy_light_and_agent_but_not_extraction(wor
     names = asyncio.run(_lane_task_names(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert sum(n.startswith("worker-heavy-") for n in names) == 1
-    assert sum(n.startswith("worker-light-") for n in names) == 2
+    assert sum(n.startswith("worker-light-") for n in names) == 16
     assert sum(n.startswith("worker-agent-") for n in names) == 4
     assert sum(n.startswith("worker-extraction-") for n in names) == 0
     assert sum(n.startswith("worker-interactive-") for n in names) == 0
@@ -314,7 +314,7 @@ def test_worker_executor_is_shut_down_when_the_loop_exits(worker_db, monkeypatch
     asyncio.run(_run_and_cancel(runtime.worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert len(created) == 1
-    assert created[0]._max_workers == 2 + runtime._MAX_WORKFLOW_SLOTS
+    assert created[0]._max_workers == runtime._MAX_LIGHT_CONCURRENCY + runtime._MAX_WORKFLOW_SLOTS + runtime._PERSON_CONCURRENCY
     assert created[0]._shutdown
 
 
@@ -337,7 +337,7 @@ def test_worker_loop_spawns_all_three_lanes_when_selected(worker_db, monkeypatch
     names = asyncio.run(_lane_task_names(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert sum(n.startswith("worker-heavy-") for n in names) == 1
-    assert sum(n.startswith("worker-light-") for n in names) == 2
+    assert sum(n.startswith("worker-light-") for n in names) == 16
     assert sum(n.startswith("worker-extraction-") for n in names) == 1
 
 
@@ -351,7 +351,7 @@ def test_worker_loop_spawns_configured_extraction_slot_count(worker_db, monkeypa
     names = asyncio.run(_lane_task_names(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert sum(n.startswith("worker-heavy-") for n in names) == 1
-    assert sum(n.startswith("worker-light-") for n in names) == 2
+    assert sum(n.startswith("worker-light-") for n in names) == 16
     assert sum(n.startswith("worker-extraction-") for n in names) == 3
 
 
@@ -979,8 +979,8 @@ def test_heartbeat_keeps_a_short_lease_alive_across_a_longer_running_handler(wor
     from app.worker.runtime import worker_loop
     from src.repositories import jobs_repo
 
-    lease_seconds = 1  # heartbeat every max(1/3, 0.5) = 0.5s
-    renewals_outliving_the_lease = 3
+    lease_seconds = 3
+    renewals_outliving_the_lease = 4
     leases_seen: list = []
 
     def lease_renewed_past_its_own_length() -> bool:
@@ -1896,3 +1896,72 @@ def test_workflow_runs_get_a_lane_of_their_own_with_live_slots(monkeypatch):
     assert [runtime._slot_open(WORKFLOW_LANE, i) for i in range(4)] == [True, True, True, False]
     slots["value"] = 1
     assert [runtime._slot_open(WORKFLOW_LANE, i) for i in range(2)] == [True, False]
+
+
+@pytest.mark.parametrize(("configured", "open_slots"), [(5, 5), ("many", 2), (40, 16), (None, 2)])
+def test_the_light_lane_claims_with_as_many_slots_as_configured_now(monkeypatch, configured, open_slots):
+    from app.worker import runtime
+    from app.worker.registry import LIGHT_LANE
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda section, key, default=None: configured)
+    opened = [runtime._slot_open(LIGHT_LANE, i) for i in range(runtime._MAX_LIGHT_CONCURRENCY)]
+    assert sum(opened) == open_slots and opened == sorted(opened, reverse=True)
+
+
+def test_filtered_runs_get_a_lane_of_their_own_next_to_light():
+    from app.worker import runtime
+    from app.worker.kinds import register_all_kinds
+    from app.worker.registry import JOB_KINDS, PERSON_LANE, JobKind, register_kind
+
+    register_all_kinds()
+    assert JOB_KINDS["artifacts-filtered-run"].lane == PERSON_LANE
+    assert runtime._kinds_for_lane(PERSON_LANE) == ["artifacts-filtered-run"]
+    assert PERSON_LANE in runtime.spawned_lanes(("light",))
+    assert PERSON_LANE not in runtime.spawned_lanes(("heavy", "agent"))
+    with pytest.raises(ValueError):
+        register_kind(JobKind(name="knowledge-packaging", handler=lambda *a: None, lane=PERSON_LANE))
+
+
+def test_a_filtered_run_finishes_while_long_jobs_hold_both_light_slots(worker_db, monkeypatch):
+    monkeypatch.setenv("AGNES_WORKER_LANES", "light")
+    from app.worker.registry import LIGHT_LANE, PERSON_LANE, JobKind, register_kind
+    from app.worker.runtime import worker_loop
+    from src.job_priority import PERSON_WAITING
+    from src.repositories import jobs_repo
+
+    release = threading.Event()
+    started: list[str] = []
+
+    def long_job(payload: dict) -> None:
+        started.append(payload["n"])
+        release.wait(20)
+
+    register_kind(JobKind(name="long_light_job", handler=long_job, lane=LIGHT_LANE, lease_seconds=60))
+    register_kind(
+        JobKind(name="artifacts-filtered-run", handler=lambda payload: None, lane=PERSON_LANE, lease_seconds=60)
+    )
+    repo = jobs_repo()
+    for n in range(2):
+        repo.enqueue("long_light_job", {"n": str(n)})
+    seen: dict = {}
+    give_up = time.monotonic() + 8
+
+    def reached() -> bool:
+        if len(started) == 2 and "run" not in seen:
+            seen["run"] = repo.enqueue("artifacts-filtered-run", {}, priority=PERSON_WAITING)["id"]
+        run_id = seen.get("run")
+        if run_id is None or repo.get(run_id)["status"] != "done":
+            if time.monotonic() > give_up:
+                release.set()
+            return False
+        seen["held"] = not release.is_set()
+        release.set()
+        return True
+
+    try:
+        asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.1, until=reached))
+    finally:
+        release.set()
+
+    assert seen.get("held") is True, "the filtered run did not finish while both light slots were busy"
+    assert repo.get(seen["run"])["status"] == "done"

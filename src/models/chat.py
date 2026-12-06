@@ -32,6 +32,7 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -45,12 +46,14 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class ChatSession(Base):
+class ChatSession(TestRunTagged, Base):
     """Per-session chat transcript header (v68)."""
 
     __tablename__ = "chat_sessions"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     user_email: Mapped[str] = mapped_column(String, nullable=False)
@@ -109,6 +112,7 @@ class ChatSession(Base):
     knowledge_repository_touched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     shared_reads: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     model: Mapped[str | None] = mapped_column(String, nullable=True)
+    model_provider: Mapped[str | None] = mapped_column(String, nullable=True)
     delegated_from: Mapped[str | None] = mapped_column(String, nullable=True)
     agent_thread: Mapped[str | None] = mapped_column(String, nullable=True)
     thread_agent_post_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
@@ -120,8 +124,20 @@ class ChatSession(Base):
     thread_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     thread_created_by: Mapped[str | None] = mapped_column(String, nullable=True)
     channel_thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    acting_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    brain_score_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    brain_score_attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    initiator_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
+        CheckConstraint(
+            "(acting_user_id IS NULL) = (brain_score_run_id IS NULL) "
+            "AND (acting_user_id IS NULL) = (brain_score_attempt_id IS NULL) "
+            "AND (acting_user_id IS NULL) = (initiator_user_id IS NULL) "
+            "AND (acting_user_id IS NULL OR (acting_user_id <> '' AND brain_score_run_id <> '' "
+            "AND brain_score_attempt_id <> '' AND initiator_user_id <> ''))",
+            name="ck_chat_sessions_scoring_binding_complete",
+        ),
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),
         Index("ix_chat_sessions_last_message", "last_message_at"),
         Index(
@@ -177,7 +193,7 @@ class AgentThreadPostReceipt(Base):
     __table_args__ = (Index("idx_agent_thread_post_receipts_producer", "producer_id"),)
 
 
-class ChatMessage(Base):
+class ChatMessage(TestRunTagged, Base):
     """Single chat message within a session (v68)."""
 
     __tablename__ = "chat_messages"
@@ -228,6 +244,7 @@ class ChatMessage(Base):
     client_msg_id: Mapped[str | None] = mapped_column(String, nullable=True)
     sender_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     sender_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    copied_from_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),

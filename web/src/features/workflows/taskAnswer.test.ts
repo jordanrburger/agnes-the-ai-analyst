@@ -4,6 +4,7 @@ import {
   decisionAnswer,
   choiceLabels,
   decisionOf,
+  personAnswer,
   taskFields,
   taskPartsOf,
   withLineBreaks,
@@ -33,6 +34,7 @@ describe('a person step that asks for a decision', () => {
       choices: [],
       note: 'note',
       noteRequired: false,
+      noteLabel: 'Note',
     })
   })
 
@@ -48,6 +50,7 @@ describe('a person step that asks for a decision', () => {
       choices: [],
       note: 'note',
       noteRequired: true,
+      noteLabel: 'Note',
     })
   })
 
@@ -63,6 +66,7 @@ describe('a person step that asks for a decision', () => {
       choices: ['pass on', 'stop'],
       note: 'note',
       noteRequired: false,
+      noteLabel: 'Note',
     })
     const optional = taskFields({
       type: 'object',
@@ -73,7 +77,7 @@ describe('a person step that asks for a decision', () => {
 
   it('is a step without an answer shape whose name says approve or OK', () => {
     const decision = decisionOf(free, 'ok_intake')
-    expect(decision).toEqual({
+    expect(decision).toMatchObject({
       field: 'answer',
       kind: 'named',
       choices: [],
@@ -84,6 +88,13 @@ describe('a person step that asks for a decision', () => {
     expect(decisionOf(free, 'book_flight')).toBeUndefined()
     expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'Approved' })
     expect(decisionAnswer(decision!, false, 'Wrong car')).toEqual({ answer: 'Rejected: Wrong car' })
+    const schema = { type: 'object', properties: { answer: { type: 'string' } } }
+    expect(
+      personAnswer(
+        { answer: 'Rejected: Wrong car' },
+        { step_path: 'approveReply', answer_schema: schema },
+      ),
+    ).toEqual({ verdict: 'Rejected', note: 'Wrong car' })
   })
 
   it('answers in the shape its schema asks for', () => {

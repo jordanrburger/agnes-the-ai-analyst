@@ -72,6 +72,9 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "instance_mirror_cursors": ["entity"],
+    "instance_mirror_people": ["source_user_id"],
+    "instance_mirror_samples": ["source", "thread_id"],
     "agent_responsibilities": ["agent_id", "position"],
     "chat_outside_values": ["session_id", "value_hash"],
     "directory_admin_edits": ["person_id", "field"],
@@ -83,10 +86,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
     "data_app_agent_access": ["app_id"],
+    "home_pin_values": ["pin_id"],
     "app_menu_sections": ["app_slug"],
-    "data_app_signals": ["app_id", "signal_id"],
-    "data_app_signal_follows": ["user_id", "app_id"],
-    "data_app_signal_reports": ["app_id"],
     "workflow_run_history": ["artifact_id"],
     "agent_exchange_policies": ["owner_user_id"],
     "workflow_event_webhooks": ["workflow_artifact_id"],
@@ -97,6 +98,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "brain_page_state": ["page_id"],
     "brain_comment_link_items": ["thread_id", "item_id"],
     "brain_conflict_comments": ["proposal_id"],
+    "brain_test_data": ["run_id"],
+    "brain_score_stories": ["set_id"],
+    "brain_score_story_results": ["run_id", "position"],
     "workflow_job_links": ["root_run_id", "invocation_key"],
     "workflow_run_inputs": ["run_id"],
     "workflow_run_event_sequences": ["root_run_id"],
@@ -114,6 +118,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_notify_outbox": ["key"],
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
+    "document_reader_access": ["connection_id", "user_id"],
+    "document_reader_files": ["connection_id", "user_id", "file_id"],
+    "document_reader_workbooks": ["file_id"],
+    "document_source_collections": ["collection_id"],
     "session_classification_chunks": ["source", "thread_id", "idx"],
     "session_sensitivity_answers": ["sha256", "model", "questions"],
     "session_sensitivity_state": ["key"],
@@ -122,6 +130,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_channel_read_marks": ["thread_id", "user_id"],
     "personal_agent_spend": ["attempt_id"],
     "artifact_editor_assist_spend": ["attempt_id"],
+    "artifact_comment_reactions": ["target_id", "user_id"],
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
@@ -147,6 +156,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_working_copy_md_edits": ["working_copy_id", "revision"],
     "render_evidence": ["job_id", "idx"],
     "artifact_previews": ["artifact_id", "version_number"],
+    "data_app_screenshots": ["app_id", "deployment_id"],
     "chat_turns": ["chat_id", "turn_id"],
     "llm_call_intents": ["call_id"],
     "client_session_events": ["part", "session_id", "event_key"],
@@ -201,6 +211,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "computer_assignments": ["agent_id"],
     "knowledge_import_flows": ["nonce"],
     "knowledge_import_items": ["import_id", "kind", "source_id"],
+    "knowledge_import_pages": ["cloud_id", "source_page_id"],
     "agent_pauses": ["agent_id"],
     "agent_priorities": ["agent_id"],
     "agent_avatars": ["agent_id"],
@@ -252,6 +263,12 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "usage_session_summary": ["session_file"],
     "usage_tool_daily": ["day", "tool_name", "source"],
     "usage_turn_days": ["session_file", "user_id", "day", "model"],
+    "usage_activity_rows": ["session", "day", "model", "basis"],
+    "usage_activity_days": ["user_id", "day", "model"],
+    "usage_activity_day_sessions": ["user_id", "day"],
+    "usage_session_days": ["who", "day"],
+    "usage_event_days": ["day", "who"],
+    "usage_event_skill_days": ["day", "skill_name"],
     "usage_marketplace_item_daily": ["day", "source", "type", "parent_plugin", "name"],
     "usage_marketplace_item_window": ["period_label", "source", "type", "parent_plugin", "name"],
     "marketplace_plugins": ["marketplace_id", "name"],
@@ -382,6 +399,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # above, these are keyed on natural pairs/triples rather than "id".
     "session_facet_embeddings": ["source", "thread_id", "embedding_model"],
     "embedding_serving": ["key"],
+    "embedding_fill": ["model"],
     "corpus_chunk_vectors": ["chunk_id", "model"],
     "corpus_chunk_reuse": ["file_id", "text_sha256", "model"],
     "knowledge_repository_chunk_vectors": ["chunk_id", "model"],
@@ -399,6 +417,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
     "memory_open_question_groups": ["question_key"],
+    "memory_signal_placements": ["signal_id"],
     "agent_job_bindings": ["job_id"],
     "copilot_background_runs": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
@@ -425,6 +444,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
     "artifact_follows": ["user_id", "artifact_id"],
     "artifact_recent_opens": ["user_id", "artifact_id"],
+    "artifact_prepared_consents": ["artifact_id", "user_id"],
+    "artifact_prepared_results": ["artifact_id", "user_id"],
     "personal_agent_settings": ["user_id"],
     "chat_channel_context_blocks": ["channel_id", "kind", "ref_id"],
     "chat_channel_context_policy": ["channel_id"],
@@ -432,12 +453,18 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_channel_contribution_guard_rails": ["contribution_id", "position"],
     "chat_channel_contribution_uses": ["contribution_id", "turn_id"],
     "chat_channel_artifact_grants": ["channel_id", "user_id", "artifact_id"],
+    "account_merges": ["merged_user_id"],
+    "account_email_changes": ["user_id"],
 }
 
 
 # ---------------------------------------------------------------------------
 # Task builder
 # ---------------------------------------------------------------------------
+
+
+def primary_key_columns(table) -> list[str]:
+    return _PK_COLUMNS.get(table.name) or [c.name for c in table.primary_key.columns] or ["id"]
 
 
 def build_task_list() -> list[GenericCopyTask]:
@@ -456,7 +483,7 @@ def build_task_list() -> list[GenericCopyTask]:
         if explicit is not None:
             tasks.append(explicit)
         else:
-            pk_cols = _PK_COLUMNS.get(table.name, ["id"])
+            pk_cols = primary_key_columns(table)
             tasks.append(GenericCopyTask(table_name=table.name, pk_columns=pk_cols))
     return tasks
 

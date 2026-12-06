@@ -351,7 +351,9 @@ export function SchedulesTab({
     return (
       <StateView
         state="empty"
-        message="This agent has no schedules. Add one in the agent builder or with agnes agent schedule add."
+        message={
+          'This agent has no schedules. Add one in its panel or with agnes agent schedule add.'
+        }
       />
     )
   return (

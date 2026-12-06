@@ -3,7 +3,7 @@ title: What the chat remembers about you
 summary: How {{ brand }} can remember a standing preference, what you work on or the people you work with, how it looks up what you said in an earlier chat, how you undo, edit or approve a note, and how to start a conversation without memory.
 section: Help and privacy
 order: 15
-requires: chat_user_memory
+requires: user_memory
 ---
 
 {{ brand }} can remember a few things about you from one conversation to the next, so you don't have to repeat them: a standing preference ("answer in Czech", "show amounts in thousands") or what you work on ("I own the EMEA renewals forecast").
@@ -19,7 +19,7 @@ By default the chat saves a note about you without asking. The line under the an
 
 The chat learns what you did with your next message, so it does not tell you later that an undone note is still saved.
 
-A note for everyone is never saved automatically: it still waits for **Suggest for everyone** and a reviewer.
+A note for everyone is never saved automatically: it waits for **Suggest for everyone** and a reviewer, or, with Brain autopilot, for {{ brand }}'s check (see below).
 
 If you would rather decide on each note, choose **Ask before saving** on [Settings › My memory](/settings/memory); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.
 
@@ -33,7 +33,7 @@ With **Ask before saving** chosen, the chat proposes a note in a single line und
 - **Edit** lets you change the wording first, then save.
 - **Dismiss** throws the proposal away. For a few seconds you can still press **Undo**.
 
-After you save, the line says **Saved. Applies from your next conversation.** You can press **Undo** to take the note back.
+After you save, the line says **Note saved. Applies from your next conversation.** You can press **Undo** to take the note back.
 
 ## When the chat offers to share a note
 
@@ -45,6 +45,8 @@ When your organization has shared knowledge turned on, a note about something ev
 Nothing is sent to reviewers until you press **Suggest for everyone**. A suggestion for everyone must be something you said, not something the chat worked out. Read how reviewers handle suggestions in [Knowledge and memory](/documentation/corporate-memory).
 
 Where your admin has turned on suggesting your own notes, **Suggest for everyone** first opens a short dialog with a version of the note written for everyone, without names or details about you. Edit it if you like, then press **Send for review**: only that statement goes to the reviewers. If no version could be drafted, the field is empty and you write one yourself.
+
+**When {{ brand }} keeps company memory up to date on its own** (Brain autopilot, see [Brain](/documentation/brain)), a fact for everyone does not wait for you. When you correct the chat or tell it something the whole company should know, it sends the fact to the Brain at once, and the line under the answer reads **Sent to the Brain. It is checked within a few minutes and either added for everyone or turned down.** There is nothing to choose and no reviewer. If the fact disagrees with what the Brain says now, nothing changes yet: the people behind each version are asked to pick. A note you suggest yourself with **Suggest for everyone** goes the same way, and its dialog offers **Send to the Brain**. Suggesting a note you already saved is still decided by a person.
 
 ## When the line asks you to check a note
 
@@ -63,7 +65,7 @@ Sometimes a new note replaces an older one, for instance when you change a prefe
 
 Saved notes are used from your next conversation. A conversation that is already running keeps the notes it started with, so a note you save or remove now does not change it right away.
 
-Your notes are used in your conversations with your default agent and with agents you own. Someone else's agent never receives them, because its owner can read the conversations on it.
+Your notes are used in your conversations with your Default agent ({{ brand }}) and with agents you own. Someone else's agent never receives them, because its owner can read the conversations on it.
 
 Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent. Scheduled runs and conversations started through an agent's key do not receive them either.
 
@@ -119,19 +121,17 @@ To write a note yourself, type it into the **Add a note** field and press **Add*
 
 The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes, does not search your earlier conversations and does not propose new ones, and your notes stay on the page until you choose one of the other two again. You can still suggest a fact for everyone from the line under an answer; only **Save for me** is refused.
 
-Memory is on unless an admin turns it off for the whole instance. While it is off, this page and the Memory settings are not shown and the chat does not use your notes; they are kept and apply again when memory is turned back on.
-
 Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted. An admin can also screen the notes saved automatically for sensitive topics: a model may read a note's text for that, but the admin sees only how many notes were flagged, by topic and by person. That holds while an admin views {{ brand }} as you, too: your notes, the Memory page and the notes above the chat box are not shown to them.
 
 ## From Claude Code or Codex
 
-The same notes are used when you work with {{ brand }} from Claude Code or Codex on your own computer, and they can be written from there too. When you state a preference or what you work on, the agent asks once: "Shall I remember this in Agnes?" Nothing is saved until you say yes. After a yes it runs `agnes memory notes add` and tells you the note was saved and how to take it back:
+The same notes are used when you work with {{ brand }} from Claude Code or Codex on your own computer, and they can be written from there too. When you state a preference or what you work on, the agent asks once: "Shall I remember this in {{ brand }}?" Nothing is saved until you say yes. After a yes it runs `agnes memory notes add` and tells you the note was saved and how to take it back:
 
 ```bash
 agnes memory notes remove <id>
 ```
 
-A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/settings/memory](/settings/memory) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Don't remember** chosen, the command is refused and the agent stops asking.
+A fact for everyone goes through `agnes memory notes suggest` instead and is checked exactly like **Suggest for everyone** in the chat: by a reviewer, or by {{ brand }} within a few minutes with Brain autopilot. `agnes memory notes list` shows what is saved, and the notes page at [/settings/memory](/settings/memory) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Don't remember** chosen, the command is refused and the agent stops asking.
 
 ## What it will not remember
 

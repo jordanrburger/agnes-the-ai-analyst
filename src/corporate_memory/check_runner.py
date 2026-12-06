@@ -17,7 +17,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
 from app.instance_config import get_memory_config
-from app.switches import switch_value
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.company_decisions.memory_conflicts import file_for_proposal
@@ -929,7 +928,6 @@ def _execute(
     owner: str,
     budget: CheckBudget,
 ) -> str:
-    early_stop = bool(switch_value("memory_check_early_stop"))
     reasons = _run_positions(
         plan,
         runs,
@@ -937,7 +935,7 @@ def _execute(
         executor=executor,
         judge=judge,
         gate=lambda: _gate(evaluation, proposal_id, config, deadline, owner)
-        or (_futility(evaluation, plan, runs) if early_stop else None),
+        or _futility(evaluation, plan, runs),
         parallel=_parallel_attempts(config),
         budget=budget,
         tolerated_failures=_tolerated_failures(int(evaluation["runs_per_arm"])),

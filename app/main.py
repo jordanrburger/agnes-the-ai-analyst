@@ -71,10 +71,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.types import ASGIApp
 
 from app.legacy_cli import upgrade_required_response
 from app.middleware.gzip import ContentTypeGZipMiddleware
-from app.middleware.request_id import RequestIdMiddleware
+from app.middleware.request_id import PRESERVE_ERROR_BODY, RequestIdMiddleware, preserve_error_body
 from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, server_capabilities
 
 
@@ -779,9 +780,11 @@ from app.api.admin_agents import router as admin_agents_router
 from app.api.admin_ai_key import router as admin_ai_key_router
 from app.api.package_access_requests import router as package_access_requests_router
 from app.api.admin_sensitivity_provider_key import router as admin_sensitivity_provider_key_router
+from app.api.admin_decision_model_key import router as admin_decision_model_key_router
 from app.api.admin_analytics import router as admin_analytics_router
 from app.api.admin_artifact_data_approvals import router as admin_artifact_data_approvals_router
 from app.api.admin_artifact_guests import router as admin_artifact_guests_router
+from app.api.admin_brain_artifacts import router as admin_brain_artifacts_router
 from app.api.admin_bigquery_test import router as admin_bigquery_test_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
@@ -814,6 +817,8 @@ from app.api.admin_mcp_member_access import router as admin_mcp_member_access_ro
 from app.api.admin_mcp_source_instructions import router as admin_mcp_source_instructions_router
 from app.api.admin_memory_notes import router as admin_memory_notes_router
 from app.api.admin_ops_export import router as admin_ops_export_router
+from app.api.admin_instance_mirror import export_router as instance_mirror_export_router
+from app.api.admin_instance_mirror import router as admin_instance_mirror_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_scheduler import router as admin_scheduler_router
@@ -822,6 +827,8 @@ from app.api.admin_cards import router as admin_cards_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_route_compare import router as admin_route_compare_router
+from app.api.brain_score import router as brain_score_router
+from app.api.brain_score_runs import router as brain_score_runs_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.own_groups import router as own_groups_router
 from app.api.service_problems import router as service_problems_router
@@ -861,7 +868,6 @@ from app.api.admin_search_key import router as admin_search_key_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.admin_workflow_reply_mailbox import router as admin_workflow_reply_mailbox_router
-from app.api.agent_builder import router as agent_builder_router
 from app.api.agent_builder_page import router as agent_builder_page_router
 from app.api.agent_computer import router as agent_computer_router
 from app.api.agent_conversations import router as agent_conversations_router
@@ -904,7 +910,9 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_recent_opens import router as artifact_recent_opens_router
+from app.api.artifact_viewer_state import agent_router as artifact_live_data_status_router
 from app.api.artifact_viewer_state import router as artifact_viewer_state_router
+from app.api.me_prepared_numbers import router as me_prepared_numbers_router
 from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifact_sheets import router as artifact_sheets_router
@@ -957,6 +965,8 @@ from app.api.collaborative_seat import router as collaborative_seat_router
 from app.api.collaborative_sessions import router as collaborative_sessions_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router
+from app.api.document_queries import router as document_queries_router
+from app.api.document_reader_schedules import router as document_reader_schedules_router
 from app.api.company_decisions import router as company_decisions_router
 from app.api.computer_logins import router as computer_logins_router
 from app.api.computer_screens import router as computer_screens_router
@@ -986,6 +996,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_query_cost import router as data_apps_query_cost_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
+from app.api.data_apps_notifications import router as data_apps_notifications_router
 from app.api.data_apps_tables import router as data_apps_tables_router
 from app.api.data_apps_views import router as data_apps_views_router
 from app.api.data_apps_usage import router as data_apps_usage_router
@@ -1016,7 +1027,6 @@ from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
 from app.api.nav_pins import router as nav_pins_router
 from app.api.app_menu import router as app_menu_router
-from app.api.data_apps_signals import router as data_apps_signals_router
 from app.api.agent_flags import router as agent_flags_router
 from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
@@ -1076,6 +1086,8 @@ from app.api.decision_offers import router as decision_offers_router
 from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.brain_pages import router as brain_pages_router
+from app.api.brain_learned import router as brain_learned_router
+from app.api.brain_overview import router as brain_overview_router
 from app.api.memory_review import admin_router as memory_review_admin_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory_signals import router as memory_signals_router
@@ -1125,6 +1137,7 @@ from app.api.sharing import router as sharing_router
 from app.api.agent_messages import router as agent_messages_router
 from app.api.sharing_rules import router as sharing_rules_router
 from app.api.slack import router as slack_router
+from app.api.knowledge_imports import router as knowledge_imports_router
 from app.api.teams import router as teams_router
 from app.api.source_credentials import router as source_credentials_router
 from app.api.stack import router as stack_router
@@ -2373,6 +2386,13 @@ async def lifespan(app):
         except Exception as e:
             logger.warning("Could not seed memory-check-runner user: %s", e)
 
+        try:
+            from app.auth.system_users import ensure_brain_score_runner_user
+
+            await asyncio.to_thread(ensure_brain_score_runner_user)
+        except Exception as e:
+            logger.warning("Could not seed brain-score-runner user: %s", e)
+
         from app.services.admin_queue_notify import request_refresh
 
         request_refresh()
@@ -2404,7 +2424,7 @@ async def lifespan(app):
         try:
             from src.marketplace import seed_builtin_marketplace
 
-            seed_builtin_marketplace()
+            await asyncio.to_thread(seed_builtin_marketplace)
         except Exception as e:
             logger.warning("Could not seed built-in marketplace: %s", e)
 
@@ -2433,16 +2453,14 @@ async def lifespan(app):
         # in the uvicorn --reload master too, and duckdb >=1.5 holds an
         # exclusive per-process file lock on system.duckdb that would then
         # block the worker.
-        from app.auth.dependencies import get_local_dev_email, is_local_dev_mode
-        from src.user_identity import normalize_email
+        from app.auth.dependencies import is_local_dev_mode
+        from src.accounts.guards import seed_admin_email
 
         # Normalized on the way in: this is an account-CREATING path, and a
         # mixed-case SEED_ADMIN_EMAIL over an existing normalized row used to
         # mint a second account and put Admin/Everyone on the copy the person
         # never signs in as (every auth door resolves the OLDEST match).
-        seed_email = normalize_email(
-            os.environ.get("SEED_ADMIN_EMAIL") or (get_local_dev_email() if is_local_dev_mode() else None) or ""
-        )
+        seed_email = seed_admin_email()
         if seed_email:
             try:
                 from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
@@ -3378,10 +3396,15 @@ def _toolbar_show_callback(request, settings) -> bool:
     return True
 
 
+class AgnesApp(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        return RequestIdMiddleware(super().build_middleware_stack())
+
+
 def create_app() -> FastAPI:
     from app.serialization import AgnesJSONResponse
 
-    app = FastAPI(
+    app = AgnesApp(
         title="AI Harness",
         description="Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
         version=APP_VERSION,
@@ -3764,6 +3787,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(AdminGateClosedMiddleware)
 
+    from app.middleware.scoring_readonly import ScoringReadOnlyMiddleware
+
+    app.add_middleware(ScoringReadOnlyMiddleware)
+
     # Refuse an oversized Artifacts write body before it is buffered (the
     # `max_html_bytes` check only runs after the JSON is parsed).
     from app.middleware.artifacts_body_limit import ArtifactsBodyLimitMiddleware
@@ -3796,29 +3823,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(AuditFallbackMiddleware)
 
-    # Audit-timing + request-meta contextvars (pure ASGI, zero hot-path
-    # overhead) — lets AuditRepository.log() auto-fill duration_ms,
-    # client_ip and correlation_id for every HTTP-triggered audit write;
-    # see src/audit_context.py. Added BEFORE RequestIdMiddleware below so
-    # RequestIdMiddleware ends up the more OUTER of the two (see the next
-    # comment) and this middleware can read request_id_var already set.
     from app.middleware.audit_timing import AuditTimingMiddleware
 
     app.add_middleware(AuditTimingMiddleware)
 
-    # RequestIdMiddleware mounted LAST (of this pair) — Starlette inserts
-    # middleware at index 0, so the last add_middleware call ends up
-    # OUTERMOST and runs FIRST per request. The request_id ContextVar is
-    # set before any downstream middleware or handler runs (including
-    # AuditTimingMiddleware just above, which reads it for correlation_id),
-    # and every response gets the x-request-id header.
-    app.add_middleware(RequestIdMiddleware)
-
-    # HTTP request metrics (three-plane wave 2D, task 1) — registered as an
-    # `@app.middleware("http")` function (not add_middleware) so it becomes
-    # the true OUTERMOST layer, even later than RequestIdMiddleware above:
-    # duration then captures the full per-request latency including every
-    # other middleware (gzip, CORS, session, rate limiting, request-id).
     # Skips METRICS_PATH itself — scraping must never grow the series it's
     # reading. Uses the FastAPI-matched route TEMPLATE
     # (request.scope["route"].path), never the raw path, to keep label
@@ -3941,6 +3949,7 @@ def create_app() -> FastAPI:
     # LOCAL_DEV_MODE: bypass authentication for local development. DO NOT enable in prod.
     # When on, every protected route auto-logs in as a seeded admin user (default dev@localhost).
     from app.auth.dependencies import (
+        CredentialRefusal,
         get_local_dev_email,
         get_local_dev_groups,
         is_local_dev_mode,
@@ -4079,6 +4088,8 @@ def create_app() -> FastAPI:
     app.include_router(memory_review_router)
     app.include_router(memory_review_admin_router)
     app.include_router(brain_pages_router)
+    app.include_router(brain_learned_router)
+    app.include_router(brain_overview_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
@@ -4094,6 +4105,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_bigquery_test_router)
     app.include_router(admin_artifact_data_approvals_router)
     app.include_router(admin_artifact_guests_router)
+    app.include_router(admin_brain_artifacts_router)
     app.include_router(admin_doctor_router)
     app.include_router(admin_keboola_test_router)
     app.include_router(access_router)
@@ -4213,6 +4225,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_ai_key_router)
     app.include_router(package_access_requests_router)
     app.include_router(admin_sensitivity_provider_key_router)
+    app.include_router(admin_decision_model_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(admin_teams_secrets_router)
     app.include_router(admin_google_chat_router)
@@ -4263,6 +4276,7 @@ def create_app() -> FastAPI:
     app.include_router(mcp_user_secrets_router)
     app.include_router(mcp_oauth_connect_router)
     app.include_router(source_credentials_router)
+    app.include_router(knowledge_imports_router)
     app.include_router(mcp_per_table_router)
     app.include_router(memory_domains_router)
     app.include_router(knowledge_digests_router)
@@ -4273,9 +4287,10 @@ def create_app() -> FastAPI:
     app.include_router(authoring_suggestions_public_router)
     app.include_router(authoring_suggestions_admin_router)
     app.include_router(admin_uploads_router)
+    app.include_router(document_reader_schedules_router)
+    app.include_router(document_queries_router)
     app.include_router(collections_router)
     app.include_router(collection_folder_reindex_router)
-    app.include_router(agent_builder_router)
     app.include_router(entity_builder_router)
     app.include_router(package_builder_router)
     app.include_router(mcp_builder_router)
@@ -4423,6 +4438,8 @@ def create_app() -> FastAPI:
     app.include_router(artifact_follows_router)
     app.include_router(artifact_recent_opens_router)
     app.include_router(artifact_viewer_state_router)
+    app.include_router(artifact_live_data_status_router)
+    app.include_router(me_prepared_numbers_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
@@ -4434,6 +4451,8 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(admin_workflow_reply_mailbox_router)
     app.include_router(admin_ops_export_router)
+    app.include_router(admin_instance_mirror_router)
+    app.include_router(instance_mirror_export_router)
     app.include_router(admin_product_events_router)
     app.include_router(me_product_events_router)
     app.include_router(artifacts_store_credentials_admin_router)
@@ -4466,6 +4485,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_session_taxonomy_findings_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_route_compare_router)
+    app.include_router(brain_score_router)
+    app.include_router(brain_score_runs_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)
     app.include_router(admin_reports_router)
@@ -4496,7 +4517,6 @@ def create_app() -> FastAPI:
     app.include_router(home_pins_router)
     app.include_router(nav_pins_router)
     app.include_router(app_menu_router)
-    app.include_router(data_apps_signals_router)
     app.include_router(agent_flags_router)
     app.include_router(monitoring_router)
     app.include_router(home_layout_router)
@@ -4526,6 +4546,7 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_router)
     app.include_router(data_apps_jobs_router)
     app.include_router(data_apps_tables_router)
+    app.include_router(data_apps_notifications_router)
     app.include_router(data_apps_views_router)
     app.include_router(data_apps_files_router)
     app.include_router(data_apps_code_router)
@@ -4733,9 +4754,10 @@ def create_app() -> FastAPI:
 
         user = await _resolve_error_user(request)
         error_page = await run_in_threadpool(error_page_payload, request.url.path, user, code, message, traceback_str)
-        return await run_in_threadpool(
+        page = await run_in_threadpool(
             lambda: render_state_shell(request, user, f"Error {code}", error_page=error_page)
         )
+        return preserve_error_body(request.scope, page)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error_handler(request, exc: RequestValidationError):
@@ -5091,6 +5113,13 @@ def create_app() -> FastAPI:
         if not path_is_api and _wants_html(request):
             return await _render_error(request, exc.status_code, exc.detail or "")
 
+        if isinstance(exc, CredentialRefusal):
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": exc.detail, "reason": exc.reason},
+                headers=exc.headers,
+            )
+
         from fastapi.exception_handlers import http_exception_handler
 
         return await http_exception_handler(request, exc)
@@ -5101,12 +5130,7 @@ def create_app() -> FastAPI:
         import os as _os
         import traceback as _tb
 
-        from app.logging_config import request_id_var
-
-        request_id = request_id_var.get() or request.scope.get("agnes_request_id")
-        request_id_var.set(request_id)
-        headers = {"x-request-id": request_id} if request_id else None
-
+        request.scope.get("state", {}).pop(PRESERVE_ERROR_BODY, None)
         logger.error("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path), exc_info=exc)
 
         path_is_api = _is_api_path(request)
@@ -5120,20 +5144,14 @@ def create_app() -> FastAPI:
             # connection strings. Match the JSON branch's debug_on guard.
             # Devin BUG_0001 on PR #136 (b1c6ee9 review).
             visible_message = str(exc) if debug_on else "Internal server error"
-            page = await _render_error(request, 500, visible_message, tb_str)
-            if headers:
-                page.headers.update(headers)
-            return page
+            return await _render_error(request, 500, visible_message, tb_str)
 
         from fastapi.responses import JSONResponse
 
-        body: dict[str, str | None] = {
-            "detail": "Internal server error",
-            "request_id": request_id,
-        }
+        body = {"detail": "Internal server error"}
         if debug_on:
             body["error"] = str(exc)
-        return JSONResponse(body, status_code=500, headers=headers)
+        return JSONResponse(body, status_code=500)
 
     _patch_openapi_auth_errors(app)
 

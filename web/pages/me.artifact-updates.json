@@ -1,0 +1,15 @@
+{
+  "path": "/me/artifact-updates",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Artifact updates",
+    "chrome": "app",
+    "guard": "personal_artifact_agent",
+    "admin": false,
+    "private": true
+  },
+  "gate": {}
+}

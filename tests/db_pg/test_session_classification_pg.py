@@ -274,6 +274,27 @@ def test_a_threshold_change_redecides_stored_scores_without_touching_erased_or_o
     assert result["changed"] == 1
 
 
+def test_a_threshold_redecide_keeps_a_providers_secrets_floor_and_the_rule_marker(pg_engine_at_head, monkeypatch):
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    floor = {"score": 95, "decision": "yes"}
+    marked = {"score": 100.0, "decision": "yes", "by": "rule"}
+    for thread, decision, secrets in (("legacy", "restrict", floor), ("marked", "restrict", marked)):
+        _rate(
+            repo,
+            thread,
+            decision,
+            categories={**SCORED, "secrets": secrets},
+            chunks=SCORED_CHUNKS,
+            content_seen_at=datetime.now(UTC),
+        )
+    _redecide(repo, monkeypatch, SensitivityConfig())
+    rows = repo.rows_for_threads("analyst", ["legacy", "marked"])
+    assert (rows["legacy"]["decision"], rows["legacy"]["categories"]["secrets"]) == ("restrict", floor)
+    assert (rows["marked"]["decision"], rows["marked"]["categories"]["secrets"]) == ("normal", marked)
+
+
 def test_save_rating_keeps_history_and_replaces_chunks(pg_engine_at_head):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     first = [{"idx": 0, "sha256": "a", "chars": 5, "details": {"k": 1}}, {"idx": 1, "sha256": "b", "chars": 6}]
@@ -286,6 +307,120 @@ def test_save_rating_keeps_history_and_replaces_chunks(pg_engine_at_head):
     details = repo.chunk_details("analyst", "t1")
     assert [(row["idx"], row["sha256"]) for row in details] == [(0, "c")]
     assert repo.get("analyst", "t1")["decision"] == "restrict"
+
+
+def test_history_page_lists_earlier_ratings_newest_first_with_the_owner(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t1", "normal")
+    _rate(repo, "t1", "restrict")
+    _rate(repo, "t1", "normal")
+    rows, more = repo.history_page(source=None, thread_id=None, limit=50)
+    assert not more
+    assert [row["decision"] for row in rows] == ["restrict", "normal"]
+    assert rows[0]["id"] > rows[1]["id"]
+    assert {row["user_id"] for row in rows} == {"owner"}
+    assert repo.history_page(source="chat", thread_id="t1", limit=50) == ([], False)
+
+
+def test_history_page_is_empty_for_a_session_rated_once(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "once", "normal")
+    assert repo.history_page(source=None, thread_id=None, limit=50) == ([], False)
+
+
+def test_history_page_orders_by_when_a_rating_was_made_not_when_it_was_replaced(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "a", "normal")
+    _rate(repo, "b", "normal")
+    _rate(repo, "b", "restrict")
+    _rate(repo, "a", "restrict")
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=10)
+    assert [row["thread_id"] for row in rows] == ["b", "a"]
+
+
+def test_history_page_resumes_after_the_last_row_of_the_previous_page(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    for thread in ("a", "b", "c"):
+        _rate(repo, thread, "normal")
+        _rate(repo, thread, "restrict")
+    first, more = repo.history_page(source=None, thread_id=None, limit=2)
+    assert ([row["thread_id"] for row in first], more) == (["c", "b"], True)
+    last = first[-1]
+    rest, more = repo.history_page(source=None, thread_id=None, limit=2, after=(last["rated_at"], last["id"]))
+    assert ([row["thread_id"] for row in rest], more) == (["a"], False)
+
+
+def test_history_page_for_one_user_never_lists_another_users_ratings(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    for thread, user in (("mine", "me"), ("theirs", "you")):
+        _rate(repo, thread, "normal", user_id=user)
+        _rate(repo, thread, "restrict", user_id=user)
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50, user_id="me")
+    assert [row["thread_id"] for row in rows] == ["mine"]
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="nobody") == ([], False)
+
+
+def test_history_page_for_a_new_owner_never_lists_the_previous_owners_ratings(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id="old")
+    _rate(repo, "t", "normal", user_id="new")
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="new") == ([], False)
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50, user_id="old")
+    assert [(row["decision"], row["user_id"]) for row in rows] == [("restrict", "old")]
+
+
+def test_a_rating_replaced_after_an_error_under_a_new_owner_is_kept_from_that_owner(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id="old")
+    repo.record_error("analyst", "t", user_id="new", provider="builtin", error="boom", error_after=3)
+    _rate(repo, "t", "normal", user_id="new")
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="new") == ([], False)
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50)
+    assert [(row["status"], row["user_id"]) for row in rows] == [("error", "old")]
+
+
+def test_a_rating_replaced_after_an_error_stays_in_its_owners_history(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id="owner")
+    repo.record_error("analyst", "t", user_id="owner", provider="builtin", error="boom", error_after=3)
+    _rate(repo, "t", "normal", user_id="owner")
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50, user_id="owner")
+    assert [(row["status"], row["decision"], row["user_id"]) for row in rows] == [("error", "restrict", "owner")]
+
+
+def test_an_error_on_a_rating_without_an_owner_does_not_give_it_one(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id=None)
+    repo.record_error("analyst", "t", user_id="new", provider="builtin", error="boom", error_after=3)
+    assert repo.get("analyst", "t")["user_id"] is None
+    _rate(repo, "t", "normal", user_id="new")
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="new") == ([], False)
+
+
+def test_an_error_under_a_new_owner_never_hands_over_the_previous_owners_rating(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id="old")
+    repo.record_error("analyst", "t", user_id="new", provider="builtin", error="boom", error_after=3)
+    assert repo.ratings_page(user_id="new", limit=50, offset=0) == (0, [])
+    total, rows = repo.ratings_page(user_id="old", limit=50, offset=0)
+    assert (total, rows[0]["status"], rows[0]["decision"]) == (1, "error", "restrict")
+    repo.record_error("analyst", "fresh", user_id="first", provider="builtin", error="boom", error_after=3)
+    assert repo.get("analyst", "fresh")["user_id"] == "first"
+
+
+def test_history_rows_archived_without_an_owner_are_listed_only_unfiltered(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "normal", user_id="owner")
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into session_classification_history (source, thread_id, rated_at, status, decision) "
+                "values ('analyst', 't', now(), 'ok', 'restrict')"
+            )
+        )
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="owner") == ([], False)
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50)
+    assert [(row["decision"], row["user_id"]) for row in rows] == [("restrict", None)]
 
 
 def test_a_stale_save_is_refused_and_keeps_the_newer_rating(pg_engine_at_head):

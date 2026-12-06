@@ -37,7 +37,7 @@ import {
   agentDisplayName,
   agentStatus,
   agentStatusLabel,
-  builderHref,
+  settingsHref,
   chatHref,
   isRecipient,
   runOutcome,
@@ -164,6 +164,12 @@ export function hiddenKind(type: string, group: ReachGroupKey): ResourceKind {
   return ITEM_KIND[type] ?? GROUP_KIND[group]
 }
 
+const REACH_AREAS: readonly ReachArea['area'][] = ['data', 'skills', 'connections', 'memory']
+
+export function reachesEverything(areas: readonly ReachArea[]): boolean {
+  return REACH_AREAS.every((name) => areas.some((a) => a.area === name && a.open_ended))
+}
+
 export function reachGroups(areas: ReachArea[], everywhere: boolean): ReachGroup[] {
   const groups = new Map<ReachGroupKey, ReachGroup>()
   for (const area of areas) {
@@ -213,6 +219,15 @@ export function reachChip(
         ? { src: item.logo, seed: item.id ?? item.name }
         : undefined,
   }
+  if (item.deleted)
+    return {
+      ...base,
+      name: 'Deleted connection',
+      logo: undefined,
+      href: undefined,
+      state: 'broken',
+      stateLabel: 'An admin deleted this connection, so the agent can’t use it.',
+    }
   if (item.state === 'expired')
     return {
       ...base,
@@ -496,7 +511,7 @@ export function AgentDetail({
       return next
     })
   const areas = reach.data?.areas ?? []
-  const everywhere = areas.length > 0 && areas.every((a) => a.open_ended)
+  const everywhere = reachesEverything(areas)
   const reachOwner =
     (reach.data?.owner_name ?? agent.ownership.owner_name ?? '').split(' ')[0] || null
   const actsAs = recipient && !paused ? (reachOwner ?? ownerFirst) : null
@@ -630,7 +645,7 @@ export function AgentDetail({
     })
 
   const scheduleItems: ActivityItem[] = sortSchedules(schedules).map((s) => {
-    const edit = `${builderHref(agent)}&section=schedules&schedule=${encodeURIComponent(s.id)}`
+    const edit = settingsHref(agent, 'schedules', { schedule: s.id })
     const health = scheduleHealth(s)
     const live = health.tone === 'running' || health.tone === 'stuck'
     return {
@@ -828,7 +843,7 @@ export function AgentDetail({
       ) : null}
     </p>
   )
-  const addSchedule = canEdit && !draft ? `${builderHref(agent)}&section=schedules` : undefined
+  const addSchedule = canEdit && !draft ? settingsHref(agent, 'schedules') : undefined
   const history = hasRuns ? () => setDrawer({ mode: 'history', filter: {} }) : undefined
   const historyAction = history ? [{ label: 'History', onClick: history }] : []
   const ownerSparse =
@@ -858,7 +873,7 @@ export function AgentDetail({
     canBuild ? (
       sparse('Works with nothing yet', {
         label: 'Attach data or skills',
-        href: builderHref(agent),
+        href: settingsHref(agent),
       })
     ) : (
       sparse('Works with nothing attached')
@@ -939,7 +954,7 @@ export function AgentDetail({
             secondaryAction={
               canBuild && draft ? (
                 <Button variant="secondary" asChild>
-                  <AppLink href={builderHref(agent)}>Edit</AppLink>
+                  <AppLink href={settingsHref(agent)}>Edit</AppLink>
                 </Button>
               ) : undefined
             }
@@ -954,7 +969,7 @@ export function AgentDetail({
               ) : undefined
             }
             menu={[
-              ...(canBuild && !draft ? [{ label: 'Edit', href: builderHref(agent) }] : []),
+              ...(canBuild && !draft ? [{ label: 'Edit', href: settingsHref(agent) }] : []),
               ...(canBuild && canChangeLook(agent)
                 ? [{ label: 'Change look…', onSelect: () => openLook(agent) }]
                 : []),
@@ -972,7 +987,7 @@ export function AgentDetail({
                   <>
                     <Dot />
                     <ButtonInline variant="link-reverse" asChild>
-                      <AppLink href={builderHref(agent)}>Add one</AppLink>
+                      <AppLink href={settingsHref(agent)}>Add one</AppLink>
                     </ButtonInline>
                   </>
                 ) : null}

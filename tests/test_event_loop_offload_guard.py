@@ -35,6 +35,7 @@ from app.api.admin_sharepoint import facts_graph_counts
 from app.api.admin import get_data_sources_overview
 from app.api.admin_source_connections import list_connections
 from app.api.broker import require_broker_ticket
+from app.api.me_session_ratings import report_rating
 from app.api.catalog import (
     get_metric,
     get_table_profile,
@@ -47,6 +48,7 @@ from app.api.cowork_bundle import (
     list_setup_tokens,
     revoke_setup_token,
 )
+from app.api.collections import raw_file
 from app.api.claude_md import (
     admin_get_workspace_template,
     admin_preview_workspace_template,
@@ -77,6 +79,7 @@ from app.marketplace_server.router import (
 )
 from app.resource_types import ResourceType
 from app.api.agents_admin import get_agent, get_agent_reach
+from app.api.data_apps import get_data_app_screenshot
 from app.api.knowledge_search import knowledge_search
 from app.api.library import add_library_membership, get_library, get_library_item, remove_library_membership
 from app.api.library_collection import get_collection_facts, get_collection_page
@@ -123,6 +126,7 @@ def test_require_resource_access_inner_dep_is_not_a_coroutine_function():
 # offloading it to the thread pool. A revert to ``async def`` would put the
 # blocking work back on the single event loop and stall concurrent requests.
 _OFFLOADED_API_HANDLERS = [
+    report_rating,
     get_my_stack,
     toggle_curated,
     list_stack,
@@ -194,6 +198,7 @@ _OFFLOADED_API_HANDLERS = [
     get_collection_page,
     get_collection_facts,
     get_collection_file_graph,
+    raw_file,
     get_library,
     get_library_item,
     add_library_membership,
@@ -201,6 +206,7 @@ _OFFLOADED_API_HANDLERS = [
     knowledge_search,
     preview_entity,
     dryrun_entity,
+    get_data_app_screenshot,
 ]
 
 

@@ -45,7 +45,7 @@ structure (a type, a guard in CI) before it becomes another rule —
    A new repository is `src/repositories/<name>_pg.py`, a schema change is an
    Alembic revision, an existing DuckDB↔Postgres pair changes on both sides in
    the same PR, and repositories are reached through their `*_repo()` factory —
-   registry and schema ratchets, `tests/test_backend_split_guard.py` · [`docs/migrations.md`](docs/migrations.md#adding-a-pg-only-feature-post-a3).
+   registry and schema ratchets, `tests/test_backend_split_guard.py` · [`docs/migrations.md`](docs/migrations.md).
 5. **Configuration is changed live.** A new setting is an `instance.yaml` key
    and a new secret a vault row, both read on every call, so an admin changes
    them without a restart; no new environment variable —
@@ -61,9 +61,9 @@ structure (a type, a guard in CI) before it becomes another rule —
    posture, so access and audit coverage are decided per route — `tests/test_route_auth_guard.py`,
    `tests/test_audit_catalog.py`, `tests/test_audit_route_posture.py`, `tests/test_audit_read_posture.py` ·
    [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md).
-8. **Coupled surfaces change together** (DuckDB↔Postgres pairs, REST × CLI ×
-   MCP, docs, smoke), per the sync-map, because a half-changed surface ships a
-   silent gap — `scripts/verify_syncmap.py` plus review · [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map).
+8. **Coupled surfaces change together** (DuckDB↔PG pairs, REST × CLI × MCP,
+   docs, smoke, `tests/remote`), per the sync-map, since a half-changed surface
+   ships a gap — `scripts/verify_syncmap.py` plus review · [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map).
 9. **Nothing customer-specific in shipped files.** Everything `.dockerignore`
    keeps reaches every customer, including this file — review by
    `agnes-reviewer-rules` · [`CONTRIBUTING.md`](CONTRIBUTING.md#shipped-content).
@@ -119,11 +119,11 @@ structure (a type, a guard in CI) before it becomes another rule —
 | `connectors/**`, the `extract.duckdb` contract, a new data source | [`agnes-connectors`](.claude/skills/agnes-connectors/SKILL.md), [`connector.md`](.claude/skills/agnes-conventions/references/connector.md), [`docs/architecture.md`](docs/architecture.md#extractduckdb-contract). `connectors/jira/file_lock.py` is stable infrastructure: leave it alone. A SharePoint test tenant: [`sharepoint-test-tenant`](.claude/skills/sharepoint-test-tenant/SKILL.md) (explicit only). |
 | `src/orchestrator.py`, `src/db.py`, `_remote_attach`, `sync_state` | [`agnes-orchestrator`](.claude/skills/agnes-orchestrator/SKILL.md), [`docs/architecture.md`](docs/architecture.md#syncorchestrator), [`_remote_attach` gate](docs/architecture.md#_remote_attach-table-optional), [`remote-table-support.md`](.claude/rules/remote-table-support.md) |
 | Remote query routing (`src/remote_engines.py`, `app/api/query.py`, `connectors/databricks/remote.py`) | [`docs/architecture.md`](docs/architecture.md#remote-query-engines), [`docs/admin/query-modes.md`](docs/admin/query-modes.md) |
-| `src/repositories/**`, `src/db_pg.py`, `migrations/**` | [`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md), [`migration.md`](.claude/skills/agnes-conventions/references/migration.md), [`docs/migrations.md`](docs/migrations.md) |
+| `src/repositories/**`, `src/db_pg.py`, `migrations/**` (also cherry-picks, side branches) | [`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md), [`migration.md`](.claude/skills/agnes-conventions/references/migration.md), [`docs/migrations.md`](docs/migrations.md) |
 | `app/api/**`, `app/auth/**`, a new `ResourceType` | [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md), [`docs/RBAC.md`](docs/RBAC.md) |
 | Row-level table policies | [`docs/table-access-policies.md`](docs/table-access-policies.md) |
 | A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |
-| Any page or UI (`app/web/templates/**` holds only the SPA document) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`ui.md`](.claude/skills/agnes-conventions/references/ui.md) (edits are gated on reading it), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
+| Any page or UI (`app/web/templates/**` holds only the SPA document) | the [UI flow](.claude/skills/agnes-ui-flow/SKILL.md), the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`ui.md`](.claude/skills/agnes-conventions/references/ui.md) (edits are gated on reading it), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
 | `web/**` (React pages; a page's records are in `web/pages/`) | [`web/src/patterns/README.md`](web/src/patterns/README.md), [`frontend-patterns.md`](.claude/rules/frontend-patterns.md), [`frontend-decisions.md`](.claude/rules/frontend-decisions.md), [`docs/frontend-spa.md`](docs/frontend-spa.md) |
 | A change users can see (page, label, CLI command, default), `app/user_docs/**` | the matching page in `app/user_docs/`, same PR — [`docs/user-documentation.md`](docs/user-documentation.md) |
 | A CLI command, MCP tool or search box | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md) |
@@ -163,9 +163,8 @@ structure (a type, a guard in CI) before it becomes another rule —
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md): `python3 scripts/dev/stale_pr_sweep.py` (`--post` comments each author) |
 | Query real Agnes data (any instance); production SQL | read `cli/skills/agnes-data-querying.md` first (discovery, snapshots for remote tables); SQL: `EXPLAIN` first, [runbook](docs/runbooks/querying-production-db.md) |
 
-Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in
-`.claude/skills/`. A PostToolUse hook, `scripts/post-edit-quality.sh`, runs
-ruff and mypy on every edited Python file.
+Agents, commands, skills: `.claude/{agents,commands,skills}/`. The hook
+`scripts/post-edit-quality.sh` runs ruff and mypy on edited Python files.
 
 ## Codex and other agents
 
@@ -187,24 +186,25 @@ A documentation-only diff needs no lane; a broad local run stops unless
 `--broad-local`, which is only for reproducing a CI failure. What CI runs and
 what is documentation-only:
 [`CONTRIBUTING.md`](CONTRIBUTING.md#test-lanes--what-to-run-locally-and-what-ci-runs).
-Parallel sessions: [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
 Running the app locally: [`docs/local-development.md`](docs/local-development.md).
 
 ## Landing a PR
 
 Deliver one task in one PR per repository. Combine parallel work before verifying
-the requested scenario through its real entry point. Use a local run when it
-faithfully exercises the behavior and an authorized test deployment for evidence
-that depends on that environment. Fix failures in the same PR. Split delivery
-only when the next step requires deploying and verifying the prior one, and name
-that dependency. See the [development workflow](CONTRIBUTING.md#dev-workflow).
+the requested scenario through its real entry point: locally if faithful,
+else on an authorized test deployment. Fix failures in the same PR. Split delivery
+only when the next step requires deploying and verifying the prior one (name it),
+or when Devin cannot review the diff: run `git diff --shortstat origin/main...HEAD`
+before opening a large PR; if `Devin Review` says it exceeds the size limit, tell
+the human at once Devin will not review it,
+[split it](CONTRIBUTING.md#keep-a-pr-small-enough-for-devin) and never wait.
+See the [development workflow](CONTRIBUTING.md#dev-workflow).
 
 Ready, not draft, once the change, its changelog fragment and your lane are
 done and the person you work for wants it shipped (unsure: draft, and ask);
 before it, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement). Then
-arm autofix and `gh pr merge <N> --merge --auto`, run `pr-next-step` after
-every push, never merge `main` in just because it moved, and after
+arm autofix, run `pr-next-step` per push, arm auto-merge once it
+says (after Devin), never merge `main` in just because it moved, and after
 merge watch `release.yml` until `smoke-test` is green; a fired rollback: read
-its tracking issue before any push. Every step and Devin's approval:
-[`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
-[`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue).
+its tracking issue before any push. Steps:
+[`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge).

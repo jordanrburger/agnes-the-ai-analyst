@@ -1,4 +1,5 @@
 import { FormGroup, Label, useAppForm } from '@keboola/design'
+import { useBrand } from '../../brand'
 import { dateInputValue, syncScheduleFacts } from './format'
 import { BRANCH_REF_EXCLUSIVE, reportSubmitError, requiredText } from './formErrors'
 import type { Marketplace, UpdateMarketplaceRequest } from './types'
@@ -21,6 +22,7 @@ const FIELDS = new Set([
 ])
 
 export function EditSheetBody({ marketplace, onSubmit }: EditSheetProps) {
+  const brand = useBrand()
   const form = useAppForm({
     defaultValues: {
       name: marketplace.name || '',
@@ -189,7 +191,7 @@ export function EditSheetBody({ marketplace, onSubmit }: EditSheetProps) {
           <FormGroup.Help>
             {facts.syncable
               ? `Next run ${facts.next}. ${facts.status} Instance-wide — not editable per marketplace yet.`
-              : 'Bundled content ships with Agnes and is re-seeded on boot; there is no git remote to pull from, so nothing is scheduled.'}
+              : `Bundled content ships with ${brand.full} and is re-seeded on boot; there is no git remote to pull from, so nothing is scheduled.`}
           </FormGroup.Help>
         </FormGroup>
 

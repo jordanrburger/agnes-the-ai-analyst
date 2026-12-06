@@ -30,7 +30,7 @@ def migrated(pg_engine) -> sa.Engine:
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = url_string(pg_engine)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     return pg_engine
 
 

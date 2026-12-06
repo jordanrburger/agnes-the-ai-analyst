@@ -50,3 +50,36 @@ it('lets the other-version note close, and leaves it out once closed', () => {
   expect(input.onDismissVersion).toHaveBeenCalledOnce()
   expect(bannerItems(versionInput(true))).toEqual([])
 })
+
+it('says which version is shown and offers the latest when reading an older one', () => {
+  const input = versionInput()
+  const note = bannerItems(input)[0]
+  expect(note).toMatchObject({ title: 'You’re reading v30', detail: 'The latest is v32.' })
+  expect(note?.action?.label).toBe('Open latest')
+  note?.action?.onClick?.()
+  expect(input.onBackToCurrent).toHaveBeenCalledOnce()
+  note?.secondary?.onClick?.()
+  expect(input.onCompareOlder).toHaveBeenCalledWith(30)
+})
+
+it('names the version readers see when reading one newer than it', () => {
+  const note = bannerItems({ ...versionInput(), showing: 34 })[0]
+  expect(note).toMatchObject({
+    title: 'You’re reading v34',
+    detail: 'Readers see v32 at the artifact’s link.',
+  })
+  expect(note?.action?.label).toBe('Open v32')
+})
+
+it('shows no version note on the latest version', () => {
+  expect(bannerItems({ ...versionInput(), showing: 32 })).toEqual([])
+})
+
+it('names the version readers see, not “latest”, when an older version is pinned as current', () => {
+  const note = bannerItems({ ...versionInput(), newest: 35 })[0]
+  expect(note).toMatchObject({
+    title: 'You’re reading v30',
+    detail: 'Readers see v32 at the artifact’s link.',
+  })
+  expect(note?.action?.label).toBe('Open v32')
+})

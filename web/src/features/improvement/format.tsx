@@ -13,6 +13,7 @@ import { autopilotOn, HELD_FOR_PEOPLE } from './autopilot'
 import { itemPath } from './paths'
 import type { Domain, ProposalSummary } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -87,6 +88,20 @@ const EVIDENCE_VERBS: Record<string, string> = {
 }
 
 const REVIEWER_KIND = 'reviewer'
+
+const BRIEF_HEADINGS: ReadonlySet<string> = new Set([
+  'What is wrong or missing',
+  'What it should look like',
+  'Who ran into it',
+])
+
+export function statementExcerpt(statement: string | null | undefined): string {
+  const first = (statement ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line && !BRIEF_HEADINGS.has(line))
+  return first ? first.replace(/^- /, '') : ''
+}
 
 export function statusTone(status: string): StatusTone {
   if (status === 'applied' || status === 'verified') return 'ready'
@@ -335,7 +350,7 @@ export function nextStep(
   if (autopilotOn())
     return {
       label: HELD_FOR_PEOPLE,
-      detail: 'Agnes did not decide this one. Read the statement and approve or reject it.',
+      detail: `${currentBrand().full} did not decide this one. Read the statement and approve or reject it.`,
       action: { kind: 'approve', label: 'Approve' },
       obvious: true,
     }

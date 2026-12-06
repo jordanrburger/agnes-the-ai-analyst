@@ -810,6 +810,28 @@ def test_workspace_prompt_teaches_folder_scoping_before_searching():
     assert "capped_no_match" in template
 
 
+def test_every_document_guidance_carrier_teaches_the_research_flow():
+    from pathlib import Path
+
+    carriers = {
+        "rails": agent_profile.DOCUMENT_SEARCH_RAILS,
+        "template": Path("config/claude_md_template.txt").read_text(encoding="utf-8"),
+        "workspace": Path("app/initial_workspace_default/CLAUDE.md").read_text(encoding="utf-8"),
+    }
+    for name, text in carriers.items():
+        for phrase in (
+            "### Research flow for a question that documents answer",
+            "`graph_type_map`",
+            "`glossary_search`",
+            "`ontology_terms`",
+            "also picks passages by meaning",
+            "`indexing`",
+            "`read.arguments`",
+            "never call a statement\n   unsupported and then quote it as support",
+        ):
+            assert phrase in text, (name, phrase)
+
+
 # ---------------------------------------------------------------------------
 # The picker is a THIRD copy of the allowlist, and it is the one a user meets
 # first. Devin Review on #2505: the endpoint began accepting .pptx/.rtf while
@@ -895,15 +917,15 @@ def test_spawn_live_explicit_profile_wins_over_the_default_agents_persona(spawn_
         handle = _fake_handle()
         mgr._provider.spawn = AsyncMock(return_value=handle)
         s = repo.create_session(user_email="u1@x.com", surface=_surface_web(), agent_id=agent_id)
-        mgr._session_profiles[s.id] = "agent-builder"
+        mgr._session_profiles[s.id] = "skill-author"
         mgr._session_profile_contexts[s.id] = "## Session context\n- id: agent-xyz"
         live = await mgr._spawn_live(s)
         try:
             claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
-            assert claude_md.startswith("# Agent builder")
+            assert claude_md.startswith("# Skill Builder")
             assert "You are a specialized persona." not in claude_md
             assert claude_md.rstrip().endswith("- id: agent-xyz")
-            skill = live.session_dir / ".claude" / "skills" / "agnes-agent-builder" / "SKILL.md"
+            skill = live.session_dir / ".claude" / "skills" / "agnes-skill-authoring" / "SKILL.md"
             assert skill.exists()
         finally:
             await mgr.kill(s.id, reason="test_done")
@@ -953,13 +975,13 @@ def test_spawn_live_recalls_a_profile_another_gateway_created(spawn_env):
         # No local dictionaries — as on the other gateway. Only the KV.
         coordination().kv_set(
             mgr._PROFILE_KV_PREFIX + s.id,
-            json.dumps({"profile": "agent-builder", "context": "## Session context\n- id: agent-kv"}),
+            json.dumps({"profile": "skill-author", "context": "## Session context\n- id: agent-kv"}),
             ttl_s=60,
         )
         live = await mgr._spawn_live(s)
         try:
             claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
-            assert claude_md.startswith("# Agent builder")
+            assert claude_md.startswith("# Skill Builder")
             assert claude_md.rstrip().endswith("- id: agent-kv")
         finally:
             await mgr.kill(s.id, reason="test_done")
@@ -978,10 +1000,10 @@ def test_create_session_shares_the_profile_in_the_kv(spawn_env):
 
     mgr, repo = spawn_env
     s = asyncio.run(
-        mgr.create_session(user_email="u1@x.com", surface=Surface.WEB, profile="agent-builder", profile_context="ctx-1")
+        mgr.create_session(user_email="u1@x.com", surface=Surface.WEB, profile="skill-author", profile_context="ctx-1")
     )
     raw = coordination().kv_get(mgr._PROFILE_KV_PREFIX + s.id)
-    assert raw and json.loads(raw) == {"profile": "agent-builder", "context": "ctx-1"}
+    assert raw and json.loads(raw) == {"profile": "skill-author", "context": "ctx-1"}
 
 
 def test_spawn_live_falls_back_to_the_row_when_nothing_is_cached(spawn_env):
@@ -1039,7 +1061,7 @@ def test_a_rebuilt_context_never_takes_the_session_down(spawn_env):
         mgr._provider.spawn = AsyncMock(return_value=handle)
         s = dataclasses.replace(
             repo.create_session(user_email="u1@x.com", surface=_surface_web()),
-            profile="agent-builder",
+            profile="skill-author",
             profile_subject_id="an-agent-that-is-gone",
         )
         mgr._session_profiles.pop(s.id, None)
@@ -1047,7 +1069,7 @@ def test_a_rebuilt_context_never_takes_the_session_down(spawn_env):
         live = await mgr._spawn_live(s)
         try:
             claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
-            assert claude_md.startswith("# Agent builder")
+            assert claude_md.startswith("# Skill Builder")
             assert "## Session context" not in claude_md
         finally:
             await mgr.kill(s.id, reason="test_done")

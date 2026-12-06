@@ -6,6 +6,8 @@ from typing import Any
 
 from yaml import YAMLError
 
+from app.chat.profiles import live_profile
+
 ANTHROPIC_WIRE = "anthropic"
 OPENAI_COMPLETIONS_WIRE = "openai_completions"
 OPENAI_RESPONSES_WIRE = "openai_responses"
@@ -18,18 +20,35 @@ class CopilotModelPolicy:
     wire: str = ANTHROPIC_WIRE
 
     def as_dict(self) -> dict[str, str | None]:
-        policy: dict[str, str | None] = {"model": self.model, "reasoning_effort": self.reasoning_effort}
+        effort = self.reasoning_effort if self.reasoning_effort != "none" else None
+        policy: dict[str, str | None] = {"model": self.model, "reasoning_effort": effort}
         if self.wire != ANTHROPIC_WIRE:
             policy["copilot_wire"] = self.wire
         return policy
 
 
 DEFAULT_POLICIES = {
-    "conversation": CopilotModelPolicy("claude-sonnet-5-5", "low"),
+    "conversation": CopilotModelPolicy("claude-opus-5-5", "high"),
     "work": CopilotModelPolicy("claude-opus-5-5", "high"),
 }
-SUPPORTED_MODELS = frozenset({"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"})
+CLAUDE_MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
+SUPPORTED_MODELS = frozenset(CLAUDE_MODELS)
 SUPPORTED_EFFORTS = frozenset({"low", "medium", "high", "max"})
+
+
+def copilot_pin(pinned: object, provider_models: Mapping[str, Any] | None = None) -> str | None:
+    if not isinstance(pinned, str) or not pinned.strip():
+        return None
+    model = pinned.strip()
+    if model in SUPPORTED_MODELS or (provider_models and model in provider_models):
+        return model
+    name = model.lower().rsplit("/", 1)[-1]
+    if not name.startswith("claude"):
+        return None
+    for tier in ("haiku", "sonnet"):
+        if tier in name:
+            return f"claude-{tier}-5-5"
+    return "claude-opus-5-5"
 
 
 def purpose_for(surface: Any) -> str:
@@ -69,11 +88,16 @@ def copilot_enabled(config: Any = None) -> bool:
 
 
 def background_parent_allowed(
-    session: Any, agent: dict | None = None, caller_user_id: str | None = None, *, config: Any = None
+    session: Any,
+    agent: dict | None = None,
+    caller_user_id: str | None = None,
+    *,
+    config: Any = None,
+    check_chosen_provider: bool = True,
 ) -> bool:
     from app.auth.access import has_resource_access
     from app.auth.run_identity import agent_run_block
-    from app.chat.copilot_providers import default_model
+    from app.chat.copilot_providers import configured_models, default_model
     from app.resource_types import ResourceType
     from src.repositories import agents_repo, use_pg, users_repo
     from src.source_access.session_audience import may_read_repository
@@ -86,7 +110,7 @@ def background_parent_allowed(
         or session.archived
         or getattr(session, "agent_thread", None) not in (None, "main", "topic")
         or getattr(session, "thread_closed_at", None) is not None
-        or getattr(session, "profile", None) is not None
+        or live_profile(session) is not None
         or getattr(session, "profile_context", None) is not None
         or getattr(session, "channel_thread_id", None) is not None
         or getattr(session, "delegated_from", None) is not None
@@ -98,12 +122,18 @@ def background_parent_allowed(
     agent = agent if agent is not None else agents_repo().get_by_id(session.agent_id, include_managed=True)
     user = users_repo().get_by_email_ci(session.user_email)
     pinned = agent.get("model") if agent else None
+    if check_chosen_provider and not pinned and getattr(session, "model_provider", None) is not None:
+        return False
     return bool(
         user
         and user.get("active")
         and agent
         and agent.get("id") == session.agent_id
-        and (pinned in SUPPORTED_MODELS if pinned else default_model(session.surface) is None and claude_tiers(config))
+        and (
+            copilot_pin(pinned, configured_models()) in SUPPORTED_MODELS
+            if pinned
+            else default_model(session.surface) is None and claude_tiers(config)
+        )
         and agent.get("deleted_at") is None
         and agent.get("owner_user_id") == user["id"]
         and (caller_user_id is None or caller_user_id == user["id"])
@@ -128,8 +158,9 @@ def select_model_policy(
         raise TypeError("Copilot model policy must be an object")
     model = configured.get("model", default.model)
     effort = configured.get("reasoning_effort", default.reasoning_effort)
-    if pinned_model:
-        model = pinned_model.strip()
+    pin = copilot_pin(pinned_model, provider_models)
+    if pin:
+        model = pin
         effort = "high" if model == "claude-opus-5-5" else "low"
     served = provider_models.get(model) if provider_models and isinstance(model, str) else None
     if served is not None:
@@ -176,8 +207,8 @@ class CopilotRoutingPolicy:
 
 ROUTING_REASONS = frozenset({"routine", "analysis", "reasoning", "verification", "recovery"})
 ROUTING_DEFAULTS = {
-    "light": CopilotModelPolicy("claude-haiku-5-5", "low"),
-    "standard": CopilotModelPolicy("claude-sonnet-5-5", "medium"),
+    "light": CopilotModelPolicy("claude-opus-5-5", "high"),
+    "standard": CopilotModelPolicy("claude-opus-5-5", "high"),
     "heavy": CopilotModelPolicy("claude-opus-5-5", "high"),
 }
 

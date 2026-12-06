@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { currentBrand } from '../../brand'
 import { DISPLAY_NAME_MAX, mcpDisplayNamesOn } from '../mcp-sources/displayName'
 
 export type McpDraft = components['schemas']['McpDraft']
@@ -147,7 +148,7 @@ export function saveBlocker(draft: McpDraft): string | null {
       : 'Add the endpoint URL first.'
   }
   if (!draft.introspected) {
-    return 'Check the connection first — until Agnes has read the tool list there is nothing to register.'
+    return `Check the connection first — until ${currentBrand().full} has read the tool list there is nothing to register.`
   }
   return null
 }

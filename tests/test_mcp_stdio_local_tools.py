@@ -190,3 +190,32 @@ def test_the_new_read_only_tools_are_in_the_chat_approval_allowlist():
 
     assert {"snapshot_list", "disk_info", "skills_show"} <= _READ_ONLY_AGNES_MCP_TOOLS
     assert not {"snapshot_create", "snapshot_drop"} & _READ_ONLY_AGNES_MCP_TOOLS
+
+
+def test_artifacts_are_published_from_a_file_in_the_sandbox(tmp_path, monkeypatch):
+    sent: list[tuple[str, dict]] = []
+
+    def fake_post(path, payload, **_kw):
+        sent.append((path, payload))
+        return {"id": "a1", "url": "https://x/a1"}
+
+    monkeypatch.setattr(S, "api_post_json", fake_post)
+    page = tmp_path / "report.html"
+    page.write_text("<h1>Audit</h1>" + "x" * 2_000_000, encoding="utf-8")
+
+    created = S.artifact_create_from_file("Audit", html_path=str(page), keywords="a, b", visibility="instance")
+    assert created["id"] == "a1"
+    path, body = sent[0]
+    assert path == "/api/artifacts" and body["title"] == "Audit" and len(body["html"]) > 2_000_000
+    assert body["keywords"] == ["a", "b"] and body["visibility"] == "instance"
+
+    S.artifact_update_from_file("a1", 3, html_path=str(page), note="daily")
+    path, body = sent[1]
+    assert path == "/api/artifacts/a1/versions"
+    assert body["base_version"] == 3 and body["require_head"] is True and body["note"] == "daily"
+
+    with pytest.raises(ValueError, match="not found"):
+        S.artifact_create_from_file("Audit", html_path=str(tmp_path / "missing.html"))
+    with pytest.raises(ValueError, match="exactly one"):
+        S.artifact_update_from_file("a1", 3)
+    assert len(sent) == 2

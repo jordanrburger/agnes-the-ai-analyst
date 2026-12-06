@@ -30,7 +30,6 @@ import {
   itemPath,
   proposalPath,
   reviewRoles,
-  teamHintOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
 import { reviewFacets } from '../../../../features/improvement/review-facets'
@@ -77,6 +76,7 @@ import type {
   RetargetBody,
   StatementEditBody,
 } from '../../../../features/improvement/types'
+import { useValidatedSearch } from '../../../../useValidatedSearch'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
   validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
@@ -112,7 +112,7 @@ const decisionMessage = (
 
 function ProposalRoute() {
   const { proposal_id } = Route.useParams()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const requests = useMemo(() => decisionRequestsApi(api), [api])
@@ -166,7 +166,7 @@ function ProposalRoute() {
     enabled: dialog === 'merge',
   })
   const isAdmin = bootstrap.user.is_admin
-  const checksLead = !autopilotOn(bootstrap) && bootstrap.switches?.learned_check_results === true
+  const checksLead = !autopilotOn(bootstrap)
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
@@ -410,12 +410,7 @@ function ProposalRoute() {
           settle: conflict ? settleSection(p, conflict, forms, settle) : null,
         })
       }
-      aside={(p) =>
-        proposalAside(p, domains.data ?? [], {
-          skillApply: handlers.skillApply,
-          showHint: teamHintOn(bootstrap),
-        })
-      }
+      aside={(p) => proposalAside(p, domains.data ?? [], { skillApply: handlers.skillApply })}
       loading="Loading proposal"
       failed={<LoadFailed what="this proposal" query={proposal} />}
       notFound={<StateView state="not_found" message="This proposal no longer exists." />}

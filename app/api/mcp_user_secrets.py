@@ -27,6 +27,8 @@ an arbitrary source with the owner's credential, sidestepping the agent's
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -36,6 +38,7 @@ from app.auth.dependencies import get_current_user
 from app.chat.session_principal_guard import deny_principal
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
+from src.mcp_source_update import McpSourceChanged, McpSourceGone, require_unchanged_source, run_source_write
 from src.repositories import mcp_sources_repo, per_user_secrets_repo
 
 logger = logging.getLogger(__name__)
@@ -91,6 +94,16 @@ def _require_source_grant(source_id: str, user: dict) -> None:
         raise HTTPException(status_code=403, detail="not_granted")
 
 
+def _source_row(source_id: str) -> dict | None:
+    return mcp_sources_repo().get(source_id)
+
+
+def _store_my_secret(source: dict, user_id: str, value: str) -> None:
+    per_user_secrets_repo().upsert(
+        source["id"], user_id, value, accept_source=functools.partial(require_unchanged_source, source)
+    )
+
+
 @router.put("/{source_id}/my-secret", status_code=204)
 async def set_my_secret(
     source_id: str,
@@ -102,15 +115,23 @@ async def set_my_secret(
     The value is Fernet-encrypted at rest in ``mcp_user_secrets`` using
     the same vault key as the shared secrets table; if you wonder where
     your token lives, it's in there. Cleartext is never returned.
+
+    Answers ``409 mcp_source_changed`` when the source's address or sign-in
+    method changed while the secret was being saved; nothing is stored.
     """
     deny_principal(user)
     if not body.value:
         raise HTTPException(status_code=400, detail="secret value required")
-    if not mcp_sources_repo().get(source_id):
+    source = await asyncio.to_thread(_source_row, source_id)
+    if not source:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     _require_source_grant(source_id, user)
     try:
-        per_user_secrets_repo().upsert(source_id, user["id"], body.value)
+        await run_source_write(_store_my_secret, source, user["id"], body.value)
+    except McpSourceGone as exc:
+        raise HTTPException(status_code=404, detail="mcp_source_not_found") from exc
+    except McpSourceChanged as exc:
+        raise HTTPException(status_code=409, detail="mcp_source_changed") from exc
     except VaultKeyNotConfiguredError as exc:
         raise HTTPException(
             status_code=409,
@@ -145,6 +166,9 @@ async def delete_my_secret(
         if not per_user_secrets_repo().has(source_id, user["id"]):
             raise
     per_user_secrets_repo().delete(source_id, user["id"])
+    from src.artifacts.prepared_numbers import source_disconnected
+
+    await asyncio.to_thread(source_disconnected, str(user["id"]), source_id)
     log_safe(
         user_id=user["id"],
         action="mcp_user_secret.clear",

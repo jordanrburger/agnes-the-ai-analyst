@@ -713,11 +713,10 @@ def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str, passage_
 <h1>Sign in to read this artifact</h1>
 <p>This artifact is shared with signed-in members of this Agnes instance.</p>
 <a class="btn btn-primary btn-wide" href="{html.escape(sign_in_url, quote=True)}">Sign in</a>
-{_gate_script(share_id, sign_in_url, passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>""",
-        head_prefix=ai_head_snippet(share_id),
+        head_prefix=ai_head_snippet(share_id) + _gate_script(share_id, sign_in_url, passage_cookie) + "\n",
     )
 
 
@@ -915,6 +914,90 @@ def space_reader_script_tag(
         else ""
     )
     return header + '<script src="/_static/space-reader.js"' + attrs + "></script>"
+
+
+def confluence_page_missing(original_url: str | None) -> str:
+    link = (
+        f'<p><a class="btn btn-wide" href="{html.escape(original_url, quote=True)}">Open the original page</a></p>'
+        if original_url
+        else ""
+    )
+    return _page(
+        "Page not imported",
+        _CONTROLS_CSS + _UNLOCK_CSS,
+        f"""<div class="gate">
+<div class="rule">not imported</div>
+<div class="card">
+<h1>This page is not available here</h1>
+<p>It was not imported here, or you do not have access to it.</p>
+{link}
+</div>
+</div>""",
+    )
+
+
+_PAGE_TREE_CSS = """
+.pubtree { position: fixed; z-index: 20; left: 0; top: 0; bottom: 0; box-sizing: border-box; width: 17rem; overflow: auto; padding: .75rem .5rem; background: var(--pubspace-panel, #ffffff); color: var(--pubspace-ink, #1a2a3d); border-right: 1px solid var(--pubspace-line, #d8e0ea); font: 500 .8125rem/1.4 system-ui, sans-serif; }
+.pubtree > summary { display: none; }
+.pubtree ul { list-style: none; margin: 0; padding: 0 0 0 .9rem; }
+.pubtree > ul { padding-left: 0; }
+.pubtree summary { cursor: pointer; }
+.pubtree a { display: inline-block; min-height: 28px; box-sizing: border-box; padding: .2rem .25rem; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.pubtree a:hover { text-decoration: underline; }
+.pubtree a[aria-current="page"] { font-weight: 700; text-decoration: underline; }
+.pubtree a:focus-visible, .pubtree summary:focus-visible { outline: 3px solid var(--pubspace-focus, #315bcc); outline-offset: 2px; }
+.pubtree-more { margin: .5rem .25rem 0; }
+html:has(.pubtree) body { margin-left: 17rem; }
+@media (max-width: 999px) {
+  html:has(.pubtree) body { margin-left: 0; }
+  .pubtree { top: auto; bottom: .75rem; left: .75rem; width: auto; max-width: calc(100vw - 1.5rem); max-height: 70vh; padding: 0; border: 1px solid var(--pubspace-line, #d8e0ea); border-radius: 8px; }
+  .pubtree > summary { display: block; padding: .6rem .9rem; min-height: 44px; box-sizing: border-box; font-weight: 600; }
+  .pubtree[open] > ul, .pubtree[open] > .pubtree-more { padding: 0 .75rem .75rem; }
+}
+html.agnes-presenting .pubtree { display: none; }
+@media print { .pubtree { display: none; } html:has(.pubtree) body { margin-left: 0; } }
+@media (prefers-color-scheme: dark) {
+  .pubtree { background: var(--pubspace-panel-dark, #121a24); color: var(--pubspace-ink-dark, #e5ecf5); border-color: var(--pubspace-line-dark, #4a5a6e); }
+}
+"""
+
+
+def page_tree_sidebar(nodes: list[dict], current: str | None, *, more_url: str | None = None) -> str:
+    by_id = {node["id"]: node for node in nodes}
+    children: dict[str | None, list[dict]] = {}
+    for node in nodes:
+        children.setdefault(node["parent"], []).append(node)
+    expanded: set[str] = set()
+    cursor = current if current in by_id else None
+    while cursor is not None and cursor not in expanded:
+        expanded.add(cursor)
+        cursor = by_id[cursor]["parent"]
+    full = more_url is None
+
+    def link(node: dict) -> str:
+        mark = ' aria-current="page"' if node["id"] == current else ""
+        return f'<a href="{html.escape(node["url"], quote=True)}"{mark}>{html.escape(node["title"])}</a>'
+
+    def render(node: dict) -> str:
+        kids = children.get(node["id"], [])
+        if not kids or not (full or node["id"] in expanded):
+            return f"<li>{link(node)}</li>"
+        opened = " open" if node["id"] in expanded else ""
+        inner = "".join(render(kid) for kid in kids)
+        return f"<li><details{opened}><summary>{link(node)}</summary><ul>{inner}</ul></details></li>"
+
+    items = "".join(render(root) for root in children.get(None, []))
+    more = (
+        f'<p class="pubtree-more"><a href="{html.escape(more_url, quote=True)}">More pages</a></p>' if more_url else ""
+    )
+    return (
+        f"<style>{_PAGE_TREE_CSS}</style>"
+        '<details class="pubtree" data-agnes-chrome="" open>'
+        "<summary>Pages</summary>"
+        f'<ul aria-label="Pages">{items}</ul>{more}</details>'
+        "<script>(function(){var t=document.querySelector('.pubtree');"
+        "if(t&&window.matchMedia&&window.matchMedia('(max-width: 999px)').matches){t.open=false;}})();</script>"
+    )
 
 
 def reader_document_list(
@@ -1319,6 +1402,9 @@ def _html_attr(name: str, value: str) -> str:
     return " " + name + '="' + html.escape(value, quote=True) + '"'
 
 
+STATUS_NONE = "none"
+
+
 def status_bar_script_tag(
     *,
     status: str,
@@ -1584,6 +1670,59 @@ def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: 
     )
 
 
+def prepared_numbers_consent_page(
+    share_id: str, *, csrf_token: str, state: dict, done: bool = False, error: str | None = None
+) -> str:
+    from app.instance_config import get_instance_brand_short
+
+    brand = get_instance_brand_short()
+    on = bool(state.get("consent")) and state.get("state") != "needs_reconsent"
+    explain = (
+        f"{brand} will keep your numbers for this report encrypted and compute them again each working-day "
+        "morning with your own sign-in, also while you are away. It hands them only to you: to no colleague, "
+        "author, admin or agent. Switching off deletes the kept numbers at once."
+    )
+    if error:
+        title = "Your numbers are not kept"
+        body = f"<p>{html.escape(error)}</p>"
+    elif done:
+        title = "Your numbers are kept ready" if on else "Your numbers are no longer kept"
+        body = "<p>You can close this tab and reload the report.</p>"
+    else:
+        action = html.escape("/p/" + quote(share_id, safe="") + "/prepared/consent", quote=True)
+        field = _csrf_field(csrf_token)
+        if on:
+            title = "Stop keeping your numbers ready?"
+            form = f"""<form method="post" action="{action}">
+{field}
+<input type="hidden" name="choice" value="off">
+<button type="submit" class="btn btn-wide">Stop and delete my kept numbers</button>
+</form>"""
+        else:
+            title = (
+                "This report changed. Keep your numbers ready?"
+                if state.get("state") == "needs_reconsent"
+                else "Keep your numbers ready?"
+            )
+            form = f"""<form method="post" action="{action}">
+{field}
+<input type="hidden" name="choice" value="on">
+<button type="submit" class="btn btn-primary btn-wide">Keep my numbers ready</button>
+</form>"""
+        body = f"<p>{html.escape(explain)}</p>\n{form}"
+    return _gate_page(
+        title,
+        "",
+        f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
 def _guest_path(share_id: str, tail: str = "") -> str:
     return "/p/" + quote(share_id, safe="") + "/guest" + tail
 
@@ -1754,6 +1893,31 @@ def version_watch_script_tag(
 
 _DRAFT_LOAD = re.compile(r"[0-9a-f]{32}")
 
+_DATA_STARTER = (
+    "(function(){var s=document.currentScript;if(!s||typeof fetch!=='function'){return;}"
+    "var share=s.getAttribute('data-share')||'';if(!share){return;}"
+    "var token=s.getAttribute('data-token')||'';"
+    "function ask(url,runtime){var h={'Accept':'application/json'};"
+    "if(token){h.Authorization='Bearer '+token;}if(runtime){h['X-Agnes-Runtime']='1';}"
+    "var p=fetch(url,{method:'GET',headers:h,credentials:'omit',cache:'no-store'});"
+    "p.catch(function(){});return p;}"
+    "var at='/p/'+encodeURIComponent(share);"
+    "window.__agnesDataStart={share:share,token:token,data:ask(at+'/data',true),"
+    "prepared:token&&s.getAttribute('data-prepared')==='1'?ask(at+'/prepared',false):null};})();"
+)
+
+
+def live_data_starter_tag(share_id: str, token: str, *, prepared: bool = False) -> str:
+    return (
+        "<script"
+        f' data-share="{html.escape(share_id, quote=True)}"'
+        + (f' data-token="{html.escape(token, quote=True)}"' if token else "")
+        + (' data-prepared="1"' if prepared and token else "")
+        + ">"
+        + _DATA_STARTER
+        + "</script>"
+    )
+
 
 def live_data_script_tag(
     share_id: str,
@@ -1765,6 +1929,7 @@ def live_data_script_tag(
     version: int | None = None,
     screen: bool = False,
     draft_load: str = "",
+    prepared: bool = False,
 ) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1792,6 +1957,7 @@ def live_data_script_tag(
         + (' data-form-responses="1"' if form_responses else "")
         + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
         + (' data-screen="1"' if screen else "")
+        + (' data-prepared="1"' if prepared and token else "")
         + (_html_attr("data-draft-load", draft_load) if form_responses and _DRAFT_LOAD.fullmatch(draft_load) else "")
         + "></script>"
     )
@@ -2145,7 +2311,9 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
         ]
         missing = verification.get("missing_columns")
         if missing:
-            origin.append(("Input columns missing in every row", html.escape(", ".join(missing_columns.qualified(missing)))))
+            origin.append(
+                ("Input columns missing in every row", html.escape(", ".join(missing_columns.qualified(missing))))
+            )
         if verification.get("locked"):
             behind = verification.get("behind")
             lock = "Locked to an earlier version" if behind else "Locked to this version"

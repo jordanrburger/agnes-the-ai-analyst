@@ -407,6 +407,16 @@ def _record_refresh_reuse(client_id: str, token: str) -> None:
     )
 
 
+def issued_access_token_digest_is_live(token_digest: str) -> bool:
+    from app.auth.public_url import canonical_mcp_resource
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token_by_hash(token_digest)
+    return (
+        row is not None and _access_token_row_is_live(row) and canonical_mcp_resource(row.get("resource")) is not None
+    )
+
+
 def issued_access_token(token: str) -> AccessToken | None:
     from src.repositories import oauth_clients_repo
 
@@ -833,7 +843,7 @@ async def _consent_page(request: Request) -> Response:
         return _finished_or_expired_response(pending)
 
     # Check if the user is logged in (Agnes session cookie / header).
-    user = _get_session_user(request)
+    user = await run_in_threadpool(_get_session_user, request)
     if user is None:
         # Not logged in — redirect to Google/email login then come back.
         login_url = _login_url(request, pending)
@@ -881,7 +891,7 @@ async def _consent_submit(request: Request) -> Response:
     # Both outcomes are the user's decision about their own pending
     # authorization, and deny is now destructive (it burns the link), so the
     # session check covers the whole branch — not just allow.
-    user = _get_session_user(request)
+    user = await run_in_threadpool(_get_session_user, request)
     if user is None:
         return HTMLResponse("<h2>Not authenticated.</h2>", status_code=401)
 

@@ -280,7 +280,7 @@ def mint_token(
     scope: list[str] = typer.Option(
         [],
         "--scope",
-        help="Token scope the token is limited to, repeatable: read:data or directory-import:<source>",
+        help="Token scope the token is limited to, repeatable: read:data, read:instance-mirror or directory-import:<source>",
     ),
     raw: bool = typer.Option(False, "--raw", help="Print only the raw token (for CI)"),
 ):

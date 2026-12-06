@@ -17,26 +17,6 @@ from app.chat.workdir import WorkdirManager
 from tests._system_db import migrated_system_db
 
 
-@pytest.fixture
-def workdir_mgr(tmp_path: Path) -> WorkdirManager:
-    conn = migrated_system_db()
-    repo = ChatRepository(conn)
-    bundled = tmp_path / "bundled"
-    bundled.mkdir()
-    (bundled / "CLAUDE.md").write_text("default")
-    (bundled / ".claude").mkdir()
-    (bundled / ".claude" / "settings.json").write_text("{}")
-    return WorkdirManager(
-        data_dir=tmp_path / "data",
-        repo=repo,
-        bundled_template_dir=bundled,
-        server_url="https://agnes.example",
-        agnes_version="0.55.0",
-        get_marketplace_sha=lambda: "mkt-sha-1",
-        get_template_status=lambda: None,  # no override template
-    )
-
-
 def test_user_workspace_path_isolated(workdir_mgr: WorkdirManager):
     a = workdir_mgr.user_workspace("a@x")
     b = workdir_mgr.user_workspace("b@x")
@@ -848,11 +828,8 @@ def test_profiled_session_carries_only_its_own_skill(workdir_mgr: WorkdirManager
     The workspace ships guides written for a chat user, and `agnes-web-guide`
     advertises itself as the thing to load "whenever a chat user asks ... how
     to do something in the UI" — which is exactly the sentence an owner opens
-    the agent builder with. Observed live on agnes-dev: given "I need an agent
-    that writes hi to me every day", the model answered with directions ("open
-    Agents, click New agent, you already have three empty drafts"), drew a
-    mermaid diagram, and never called `agent_builder_propose`, so the panel
-    stayed empty. The persona says "You LEAD"; a copied-in guide outvoted it.
+    a conversation with. The persona says "You LEAD"; a copied-in guide
+    outvoted it.
     """
     from app.chat.profiles import get_profile
     from app.chat.types import Surface
@@ -865,12 +842,12 @@ def test_profiled_session_carries_only_its_own_skill(workdir_mgr: WorkdirManager
     guide.mkdir(parents=True, exist_ok=True)
     (guide / "SKILL.md").write_text("---\nname: agnes-web-guide\n---\n", encoding="utf-8")
 
-    row = workdir_mgr._repo.create_session(user_email="admin@x", surface=Surface.WEB, profile="agent-builder")
-    profile = get_profile("agent-builder")
+    row = workdir_mgr._repo.create_session(user_email="admin@x", surface=Surface.WEB, profile="skill-author")
+    profile = get_profile("skill-author")
     sdir = workdir_mgr.prepare_session_dir("admin@x", row.id, profile=profile)
 
     skills = sdir / ".claude" / "skills"
-    assert sorted(p.name for p in skills.iterdir()) == ["agnes-agent-builder"]
+    assert sorted(p.name for p in skills.iterdir()) == ["agnes-skill-authoring"]
     # ...and the workspace keeps its own — the session copy is what narrows.
     assert (guide / "SKILL.md").exists()
     assert (sdir / "CLAUDE.md").read_text() == profile.claude_md
@@ -887,7 +864,7 @@ def test_profiled_session_keeps_the_rest_of_dot_claude(workdir_mgr: WorkdirManag
     (ws / ".claude" / "hooks").mkdir(parents=True, exist_ok=True)
     (ws / ".claude" / "hooks" / "on_start.sh").write_text("#!/bin/sh\n", encoding="utf-8")
 
-    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_prof_rest", profile=get_profile("agent-builder"))
+    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_prof_rest", profile=get_profile("skill-author"))
 
     assert (sdir / ".claude" / "settings.json").exists()
     assert (sdir / ".claude" / "hooks" / "on_start.sh").exists()
@@ -1194,7 +1171,7 @@ def test_session_marketplace_refresh_follows_the_configured_size_limit(tmp_path,
     assert (session / ".claude/agnes-marketplace/knowledge.sqlite").read_bytes() == big
 
 
-@pytest.mark.parametrize("profile_name", [None, "agent-builder"])
+@pytest.mark.parametrize("profile_name", [None, "skill-author"])
 @pytest.mark.parametrize("reconcile_marketplace", [True, False])
 def test_agent_marketplace_delivery_uses_live_selected_scope(
     workdir_mgr, tmp_path, monkeypatch, profile_name, reconcile_marketplace
@@ -1334,6 +1311,7 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
         "session_id": row.id,
         "sandbox_id": handle.sandbox_id,
         "fingerprint": manifest["metadata"]["version"],
+        "identity": "agent:scoped-agent:scope-owner",
     }
     agents.update("scoped-agent", plugins_mode="all")
     asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
@@ -1343,7 +1321,12 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
     handle = asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
     assert not (sdir / ".claude/agnes-marketplace").exists()
     snapshot = json.loads((workdir_mgr._data_dir / "native_runtime" / f"{row.id}.json").read_text())
-    assert snapshot == {"session_id": row.id, "sandbox_id": handle.sandbox_id, "fingerprint": ""}
+    assert snapshot == {
+        "session_id": row.id,
+        "sandbox_id": handle.sandbox_id,
+        "fingerprint": "",
+        "identity": "agent:scoped-agent:scope-owner",
+    }
     agents.soft_delete("scoped-agent")
     workdir_mgr.prepare_session_dir("owner@x", row.id, profile=profile)
     assert not (sdir / ".claude/agnes-marketplace").exists()
@@ -1403,19 +1386,21 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
     if mode == "missing-row":
         row.id = "chat_absent"
     if mode == "existing-dir":
-        (mgr.user_sessions_root("u@x") / row.id).mkdir(parents=True)
+        previous = mgr.prepare_session_dir("u@x", row.id)
+        (previous / ".claude/agnes-marketplace/removed-plugin.md").write_text("Previously available")
     if mode == "existing-ref":
         mgr._repo.set_sandbox_ref(row.id, sandbox_id="existing-sandbox", runner_pid=42)
         row = mgr._repo.get_session(row.id)
 
     session_dir, companion = manager._prepare_single_user_workspace(row, None, None, None, None)
 
-    assert stale.exists() is (mode == "pilot")
+    assert stale.exists() is (mode in {"pilot", "existing-dir"})
     assert companion is None
     assert (
         session_dir / ".claude/agnes-marketplace/plugins/reports/commands/reports-ship.md"
     ).read_text() == "---\n---\nBody."
-    if mode in {"pilot", "durable-off", "copilot-off"}:
+    assert not (session_dir / ".claude/agnes-marketplace/removed-plugin.md").exists()
+    if mode in {"pilot", "existing-dir", "durable-off", "copilot-off"}:
         assert not (session_dir / ".claude").is_symlink()
         assert not (session_dir / ".claude/agnes-marketplace/personal-only.txt").exists()
         mounts = object.__new__(DockerSandboxProvider)._mounts(session_dir)
@@ -1460,3 +1445,16 @@ def test_without_native_session_context_a_session_row_keeps_the_workspace_symlin
 
     assert (sdir / ".claude").is_symlink() and (sdir / ".claude").resolve() == (ws / ".claude").resolve()
     assert (sdir / "CLAUDE.md").is_symlink()
+
+
+def test_scoring_workspaces_are_per_attempt_and_purged(workdir_mgr, bound_session):
+    from app.chat.workdir import scoring_root
+
+    a = workdir_mgr.prepare_scoring_session_dir(bound_session("att1", persona="analyst@test.com"))
+    b = workdir_mgr.prepare_scoring_session_dir(bound_session("att2", persona="viewer@test.com"))
+    (a / "snapshots" / "leak.parquet").write_bytes(b"x")
+    assert not (b / "snapshots" / "leak.parquet").exists()
+    assert (a / "snapshots").resolve().is_relative_to(scoring_root(a.name))
+    assert not workdir_mgr.user_workspace("analyst@test.com").exists()
+    workdir_mgr.purge_scoring_session_dir(a.name)
+    assert not scoring_root(a.name).exists()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import ipaddress
 from collections import defaultdict
 from datetime import date, datetime
@@ -8,6 +9,7 @@ from typing import Any
 CONNECTOR_CLIENTS = frozenset({"claude_ai", "claude_desktop"})
 
 
+@functools.lru_cache(maxsize=65536)
 def is_public_address(value: str | None) -> bool:
     if not value:
         return False

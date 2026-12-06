@@ -1,7 +1,7 @@
 ---
 title: Skills and plugins
 summary: Find, add and build the skills, plugins and agent templates that teach {{ brand }} how your team works.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 20
 ---
 
@@ -33,7 +33,6 @@ your organization), **You**, or the person who shared it. Organization and Verif
 ones are listed first. An item's page shows the same mark beside its name. Data,
 files and memory stay in the [Library](/library). (Some instances call this page
 Marketplace in the navigation; it is the same page, at [/marketplace](/marketplace).)
-Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.
 - Open **Filter** and choose **Agents use it**: **Not added** shows what you
@@ -81,6 +80,7 @@ Once something is in your stack, it follows you:
   A hook can stop a tool call or add context, but it cannot approve one: a call
   that needs your approval still shows the approval card. Its hooks for other
   events are not loaded there.
+  A plugin you add or remove during a chat applies in a new conversation.
 - **Claude Code.** If you use {{ brand }} in Claude Code (see
   [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)),
   your stack is delivered there as a plugin marketplace and kept up to date
@@ -241,6 +241,13 @@ agnes store upload skill ./my-skill.zip  # publish a skill folder with supportin
 agnes store status <id> --wait           # follow the review; a blocked one lists what to fix
 agnes store mine                         # download a copy of what you have published
 ```
+
+To back up Store items, use `agnes admin store pull --out backup.zip`.
+An admin can restore the ZIP with `agnes admin store push backup.zip`.
+A bundle can contain up to 10,000 ZIP members, including its manifest. Restore
+also requires the ZIP to be at most 200 MiB both compressed and unpacked.
+Use `--type`, `--category`, `--owner` or `--search` to back up smaller
+selections as separate ZIPs.
 
 ## Writing a good skill
 

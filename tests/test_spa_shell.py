@@ -713,7 +713,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     from app import switches
 
     real = switches.switch_value
-    off = {"quiet_telemetry", "telemetry_health", "diagram_full_screen", "semantic_source_vault_token"}
+    off = {"quiet_telemetry", "telemetry_health", "diagram_full_screen", "brain_score", "simple_agents_list"}
     monkeypatch.setattr(switches, "switch_value", lambda name: False if name in off else real(name))
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
@@ -859,7 +859,7 @@ def test_build_bootstrap_says_when_the_instance_has_its_own_logo(monkeypatch: py
 def test_settings_page_data_names_the_personal_agent_page() -> None:
     from app.api import page_data
 
-    assert page_data.settings_page_data(None, PLAIN_USER)["personal_agent_href"] == "/me/personal-agent"
+    assert page_data.settings_page_data(None, PLAIN_USER)["personal_agent_href"] == "/me/artifact-updates"
 
 
 def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane(shared_app) -> None:
@@ -922,6 +922,8 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "apps": False,
         "viewer": False,
         "metric_governance": False,
+        "status_enabled": True,
+        "brain_available": True,
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")
     assert response.status_code == 200
@@ -969,12 +971,10 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
 
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
-    monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
     monkeypatch.setattr(spa, "_home_focus_enabled", lambda *_: False)
     assert page_data.home_page_data(PLAIN_USER) == {
         "artifacts": False,
         "agents": True,
-        "guided_add": False,
         "monitored_indicators": False,
         "focus": False,
     }
@@ -1334,6 +1334,62 @@ def _bootstrap(response) -> dict | None:
     return json.loads(match.group(1)) if match else None
 
 
+def test_admin_waiting_badges_are_resolved_where_the_rail_displays_them(seeded_app, monkeypatch) -> None:
+    import app.api.admin_dashboard as dashboard_api
+    from app.services import admin_dashboard
+    from app.web.admin_signals import Signal, ZONE_NEEDS_YOU
+
+    item = "/admin/agents/requests"
+    signals = [
+        admin_dashboard.ResolvedSignal(
+            "agent_share_requests", "Agent shares to approve", ZONE_NEEDS_YOU, "action", Signal(2, item, "")
+        )
+    ]
+    calls = []
+
+    def resolve():
+        calls.append(True)
+        return signals
+
+    monkeypatch.setattr(admin_dashboard, "resolve_waiting_decisions", resolve)
+    monkeypatch.setattr(dashboard_api, "resolve_needs_you", lambda: signals)
+    monkeypatch.setattr("app.instance_config.get_home_dashboard_enabled", lambda request=None: True)
+    client = seeded_app["client"]
+    admin = {"authorization": f"Bearer {seeded_app['admin_token']}", "accept": "text/html"}
+    member = {"authorization": f"Bearer {seeded_app['analyst_token']}", "accept": "text/html"}
+
+    for path in ("/dashboard", "/agents", "/inbox", "/admin/data-packages/new"):
+        response = client.get(path, headers=admin, follow_redirects=False)
+        assert response.status_code == 200
+        boot = _bootstrap(response)
+        assert boot is not None
+        nav = boot["nav"]["admin"]
+        assert nav["attention_pending"] is True
+        assert nav["attention"] == nav["hints"] == {}
+        assert "document_nav;dur=" in response.headers["Server-Timing"]
+        assert "document_shell_cpu;dur=" in response.headers["Server-Timing"]
+    assert calls == []
+
+    overview = client.get("/api/admin/dashboard/overview", headers=admin).json()["rail_waiting"]
+    assert overview["attention"]["/admin/agents"] == 2
+    for path in ("/admin", "/inbox?from=admin", "/admin/data-packages/new?from=admin"):
+        response = client.get(path, headers=admin, follow_redirects=False)
+        assert response.status_code == 200
+        boot = _bootstrap(response)
+        assert boot is not None
+        nav = boot["nav"]["admin"]
+        assert nav["attention_pending"] is False
+        assert {k: nav[k] for k in ("attention", "hints")} == overview
+    assert len(calls) == 3
+
+    assert client.get("/api/admin/dashboard/overview", headers=member).status_code == 403
+    response = client.get("/dashboard", headers=member, follow_redirects=False)
+    boot = _bootstrap(response)
+    assert boot is not None
+    assert boot["nav"]["admin"] is None
+    assert "Server-Timing" not in response.headers
+
+
 class TestFlippedAdminChatOnTheRealApp:
     def _get(self, seeded_app, accept: str):
         return seeded_app["client"].get(
@@ -1671,9 +1727,8 @@ def test_support_parts_drop_malformed_links(monkeypatch: pytest.MonkeyPatch, hre
     [
         ("/agents/b93e4027", "/agents?open=b93e4027"),
         ("/agents/close-checker?view=attention", "/agents?open=close-checker&view=attention"),
-        ("/agents/templates", "/agents?view=templates"),
-        ("/agents/templates/tpl_42", "/agents?view=templates&tpl=tpl_42"),
-        ("/agents/templates?category=finance", "/agents?view=templates&category=finance"),
+        ("/agents/templates", "/agents"),
+        ("/agents/templates/tpl_42", "/agents"),
     ],
 )
 def test_an_agent_address_opens_it_beside_the_list(shared_app, path: str, target: str) -> None:
@@ -1682,7 +1737,7 @@ def test_an_agent_address_opens_it_beside_the_list(shared_app, path: str, target
     assert r.headers["location"] == target
 
 
-@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", True), ("/agents/schedules", True)])
+@pytest.mark.parametrize(("path", "is_spa"), [("/agents/schedules", True)])
 def test_the_agents_sub_pages_are_not_agent_addresses(seeded_app_fresh, path: str, is_spa: bool) -> None:
     token = seeded_app_fresh["analyst_token"]
     r = seeded_app_fresh["client"].get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
@@ -1705,7 +1760,9 @@ def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None
     r = get(default["id"])
     assert r.status_code == 302
     assert r.headers["location"] == "/chat"
-    assert get("named-agent").status_code == 200
+    named = get("named-agent")
+    assert named.status_code == 302
+    assert named.headers["location"] == "/agents?open=named-agent"
 
 
 @pytest.mark.parametrize(("focus", "expected"), [(True, "home"), (False, "home-classic")])
@@ -1725,3 +1782,42 @@ def test_page_skeleton_matches_the_home_layout_in_use(
     monkeypatch.setattr(spa, "PAGE_SKELETON_PATH", skeletons)
     monkeypatch.setattr(spa, "_home_focus_enabled", lambda *_: focus)
     assert str(spa.page_skeleton("/dashboard")) == expected
+
+
+@pytest.mark.parametrize(("viewer", "expected"), [(True, "viewer"), (False, "detail")])
+def test_page_skeleton_matches_the_artifact_page_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, viewer: bool, expected: str
+) -> None:
+    skeletons = tmp_path / "page-skeleton.json"
+    skeletons.write_text(
+        json.dumps(
+            {
+                "routes": {"/artifacts/$artifact_id": "artifact"},
+                "kinds": {"page": "page", "viewer": "viewer", "detail": "detail"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(spa, "PAGE_SKELETON_PATH", skeletons)
+    monkeypatch.setattr(spa, "get_artifact_viewer_enabled", lambda: viewer)
+    assert str(spa.page_skeleton("/artifacts/{artifact_id}")) == expected
+
+
+def test_builder_links_open_the_agent_chat(seeded_app) -> None:
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="retired-agent", owner_user_id="analyst1", name="Named", slug="retired-agent")
+    token = seeded_app["analyst_token"]
+
+    def location(path: str) -> str | None:
+        r = seeded_app["client"].get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
+        return r.headers.get("location") if r.status_code in (302, 303, 307) else None
+
+    old = "/agents/build?open=retired-agent&section=schedules&schedule=s1"
+    assert location(old) == "/agents?open=retired-agent&edit=s1"
+    assert location("/agents/build?open=retired-agent&ask=Raise%20my%20budget") == (
+        "/agents?open=retired-agent&ask=Raise+my+budget"
+    )
+    assert location("/agents/build?template=builtin%3Aweekly-kpi-digest") == "/agents"
+    assert location("/agents/build?new=1") == "/agents"
+    assert location("/agents?open=retired-agent&section=triggers") == "/agents?open=retired-agent"

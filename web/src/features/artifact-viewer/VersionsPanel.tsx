@@ -18,6 +18,7 @@ import {
   StateView,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { accessRequestHref, embedSrc } from './embed'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { VIEWER_KEYS, type VersionRow } from './api'
@@ -92,7 +93,16 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
             ctx.head !== null && !isHead
               ? () => ctx.onCompare(Math.min(v.number, ctx.head!), Math.max(v.number, ctx.head!))
               : null
+          const link = versionLink(ctx.url, v.number)
           const menu = [
+            ...(link && !ctx.trashed
+              ? [
+                  {
+                    label: 'Copy link to this version',
+                    onSelect: () => void copyText(link, { copied: `Link to v${v.number} copied` }),
+                  },
+                ]
+              : []),
             ...(ctx.manage && !ctx.trashed && !isHead
               ? [
                   {
@@ -193,6 +203,11 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
       )}
     </div>
   )
+}
+
+export function versionLink(url: string | null, n: number): string | null {
+  if (!url) return null
+  return `${url.replace(/\/+$/, '')}/v/${n}`
 }
 
 async function readText(api: ApiClient, id: string, version: number): Promise<string> {

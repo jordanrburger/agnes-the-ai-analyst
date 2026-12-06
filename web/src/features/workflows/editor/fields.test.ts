@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ContractView, EditorCatalogue, EditorField } from '../types'
-import { fieldControls, stepControls, UNCHANGED } from './fields'
+import type { ContractView, Definition, EditorCatalogue, EditorField } from '../types'
+import { bindingOptions, fieldControls, stepControls, UNCHANGED } from './fields'
 
 const APPROVAL: EditorField = {
   key: 'approval',
@@ -95,6 +95,107 @@ describe('person step control', () => {
     expect(
       control!.also!({ human: '$bindings.boss', fallback: '$bindings.boss' }, withFallback),
     ).toEqual([{ key: 'fallback', value: null }])
+  })
+
+  it('drops the answer fields when a question becomes a message', () => {
+    const ANSWER: EditorField = {
+      key: 'answer',
+      label: 'Answer',
+      help: 'Whether the run waits for the person.',
+      control: 'select',
+      required: false,
+      options: [
+        { value: 'required', label: 'The person answers' },
+        { value: 'none', label: 'No answer, only a message' },
+      ],
+    }
+    const withAnswer = {
+      kinds: {
+        human: { label: 'Person step', fields: [HUMAN, ANSWER], structure: [], yaml_only: [] },
+      },
+    } as unknown as EditorCatalogue
+    const question = {
+      human: '$bindings.boss',
+      task: 'Fine?',
+      output_schema: { ok: 'bool' },
+      escalate: { after_hours: 24, to: 'manager' },
+    }
+    const answer = stepControls(withAnswer, 'human', question, CTX).find(
+      (control) => control.key === 'answer',
+    )
+    expect(answer!.also!({ answer: 'none' }, question)).toEqual([
+      { key: 'output_schema', value: null },
+      { key: 'escalate', value: null },
+    ])
+    expect(answer!.also!({ answer: 'required' }, question)).toEqual([])
+    expect(answer!.read(question)).toEqual({ answer: 'required' })
+    expect(answer!.read({ ...question, answer: 'none' })).toEqual({ answer: 'none' })
+    expect(answer!.write!({ answer: 'required' }, question)).toBeNull()
+    expect(answer!.write!({ answer: 'none' }, question)).toBe('none')
+  })
+
+  it('sets an escalation as one whole value and removes it with the hours', () => {
+    const escalation = (
+      key: string,
+      control: EditorField['control'],
+      extra: Partial<EditorField>,
+    ) => ({ key, label: key, help: '', control, required: false, ...extra }) as EditorField
+    const fields = [
+      HUMAN,
+      escalation('escalate.after_hours', 'number', { limits: { minimum: 1, maximum: 720 } }),
+      escalation('escalate.to', 'binding', {
+        binding_kinds: PERSON_KINDS,
+        options: [{ value: 'manager', label: 'manager' }],
+      }),
+      escalation('escalate.mode', 'select', {
+        options: [
+          { value: 'add', label: 'add' },
+          { value: 'hand_over', label: 'hand_over' },
+        ],
+      }),
+    ]
+    const withEscalation = {
+      kinds: { human: { label: 'Person step', fields, structure: [], yaml_only: [] } },
+    } as unknown as EditorCatalogue
+    const plain = { human: '$bindings.boss', task: 'Fine?' }
+    const keys = (body: Record<string, unknown>) =>
+      stepControls(withEscalation, 'human', body, CTX).map((control) => control.key)
+    expect(keys(plain)).toEqual(['human', 'escalate'])
+    expect(keys({ ...plain, answer: 'none' })).toEqual(['human'])
+    const control = stepControls(withEscalation, 'human', plain, CTX)[1]!
+    const empty = control.read(plain)
+    expect(empty).toEqual({
+      'escalate-after_hours': null,
+      'escalate-to': 'manager',
+      'escalate-mode': 'add',
+    })
+    expect(control.fields.slice(1).map((field) => field.visibleWhen!(empty))).toEqual([
+      false,
+      false,
+    ])
+    const filled = { ...empty, 'escalate-after_hours': 24 }
+    expect(control.fields.slice(1).map((field) => field.visibleWhen!(filled))).toEqual([true, true])
+    expect(control.write!(filled, plain)).toEqual({ after_hours: 24, to: 'manager' })
+    expect(
+      control.write!(
+        { ...filled, 'escalate-to': '$bindings.boss', 'escalate-mode': 'hand_over' },
+        plain,
+      ),
+    ).toEqual({ after_hours: 24, to: '$bindings.boss', mode: 'hand_over' })
+    const saved = { ...plain, escalate: { after_hours: 48, to: '$bindings.boss', mode: 'add' } }
+    expect(control.read(saved)).toEqual({
+      'escalate-after_hours': 48,
+      'escalate-to': '$bindings.boss',
+      'escalate-mode': 'add',
+    })
+    expect(control.write!({ ...control.read(saved), 'escalate-after_hours': 12 }, saved)).toEqual({
+      after_hours: 12,
+      to: '$bindings.boss',
+      mode: 'add',
+    })
+    expect(
+      control.write!({ ...control.read(saved), 'escalate-after_hours': null }, saved),
+    ).toBeNull()
   })
 })
 
@@ -468,5 +569,14 @@ describe('the tools of a connection', () => {
     const shared = new Map([['crm', { ...choices.get('crm')!, personalLogin: false }]])
     const [none] = fieldControls(TOOLS, body, { ...ctx, connectionTools: shared })
     expect(none!.fields.some((field) => field.kind === 'toggle')).toBe(false)
+  })
+})
+
+describe('an agent binding in Step settings', () => {
+  it('is named by the agent first, as the card header names it', () => {
+    const definition = {
+      bindings: { assistant: { agent: 'default' } },
+    } as unknown as Definition
+    expect(bindingOptions(definition, ['agent'])[0]?.label).toBe('Default (assistant)')
   })
 })

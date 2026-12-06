@@ -23,6 +23,8 @@ import { familyLine, topicFlags, topicHref, type Topic } from '../../../features
 import { useTopics } from '../../../features/knowledge/useTopics'
 import { formatPercent } from '../../../patterns/numberFormat'
 import { pluralize } from '../../../patterns/pluralize'
+import { useValidatedSearch } from '../../../useValidatedSearch'
+import { BrainHomeSources } from '../../../features/knowledge/brainHomeSources'
 
 interface TopicsSearch {
   q?: string
@@ -97,13 +99,13 @@ const FACETS: Facet<Topic>[] = [
 function SubjectRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const { subject } = Route.useParams()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const [selection, setSelection] = useState<FacetSelection>(() => ({
     ...(search.status ? { status: [search.status] } : {}),
     ...(search.flag ? { flag: [search.flag] } : {}),
   }))
   const navigate = Route.useNavigate()
-  const { topics, pending, failed } = useTopics(api, bootstrap)
+  const { topics, pending, failed, memoryRows } = useTopics(api, bootstrap)
   const inSubject = useMemo(
     () => topics.filter((t) => t.area && subjectSlug(t.area) === subject),
     [topics, subject],
@@ -126,6 +128,17 @@ function SubjectRoute() {
       }}
       nav={knowledgeNav(api, bootstrap)}
       chrome="full"
+      intro={
+        pending || inSubject.length === 0 ? undefined : (
+          <BrainHomeSources
+            api={api}
+            bootstrap={bootstrap}
+            name={name}
+            topics={inSubject}
+            memory={memoryRows}
+          />
+        )
+      }
       search={{
         label: `Search ${name} topics`,
         placeholder: `Search ${name} topics`,

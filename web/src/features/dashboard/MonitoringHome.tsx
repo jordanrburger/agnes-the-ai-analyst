@@ -53,8 +53,11 @@ import {
   type QueryResult,
 } from './tileView'
 import { TellSomeone } from './TellSomeone'
+import { appHref } from './appTiles'
 import { metricHref } from './metricTiles'
 import { PINS_KEY, type HomePin, type HomePinList } from './api'
+import { HOME_ITEM_NUMBER } from './homeEvents'
+import { currentBrand } from '../../brand'
 
 type Source = components['schemas']['MonitoringSourceOut']
 type Observation = components['schemas']['MonitoringObservationOut']
@@ -81,10 +84,14 @@ export const MONITORING_KEY = ['home-dashboard', 'monitoring'] as const
 
 function sourceHref(source: Source) {
   if (source.kind === 'usage') return undefined
+  if (source.kind === 'app') return appHref(source.app ?? '')
   return source.kind === 'artifact'
     ? `/artifacts/${encodeURIComponent(source.artifact_id ?? '')}`
     : metricHref(source.metric_id ?? '')
 }
+
+const sourceLinkLabel = (source: Source) =>
+  source.kind === 'metric' ? 'Open metric' : source.kind === 'app' ? 'Open app' : 'Open artifact'
 
 export function monitoringSourceKey(source: Source): string {
   return JSON.stringify(
@@ -92,12 +99,15 @@ export function monitoringSourceKey(source: Source): string {
       ? ['metric', source.metric_id]
       : source.kind === 'usage'
         ? ['usage', source.key]
-        : ['artifact', source.artifact_id, source.query_name],
+        : source.kind === 'app'
+          ? ['app', source.app, source.metric]
+          : ['artifact', source.artifact_id, source.query_name],
   )
 }
 
 function pinSource(pin: HomePin): Source {
   if (pin.kind === 'usage') return { kind: 'usage', key: pin.query_name }
+  if (pin.kind === 'app') return { kind: 'app', app: pin.artifact_id, metric: pin.query_name }
   return pin.kind === 'metric'
     ? { kind: 'metric', metric_id: pin.query_name }
     : { kind: 'artifact', artifact_id: pin.artifact_id, query_name: pin.query_name }
@@ -390,7 +400,7 @@ export function MonitoringHome({
   api,
   enabled,
   onAsk,
-  brand = 'Agnes',
+  brand = currentBrand().full,
   viewerId,
   query,
   onQuery,
@@ -1047,6 +1057,7 @@ export function MonitoringHome({
           label,
           node: (
             <MetricTile
+              track={{ item: HOME_ITEM_NUMBER, kind: 'check' }}
               label={label}
               showSource={repeated.has(nameKey(label))}
               href={sourceHref(entry.indicator.source)}
@@ -1312,7 +1323,7 @@ export function MonitoringHome({
               },
           opened.indicator && !numberLinked && sourceHref(opened.indicator.source)
             ? {
-                label: opened.indicator.source.kind === 'metric' ? 'Open metric' : 'Open artifact',
+                label: sourceLinkLabel(opened.indicator.source),
                 href: sourceHref(opened.indicator.source)!,
               }
             : null,
@@ -1471,7 +1482,7 @@ export function MonitoringHome({
                     />
                     {sourceHref(observation.source) && (
                       <AppLink href={sourceHref(observation.source)!}>
-                        {observation.source.kind === 'metric' ? 'Open metric' : 'Open artifact'}
+                        {sourceLinkLabel(observation.source)}
                       </AppLink>
                     )}
                   </span>

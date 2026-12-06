@@ -772,3 +772,81 @@ def test_moving_the_artifact_to_the_bin_marks_the_reminder_handled(repo, svc, se
     _run(repo, svc, DEADLINE - timedelta(days=2))
     svc._write_settings("p1", {"status": "trashed"}, bump=False)
     assert _reminders(inbox) == [("Expires tomorrow · Oct 9", "Moved to the bin")]
+
+
+@pytest.fixture
+def status_setting(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    state = {"on": True}
+    monkeypatch.setattr(switches, "switch_value", lambda name: state["on"] if name == "artifact_status" else real(name))
+    return state
+
+
+@pytest.mark.parametrize("kinds", [None, ["final"]])
+def test_a_queued_status_delivery_is_dropped_while_status_is_off(queued_expiry_hook, status_setting, kinds):
+    from app.worker.kinds import _run_artifact_webhook_deliver
+
+    payload, posted = queued_expiry_hook
+    if kinds is not None:
+        payload = {"webhook_id": payload["webhook_id"], "body": {"event": "artifact.changed", "kinds": kinds}}
+    status_setting["on"] = False
+    _run_artifact_webhook_deliver(payload)
+    assert posted == []
+    status_setting["on"] = True
+    _run_artifact_webhook_deliver(payload)
+    assert len(posted) == 1
+
+
+def test_while_status_is_off_the_job_holds_claimed_notices_until_it_is_back(
+    repo, svc, sent, status_setting, monkeypatch
+):
+    from app.worker.kinds_artifact_expiry import run_expiry_reminders, scan
+
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
+    monkeypatch.setattr("src.artifacts.access_requests.reconcile_open_notices", lambda: 0)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    assert scan(repo, svc, now=DEADLINE - timedelta(days=2)) == 1
+    status_setting["on"] = False
+
+    assert run_expiry_reminders({})["reason"] == "artifact_status_disabled"
+    (notice,) = _notices(repo)
+    assert notice["delivered_at"] is None and sent["email"] == []
+
+    status_setting["on"] = True
+    assert run_expiry_reminders({})["delivered"] == 1
+    assert run_expiry_reminders({})["delivered"] == 0
+    assert len(sent["email"]) == 1
+
+
+def test_a_tick_already_running_stops_delivering_once_status_is_off(repo, svc, sent, status_setting):
+    from app.worker.kinds_artifact_expiry import deliver_pending, scan
+
+    assert scan(repo, svc, now=DEADLINE - timedelta(days=2)) == 1
+    status_setting["on"] = False
+
+    assert deliver_pending(repo, svc, now=DEADLINE - timedelta(days=2))["delivered"] == 0
+    (notice,) = _notices(repo)
+    assert notice["delivered_at"] is None and sent["email"] == []
+
+    status_setting["on"] = True
+    assert deliver_pending(repo, svc, now=DEADLINE - timedelta(days=2))["delivered"] == 1
+
+
+def test_expiry_reminders_leave_the_inbox_while_status_is_off(repo, svc, sent, inbox, status_setting):
+    from app.notifications import NEEDS_YOU_KINDS
+
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    (row,) = [r for r in inbox.list_for_user("owner") if r["kind"] == "artifact_expiry"]
+    needs_you = inbox.counts("owner", sorted(NEEDS_YOU_KINDS))["needs_you"]
+
+    status_setting["on"] = False
+    assert [r for r in inbox.list_for_user("owner") if r["kind"] == "artifact_expiry"] == []
+    assert inbox.counts("owner", sorted(NEEDS_YOU_KINDS))["needs_you"] == needs_you - 1
+    assert inbox.get_for_user("owner", row["id"]) is None
+
+    status_setting["on"] = True
+    assert inbox.get_for_user("owner", row["id"])["resolved_at"] is None
+    assert inbox.counts("owner", sorted(NEEDS_YOU_KINDS))["needs_you"] == needs_you

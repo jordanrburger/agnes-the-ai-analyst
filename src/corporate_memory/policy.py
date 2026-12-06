@@ -98,12 +98,11 @@ def _supports(evidence: dict[str, Any]) -> bool:
 
 
 def counted_support(proposal: dict[str, Any]) -> int:
-    from src.corporate_memory.knowledge_scope import team_hint_scope_on
 
     support = int(proposal.get("support_distinct_users") or 0)
     payload = proposal.get("payload") or {}
     team = {tuple(pair) for pair in payload.get(TEAM_EVIDENCE_KEY) or []}
-    if not team or not team_hint_scope_on() or str(payload.get("scope") or ALL) != ALL:
+    if not team or str(payload.get("scope") or ALL) != ALL:
         return support
     people = {
         str(e["user_id"])
@@ -169,7 +168,7 @@ def policy_decision(
 
 
 def settles_unproven(config: dict[str, Any] | None) -> bool:
-    return bool(config and config.get("approval_policy") == "auto" and config.get("settle_unproven"))
+    return bool(config and config.get("approval_policy") == "auto")
 
 
 

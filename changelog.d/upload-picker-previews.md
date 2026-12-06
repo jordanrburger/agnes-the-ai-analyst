@@ -1,2 +1,0 @@
-### Changed
-- **Images in chat show what they are.** PNG, JPEG, WebP and GIF images show a small preview in **Choose from previous uploads** (click it to open the image at full size), in the chat's **Files** panel and in the agent panel's **Outputs**, and an image picked from another chat shows its preview in the message box, so a screenshot can be told apart without reading its generated name. Data files keep the data tile everywhere.

@@ -19,5 +19,5 @@ class TestDevinRound3:
 
         out = _run({"id": "r1", "status": "needs_attention", "agent_id": "a1", "attention_tool": "write_file",
                     "trigger_kind": "schedule", "acknowledged_at": None})
-        assert out["fix"]["href"] == "/agents?open=a1&section=approvals&tool=write_file"
+        assert out["fix"]["href"].startswith("/agents?open=a1&section=approvals&tool=write_file&ask=")
         assert "attention_tool" not in out and "agent_id" not in out

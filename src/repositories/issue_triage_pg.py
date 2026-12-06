@@ -477,6 +477,7 @@ class IssueTriagePgRepository:
         *,
         responders: list[dict[str, Any]],
         coordinators_group_id: str | None,
+        coordinators_description: str | None,
         enabled: bool,
         updated_by: str | None,
     ) -> dict[str, Any]:
@@ -485,12 +486,14 @@ class IssueTriagePgRepository:
                 conn.execute(
                     sa.text(
                         """INSERT INTO issue_triage_rubric
-                             (id, responders, coordinators_group_id, enabled, enabled_at, updated_at, updated_by)
-                           VALUES (:id, CAST(:responders AS jsonb), :coordinators, :enabled,
+                             (id, responders, coordinators_group_id, coordinators_description, enabled, enabled_at,
+                              updated_at, updated_by)
+                           VALUES (:id, CAST(:responders AS jsonb), :coordinators, :description, :enabled,
                                    CASE WHEN :enabled THEN current_timestamp END, current_timestamp, :by)
                            ON CONFLICT (id) DO UPDATE SET
                              responders = EXCLUDED.responders,
                              coordinators_group_id = EXCLUDED.coordinators_group_id,
+                             coordinators_description = EXCLUDED.coordinators_description,
                              enabled = EXCLUDED.enabled,
                              enabled_at = CASE
                                WHEN NOT EXCLUDED.enabled THEN NULL
@@ -505,6 +508,7 @@ class IssueTriagePgRepository:
                         "id": RUBRIC_ROW_ID,
                         "responders": json.dumps(responders),
                         "coordinators": coordinators_group_id,
+                        "description": coordinators_description,
                         "enabled": bool(enabled),
                         "by": updated_by,
                     },

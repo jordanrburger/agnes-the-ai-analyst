@@ -32,8 +32,8 @@ import logging
 import os
 import re
 import unicodedata
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -63,6 +63,8 @@ from app.utils import get_data_dir
 from src import url_safety
 from src.issue_answer_hold import ACTIVE_STATES as ANSWER_HOLD_ACTIVE_STATES
 from src.issue_answer_hold import EFFECT_RESOLVED, is_thanks, thanks_phrases
+from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
+from src.issue_connectors import SOURCE_SURFACE as ISSUE_CONNECTOR_SURFACE
 from src.issue_duplicates import (
     MAX_DUPLICATE_REASON_CHARS,
     REFUSED_HAS_DUPLICATES,
@@ -71,8 +73,6 @@ from src.issue_duplicates import (
     REFUSED_SAME_REPORT,
 )
 from src.issue_participants import MAX_PARTICIPANTS, may_see
-from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
-from src.issue_connectors import SOURCE_SURFACE as ISSUE_CONNECTOR_SURFACE
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
 from src.issue_triage import (
@@ -89,7 +89,13 @@ from src.issue_triage import (
     REFUSED_WITHDRAWN,
     resolve_responder,
 )
-from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
+from src.models.issue_reports import (
+    ATTACHMENT_ID_RE,
+    ISSUE_STATUS_ACTIVE,
+    ISSUE_STATUSES,
+    MAX_UPLOADS_PER_COMMENT,
+    WIRE_UPLOAD_MAX_BYTES,
+)
 from src.session_analysis.failure_issues import SIGNALS_SURFACE as SESSION_ANALYSIS_SIGNALS_SURFACE
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
@@ -134,7 +140,7 @@ def _upload_cap() -> int:
 #: enumerating — which is why it is nothing like the inbound ``_MAX_ATTACHMENTS``
 #: (25) in ``app/api/support.py``: that one bounds what a tracker may NAME in
 #: one push, a different question with a different adversary.
-_MAX_UPLOADS_PER_COMMENT = 5
+_MAX_UPLOADS_PER_COMMENT = MAX_UPLOADS_PER_COMMENT
 
 #: The only ``Content-Type`` the upload route accepts, and the whole reason it
 #: needs no CSRF token. See :func:`post_comment_upload`.
@@ -1108,19 +1114,26 @@ async def _chat_file_bytes(
     return data
 
 
+def _screenshot_too_large() -> HTTPException:
+    return _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
+
+
 async def _chat_screenshot(request: Request, user: Any, rel_path: str) -> bytes:
+    data = await _chat_file_bytes(request, user, rel_path, _MAX_SCREENSHOT_BYTES, _screenshot_too_large())
+    return await screenshot_png(data)
+
+
+async def screenshot_png(data: bytes) -> bytes:
     import anyio
 
     from src.images.png import NotAnImage, as_png
 
-    too_large = _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
-    data = await _chat_file_bytes(request, user, rel_path, _MAX_SCREENSHOT_BYTES, too_large)
     try:
         png = await anyio.to_thread.run_sync(lambda: as_png(data))
     except NotAnImage:
         raise _err(400, "screenshot_not_image", "screenshot must be a PNG, JPEG, WebP or GIF image") from None
     if len(png) > _MAX_SCREENSHOT_BYTES:
-        raise too_large
+        raise _screenshot_too_large()
     return png
 
 
@@ -1133,6 +1146,34 @@ async def _chat_attachment(request: Request, user: Any, rel_path: str) -> tuple[
 def _attach_screenshot(repo: Any, issue_id: str, png: bytes) -> None:
     publish_bytes(_screenshot_dir(issue_id), "screenshot.png", png)
     repo.set_screenshot(issue_id, f"issues/{issue_id}/screenshot.png")
+
+
+async def streamed_screenshot(request: Request) -> bytes:
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_SCREENSHOT_BYTES:
+            raise _screenshot_too_large()
+        chunks.append(chunk)
+    return await screenshot_png(b"".join(chunks))
+
+
+def expected_screenshot_refusal(repo: Any, issue_id: str) -> str | None:
+    from app.services.support_sender import SCREENSHOT_ACCEPT_SECONDS
+
+    return repo.expected_screenshot_refusal(issue_id, within_seconds=SCREENSHOT_ACCEPT_SECONDS)
+
+
+def store_expected_screenshot(repo: Any, issue_id: str, png: bytes) -> str | None:
+    from app.services.support_sender import SCREENSHOT_ACCEPT_SECONDS
+
+    return repo.set_expected_screenshot(
+        issue_id,
+        f"issues/{issue_id}/screenshot.png",
+        lambda: publish_bytes(_screenshot_dir(issue_id), "screenshot.png", png),
+        within_seconds=SCREENSHOT_ACCEPT_SECONDS,
+    )
 
 
 def _store_chat_upload(repo: Any, issue_id: str, comment_id: str, filename: str, data: bytes) -> dict:
@@ -1155,6 +1196,36 @@ def _store_chat_upload(repo: Any, issue_id: str, comment_id: str, filename: str,
         (upload_dir(issue_id) / upload_id).unlink(missing_ok=True)
         raise _too_many_uploads()
     return {**upload, "sent": False, "removed": False, "deletable": True}
+
+
+_FENCE_TRIES = 10
+_FENCE_PAUSE_SECONDS = 0.3
+_FENCED = {
+    "sent": (409, "already_sent", "the comment has gone on to the support tracker without this file"),
+    "refused": (409, "comment_refused", "the support tracker refused the comment, so this file cannot follow it"),
+    "claimed": (409, "comment_sending", "the comment is being sent right now; retry in a few seconds"),
+}
+
+
+async def _record_upload(repo: Any, fenced: bool, discard: Any, **fields: Any) -> dict | None:
+    import anyio
+
+    from src.repositories.issue_reports_pg import UploadFenced
+
+    for attempt in range(_FENCE_TRIES):
+        try:
+            return await run_in_threadpool(lambda: _create_upload(repo, fenced=fenced, **fields))
+        except UploadFenced as refused:
+            if refused.reason != "claimed" or attempt == _FENCE_TRIES - 1:
+                await run_in_threadpool(discard)
+                raise _err(*_FENCED[refused.reason]) from None
+        try:
+            await anyio.sleep(_FENCE_PAUSE_SECONDS)
+        except BaseException:
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(discard)
+            raise
+    return None
 
 
 def _too_many_uploads() -> HTTPException:
@@ -1295,12 +1366,31 @@ def publishing(directory: Path, name: str) -> Iterator[Path]:
     uploads running in one worker.
     """
     directory.mkdir(parents=True, exist_ok=True)
-    tmp = directory / f".{name}.{uuid4().hex}.part"
+    tmp = _part_path(directory, name)
     try:
         yield tmp
         os.replace(tmp, directory / name)
     except BaseException:
         tmp.unlink(missing_ok=True)  # never leave a .part behind on failure
+        raise
+
+
+def _part_path(directory: Path, name: str) -> Path:
+    return directory / f".{name}.{uuid4().hex}.part"
+
+
+@asynccontextmanager
+async def publishing_off_loop(directory: Path, name: str) -> AsyncIterator[Path]:
+    import anyio
+
+    await run_in_threadpool(lambda: directory.mkdir(parents=True, exist_ok=True))
+    tmp = _part_path(directory, name)
+    try:
+        yield tmp
+        await run_in_threadpool(os.replace, tmp, directory / name)
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(lambda: tmp.unlink(missing_ok=True))
         raise
 
 
@@ -1417,13 +1507,17 @@ def _content_disposition(raw: Any, *, inline: bool) -> str:
     return f"{'inline' if inline else 'attachment'}; filename*=utf-8''{quoted}"
 
 
-def _envelope(rows: list[dict], total: int, limit: int) -> dict[str, Any]:
-    truncated = {"limit": limit, "total": total} if total > len(rows) else None
+def _envelope(rows: list[dict], count: Callable[[], int], limit: int, offset: int = 0) -> dict[str, Any]:
+    total = count() if len(rows) >= limit else 0
+    truncated = {"limit": limit, "total": total} if total > offset + len(rows) else None
     return {"data": rows, "count": len(rows), "truncated": truncated}
 
 
+_MAX_OFFSET = 1_000_000
+
+
 def _clamp(limit: int) -> int:
-    return max(1, min(int(limit), 500))
+    return min(limit, 500)
 
 
 def _status_or_400(status: str | None) -> str | None:
@@ -1725,6 +1819,33 @@ async def get_comment_attachment(
     )
 
 
+def upload_filename(filename: str) -> str:
+    name = _clean(filename)
+    if not name:
+        raise _err(400, "missing_filename", "filename is required")
+    name = normalize_upload_filename(name)
+    if len(name) > 255:
+        raise _err(400, "filename_too_long", "filename must be under 256 characters")
+    return name
+
+
+def refuse_closed_thread(repo: Any, row: dict) -> None:
+    original = repo.duplicate_of(row["id"])
+    if original is not None:
+        raise _marked_duplicate(int(original["number"]))
+    if not _replies_open(row):
+        raise _replies_closed()
+
+
+def _upload_target(repo: Any, issue_id: str, comment_id: str, user: Any) -> dict:
+    row = _owned_or_admin(repo, issue_id, user)
+    refuse_closed_thread(repo, row)
+    comment = repo.get_comment(comment_id)
+    if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
+        raise _err(404, "comment_not_found", "No comment you can attach to.")
+    return row
+
+
 @router.post("/api/issues/{issue_id}/comments/{comment_id}/uploads", status_code=201)
 async def post_comment_upload(
     issue_id: str,
@@ -1777,13 +1898,6 @@ async def post_comment_upload(
     ``409 replies_closed`` when the support tracker closed replies without naming a ticket,
     the same refusal ``add_comment`` gives.
     """
-    # **The free guards first, before a single database round trip.** The
-    # content type and the filename are a string compare each, and they are
-    # the two refusals a misconfigured client repeats; paying three queries to
-    # reach them made the cheapest answer the slowest. `get_current_user` has
-    # already run as a dependency, so nothing here is reachable unsigned and
-    # nothing leaks about a report the caller cannot see: every branch below
-    # is about the REQUEST, not about what it names.
     declared = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
     if declared != _UPLOAD_CONTENT_TYPE:
         raise _err(
@@ -1792,27 +1906,26 @@ async def post_comment_upload(
             f"the upload body must be sent as {_UPLOAD_CONTENT_TYPE}",
             "the file's own type goes in the media_type query parameter",
         )
-
-    name = _clean(filename)
-    if not name:
-        raise _err(400, "missing_filename", "filename is required")
-    # Normalized BEFORE anything is written, so the row, the strip, the
-    # download and the tracker all carry this one string. See the helper for
-    # the rule and why it replaces rather than refuses.
-    name = normalize_upload_filename(name)
-    if len(name) > 255:
-        raise _err(400, "filename_too_long", "filename must be under 256 characters")
-
-    row = _owned_or_admin(repo, issue_id, user)
-    original = repo.duplicate_of(row["id"])
-    if original is not None:
-        raise _marked_duplicate(int(original["number"]))
-    if not _replies_open(row):
-        raise _replies_closed()
+    name = upload_filename(filename)
+    row = await run_in_threadpool(_upload_target, repo, issue_id, comment_id, user)
     author_id, _ = _reporter(user)
-    comment = repo.get_comment(comment_id)
-    if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
-        raise _err(404, "comment_not_found", "No comment you can attach to.")
+    return await store_comment_upload(repo, request, background, row, comment_id, name, media_type, user_id=author_id)
+
+
+async def store_comment_upload(
+    repo: Any,
+    request: Request,
+    background: BackgroundTasks,
+    row: dict,
+    comment_id: str,
+    name: str,
+    media_type: str | None,
+    *,
+    user_id: str | None,
+    fenced: bool = False,
+    **audit: Any,
+) -> dict:
+    import anyio
 
     # Minted here, never taken from the caller: it names the file on disk, and
     # it is written into a path below. A hex uuid is inside `ATTACHMENT_ID_RE`
@@ -1829,8 +1942,9 @@ async def post_comment_upload(
     # `Content-Length` guard is skipped entirely by a chunked body, so a
     # client that does not declare a length walked past it.
     size = 0
-    with publishing(upload_dir(row["id"]), upload_id) as tmp:
-        with tmp.open("wb") as fh:
+    directory = await run_in_threadpool(upload_dir, row["id"])
+    async with publishing_off_loop(directory, upload_id) as tmp:
+        async with await anyio.open_file(tmp, "wb") as fh:
             async for chunk in request.stream():
                 size += len(chunk)
                 if size > cap:
@@ -1838,12 +1952,14 @@ async def post_comment_upload(
                     # is unlinked on the way out and a refused upload leaves
                     # nothing behind.
                     raise _err(413, "upload_too_large", _too_large_message(cap))
-                fh.write(chunk)
+                await fh.write(chunk)
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
-    upload = _create_upload(
+    upload = await _record_upload(
         repo,
+        fenced,
+        lambda: (directory / upload_id).unlink(missing_ok=True),
         upload_id=upload_id,
         comment_id=comment_id,
         issue_id=row["id"],
@@ -1858,16 +1974,17 @@ async def post_comment_upload(
         # count this route took a moment earlier: two concurrent uploads both
         # read four and both inserted a fifth and sixth. The bytes are already
         # on disk, so they come back off.
-        (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True)
+        await run_in_threadpool(lambda: (directory / upload_id).unlink(missing_ok=True))
         raise _too_many_uploads()
 
     from src.audit_helpers import log_safe
 
-    log_safe(
-        user_id=author_id,
+    await run_in_threadpool(
+        log_safe,
+        user_id=user_id,
         action="issue.comment_upload",
         resource=row["id"],
-        params={"comment_id": comment_id, "bytes": size},
+        params={"comment_id": comment_id, "bytes": size, **audit},
     )
 
     # **An upload is what sends its comment.** The comment's own 201 scheduled
@@ -2151,7 +2268,8 @@ def view_linked_screenshot(issue_id: str, expires: str, signature: str) -> FileR
 @router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
     status: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1),
+    offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2163,10 +2281,16 @@ async def list_my_issues(
     """
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
-    rows = repo.list_for_user(reporter_id, status=st, limit=lim, q=q)
     from app.web.route_helpers import support_tracker_categorizes
 
-    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st, q=q), lim)
+    envelope = await run_in_threadpool(
+        lambda: _envelope(
+            repo.list_for_user(reporter_id, status=st, limit=lim, q=q, offset=offset),
+            lambda: repo.count_for_user(reporter_id, status=st, q=q),
+            lim,
+            offset,
+        )
+    )
     rubric = active_rubric()
     queue = rubric is not None and scope_for(user, rubric) is not None
     return {
@@ -2179,7 +2303,8 @@ async def list_my_issues(
 @router.get("/api/issues/shared", response_model=IssueSharedQueueEnvelope)
 def list_shared_issues(
     status: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1),
+    offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2196,18 +2321,27 @@ def list_shared_issues(
     reporter_id, _ = _reporter(user)
     withheld, pages = _withheld_surface(user), _withheld_pages(user)
     envelope = _envelope(
-        repo.list_shared_with(reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages, q=q),
-        repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
+        repo.list_shared_with(
+            reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages, q=q, offset=offset
+        ),
+        lambda: repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
         lim,
+        offset,
     )
     _with_reporter_names(envelope["data"], include_name=False)
-    return {**envelope, "categorizes": support_tracker_categorizes()}
+    rubric = active_rubric()
+    return {
+        **envelope,
+        "categorizes": support_tracker_categorizes(),
+        "responder_queue": rubric is not None and scope_for(user, rubric) is not None,
+    }
 
 
 @router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
 async def list_assigned_issues(
     status: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1),
+    offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2230,13 +2364,18 @@ async def list_assigned_issues(
 
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(user)
-    envelope = _envelope(
-        repo.list_for_responders(scope, status=st, limit=lim, q=q, **hidden),
-        repo.count_for_responders(scope, status=st, q=q, **hidden),
-        lim,
+    envelope = await run_in_threadpool(
+        lambda: _staff_envelope(
+            _envelope(
+                repo.list_for_responders(scope, status=st, limit=lim, q=q, offset=offset, **hidden),
+                lambda: repo.count_for_responders(scope, status=st, q=q, **hidden),
+                lim,
+                offset,
+            )
+        )
     )
     return {
-        **(await run_in_threadpool(_staff_envelope, envelope)),
+        **envelope,
         "categorizes": support_tracker_categorizes(),
         "responder_queue": True,
     }
@@ -2770,7 +2909,8 @@ async def after_comment(
 @router.get("/api/admin/issues", response_model=IssueStaffQueueEnvelope)
 async def list_issue_queue(
     status: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1),
+    offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     _admin: dict = Depends(require_admin),
     repo: Any = Depends(_issues_repo),
@@ -2784,13 +2924,18 @@ async def list_issue_queue(
 
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(_admin)
-    envelope = _envelope(
-        repo.list_all(status=st, limit=lim, q=q, **hidden),
-        repo.count_all(status=st, q=q, **hidden),
-        lim,
+    envelope = await run_in_threadpool(
+        lambda: _staff_envelope(
+            _envelope(
+                repo.list_all(status=st, limit=lim, q=q, offset=offset, **hidden),
+                lambda: repo.count_all(status=st, q=q, **hidden),
+                lim,
+                offset,
+            )
+        )
     )
     return {
-        **(await run_in_threadpool(_staff_envelope, envelope)),
+        **envelope,
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }

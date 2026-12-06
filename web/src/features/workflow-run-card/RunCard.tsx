@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
+import { useBrand } from '../../brand'
 import {
   AppLink,
   ChatCard,
@@ -63,6 +64,7 @@ export function WorkflowRunCard({
   card: RunCard
   client: WorkflowRunCardClient
 }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const key = runCardKey(card.artifact_id, card.offer_id)
   const query = useQuery({
@@ -170,7 +172,9 @@ export function WorkflowRunCard({
         </Note>
       )}
       {open && (
-        <ChatCardActions note={current.instance ? 'Runs as Agnes' : 'Runs with your rights'}>
+        <ChatCardActions
+          note={current.instance ? `Runs as ${brand.full}` : 'Runs with your rights'}
+        >
           <Button
             variant="secondary"
             size="small"

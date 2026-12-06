@@ -39,6 +39,8 @@ Recorded costs can arrive later; missing accounting is shown as incomplete.
 Work has spending and time limits, and reaching one can end it before the
 whole task is finished. Your administrator sets the model a background run
 uses and how long it may take; an agent with its own model uses that model.
+An active background run keeps its model when you switch providers in chat.
+You can still change its task from that conversation.
 
 ## Changing the task
 

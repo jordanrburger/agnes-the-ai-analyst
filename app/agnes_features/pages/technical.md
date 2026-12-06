@@ -1,6 +1,6 @@
 # Technical deep dive
 
-> How Agnes is built, how its parts talk to each other, and where you plug in. Written for engineers and hackathon teams: load the Markdown source of this page into your coding agent before you build against or extend Agnes.
+> How {{ brand }} is built, how its parts talk to each other, and where you plug in. Written for engineers and hackathon teams: load the Markdown source of this page into your coding agent before you build against or extend {{ brand }}.
 
 **How to read this page.** Written as of 2026-10-09; paths, routes, CLI verbs and MCP tool names were checked against commit `9010741966`. Code moves: have your agent verify a path before relying on it. File paths are relative to the repository root. `<your-agnes>` stands for your instance host; `$PAT` for a personal access token. Status badges: **Available** (on by default, may still need prerequisites), **Admin turns on** (shipped, off by default), **Experimental**.
 
@@ -16,7 +16,7 @@ This page covers the shared machinery. Each feature page carries its own builder
 
 | Feature page | What its builder half covers | Where to start in code |
 |---|---|---|
-| [Chat with Agnes → How it works](/features/ask-agnes#how) | one chat turn end to end, the broker, a REST example | `app/chat/manager.py`, `app/api/chat.py` |
+| [Chat with {{ brand }} → How it works](/features/ask-agnes#how) | one chat turn end to end, the broker, a REST example | `app/chat/manager.py`, `app/api/chat.py` |
 | [Company data and access → How it works](/features/company-data#how) | the extract.duckdb contract, query modes, per-engine cost guards, server-only tables and filtered snapshots | `src/orchestrator.py`, `src/remote_engines.py`, `app/api/query.py` |
 | [Metrics and business definitions → How it works](/features/metrics#how) | semantic-layer projections, query validation and its advisory warnings, source adapters | `src/semantic/`, `src/semantic/adapters/`, `src/semantic_validation.py` |
 | [Company knowledge → How it works](/features/company-knowledge#how) | the two memory stores, the two corporate-memory generations, memory mining, document collections, knowledge-graph extraction, SharePoint | `src/corporate_memory/`, `app/api/collections.py`, `app/api/graph.py`, `app/api/memory_mining.py`, `connectors/sharepoint/` |
@@ -30,7 +30,7 @@ This page covers the shared machinery. Each feature page carries its own builder
 
 ### Two ways to hack
 
-| | **Build against Agnes** | **Change Agnes itself** |
+| | **Build against {{ brand }}** | **Change {{ brand }} itself** |
 |---|---|---|
 | What you make | a script, client, bot, MCP-driven workflow, artifact or data app that uses a running instance | a new connector, endpoint, job, page or feature inside this repository |
 | You need | an instance URL, an account on it, and a personal access token (PAT) | a clone of the repository, Docker (or Python 3.11+), and Postgres for any new app state |
@@ -38,9 +38,9 @@ This page covers the shared machinery. Each feature page carries its own builder
 | House rules | none — you are a client | all of them (section 10), enforced in review and CI |
 | Start with | the starter project below | `docs/local-development.md`, then the starter project against your local instance |
 
-**Building against Agnes.** Ask an admin for an account, sign in in the browser once, create a token (see the starter project), and point the CLI at the instance with `AGNES_SERVER` and `AGNES_TOKEN`. What you can reach is exactly what your groups are granted (section 8).
+**Building against {{ brand }}.** Ask an admin for an account, sign in in the browser once, create a token (see the starter project), and point the CLI at the instance with `AGNES_SERVER` and `AGNES_TOKEN`. What you can reach is exactly what your groups are granted (section 8).
 
-**Changing Agnes itself.** `make local-dev` starts the Docker stack with `LOCAL_DEV_MODE=1`: you are signed in as `dev@localhost`, an admin, with no `.env`, OAuth or SMTP needed (`docs/local-development.md`). That stack keeps app state in the frozen DuckDB backend, so Postgres-only features (artifacts, agent runs, anything new) answer `501 requires_postgres_backend`. For those, run on Postgres: the default `docker compose up` includes the Postgres side-car once `POSTGRES_PASSWORD` is set in `.env` (`docs/QUICKSTART.md` → Docker Deployment), or set `DATABASE_URL` for a native `uvicorn app.main:app --reload`. For a native setup build the venv from the lock with `uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis` (`CLAUDE.md` → Commands). Before you push, run only the impacted test lane; CI runs the rest.
+**Changing {{ brand }} itself.** `make local-dev` starts the Docker stack with `LOCAL_DEV_MODE=1`: you are signed in as `dev@localhost`, an admin, with no `.env`, OAuth or SMTP needed (`docs/local-development.md`). That stack keeps app state in the frozen DuckDB backend, so Postgres-only features (artifacts, agent runs, anything new) answer `501 requires_postgres_backend`. For those, run on Postgres: the default `docker compose up` includes the Postgres side-car once `POSTGRES_PASSWORD` is set in `.env` (`docs/QUICKSTART.md` → Docker Deployment), or set `DATABASE_URL` for a native `uvicorn app.main:app --reload`. For a native setup build the venv from the lock with `uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis` (`CLAUDE.md` → Commands). Before you push, run only the impacted test lane; CI runs the rest.
 
 ### Setup documents
 
@@ -124,30 +124,30 @@ Also possible: `404 agent_not_found` (wrong slug, or an agent that is neither yo
 
 ## 1. System context
 
-Agnes is a self-hosted AI harness that sits between an organization's data sources and LLM providers on one side, and people, agents and client applications on the other. It extracts data into DuckDB, governs who may see what, runs sandboxed agent sessions with no credentials inside the sandbox, and exposes everything through REST, MCP, a CLI and web pages.
+{{ brand }} is a self-hosted AI harness that sits between an organization's data sources and LLM providers on one side, and people, agents and client applications on the other. It extracts data into DuckDB, governs who may see what, runs sandboxed agent sessions with no credentials inside the sandbox, and exposes everything through REST, MCP, a CLI and web pages.
 
 ```diagram
-title: Who reaches Agnes
+title: Who reaches {{ brand }}
 kind: context
-nodes: Analyst (CLI + Claude Code); Business user or administrator (browser); MCP clients; Client application (PAT + webhooks); Slack / Telegram / Jira / Twilio; Agnes (Caddy, api, gateway, worker, scheduler)
-edges: Analyst -> Agnes (Caddy, api, gateway, worker, scheduler): manifest, parquet, query (PAT); Business user or administrator -> Agnes (Caddy, api, gateway, worker, scheduler): web UI, chat (cookie); MCP clients -> Agnes (Caddy, api, gateway, worker, scheduler): /api/mcp/http or /api/mcp/sse; Client application -> Agnes (Caddy, api, gateway, worker, scheduler): /api/v1 agent API; Slack / Telegram / Jira / Twilio -> Agnes (Caddy, api, gateway, worker, scheduler): signed webhooks, bots
+nodes: Analyst (CLI + Claude Code); Business user or administrator (browser); MCP clients; Client application (PAT + webhooks); Slack / Telegram / Jira / Twilio; {{ brand }} (Caddy, api, gateway, worker, scheduler)
+edges: Analyst -> {{ brand }} (Caddy, api, gateway, worker, scheduler): manifest, parquet, query (PAT); Business user or administrator -> {{ brand }} (Caddy, api, gateway, worker, scheduler): web UI, chat (cookie); MCP clients -> {{ brand }} (Caddy, api, gateway, worker, scheduler): /api/mcp/http or /api/mcp/sse; Client application -> {{ brand }} (Caddy, api, gateway, worker, scheduler): /api/v1 agent API; Slack / Telegram / Jira / Twilio -> {{ brand }} (Caddy, api, gateway, worker, scheduler): signed webhooks, bots
 caption: Everything enters through one image over HTTPS: analysts with a PAT, browsers with a session cookie, MCP clients over /api/mcp/http (OAuth) or /api/mcp/sse (PAT).
 ```
 
 ```diagram
-title: What runs beside Agnes
+title: What runs beside {{ brand }}
 kind: context
-nodes: Agnes (Caddy, api, gateway, worker, scheduler); Chat runtime (Docker sandboxes); Postgres (app state); Redis (coordination); Extracts + analytics DuckDB/DuckLake; Object store (S3-compatible)
-edges: Agnes (Caddy, api, gateway, worker, scheduler) -> Chat runtime: spawn per session; Chat runtime -> Agnes (Caddy, api, gateway, worker, scheduler): broker, tickets only; Agnes (Caddy, api, gateway, worker, scheduler) -> Postgres: app state (SQL); Agnes (Caddy, api, gateway, worker, scheduler) -> Redis: leases, pub/sub, tickets; Agnes (Caddy, api, gateway, worker, scheduler) -> Extracts + analytics: rebuild views; Agnes (Caddy, api, gateway, worker, scheduler) -> Object store: parquet mirror, artifact blobs
+nodes: {{ brand }} (Caddy, api, gateway, worker, scheduler); Chat runtime (Docker sandboxes); Postgres (app state); Redis (coordination); Extracts + analytics DuckDB/DuckLake; Object store (S3-compatible)
+edges: {{ brand }} (Caddy, api, gateway, worker, scheduler) -> Chat runtime: spawn per session; Chat runtime -> {{ brand }} (Caddy, api, gateway, worker, scheduler): broker, tickets only; {{ brand }} (Caddy, api, gateway, worker, scheduler) -> Postgres: app state (SQL); {{ brand }} (Caddy, api, gateway, worker, scheduler) -> Redis: leases, pub/sub, tickets; {{ brand }} (Caddy, api, gateway, worker, scheduler) -> Extracts + analytics: rebuild views; {{ brand }} (Caddy, api, gateway, worker, scheduler) -> Object store: parquet mirror, artifact blobs
 caption: The sandbox reaches the outside world only through the broker.
 ```
 
 ```diagram
-title: What Agnes reaches outside
+title: What {{ brand }} reaches outside
 kind: context
-nodes: Agnes (Caddy, api, gateway, worker, scheduler); Data sources (Keboola, BigQuery, Databricks, Snowflake, SharePoint, Jira, upstream MCP servers); LLM providers (Anthropic, Vertex, OpenAI-compatible); Identity providers (Google, Microsoft Entra, OIDC); Marketplace git repos
-edges: Agnes (Caddy, api, gateway, worker, scheduler) -> Data sources: extracts, remote queries; Agnes (Caddy, api, gateway, worker, scheduler) -> LLM providers: broker injects real key; Agnes (Caddy, api, gateway, worker, scheduler) -> Identity providers: sign-in, group sync; Agnes (Caddy, api, gateway, worker, scheduler) -> Marketplace git repos: nightly clone
-caption: Data, models and identities stay behind Agnes; connectors extract or run remote queries, and the broker adds the real model key.
+nodes: {{ brand }} (Caddy, api, gateway, worker, scheduler); Data sources (Keboola, BigQuery, Databricks, Snowflake, SharePoint, Jira, upstream MCP servers); LLM providers (Anthropic, Vertex, OpenAI-compatible); Identity providers (Google, Microsoft Entra, OIDC); Marketplace git repos
+edges: {{ brand }} (Caddy, api, gateway, worker, scheduler) -> Data sources: extracts, remote queries; {{ brand }} (Caddy, api, gateway, worker, scheduler) -> LLM providers: broker injects real key; {{ brand }} (Caddy, api, gateway, worker, scheduler) -> Identity providers: sign-in, group sync; {{ brand }} (Caddy, api, gateway, worker, scheduler) -> Marketplace git repos: nightly clone
+caption: Data, models and identities stay behind {{ brand }}; connectors extract or run remote queries, and the broker adds the real model key.
 ```
 
 Two facts shape everything below. First, **one image, one entrypoint** (FastAPI/Uvicorn, `app/main.py`) serves every role. Second, the same code runs on the managed cloud fleet and on a customer's own infrastructure (on-prem parity), so every platform dependency goes through a portable seam: Postgres, the `instance.yaml` overlay, the vault, S3-compatible object storage (`src/object_store.py`), the coordination backend (`app/coordination/`) and the provider-agnostic LLM client (`connectors/llm/`).
@@ -238,7 +238,7 @@ caption: Server-side SQL reads one set of views under RBAC and policies; analyst
 - **Postgres is canonical.** The DuckDB app-state backend (`system.duckdb`) is frozen: existing DuckDB↔Postgres repository pairs are maintained until deleted, but nothing new is added there. Analytics DuckDB, `extract.duckdb` and DuckDB extensions are unaffected.
 - **Backend selection**: `DATABASE_URL` set → Postgres (SQLAlchemy 2.0, engine in `src/db_pg.py`, models in `src/models/`); unset → DuckDB.
 - **Repository factory**: `src/repositories/__init__.py` holds a declarative `_REGISTRY`; callers always use factories such as `users_repo()`, `jobs_repo()`, `agents_repo()`, `audit_repo()`. Never instantiate a repository directly (guarded by `tests/test_backend_split_guard.py`).
-- **New app-state feature recipe**: (1) SQLAlchemy model and `Base.metadata` in `src/db_pg.py`; (2) an Alembic revision in `migrations/versions/` on `main`'s single head, then `python3 scripts/dev/renumber_migration.py` creates the empty marker `migrations/shipped/<revision_id>` and rewrites `migrations/HEAD`; (3) `src/repositories/<name>_pg.py` only; (4) a Postgres-only `_REGISTRY` entry; (5) on a DuckDB instance, resolving that repository raises `RequiresPostgresBackend`, which the app turns into `501 {"error": "requires_postgres_backend"}`. Full recipe: `docs/migrations.md`.
+- **New app-state feature recipe**: (1) SQLAlchemy model and `Base.metadata` in `src/db_pg.py`; (2) an Alembic revision made with `python3 scripts/dev/new_migration.py <slug>`, which names the id `YYMMDD_<slug>`, follows every head and creates the empty marker `migrations/shipped/<revision_id>`; (3) `src/repositories/<name>_pg.py` only; (4) a Postgres-only `_REGISTRY` entry; (5) on a DuckDB instance, resolving that repository raises `RequiresPostgresBackend`, which the app turns into `501 {"error": "requires_postgres_backend"}`. Full recipe: `docs/migrations.md`.
 - **Migrations** run in-process at startup and in the one-shot `migrate` container.
 - **What lives there**: users, groups, members, grants, table registry, sync state, jobs, chat sessions and messages, agents and their scope, runs, triggers, webhooks and memories, PAT hashes, broker tickets, LLM usage ledgers, artifacts, MCP sources and tool registry, data apps, the vault (`system_secrets`), the audit log.
 
@@ -276,7 +276,7 @@ Producers call `app/notifications.py::publish_notification(user, payload)`. It p
 
 ### Agent profiles
 
-A named, scoped agent layered over its owner's own stack. Builder page `/agents`, CLI `agnes agent …`, management API under `/api/v1/agents` (`app/api/agents_admin.py`). Authentication differs per operation:
+A named, scoped agent layered over its owner's own stack. Agents page `/agents`, CLI `agnes agent …`, management API under `/api/v1/agents` (`app/api/agents_admin.py`). Authentication differs per operation:
 
 | Operation | Route | Accepted credential | Who |
 |---|---|---|---|
@@ -299,16 +299,16 @@ Effective authority = owner's grants ∩ agent scope, enforced on every request 
 ```diagram
 title: Chat turn (web chat)
 kind: sequence
-nodes: Browser; api/gateway; Coordination (Redis); ChatManager; Sandbox (runner + relay); Broker; LLM provider; Agnes REST/MCP (in-process)
-edges: Browser -> api/gateway: POST /api/chat/sessions; api/gateway -> ChatManager: create session row; Browser -> api/gateway: POST /api/chat/sessions/{id}/ticket; api/gateway -> Coordination (Redis): single-use ticket (kv_set); Browser -> ChatManager: WS /api/chat/sessions/{id}/stream?ticket=&last_seq=; ChatManager -> Coordination (Redis): consume ticket, claim lease chat:{id}; ChatManager -> Sandbox (runner + relay): stage workspace, spawn, push broker tickets; Browser -> ChatManager: user_msg frame; Sandbox (runner + relay) -> Broker: POST /api/broker/anthropic (ticket); Broker -> LLM provider: model pin + budget check, real key injected; Sandbox (runner + relay) -> Broker: /api/broker/agnes-mcp or agnes-api (tool call); Broker -> Agnes REST/MCP (in-process): replay under fresh identity JWT, RBAC live; ChatManager -> Coordination (Redis): frames with seq into chat-out:{id}; ChatManager -> Browser: token, tool_call, tool_result, done
-caption: The browser never talks to the sandbox; the sandbox never holds a credential; every tool call is replayed through Agnes's own routes as the session's identity.
+nodes: Browser; api/gateway; Coordination (Redis); ChatManager; Sandbox (runner + relay); Broker; LLM provider; {{ brand }} REST/MCP (in-process)
+edges: Browser -> api/gateway: POST /api/chat/sessions; api/gateway -> ChatManager: create session row; Browser -> api/gateway: POST /api/chat/sessions/{id}/ticket; api/gateway -> Coordination (Redis): single-use ticket (kv_set); Browser -> ChatManager: WS /api/chat/sessions/{id}/stream?ticket=&last_seq=; ChatManager -> Coordination (Redis): consume ticket, claim lease chat:{id}; ChatManager -> Sandbox (runner + relay): stage workspace, spawn, push broker tickets; Browser -> ChatManager: user_msg frame; Sandbox (runner + relay) -> Broker: POST /api/broker/anthropic (ticket); Broker -> LLM provider: model pin + budget check, real key injected; Sandbox (runner + relay) -> Broker: /api/broker/agnes-mcp or agnes-api (tool call); Broker -> {{ brand }} REST/MCP (in-process): replay under fresh identity JWT, RBAC live; ChatManager -> Coordination (Redis): frames with seq into chat-out:{id}; ChatManager -> Browser: token, tool_call, tool_result, done
+caption: The browser never talks to the sandbox; the sandbox never holds a credential; every tool call is replayed through {{ brand }}'s own routes as the session's identity.
 ```
 
 1. `POST /api/chat/sessions` writes the `chat_sessions` row (RBAC and concurrency checks).
 2. `POST /api/chat/sessions/{id}/ticket` stores a single-use WebSocket ticket in coordination.
 3. The browser opens `WS /api/chat/sessions/{id}/stream?ticket=…&last_seq=N`. The `ChatManager` takes the routing lease `chat:{id}`, stages the workspace for the session's identity (RBAC-filtered `CLAUDE.md`, the user's stack plugins, corporate memory as `.claude/rules/km_*.md`, memory notes, the agent profile), spawns the sandbox and pushes broker tickets into the in-sandbox relay.
 4. Client frame `user_msg` → message persisted → the runner calls the LLM through the broker.
-5. Tool calls go through the broker to Agnes's own REST/MCP; approvals surface as `approval_request` frames and come back as `approval_decision`.
+5. Tool calls go through the broker to {{ brand }}'s own REST/MCP; approvals surface as `approval_request` frames and come back as `approval_decision`.
 6. Frames get monotonic sequence numbers and go into `chat-out:{id}`; a reconnect with `last_seq` receives the gap or a full refresh.
 7. After `done`: assistant message persisted, usage drained into session cost, artifacts harvested (clients fetch them; there is no artifact event in the stream).
 
@@ -319,8 +319,8 @@ Provider (`chat.provider`): `docker` (`app/chat/docker_provider.py` with the in-
 ```diagram
 title: Broker and credential flow
 kind: flow
-nodes: ChatManager; Ticket store (chat_broker_tickets); Sandbox relay (loopback); Broker /api/broker/*; Agent policy (model pin, budget); Vault + config; LLM provider; Agnes app (in-process ASGI replay)
-edges: ChatManager -> Ticket store: mint opaque tickets per scope (sha256 stored); ChatManager -> Sandbox relay: push tickets over stdin; Sandbox relay -> Broker /api/broker/*: request + ticket; Broker /api/broker/* -> Agent policy: check_model, check_budget; Broker /api/broker/* -> Vault + config: resolve real key; Broker /api/broker/* -> LLM provider: forward with key; Broker /api/broker/* -> Agnes app: agnes-api / agnes-mcp / agnes-foundation replay as minted identity
+nodes: ChatManager; Ticket store (chat_broker_tickets); Sandbox relay (loopback); Broker /api/broker/*; Agent policy (model pin, budget); Vault + config; LLM provider; {{ brand }} app (in-process ASGI replay)
+edges: ChatManager -> Ticket store: mint opaque tickets per scope (sha256 stored); ChatManager -> Sandbox relay: push tickets over stdin; Sandbox relay -> Broker /api/broker/*: request + ticket; Broker /api/broker/* -> Agent policy: check_model, check_budget; Broker /api/broker/* -> Vault + config: resolve real key; Broker /api/broker/* -> LLM provider: forward with key; Broker /api/broker/* -> {{ brand }} app: agnes-api / agnes-mcp / agnes-foundation replay as minted identity
 caption: The sandbox holds only revocable, scoped tickets; keys stay server-side and policy is checked before forwarding.
 ```
 
@@ -382,7 +382,7 @@ Events: `RUN_STARTED`, `TEXT_MESSAGE_CONTENT` (delta), `TEXT_MESSAGE_END`, `TOOL
 
 **Data apps** (**Admin turns on**). Flask, Dash or static apps in containers, reached only through the RBAC-checked proxy (`app/api/data_apps_proxy.py`), woken on request. Users open the app's own URL on an isolated subdomain (`data_apps.subdomain_base`); serving an app on the main origin is refused unless it is the in-chat preview or the operator explicitly allows same-origin serving. The app receives a signed `X-Agnes-Viewer` identity header; opt-in viewer mode adds a token whose queries run as owner ∩ viewer. App-owned tables: `PUT /api/data-apps/{slug}/tables/{table}`, `POST …/rows`, `DELETE`; MCP `data_app_table_*`; CLI `agnes app …`.
 
-**Marketplace.** Admins register Claude Code marketplace git repos; a nightly job clones them; Agnes re-serves one RBAC-filtered marketplace at `GET /marketplace.zip` and `/marketplace.git/*`. Built-in plugins live in `src/_builtin_marketplace/plugins/`.
+**Marketplace.** Admins register Claude Code marketplace git repos; a nightly job clones them; {{ brand }} re-serves one RBAC-filtered marketplace at `GET /marketplace.zip` and `/marketplace.git/*`. Built-in plugins live in `src/_builtin_marketplace/plugins/`.
 
 ## 8. Security model
 
@@ -424,7 +424,7 @@ Each idea names the extension point, where to start reading, and the house rules
    Extension point: an endpoint + CLI command + foundation MCP tool. Start from `app/api/` (any small router), `cli/commands/`, `app/api/mcp/foundation_tools.py`, `app/resource_types.py` if it needs its own grants, and the sync-map in `CONTRIBUTING.md`. Rules: PG, audit posture + catalog entry, API reference entry, smoke coverage, NC, RC, T, CL.
 
 5. **An external client on the agent API** (an IDE extension, a chat-tool bot, a mobile client).
-   Extension point: AG-UI SSE sessions and `/responses`, outside the repository. Start from `app/api/agent_sessions.py`, `app/api/agent_sse.py`, `docs/cli-chat-jsonl.md`, and `agnes chat` as a reference client. Use an agent PAT so the client can reach nothing beyond that agent's scope. Rules apply only if you change Agnes itself.
+   Extension point: AG-UI SSE sessions and `/responses`, outside the repository. Start from `app/api/agent_sessions.py`, `app/api/agent_sse.py`, `docs/cli-chat-jsonl.md`, and `agnes chat` as a reference client. Use an agent PAT so the client can reach nothing beyond that agent's scope. Rules apply only if you change {{ brand }} itself.
 
 6. **A data app with write-back** (a planning or annotation tool whose edits become queryable tables).
    Extension point: hosted data apps + app-owned tables. Start from `.claude/rules/hosted-data-apps.md`, `src/data_apps/`, `app/api/data_apps_tables.py`, the built-in `data-app-builder` plugin. Rules: data apps reach the network only through their egress proxy; PG; NC; T; CL.

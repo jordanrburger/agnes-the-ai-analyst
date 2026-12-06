@@ -116,6 +116,14 @@
   margin-top: 12px;
 }
 
+.chat-time-mark {
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 .chat-answer-actions {
   display: flex;
   flex-wrap: wrap;
@@ -143,14 +151,6 @@
 .chat-answer-actions button svg {
   width: 15px;
   height: 15px;
-}
-
-.chat-answer-actions__time {
-  order: 1;
-  color: var(--ds-text-muted);
-  font-size: var(--fs-12, 12px);
-  line-height: var(--lhr-12);
-  font-variant-numeric: tabular-nums;
 }
 
 .chat-process [class~='tw:pt-4'][class~='tw:gap-4'] {
@@ -512,7 +512,8 @@ a.chat-agent-chip:focus-visible {
   background: var(--ds-surface-dim);
 }
 
-.chat-notice[data-tone='stopped'] {
+.chat-notice[data-tone='stopped'],
+.chat-notice[data-tone='waiting'] {
   padding: 0;
   background: none;
 }
@@ -528,7 +529,8 @@ a.chat-agent-chip:focus-visible {
   line-height: var(--lhr-14);
 }
 
-.chat-notice[data-tone='stopped'] .chat-notice__line {
+.chat-notice[data-tone='stopped'] .chat-notice__line,
+.chat-notice[data-tone='waiting'] .chat-notice__line {
   color: var(--ds-text-secondary);
 }
 
@@ -537,7 +539,8 @@ a.chat-agent-chip:focus-visible {
   min-width: 0;
 }
 
-.chat-notice[data-tone='stopped'] .chat-notice__text {
+.chat-notice[data-tone='stopped'] .chat-notice__text,
+.chat-notice[data-tone='waiting'] .chat-notice__text {
   flex: 0 1 auto;
 }
 
@@ -570,7 +573,8 @@ a.chat-agent-chip:focus-visible {
   color: var(--ds-warn-ink);
 }
 
-.chat-notice[data-tone='stopped'] .chat-notice__icon {
+.chat-notice[data-tone='stopped'] .chat-notice__icon,
+.chat-notice[data-tone='waiting'] .chat-notice__icon {
   width: 12px;
   height: 12px;
 }
@@ -1056,4 +1060,36 @@ a.chat-agent-chip:focus-visible {
 
 .chat-step-row[data-failed] > div > div:first-child > div:nth-child(2) {
   color: var(--ds-text-primary);
+}
+
+/* An app write's facts on its approval card: label over value in a tinted panel (tinted, so no border). */
+.approval-facts {
+  padding: 12px 14px;
+  border-radius: var(--ds-radius-md, 8px);
+  background: var(--ds-surface-sunken);
+}
+
+.approval-facts .pattern-facts[data-layout='grid'] {
+  gap: 10px 24px;
+}
+
+.approval-facts .pattern-facts__value {
+  color: var(--ds-text-primary);
+}
+
+.approval-note {
+  margin: 0;
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lh-12, 16px);
+  color: var(--ds-text-muted);
+}
+
+.approval-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.approval-facts__wide .pattern-facts[data-layout='grid'] {
+  grid-template-columns: minmax(0, 1fr);
 }

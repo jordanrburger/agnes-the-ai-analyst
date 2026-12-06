@@ -19,7 +19,7 @@ const base: AgentPanel = {
   description: null,
   owner_name: 'Dana Novak',
   can_manage: true,
-  builder_path: '/agents/build?open=a1',
+  builder_path: null,
   personal_settings_path: null,
   reach: null,
   channels: [{ id: 'c1', name: 'E2E cloud costs' }],
@@ -116,13 +116,11 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-const builderLink = () => document.querySelector('a[href="/agents/build?open=a1"]')
-
 describe('PanelBody', () => {
-  it('shows the owner the builder link and their own channels', async () => {
+  it('shows the owner no builder link and their own channels', async () => {
     open(vi.fn().mockResolvedValue(base))
     await screen.findByText('Digests the pipeline')
-    expect(builderLink()).not.toBeNull()
+    expect(document.querySelector('a[href^="/agents/build"]')).toBeNull()
     expect(screen.queryByText('E2E cloud costs')).not.toBeNull()
   })
 
@@ -132,13 +130,11 @@ describe('PanelBody', () => {
         ...base,
         relation: 'recipient',
         can_manage: false,
-        builder_path: null,
         channels: [],
         other_channel_count: 0,
       }),
     )
     await screen.findByText('Digests the pipeline')
-    expect(builderLink()).toBeNull()
     expect(screen.queryByText('E2E cloud costs')).toBeNull()
   })
 
@@ -147,7 +143,6 @@ describe('PanelBody', () => {
     open(get)
     await waitFor(() => expect(get).toHaveBeenCalled())
     expect(screen.queryByText('Digests the pipeline')).toBeNull()
-    expect(builderLink()).toBeNull()
   })
 
   it('lets the owner switch a schedule off and run it now, only for this agent', async () => {
@@ -174,7 +169,6 @@ describe('PanelBody', () => {
         ...base,
         relation: 'recipient',
         can_manage: false,
-        builder_path: null,
         channels: [],
         other_channel_count: 0,
         tabs: ['about'],
@@ -216,7 +210,6 @@ describe('PanelBody', () => {
         ...base,
         relation: 'recipient',
         can_manage: false,
-        builder_path: null,
         channels: [],
         other_channel_count: 0,
         tabs: ['about', 'instructions'],

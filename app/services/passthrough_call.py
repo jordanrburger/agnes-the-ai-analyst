@@ -20,6 +20,7 @@ from app.api.mcp_policy import (
     ReaderSignInRequired,
     SignInUnavailable,
     SourceUrlRefused,
+    agent_credential_refused,
     caller_authority,
     credential_read_refusal,
     enforce_agent_tool_arguments,
@@ -158,7 +159,7 @@ def reader_context(
     if isinstance(principal, CallerAuthority):
         authority = principal
     else:
-        authority = caller_authority({"id": str(user_id)}) if user_id else CallerAuthority(user_id=None)
+        authority = caller_authority(principal) if user_id else CallerAuthority(user_id=None)
     return PassthroughContext(
         authority=authority,
         reader_credential_only=True,
@@ -365,7 +366,9 @@ def _failure(exc: BaseException) -> tuple[str, str, float | None]:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
-    if diag is not None and getattr(diag, "fresh_credential_refused", False):
+    if diag is not None and (
+        getattr(diag, "fresh_credential_refused", False) or getattr(diag, "agent_credential", False)
+    ):
         return UNAVAILABLE, "upstream_auth_rejected", None
     if diag is not None and getattr(diag, "personal_credential", False):
         return NEEDS_CONNECTION, "upstream_auth_rejected", None
@@ -491,7 +494,9 @@ async def _call_passthrough(
         return PassthroughOutcome(
             kind,
             reason,
-            upstream_failure_text(exc, source, is_admin=authority.is_admin),
+            upstream_failure_text(
+                exc, source, is_admin=authority.is_admin, owner_view=not authority.driven_by_non_owner
+            ),
             retry_after=retry_after,
             source_id=source_id,
             tool=tool,
@@ -513,11 +518,15 @@ async def _call_passthrough(
             tool=tool,
         )
 
+    owner_view = not authority.driven_by_non_owner
+    agent_refused = await agent_credential_refused(source, plan.forwarded_agent_id, bool(result.is_error))
     with mcp_call_timings.step("normalize_ms"):
         if ctx.reader_only or getattr(result, "resource_text", ""):
-            shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
+            shaped = await _off_loop(
+                ctx, _shape, result, pii_fields, source, tool, authority.is_admin, agent_refused, owner_view
+            )
         else:
-            shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
+            shaped = _shape(result, pii_fields, source, tool, authority.is_admin, agent_refused, owner_view)
     _audit_call(ctx, tool_id, tool, source, plan, result, images)
     text, data, error_detail = shaped
     if ctx.reader_only and pii_fields and result.data is None and not result.is_error:
@@ -569,6 +578,8 @@ def _shape(
     source: dict[str, Any],
     tool: dict[str, Any],
     is_admin: bool,
+    agent_credential: bool = False,
+    owner_view: bool = True,
 ) -> tuple[str, Any, str | None]:
     if not result.is_error:
         text, data = passthrough_text(result, pii_fields)
@@ -578,7 +589,15 @@ def _shape(
     if pii_fields:
         text = _pii_safe_error_text(result, pii_fields)
         scrubbed = text
-    detail = tool_error_text(source, tool["original_name"], text, is_admin=is_admin, scrubbed=scrubbed)
+    detail = tool_error_text(
+        source,
+        tool["original_name"],
+        text,
+        is_admin=is_admin,
+        scrubbed=scrubbed,
+        agent_credential=agent_credential,
+        owner_view=owner_view,
+    )
     return (detail if is_slack_source(source) else text), data, detail
 
 

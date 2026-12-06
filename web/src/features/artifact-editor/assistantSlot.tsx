@@ -5,6 +5,7 @@ import { Button, ButtonInline } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AgnesSparkle, IconButton, Note } from '../../patterns'
+import { useBrand } from '../../brand'
 import { AssistantPanel } from './assistant/AssistantPanel'
 import { EditPreview } from './assistant/editPreview'
 import { AssistantTarget } from './assistant/proposal'
@@ -43,6 +44,7 @@ export function useAssistantTab(
   agnes: EditorAgnes | null = null,
 ): PanelTab | null {
   const { enabled, configured } = useAssistantSettings()
+  const instanceBrand = useBrand()
   useDocumentLimit()
   const editor = context?.editor ?? null
   const subscribe = context?.onInvalidate
@@ -86,8 +88,8 @@ export function useAssistantTab(
   if (!enabled || !context) return null
   return {
     value: ASSISTANT_TAB,
-    label: 'Agnes',
-    title: 'Agnes',
+    label: instanceBrand.full,
+    title: instanceBrand.full,
     fill: true,
     body: <AssistantPanel context={context} configured={configured} />,
   }
@@ -115,6 +117,7 @@ export function AssistantBubbleAction({
   onOpen: () => void
 }): ReactNode {
   const { enabled, configured } = useAssistantSettings()
+  const brand = useBrand()
   if (!context.agnes && (!enabled || !configured)) return null
   const agnes = context.agnes
   if (agnes)
@@ -131,7 +134,7 @@ export function AssistantBubbleAction({
     )
   return (
     <IconButton
-      label="Ask Agnes"
+      label={`Ask ${brand.full}`}
       variant="invisible"
       size="icon-sm"
       onMouseDown={(event) => event.preventDefault()}
@@ -149,6 +152,7 @@ export function AssistantBubbleRow({
   context: EditorSlotContext
   onBack: () => void
 }): ReactNode {
+  const brand = useBrand()
   const store = storeFor(context.editor)
   const agnes = context.agnes
   const run = (action: (typeof QUICK_ACTIONS)[number]['value']) => {
@@ -199,7 +203,7 @@ export function AssistantBubbleRow({
         }}
       >
         <AgnesSparkle size={14} />
-        {agnes ? 'Describe a change…' : 'Ask Agnes…'}
+        {agnes ? 'Describe a change…' : `Ask ${brand.full}…`}
       </Button>
     </>
   )
@@ -207,7 +211,7 @@ export function AssistantBubbleRow({
 
 const BUSY = (brand: string) => `${brand} is still working on the last request.`
 
-const SELECT_FIRST = 'Select the passage first, then ask Agnes to fix this'
+const selectFirst = (brand: string) => `Select the passage first, then ask ${brand} to fix this`
 
 function quoteOf(thread: CommentThread): QuoteSelector | null {
   const raw = thread.selector
@@ -227,6 +231,7 @@ export function AskAgnesAboutComment({
   thread: CommentThread
 }): ReactNode {
   const { enabled, configured } = useAssistantSettings()
+  const brand = useBrand()
   const store = storeFor(context.editor)
   const state = useSyncExternalStore(store.subscribe, store.get)
   const quote = thread.kind === 'document' ? null : quoteOf(thread)
@@ -271,7 +276,7 @@ export function AskAgnesAboutComment({
     setNote(null)
     const target = commentTarget(context.editor, quote)
     if (!target.ok) {
-      setNote(`${target.reason} ${SELECT_FIRST}.`)
+      setNote(`${target.reason} ${selectFirst(brand.full)}.`)
       return
     }
     store.send(context, { comment: { id: thread.id, range: target.range } })
@@ -284,16 +289,16 @@ export function AskAgnesAboutComment({
         variant="invisible"
         size="small"
         disabled={busy}
-        disabledReason={needsSelection ? SELECT_FIRST : undefined}
+        disabledReason={needsSelection ? selectFirst(brand.full) : undefined}
         aria-describedby={needsSelection || note ? hintId : undefined}
         onClick={ask}
       >
         <AgnesSparkle size={14} />
-        Ask Agnes to fix this
+        Ask {brand.full} to fix this
       </Button>
       {needsSelection && (
         <span id={hintId} style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-          {SELECT_FIRST}
+          {selectFirst(brand.full)}
         </span>
       )}
       {note && (

@@ -55,6 +55,7 @@ from app.auth.dependencies import require_session_or_user_pat, require_session_t
 from app.auth.human_witnessed import deny_non_human
 from app.auth.public_url import public_base_url
 from app.chat import agent_jobs
+from app.instance_config import get_instance_brand_short
 from app.worker.registry import job_max_attempts
 from src import agent_triggers as core
 from src.audit_helpers import log_safe
@@ -213,7 +214,7 @@ def _resolve_secret(verifier: str, supplied: str | None) -> str:
         raise _err(
             422,
             "secret_not_allowed",
-            "a secret may be supplied only for the github and linear verifiers; Agnes generates the agnes secret",
+            f"a secret may be supplied only for the github and linear verifiers; {get_instance_brand_short()} generates the agnes secret",
         )
     value = supplied.strip()
     if not core.MIN_SECRET_LEN <= len(value) <= core.MAX_SECRET_LEN:
@@ -422,12 +423,18 @@ async def update_trigger(
     deny_non_human(user, request, what="Inbound triggers are")
     agent = _load_agent_by_slug(slug, user)
     repo = agent_triggers_repo()
-    _load_trigger(agent, trigger_id)
+    current = _load_trigger(agent, trigger_id)
 
     updates = payload.model_dump(exclude_unset=True)
     for key in ("enabled", "name", "prompt_template"):
         if key in updates and updates[key] is None:
             raise _err(422, f"invalid_{key}", f"{key} may not be null")
+    if updates.get("enabled") and not current["enabled"] and not bytes(current.get("secret_enc") or b""):
+        raise _err(
+            409,
+            "trigger_secret_missing",
+            "this trigger has no signing secret; rotate its secret before turning it on",
+        )
     if "name" in updates:
         updates["name"] = _validate_name(updates["name"])
         existing = repo.get_by_name(agent["id"], updates["name"])
@@ -676,7 +683,9 @@ def _lookup_persisted_job_or_503(trigger_id: str, delivery_id: str) -> dict[str,
         return _persisted_job(trigger_id, delivery_id)
     except Exception as exc:
         logger.warning("agent_trigger %s: could not look up delivery %s's job", trigger_id, delivery_id, exc_info=True)
-        raise _err(503, "delivery_in_progress", "the delivery's earlier attempt could not be checked; retry it") from exc
+        raise _err(
+            503, "delivery_in_progress", "the delivery's earlier attempt could not be checked; retry it"
+        ) from exc
 
 
 @public_router.post(

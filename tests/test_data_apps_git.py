@@ -95,6 +95,14 @@ class TestBareRepo:
         assert result == first_sha
         assert resolve_ref("pinned", "agnes-live") == first_sha
 
+        moved = fast_forward_live("pinned", sha="main")
+        assert len(moved) == 40 and moved != first_sha
+        assert moved == resolve_ref("pinned", "main") == resolve_ref("pinned", "agnes-live")
+        assert fast_forward_live("pinned", sha=first_sha[:8]) == first_sha
+        assert resolve_ref("pinned", "agnes-live") == first_sha
+        with pytest.raises(ValueError, match="not found"):
+            fast_forward_live("pinned", sha="no-such-branch")
+
 
 def test_ensure_and_delete_branch(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

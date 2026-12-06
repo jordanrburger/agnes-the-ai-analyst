@@ -5,7 +5,6 @@ import { readBootstrap } from '../../bootstrap'
 import { SettingRow } from '../../patterns/SettingRow'
 import type { AgentAdminTools, CompactPanelApi } from './api'
 import { CardFailed } from './CardFailed'
-import { PanelCard } from './PanelCard'
 
 export const ADMIN_TOOLS_LABEL = 'Admin tools'
 export const ADMIN_TOOLS_HELP =
@@ -27,7 +26,7 @@ const viewerIsAdmin = (): boolean => {
   }
 }
 
-export function AdminToolsCard({ api, agentId }: { api: CompactPanelApi; agentId: string }) {
+function useAdminTools(api: CompactPanelApi, agentId: string) {
   const queryClient = useQueryClient()
   const key = ['agent-panel-admin-tools', agentId] as const
   const current = useQuery({
@@ -41,33 +40,54 @@ export function AdminToolsCard({ api, agentId }: { api: CompactPanelApi; agentId
     onSuccess: (saved) => queryClient.setQueryData(key, saved),
     meta: { success: (saved: unknown) => adminToolsSaved((saved as AgentAdminTools).enabled) },
   })
-  if (current.isError && !notForYou(current.error))
-    return (
-      <PanelCard card="admin" title={ADMIN_TOOLS_LABEL}>
-        <CardFailed
-          message="Admin tools could not be loaded."
-          onRetry={() => void current.refetch()}
-        />
-      </PanelCard>
-    )
-  const admin = current.data
-  if (!admin) return null
+  return { current, save, failed: current.isError && !notForYou(current.error) }
+}
+
+function AdminToolsSetting({
+  admin,
+  label,
+  busy,
+  onChange,
+}: {
+  admin: AgentAdminTools
+  label: string
+  busy: boolean
+  onChange: (enabled: boolean) => void
+}) {
   return (
-    <PanelCard card="admin" title={ADMIN_TOOLS_LABEL} summary={admin.enabled ? 'On' : 'Off'}>
-      <SettingRow
-        label={admin.available ? 'Use admin tools' : 'Not available for this agent'}
-        description={admin.available ? ADMIN_TOOLS_HELP : admin.reason}
-        disabled={!admin.available || save.isPending}
-        control={({ controlId, descriptionId }) => (
-          <Switch
-            id={controlId}
-            aria-describedby={descriptionId}
-            checked={admin.enabled}
-            disabled={!admin.available || save.isPending}
-            onCheckedChange={(next) => save.mutate(next === true)}
-          />
-        )}
+    <SettingRow
+      label={label}
+      description={admin.available ? ADMIN_TOOLS_HELP : admin.reason}
+      disabled={!admin.available || busy}
+      control={({ controlId, descriptionId }) => (
+        <Switch
+          id={controlId}
+          aria-describedby={descriptionId}
+          checked={admin.enabled}
+          disabled={!admin.available || busy}
+          onCheckedChange={(next) => onChange(next === true)}
+        />
+      )}
+    />
+  )
+}
+
+export function AdminToolsRow({ api, agentId }: { api: CompactPanelApi; agentId: string }) {
+  const { current, save, failed } = useAdminTools(api, agentId)
+  if (failed)
+    return (
+      <CardFailed
+        message="Admin tools could not be loaded."
+        onRetry={() => void current.refetch()}
       />
-    </PanelCard>
+    )
+  if (!current.data) return null
+  return (
+    <AdminToolsSetting
+      admin={current.data}
+      label={ADMIN_TOOLS_LABEL}
+      busy={save.isPending}
+      onChange={(enabled) => save.mutate(enabled)}
+    />
   )
 }

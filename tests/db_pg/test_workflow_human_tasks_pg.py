@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from app.web.spa import ENTITIES
 from src.workflows import human_tasks
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.engine.executors import ExecutorRegistry
@@ -125,8 +126,10 @@ def test_a_person_step_asks_the_named_person_and_the_run_goes_on_after_the_answe
     assert [t["id"] for t in shown] == [task["id"]] and shown[0]["step"] == "ask"
     assert human_tasks.list_pending(OWNER) == []
 
+    assert human_tasks.view_task(task["id"], OTHER)["answer"] is None
     answered = human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
     assert answered["state"] == "answered"
+    assert human_tasks.view_task(task["id"], OTHER)["answer"] == {"verdict": "agree"}
     result = _tick(root)
     assert result.state == "succeeded" and _state(root) == "succeeded"
     assert _steps(root)["ask"]["output"] == {"verdict": "agree"}
@@ -238,8 +241,258 @@ def test_an_unanswered_task_expires_and_ends_the_step(svc):
     result = _tick(root)
     assert result.state == "failed" and _task(root)["state"] == "expired"
     assert "expired" in _steps(root)["ask"]["decision"]["error"]
-    assert human_tasks.close_stale_notices() == 1
+    assert human_tasks.close_stale_notices() == 0
     assert _notices(OTHER)[0]["resolved_at"] is not None
+
+
+LONG_REPORT = """
+workflow: human-long
+goal: "A long answer is passed on to the next person"
+trigger: {manual: true}
+budget: {minutes: 90}
+bindings:
+  checker: {person: wf-other}
+do:
+  - ask:
+      human: $bindings.checker
+      task: "Write the report"
+      output_schema: {note: string}
+  - confirm:
+      human: $bindings.checker
+      task: "Read this: $ask.output.note"
+      output_schema: {ok: bool}
+"""
+
+
+def test_a_task_lasts_no_longer_than_the_run_and_a_long_text_is_shortened_not_refused(svc):
+    from src.repositories import workflow_human_tasks_repo, workflow_runs_repo
+
+    _, activation = _save(svc, LONG_REPORT)
+    root = _root(activation)
+    assert not _tick(root).done
+    first = _task(root)
+    assert first["expires_at"] == workflow_runs_repo().get(root)["started_at"] + timedelta(minutes=90)
+    report = "word " * 1998
+    human_tasks.answer_task(task_id=first["id"], user_id=OTHER, answer={"note": report})
+    assert not _tick(root).done
+    with workflow_human_tasks_repo().engine.connect() as conn:
+        text, parts = conn.execute(
+            sa.text(
+                "SELECT task, task_parts FROM workflow_human_tasks WHERE root_run_id = :r AND step_name = 'confirm'"
+            ),
+            {"r": root},
+        ).one()
+    kept = human_tasks.MAX_TASK_CHARS - human_tasks.TASK_CUT_RESERVE
+    assert len(text) <= human_tasks.MAX_TASK_CHARS and text.startswith(f"Read this: {report}"[:kept])
+    assert "10,001" in text and parts is None
+
+
+def test_a_step_with_no_answer_delivers_the_message_and_the_run_goes_on(svc):
+    from src.repositories import workflow_human_tasks_repo
+
+    told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
+    _, activation = _save(svc, told)
+    root = _root(activation)
+    assert _tick(root).state == "succeeded", _steps(root)["ask"]["decision"]
+    task = _task(root)
+    assert task["state"] == "delivered" and task["assignee_user_id"] == OTHER
+    assert _steps(root)["ask"]["output"] == {}
+    assert _notices(OTHER) == [] and human_tasks.list_pending(OTHER) == []
+    with workflow_human_tasks_repo().engine.connect() as conn:
+        told_once = conn.execute(
+            sa.text("SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message'"), {"u": OTHER}
+        ).scalar_one()
+    assert told_once == 1
+    shown = human_tasks.view_task(task["id"], OTHER)
+    assert shown["state"] == "delivered" and shown["can_answer"] is False
+    with pytest.raises(TaskClosed):
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"answer": "ok"})
+    with pytest.raises(NotEligible):
+        human_tasks.view_task(task["id"], OWNER)
+
+
+def test_a_message_and_the_end_of_its_step_are_stored_together_or_not_at_all(svc, pg_engine):
+    told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
+    _, activation = _save(svc, told)
+    root = _root(activation)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
+    try:
+        refused = _tick(root)
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
+    with pg_engine.connect() as conn:
+        rows, told = conn.execute(
+            sa.text(
+                "SELECT (SELECT count(*) FROM workflow_human_tasks WHERE root_run_id = :r), "
+                "(SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message')"
+            ),
+            {"r": root, "u": OTHER},
+        ).one()
+    assert refused.state == "failed" and (rows, told) == (0, 0)
+    failed = _steps(root)["ask"]
+    assert failed["state"] == "failed" and failed["decision"]["error"] == human_tasks.MESSAGE_NOT_STORED
+    again = _root(activation)
+    assert _tick(again).state == "succeeded" and _task(again)["state"] == "delivered"
+    with pg_engine.connect() as conn:
+        told_once = conn.execute(
+            sa.text("SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message'"), {"u": OTHER}
+        ).scalar_one()
+    assert told_once == 1
+
+
+def test_rolling_the_message_state_back_and_forward_keeps_messages_and_cancelled_questions_apart(svc, pg_engine):
+    import importlib
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from src.repositories import workflow_runs_repo
+
+    revision = importlib.import_module("migrations.versions.261203_wf_task_delivered")
+    told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
+    _, sent = _save(svc, told.replace("human-demo", "message-demo"))
+    message_root = _root(sent)
+    assert _tick(message_root).state == "succeeded"
+    _, asked = _save(svc, ASK)
+    question_root = _root(asked)
+    _tick(question_root)
+    workflow_runs_repo().request_cancel(question_root)
+    assert _tick(question_root).state == "cancelled"
+    with pg_engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        revision.downgrade()
+    assert {_task(message_root)["state"], _task(question_root)["state"]} == {"cancelled"}
+    with pg_engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        revision.upgrade()
+    assert _task(message_root)["state"] == "delivered" and _task(message_root)["idempotency_key"] is None
+    assert _task(question_root)["state"] == "cancelled"
+
+
+ESCALATING = (
+    PLAIN.replace("  checker: {person: wf-other}", "  checker: {person: wf-other}\n  boss: {person: wf-owner}")
+    + "      escalate: {after_hours: 24, to: $bindings.boss}\n"
+)
+TO_MANAGER = PLAIN + "      escalate: {after_hours: 24, to: manager, mode: hand_over}\n"
+
+
+def _kinds(user_id: str, open_only: bool = False) -> list[str]:
+    from src.repositories import notifications_inbox_repo
+
+    with notifications_inbox_repo().engine.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT kind FROM notifications WHERE user_id = :u AND kind LIKE 'workflow_task%' "
+                "AND (NOT :open OR resolved_at IS NULL) ORDER BY kind"
+            ),
+            {"u": user_id, "open": open_only},
+        ).scalars()
+        return list(rows)
+
+
+def _a_day_later(root: str) -> None:
+    from src.repositories import workflow_human_tasks_repo
+
+    with workflow_human_tasks_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_human_tasks SET escalate_at = now() - interval '1 minute' WHERE root_run_id = :r"),
+            {"r": root},
+        )
+
+
+def _manager_of_other(manager_email: str) -> None:
+    from src.db_pg import get_engine
+    from src.directory.derive import ensure_admin_source
+
+    with get_engine().begin() as conn:
+        ensure_admin_source(conn)
+        conn.execute(
+            sa.text(
+                "INSERT INTO user_org_attributes (email, source, manager_email, updated_at) "
+                "VALUES ('wf-other@example.com', 'admin', :m, now())"
+            ),
+            {"m": manager_email},
+        )
+
+
+def test_an_unanswered_question_also_goes_to_a_second_person_and_the_first_answer_counts(svc):
+    _, activation = _save(svc, ESCALATING)
+    root = _root(activation)
+    assert not _tick(root).done
+    task = _task(root)
+    assert task["escalate_at"] is not None and task["escalated_at"] is None
+    assert human_tasks.list_pending(OWNER) == [] and _kinds(OWNER) == []
+    page = ENTITIES["workflow_task"].exists
+    assert page(task["id"], {"id": OTHER}) and not page(task["id"], {"id": OWNER})
+
+    _a_day_later(root)
+    assert not _tick(root).done and not _tick(root).done
+    task = _task(root)
+    assert task["escalated_to_user_id"] == OWNER and task["escalation_mode"] == "add"
+    assert task["state"] == "open" and task["assignee_user_id"] == OTHER
+    assert _kinds(OWNER) == ["workflow_task"]
+    assert _kinds(OTHER) == ["workflow_task", "workflow_task_escalated"]
+    assert [t["id"] for t in human_tasks.list_pending(OWNER)] == [task["id"]]
+    assert [t["id"] for t in human_tasks.list_pending(OTHER)] == [task["id"]]
+    assert page(task["id"], {"id": OTHER}) and page(task["id"], {"id": OWNER})
+    seen = human_tasks.view_task(task["id"], OWNER)
+    assert seen["can_answer"] is True and seen["created_at"] == task["created_at"]
+    assert seen["escalation"]["yours"] is True and seen["escalation"]["first_person"] == OTHER
+
+    human_tasks.answer_task(task_id=task["id"], user_id=OWNER, answer={"answer": "fine"})
+    with pytest.raises(TaskClosed):
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"answer": "too late"})
+    assert _tick(root).state == "succeeded"
+    assert _kinds(OWNER, open_only=True) == [] and "workflow_task" not in _kinds(OTHER, open_only=True)
+
+
+def test_a_handed_over_question_is_answered_only_by_the_manager_of_whoever_was_asked(svc, monkeypatch):
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: True)
+    _manager_of_other("wf-owner@example.com")
+    _, activation = _save(svc, TO_MANAGER)
+    root = _root(activation)
+    assert not _tick(root).done
+    _a_day_later(root)
+    assert not _tick(root).done
+    task = _task(root)
+    assert task["escalated_to_user_id"] == OWNER and task["escalation_mode"] == "hand_over"
+    assert task["expires_at"] > task["escalated_at"]
+    assert _kinds(OTHER, open_only=True) == ["workflow_task_escalated"]
+    assert human_tasks.list_pending(OTHER) == []
+    assert human_tasks.view_task(task["id"], OTHER)["can_answer"] is False
+    with pytest.raises(NotEligible):
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"answer": "mine"})
+    human_tasks.answer_task(task_id=task["id"], user_id=OWNER, answer={"answer": "fine"})
+    assert _tick(root).state == "succeeded"
+
+
+def test_with_nobody_to_escalate_to_the_owner_is_told_once_and_a_test_run_never_escalates(svc):
+    from src.workflows.readiness import _escalation_only_bindings, readiness
+
+    backup = {"ask": {"human": "$bindings.checker", "escalate": {"to": "$bindings.lead"}}}
+    named = {"bindings": {"lead": {"person": "wf-owner"}}, "do": [backup, {"escalate": {"human": "$bindings.lead"}}]}
+    assert _escalation_only_bindings({**named, "do": [backup]}) == {"lead"}
+    assert _escalation_only_bindings(named) == set()
+
+    saved, activation = _save(svc, TO_MANAGER)
+    report = readiness(saved["artifact_id"], probe=False)
+    warned = [c for c in report.checks if c.code == "escalation_unresolved"]
+    assert [(c.status, c.path) for c in warned] == [("warning", "do.ask.escalate")]
+    assert report.blocking_count == sum(1 for c in report.checks if c.status in ("red", "unknown"))
+
+    root = _root(activation)
+    assert not _tick(root).done
+    _a_day_later(root)
+    assert not _tick(root).done and not _tick(root).done
+    task = _task(root)
+    assert task["escalated_at"] is not None and task["escalated_to_user_id"] is None
+    assert task["state"] == "open" and _kinds(OWNER) == ["workflow_task_not_escalated"]
+    assert _kinds(OTHER) == ["workflow_task"]
+    human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"answer": "fine"})
+
+    tried = _root(activation, mode="test", trigger_key="try")
+    assert not _tick(tried).done
+    assert _task(tried)["escalate_at"] is None
 
 
 def test_cancelling_the_run_voids_the_open_task(svc):
