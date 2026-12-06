@@ -1184,3 +1184,87 @@ def test_one_conversation_is_rated_at_once_while_still_running(job):
     assert job.row("s30")["decision"] == "normal"
     assert job.row("s30")["content_seen_at"] is not None
     assert job.row("s31") is None
+
+
+OLD = NOW - timedelta(days=9)
+QUIET_ERASE = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "off"}
+
+
+def _retention(job, monkeypatch):
+    from src import session_sensitivity_purge
+
+    erased = []
+    monkeypatch.setattr(
+        session_sensitivity_purge, "_purge_one", lambda thread_id, user_id, failed: erased.append(thread_id) or True
+    )
+    session_sensitivity_purge.purge_not_saved(7, now=datetime.now(UTC))
+    return erased
+
+
+def test_a_secrets_rescan_keeps_the_coverage_time_so_a_later_sync_defers_erasure(job, monkeypatch):
+    _enabled_since(job.engine, NOW - timedelta(days=30))
+    _append(job.engine, "s-cover", [TOKEN, "b", "c"], OLD)
+    _received(job.engine, "s-cover", OLD)
+    job.provider.covered = 0
+    job.run(actions=OFF_SECRETS)
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text("update session_classification set rated_at = :at where thread_id = 's-cover'"),
+            {"at": OLD + timedelta(hours=1)},
+        )
+    _received(job.engine, "s-cover", NOW - timedelta(days=1))
+    job.run(actions={**OFF_SECRETS, "secrets": "erase"})
+    row = job.row("s-cover")
+    assert (row["decision"], row["content_seen_at"]) == ("erase", None)
+    assert _retention(job, monkeypatch) == []
+    row = job.row("s-cover")
+    assert (row["rated_at"], row["erase_due_at"] > NOW) == (OLD + timedelta(hours=1), True)
+
+
+def test_a_clean_rescan_of_a_quiet_session_drops_an_erase_its_action_no_longer_gives(job, monkeypatch):
+    _enabled_since(job.engine, NOW - timedelta(days=30))
+    _append(job.engine, "s-super", ["a", "b"], OLD)
+    _received(job.engine, "s-super", OLD)
+    job.provider.answer = {"personal"}
+    job.run(actions=QUIET_ERASE)
+    assert job.row("s-super")["decision"] == "erase"
+    job.run(actions={**QUIET_ERASE, "personal": "off", "secrets": "restrict"})
+    row = job.row("s-super")
+    assert (row["decision"], row["erase_due_at"], row["categories"]["secrets"]["decision"]) == ("normal", None, "no")
+    assert _retention(job, monkeypatch) == []
+
+
+def test_a_rescan_never_writes_over_a_release_made_while_it_scanned(job, monkeypatch):
+    from app.worker import kinds_session_sensitivity
+
+    _enabled_since(job.engine, NOW - timedelta(days=30))
+    _append(job.engine, "s-race", ["a", "b"], OLD)
+    _received(job.engine, "s-race", OLD)
+    job.provider.answer = {"personal"}
+    job.run(actions=QUIET_ERASE)
+    before = job.row("s-race")
+    assert before["decision"] == "erase"
+    scan = kinds_session_sensitivity._source_events
+
+    def released_meanwhile(row):
+        job.repo.redecide(
+            "analyst",
+            "s-race",
+            decision="normal",
+            was_decision="erase",
+            was_rated_at=before["rated_at"],
+            erase_after=timedelta(days=7),
+            categories={**before["categories"], "personal": {"score": 40.0, "decision": "no"}},
+            versions={**before["versions"], "thresholds": "raised"},
+        )
+        return scan(row)
+
+    monkeypatch.setattr(kinds_session_sensitivity, "_source_events", released_meanwhile)
+    job.run(actions={**QUIET_ERASE, "secrets": "restrict"})
+    row = job.row("s-race")
+    assert (row["decision"], row["erase_due_at"], "secrets" in row["categories"]) == ("normal", None, False)
+    assert _retention(job, monkeypatch) == []
+    monkeypatch.setattr(kinds_session_sensitivity, "_source_events", scan)
+    job.run(actions={**QUIET_ERASE, "secrets": "restrict"})
+    row = job.row("s-race")
+    assert (row["decision"], row["categories"]["secrets"]["decision"]) == ("normal", "no")

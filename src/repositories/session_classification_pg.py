@@ -10,8 +10,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from src.instance_mirror.gate import own_sql
 from src.brain_testing.visibility import visible_sql, with_run
+from src.instance_mirror.gate import own_sql
 from src.models.session_classification import (
     SessionClassification,
     SessionClassificationHistory,
@@ -33,6 +33,18 @@ CHAT_SOURCE = "chat"
 SOURCES = (ANALYST_SOURCE, CHAT_SOURCE)
 STORE_CLIENTS = STORED_CLIENTS
 _ATTENTION = "(content_seen_at is null or status = 'error')"
+_RESCAN_GUARD = (
+    "rated_at",
+    "decision",
+    "erase_due_at",
+    "categories",
+    "versions",
+    "thresholds_version",
+    "checked",
+    "last_event_at",
+    "content_seen_at",
+    "override_decision",
+)
 _CHAT_OWNER = (
     "coalesce((select u.id from users u where u.email = cs.user_email order by u.id limit 1), "
     "(select u.id from users u where lower(u.email) = lower(cs.user_email) order by u.id limit 1))"
@@ -759,6 +771,8 @@ class SessionClassificationPgRepository:
         erase_after: timedelta,
         categories: Mapping[str, Any] | None = None,
         versions: Mapping[str, Any] | None = None,
+        was_categories: Mapping[str, Any] | None = None,
+        was_versions: Mapping[str, Any] | None = None,
     ) -> bool:
         values: dict[str, Any] = {"decision": decision}
         if decision != "erase":
@@ -778,10 +792,51 @@ class SessionClassificationPgRepository:
                     _TABLE.c.decision == was_decision,
                     _TABLE.c.rated_at.is_not_distinct_from(was_rated_at),
                     _TABLE.c.purged_at.is_(None),
+                    *([] if was_categories is None else [_TABLE.c.categories == dict(was_categories)]),
+                    *([] if was_versions is None else [_TABLE.c.versions == dict(was_versions)]),
                 )
                 .values(**values)
             )
         return result.rowcount > 0
+
+    def apply_rescan(
+        self,
+        source: str,
+        thread_id: str,
+        *,
+        was: Mapping[str, Any],
+        decision: str,
+        categories: Mapping[str, Any],
+        versions: Mapping[str, Any],
+        erase_after: timedelta,
+    ) -> bool:
+        values: dict[str, Any] = {"decision": decision, "categories": dict(categories), "versions": dict(versions)}
+        if decision != "erase":
+            values["erase_due_at"] = _keep_override_deadline(sa.null())
+        elif was["decision"] != "erase":
+            values["erase_due_at"] = _keep_override_deadline(_TABLE.c.last_event_at + erase_after)
+        where = (_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
+        with self._engine.begin() as conn:
+            previous = conn.execute(sa.select(_TABLE).where(*where).with_for_update()).mappings().first()
+            if previous is None or previous["purged_at"] is not None or previous["rated_at"] is None:
+                return False
+            if any(previous[name] != was.get(name) for name in _RESCAN_GUARD):
+                return False
+            conn.execute(
+                sa.insert(_HISTORY).values(
+                    source=source,
+                    thread_id=thread_id,
+                    user_id=previous["user_id"],
+                    rated_at=previous["rated_at"],
+                    provider=previous["provider"],
+                    status=previous["status"],
+                    categories=previous["categories"],
+                    versions=previous["versions"],
+                    decision=previous["decision"],
+                )
+            )
+            conn.execute(sa.update(_TABLE).where(*where).values(**values))
+        return True
 
     def erase_started(self, source: str, thread_id: str) -> bool:
         with self._engine.connect() as conn:

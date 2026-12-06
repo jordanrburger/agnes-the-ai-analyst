@@ -95,6 +95,8 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
                     **{name: entry for name, entry in (row["categories"] or {}).items() if name in RULE_CATEGORIES},
                 },
                 versions={**versions, "thresholds": digest},
+                was_categories=row["categories"] or {},
+                was_versions=versions,
             ):
                 result["changed"] += int(decision != row["decision"])
                 if decision not in (NORMAL, row["decision"]):

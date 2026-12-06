@@ -163,17 +163,11 @@ class _Run:
     def redecide_row(self, row: Mapping[str, Any], now: datetime, erase_after: timedelta) -> None:
         categories, legacy = stored_categories(row["categories"])
         if missing_rule(categories, self.config.actions):
-            self.rescan(row, categories, legacy)
+            self.rescan(row, categories, legacy, now, erase_after)
             return
         if not categories:
             return
-        partial = missing_required(categories, self.config.actions)
-        fresh = decide(categories, self.config.actions)
-        decision = never_looser(
-            row["decision"],
-            fresh,
-            running=_running(row["active_at"], self.config, now) or row["content_seen_at"] is None or legacy or partial,
-        )
+        decision, fresh, partial = self.redecided(row, categories, legacy, now)
         held_until_session_ends = decision != fresh and not legacy and not partial
         if held_until_session_ends:
             return
@@ -188,43 +182,48 @@ class _Run:
         ):
             self.counted(row, decision)
 
-    def rescan(self, row: Mapping[str, Any], categories: dict[str, CategoryResult], legacy: bool) -> None:
+    def redecided(
+        self, row: Mapping[str, Any], categories: Mapping[str, CategoryResult], legacy: bool, now: datetime
+    ) -> tuple[str, str, bool]:
+        partial = missing_required(categories, self.config.actions)
+        fresh = decide(categories, self.config.actions)
+        decision = never_looser(
+            row["decision"],
+            fresh,
+            running=_running(row["active_at"], self.config, now) or row["content_seen_at"] is None or legacy or partial,
+        )
+        return decision, fresh, partial
+
+    def rescan(
+        self,
+        row: Mapping[str, Any],
+        categories: dict[str, CategoryResult],
+        legacy: bool,
+        now: datetime,
+        erase_after: timedelta,
+    ) -> None:
         events, _raw = _source_events(row)
         checked = row["checked"] if isinstance(row["checked"], list) else []
         rules = with_provided(
             rule_categories(events[: checked_prefix(events, checked)], self.config.actions),
             provided_answers(row["categories"]),
         )
-        fresh = decide({**categories, **{name: value for name, (value, _by) in rules.items()}}, self.config.actions)
-        decision = never_looser(row["decision"], fresh, running=True)
+        merged = {**categories, **{name: value for name, (value, _by) in rules.items()}}
+        decision, fresh, _partial = self.redecided(row, merged, legacy, now)
         versions = dict(row["versions"] or {})
         if decision == fresh:
             versions["actions"] = self.digest
-        due = row["erase_due_at"]
-        if decision != row["decision"] and row["last_event_at"] is not None:
-            due = _erase_due(decision, row["last_event_at"], self.config)
-        if self.repo.save_rating(
+        if self.repo.apply_rescan(
             row["source"],
             row["thread_id"],
-            user_id=row["user_id"],
-            provider=row["provider"],
-            status=row["status"],
-            error=row["error"],
+            was=row,
+            decision=decision,
             categories={
                 **(row["categories"] or {}),
                 **{name: category_entry(name, value, by, floor=legacy) for name, (value, by) in rules.items()},
             },
-            extras=row["extras"] or {},
             versions=versions,
-            checked=checked,
-            checked_chars=row["checked_chars"],
-            decision=decision,
-            last_event_at=row["last_event_at"],
-            chunks=self.repo.chunk_details(row["source"], row["thread_id"]),
-            thresholds_version=row["thresholds_version"],
-            erase_due_at=due,
-            content_seen_at=row["content_seen_at"],
-            was_rated_at=row["rated_at"],
+            erase_after=erase_after,
         ):
             self.counted(row, decision)
 
