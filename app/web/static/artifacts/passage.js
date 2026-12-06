@@ -199,7 +199,7 @@
       return null;
     }
     if (parts.length === 1) { return { exact: parts[0], prefix: "", suffix: "" }; }
-    return { exact: parts[1], prefix: parts[0], suffix: parts[2], collapsed: true };
+    return { exact: parts[1], prefix: parts[0], suffix: parts[2], collapsed: !!(parts[0] || parts[2]) };
   }
 
   function parsed(value) {

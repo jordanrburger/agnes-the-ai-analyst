@@ -133,3 +133,7 @@ def test_a_copied_passage_link_carries_context_only_when_the_text_repeats():
         spec = run_passage("P.split(hash).spec", hash=built)
         hit = run_passage("P.locate(text, spec)", text=twins, spec=spec)
         assert hit["start"] == start and hit["tied"] is False
+    spaced = '{"a":1} x {"a":  1} y'
+    built = run_passage("P.withPassage('', P.linkSelector(text, 0, 7, ''))", text=spaced)
+    spec = run_passage("P.split(hash).spec", hash=built)
+    assert run_passage("P.locate(text, spec)", text=spaced, spec=spec) == {"start": 0, "end": 7, "tied": False}
