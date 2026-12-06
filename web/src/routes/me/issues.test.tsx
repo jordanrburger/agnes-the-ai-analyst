@@ -1478,13 +1478,24 @@ describe('Shared with me', () => {
     mount(
       {
         'GET /api/issues/mine': () => json({ data: [], count: 0 }),
-        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1 }),
+        'GET /api/issues/shared': () =>
+          json({
+            data: [{ ...OPEN_ONE, status: 'awaiting_customer' }],
+            count: 1,
+            facets: STATUS_FACETS,
+          }),
       },
       PILOT + '?scope=shared',
     )
     await screen.findByText('Export button does nothing')
     expect(screen.getByRole('link', { name: 'Shared with me' })).toBeInTheDocument()
     expect(calls.some((c) => c.path === '/api/issues/shared')).toBe(true)
+    const row = rowOf('Export button does nothing')
+    expect(within(row).getByText('Waiting on reporter')).toBeInTheDocument()
+    expect(within(row).queryByText('Waiting for your reply')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: /^Edit filter — Status: Open, Waiting on reporter/ }),
+    ).toBeInTheDocument()
   })
 
   it('finds someone by name, adds them and removes someone after a confirmation', async () => {

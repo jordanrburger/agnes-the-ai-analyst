@@ -183,8 +183,7 @@ export function issueFacets(
     order: ISSUE_STATUSES,
     counts: countsOf(facets, 'status'),
     countsCover: true,
-    display: (v) =>
-      ISSUE_STATUSES.includes(v) ? issueStatus({ status: v }, viewer === 'admin').label : v,
+    display: (v) => (ISSUE_STATUSES.includes(v) ? issueStatus({ status: v }, viewer).label : v),
   }
   const offered = keys.filter(
     (key) => facets?.[key] !== undefined || (selection[key]?.length ?? 0) > 0,

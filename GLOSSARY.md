@@ -3196,7 +3196,7 @@ An issue report a responder of it, or an admin, marked as the same problem as an
 _Avoid_: Merge (the two reports stay separate; only people move), close as duplicate, link
 
 **Waiting on Reporter**:
-An open issue report whose next step is the reporter's answer (the API status `awaiting_customer`). The support tracker sets it for a report it holds; for any other report a responder of it, or an admin, marks it and takes it back. The reporter sees **Waiting for your reply**, on the report and in a notification, and staff see **Waiting on reporter**. A reply from the reporter or a participant on a report the support tracker does not hold sets it back to open. Shown in the report's responder history.
+An open issue report whose next step is the reporter's answer (the API status `awaiting_customer`). The support tracker sets it for a report it holds; for any other report a responder of it, or an admin, marks it and takes it back. The reporter sees **Waiting for your reply**, on the report and in a notification, and everyone else (staff, and people the report is shared with) sees **Waiting on reporter**. A reply from the reporter or a participant on a report the support tracker does not hold sets it back to open. Shown in the report's responder history.
 _Avoid_: Pending customer, on hold, snoozed, "Support is waiting for you" (staff inside the instance ask too)
 
 **Triage Health**:
