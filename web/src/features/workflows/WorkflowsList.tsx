@@ -42,6 +42,7 @@ import { SpaceFolders, spaceTitle, workflowFolders } from './SpaceFolders'
 import type { Viewer, WorkflowListItem } from './types'
 import { usePauseResume } from './usePauseResume'
 import { useStartRun } from './useRunNow'
+import { useLoadWaitingRuns } from './waitingRuns'
 import { WorkflowDetailsPanel } from './WorkflowDetailsPanel'
 
 const NOT_RUN = "Hasn't run yet"
@@ -67,7 +68,7 @@ const RUN_FACET: Facet<WorkflowListItem> = {
   key: 'run',
   label: 'Last run',
   values: lastRunWord,
-  order: ['Failed', 'Needs you', 'Running', 'Finished', NOT_RUN],
+  order: ['Failed', 'Needs you', 'Running', 'Found something', NOT_RUN],
 }
 
 const STARTS_FACET: Facet<WorkflowListItem> = {
@@ -147,6 +148,7 @@ export function WorkflowsList({
   const workflows = useQuery({ queryKey: LIST_KEY, queryFn: client.list, enabled })
   const { term, setTerm } = useUrlSearchTerm()
   const searchRef = useRef<HTMLInputElement | null>(null)
+  useLoadWaitingRuns(api, enabled)
   const starting = useStartRun(api)
   const pausing = usePauseResume(api)
   const update = (patch: Partial<WorkflowsSearch>) => onSearchChange(patch, { replace: true })

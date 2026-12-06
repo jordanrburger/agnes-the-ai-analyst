@@ -83,6 +83,7 @@ import {
 import { stepTitles } from './ops'
 import { tablesLine, withTable } from './queryTables'
 import { flatRows, outputFieldsField, schemaText } from './OutputFields'
+import { DEFAULT_MAX_FAILURES } from './defaults'
 import { scheduleField } from './ScheduleField'
 import { runBudgetOf, stepAgentSlug, type AgentAnswer } from './stepBudget'
 import { budgetAmount, stepBudgetField } from './StepBudgetField'
@@ -233,6 +234,7 @@ function appJobControl(
 export const UNCHANGED = Symbol('unchanged')
 export const YAML_ONLY_HELP = 'Changed in the YAML only.'
 const OWNER = '~owner'
+const ANSWER_REQUIRED = 'required'
 const STARTER_LABEL = 'Whoever started the run'
 const NO_PROBLEMS: readonly string[] = []
 const BINDING_REF = /^\$bindings\.([a-z][a-z0-9_]*)$/
@@ -296,8 +298,12 @@ export function bindingOptions(definition: Definition, kinds: readonly string[])
     const kind = bindingKindOf(entry)
     if (!kind || (kinds.length > 0 && !kinds.includes(kind))) return []
     const value = isObj(entry) ? entry[kind] : undefined
-    const shown = typeof value === 'string' && value ? ` (${clip(value, 48)})` : ''
-    return [{ value: `$bindings.${name}`, label: `${humanize(name)}${shown}` }]
+    const text = typeof value === 'string' && value ? value : ''
+    const label =
+      kind === 'agent' && text
+        ? `${humanize(clip(text, 48))} (${humanize(name).toLowerCase()})`
+        : `${humanize(name)}${text ? ` (${clip(text, 48)})` : ''}`
+    return [{ value: `$bindings.${name}`, label }]
   })
 }
 
@@ -626,15 +632,25 @@ function numberControl(
   ctx: ControlContext,
 ): Control {
   const limits = base.limits
+  const help =
+    key === 'watch.max_failures'
+      ? `${base.help ? `${base.help} ` : ''}Left empty, it pauses after ${DEFAULT_MAX_FAILURES} in a row, the default.`
+      : base.help
   return single(
     {
       kind: 'number',
       name: fieldName(key),
       label: base.label,
-      help: base.help,
+      help,
       required: base.required,
       min: limits?.exclusive_minimum ? undefined : (limits?.minimum ?? undefined),
       max: limits?.maximum ?? undefined,
+      placeholder:
+        key === 'watch.max_failures'
+          ? `${DEFAULT_MAX_FAILURES} in a row (default)`
+          : key.startsWith('budget.')
+            ? 'No limit'
+            : undefined,
       problems: ctx.problems(key),
     },
     key,
@@ -666,15 +682,19 @@ function selectControl(
 }
 
 function answerControl(field: EditorField, body: Obj, ctx: ControlContext): Control {
-  const options = field.options ?? []
-  const usual = options[0]?.value ?? ''
-  const control = selectControl(field.key, field, options, valueAt(body, field.key), ctx)
+  const control = selectControl(
+    field.key,
+    field,
+    field.options ?? [],
+    valueAt(body, field.key),
+    ctx,
+  )
   const name = fieldName(field.key)
-  const chosen = (values: FormValues) => textOf(values[name]) || usual
+  const chosen = (values: FormValues) => textOf(values[name]) || ANSWER_REQUIRED
   return {
     ...control,
-    read: (source) => ({ [name]: textOf(valueAt(source, field.key)) || usual }),
-    write: (values) => (chosen(values) === usual ? null : chosen(values)),
+    read: (source) => ({ [name]: textOf(valueAt(source, field.key)) || ANSWER_REQUIRED }),
+    write: (values) => (chosen(values) === ANSWER_REQUIRED ? null : chosen(values)),
     also: (values, from) =>
       chosen(values) === 'none'
         ? ['output_schema', 'checks', 'escalate']
@@ -2032,7 +2052,19 @@ export function stepGroups(
   return [
     { id: 'step', title: null, controls: own },
     ...(tools && used.length > 0
-      ? [{ id: 'tools', title: tools.label, description: tools.help, controls: used }]
+      ? [
+          {
+            id: 'tools',
+            title: tools.label,
+            description: tools.help,
+            controls: used.map((control) => ({
+              ...control,
+              fields: control.fields.map((field) =>
+                field.label === tools.label ? { ...field, label: 'Tools' } : field,
+              ),
+            })),
+          },
+        ]
       : []),
   ]
 }

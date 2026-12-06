@@ -378,7 +378,7 @@ describe('overlayFor', () => {
 
   it('says finished, failed and running in the run vocabulary, and leaves unreached steps out', () => {
     const marks = run(['read', 'succeeded'], ['decide', 'succeeded'], ['ask', 'failed'])
-    expect(marks[idOf('Read')]).toMatchObject({ label: 'Finished', finished: true })
+    expect(marks[idOf('Read')]).toMatchObject({ label: 'Done', finished: true })
     expect(marks[idOf('Ask')]).toMatchObject({ tone: 'failed', label: 'Failed' })
     expect(marks[g.nodes[0]!.id]).toMatchObject({ finished: true })
     expect(marks[idOf('Notify')]).toBeUndefined()

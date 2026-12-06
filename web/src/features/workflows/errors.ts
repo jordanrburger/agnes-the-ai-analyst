@@ -41,7 +41,7 @@ export function workflowError(error: unknown): string {
   const reason = notReadyReason(error)
   if (reason) return `Not ready to activate: ${reason}`
   const detail = detailOf(error)
-  if (detail?.message) return detail.message
+  if (detail?.message) return detail.message.charAt(0).toUpperCase() + detail.message.slice(1)
   if (detail?.error && KNOWN[detail.error]) return KNOWN[detail.error]!
   return humanError(error)
 }

@@ -428,7 +428,7 @@ export const APPROVAL_DETAIL = {
   ...APPROVAL,
   state: 'pending',
   workflow_title: 'Support alerts',
-  workflow_url: `/workflows/${WF_ID}?tab=approvals`,
+  workflow_url: `/workflows/${WF_ID}?tab=runs&run=run-live`,
 }
 
 export const APPROVAL_UNVERIFIED = { ...APPROVAL, id: 'ap-3', content: null }

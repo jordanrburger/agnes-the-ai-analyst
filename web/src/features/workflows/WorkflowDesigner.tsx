@@ -55,6 +55,7 @@ interface DesignerShared {
 }
 
 const DesignerContext = createContext<DesignerShared | null>(null)
+const DESIGNER_ROOM_VAR = '--floating-bar-room'
 const DesignerCoverContext = createContext<((width: number) => void) | null>(null)
 
 export function useDesignerCover(width: number): void {
@@ -347,7 +348,16 @@ export function WorkflowDesigner({
     (element: HTMLDivElement | null) => element?.style.setProperty('height', dockRoom),
     [dockRoom],
   )
-  const about = surface ? (surface.about ?? null) : (shown?.about ?? null)
+  const reserving = (docked && !sideOpen) || (designable && narrow && designer.view !== 'open')
+  useEffect(() => {
+    if (!reserving) return
+    const root = document.documentElement
+    root.style.setProperty(DESIGNER_ROOM_VAR, dockRoom)
+    return () => {
+      root.style.removeProperty(DESIGNER_ROOM_VAR)
+    }
+  }, [reserving, dockRoom])
+  const about = surface?.about ?? shown?.about ?? null
   const surfaceCleared = surface?.onAboutCleared
   const pageName = page?.about.name ?? null
   const onAboutCleared = useCallback(() => {
@@ -365,9 +375,7 @@ export function WorkflowDesigner({
           <DesignerCoverContext.Provider value={setCovered}>
             {children}
           </DesignerCoverContext.Provider>
-          {(docked && !sideOpen) || (designable && narrow && designer.view !== 'open') ? (
-            <div ref={reserveDockRoom} aria-hidden className="tw:shrink-0" />
-          ) : null}
+          {reserving ? <div ref={reserveDockRoom} aria-hidden className="tw:shrink-0" /> : null}
         </div>
         {designable ? (
           <DesignerBubble

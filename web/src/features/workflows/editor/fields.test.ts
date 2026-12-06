@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ContractView, EditorCatalogue, EditorField } from '../types'
-import { fieldControls, stepControls, UNCHANGED } from './fields'
+import type { ContractView, Definition, EditorCatalogue, EditorField } from '../types'
+import { bindingOptions, fieldControls, stepControls, UNCHANGED } from './fields'
 
 const APPROVAL: EditorField = {
   key: 'approval',
@@ -129,6 +129,7 @@ describe('person step control', () => {
     ])
     expect(answer!.also!({ answer: 'required' }, question)).toEqual([])
     expect(answer!.read(question)).toEqual({ answer: 'required' })
+    expect(answer!.read({ ...question, answer: 'none' })).toEqual({ answer: 'none' })
     expect(answer!.write!({ answer: 'required' }, question)).toBeNull()
     expect(answer!.write!({ answer: 'none' }, question)).toBe('none')
   })
@@ -568,5 +569,14 @@ describe('the tools of a connection', () => {
     const shared = new Map([['crm', { ...choices.get('crm')!, personalLogin: false }]])
     const [none] = fieldControls(TOOLS, body, { ...ctx, connectionTools: shared })
     expect(none!.fields.some((field) => field.kind === 'toggle')).toBe(false)
+  })
+})
+
+describe('an agent binding in Step settings', () => {
+  it('is named by the agent first, as the card header names it', () => {
+    const definition = {
+      bindings: { assistant: { agent: 'default' } },
+    } as unknown as Definition
+    expect(bindingOptions(definition, ['agent'])[0]?.label).toBe('Default (assistant)')
   })
 })
