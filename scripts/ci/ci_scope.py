@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import math
+import posixpath
 import re
 import subprocess
 import sys
@@ -65,6 +66,8 @@ IMPACTABLE_ROOTS = (
 )
 WEB_ROOT = "web/"
 WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json", "tests/snapshots/chat_frames.json")
+WEB_SOURCE_SUFFIXES = (".ts", ".tsx", ".js", ".mjs")
+_RELATIVE_PATH = re.compile(r"""['"`](\.\.?/[^'"`\s?]*)""")
 DOCKER_BUILD_INPUTS = (
     "Dockerfile",
     ".dockerignore",
@@ -587,8 +590,27 @@ def full_plan(main_shards: int, pg_shards: int, reason: str, *, web: bool = True
     return Plan(FULL, [], list(range(1, main_shards + 1)), list(range(1, pg_shards + 1)), web, reason)
 
 
-def touches_web(paths: Iterable[str]) -> bool:
-    return any(path.startswith(WEB_INPUTS) for path in paths)
+def web_reads_outside(repo_dir: Path) -> set[str]:
+    listing = _run_git(repo_dir, "ls-files", "--", WEB_ROOT)
+    if listing.returncode != 0:
+        raise RuntimeError(f"git ls-files failed: {listing.stderr.strip()}")
+    named: set[str] = set()
+    for source in listing.stdout.splitlines():
+        if not source.endswith(WEB_SOURCE_SUFFIXES) or not (repo_dir / source).is_file():
+            continue
+        text = (repo_dir / source).read_text(encoding="utf-8")
+        for match in _RELATIVE_PATH.finditer(text):
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(source), match.group(1)))
+            if not target.startswith(("..", WEB_ROOT)):
+                named.add(target)
+    return named
+
+
+def touches_web(repo_dir: Path, paths: Iterable[str]) -> bool:
+    paths = list(paths)
+    if any(path.startswith(WEB_INPUTS) for path in paths):
+        return True
+    return not web_reads_outside(repo_dir).isdisjoint(paths)
 
 
 def _dockerignore_regex(pattern: str) -> re.Pattern[str]:
@@ -697,7 +719,7 @@ def plan(
             reason = f"{reason}; test ids widened to their files to fit the argument limit"
     if scope == FULL:
         try:
-            web = touches_web(changed_paths(repo_dir, base_sha, head_sha))
+            web = touches_web(repo_dir, changed_paths(repo_dir, base_sha, head_sha))
         except (OSError, ValueError, RuntimeError):
             web = True
         return full_plan(main_shards, pg_shards, reason, web=web)._replace(
@@ -709,10 +731,9 @@ def plan(
         durations = json.loads((repo_dir / DURATIONS).read_text())
         main_groups = suite_groups(repo_dir, MAIN_SUITE, tests, durations, main_shards)
         pg_groups = suite_groups(repo_dir, PG_SUITE, tests, durations, pg_shards)
-        changed = changed_paths(repo_dir, base_sha, head_sha)
+        web = touches_web(repo_dir, changed_paths(repo_dir, base_sha, head_sha))
     except (OSError, ValueError, RuntimeError) as error:
         return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")._replace(selector=lane)
-    web = touches_web(changed)
     ids = sum(1 for entry in tests if is_test_id(entry))
     summary = (
         f"{len(tests) - ids} test files and {ids} test ids, "
