@@ -4,7 +4,6 @@ import asyncio
 import base64
 import json
 import posixpath
-import signal
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -148,11 +147,15 @@ if os.path.isdir(root):
 print(json.dumps(rows))
 """
 
-KILL_TREE_SCRIPT = r"""
-import os, signal, sys
+TREE_SIGNAL_SCRIPT = r"""
+import os, signal, sys, time
 
-root = int(sys.argv[1])
-marker = ("AGNES_COMPUTER_SESSION=%s" % sys.argv[2]).encode() if len(sys.argv) > 2 else None
+QUIESCE_SECONDS = 5
+KILL_WAIT_SECONDS = 5
+
+mode = sys.argv[1]
+root = int(sys.argv[2])
+marker = ("AGNES_COMPUTER_SESSION=%s" % sys.argv[3]).encode() if len(sys.argv) > 3 else None
 if not os.path.exists("/proc/%d" % root):
     sys.exit(1)
 
@@ -172,8 +175,8 @@ def tree():
         if not entry.isdigit():
             continue
         try:
-            with open("/proc/%s/stat" % entry) as handle:
-                parent = int(handle.read().rsplit(")", 1)[1].split()[1])
+            with open("/proc/%s/stat" % entry, "rb") as handle:
+                parent = int(handle.read().rsplit(b")", 1)[1].split()[1])
         except (OSError, IndexError, ValueError):
             continue
         children.setdefault(parent, []).append(int(entry))
@@ -189,6 +192,34 @@ def tree():
     return found
 
 
+def task_state(path):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read().rsplit(b")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return None
+
+
+def every_task(pid, states):
+    try:
+        tasks = os.listdir("/proc/%d/task" % pid)
+    except OSError:
+        return True
+    for tid in tasks:
+        state = task_state("/proc/%d/task/%s/stat" % (pid, tid))
+        if state is not None and state not in states:
+            return False
+    return True
+
+
+def halted(pid):
+    return every_task(pid, (b"T", b"t", b"Z", b"X"))
+
+
+def dead(pid):
+    return every_task(pid, (b"Z", b"X"))
+
+
 def send(pids, signum):
     for pid in pids:
         try:
@@ -197,15 +228,41 @@ def send(pids, signum):
             pass
 
 
+if mode == "cont":
+    send(tree(), signal.SIGCONT)
+    sys.exit(0)
 seen = set()
+quiet = False
+deadline = time.monotonic() + QUIESCE_SECONDS
 while True:
     pids = [pid for pid in tree() if pid not in seen]
-    if not pids:
+    if pids:
+        send(pids, signal.SIGSTOP)
+        seen.update(pids)
+        continue
+    if mode == "kill" or all(halted(pid) for pid in seen):
+        if not [pid for pid in tree() if pid not in seen]:
+            quiet = True
+            break
+        continue
+    if time.monotonic() > deadline:
         break
-    send(pids, signal.SIGSTOP)
-    seen.update(pids)
-send(seen, signal.SIGKILL)
+    time.sleep(0.01)
+if mode == "kill":
+    deadline = time.monotonic() + KILL_WAIT_SECONDS
+    while True:
+        seen.update(pid for pid in tree() if not dead(pid))
+        alive = [pid for pid in seen if not dead(pid)]
+        if not alive:
+            sys.exit(0)
+        if time.monotonic() > deadline:
+            sys.exit(2)
+        send(alive, signal.SIGKILL)
+        time.sleep(0.05)
+sys.exit(0 if quiet else 2)
 """
+TREE_SIGNAL_TIMEOUT = 2
+TREE_SIGNAL_MODES = {SIGNALS["STOP"]: "stop", SIGNALS["CONT"]: "cont", SIGNALS["KILL"]: "kill"}
 
 FOLLOW_SCRIPT = r"""
 import os, sys, time
@@ -247,6 +304,10 @@ class ComputerNotReady(Exception):
 
 
 class SessionExited(Exception):
+    pass
+
+
+class SignalTimeout(Exception):
     pass
 
 
@@ -380,11 +441,13 @@ class SessionRegistry:
     async def signal(self, incus: Incus, name: str, state: SessionState, signum: int) -> None:
         if state.pid is None:
             raise SessionExited(state.session_id)
-        if signum == signal.SIGKILL:
-            argv = [PYTHON, "-c", KILL_TREE_SCRIPT, str(state.pid), state.session_id]
+        if signum in TREE_SIGNAL_MODES:
+            argv = [PYTHON, "-c", TREE_SIGNAL_SCRIPT, TREE_SIGNAL_MODES[signum], str(state.pid), state.session_id]
         else:
             argv = [KILL, f"-{signum}", str(state.pid)]
         code, _, _ = await incus.run(name, argv)
+        if code == TREE_SIGNAL_TIMEOUT and signum in TREE_SIGNAL_MODES:
+            raise SignalTimeout(state.session_id)
         if code != 0:
             raise SessionExited(state.session_id)
 
