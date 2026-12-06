@@ -12,6 +12,7 @@ import {
   applyFacets,
   appliedCount,
   countText,
+  countedRelaxSuggestion,
   relaxSuggestion,
   type FacetSelection,
 } from './facets'
@@ -214,10 +215,11 @@ function NothingFoundState<T>({
     search && !isServerSearch(search) && termed
       ? model.all.filter((r) => matchesAllTerms(search.searchText(r), model.term))
       : model.all
-  const suggestion =
-    facets && !model.serverFiltered
-      ? relaxSuggestion(searched, facets.list, facets.selection, facets.relaxSkip)
-      : undefined
+  const suggestion = !facets
+    ? undefined
+    : model.serverFiltered
+      ? countedRelaxSuggestion(facets.list, facets.selection, facets.relaxSkip)
+      : relaxSuggestion(searched, facets.list, facets.selection, facets.relaxSkip)
   const truncated = query.truncated === true
   const where = truncated
     ? `among the first ${model.all.length} in ${title}`

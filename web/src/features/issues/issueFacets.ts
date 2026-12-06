@@ -147,6 +147,7 @@ function facetFor(
   return {
     ...base,
     ...(key === 'team' ? { order: [WAITING_TEAM, NO_TEAM] } : {}),
+    ...(key === 'reporter' ? {} : { countsCover: true }),
     display: (v) => seen.get(labelKey(key, v)) ?? v,
   }
 }
@@ -165,6 +166,7 @@ export function issueFacets(
     order: STATUS_VALUES,
     single: true,
     counts: countsOf(facets, 'status'),
+    countsCover: true,
     display: (v) => STATUS_LABELS[v] ?? v,
   }
   const offered = keys.filter(
