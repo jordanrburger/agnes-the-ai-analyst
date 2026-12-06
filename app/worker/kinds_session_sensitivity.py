@@ -174,9 +174,9 @@ class _Run:
             categories, legacy = stored_categories(current["categories"])
             if missing_rule(categories, self.config.actions):
                 return None
-            decision, fresh, partial = self.redecided(current, _active_at(row, current), categories, legacy, now)
-            held_until_session_ends = decision != fresh and not legacy and not partial
-            if held_until_session_ends and not self.awaits_thresholds(current):
+            active_at = _active_at(row, current)
+            decision, fresh, partial = self.redecided(current, active_at, categories, legacy, now)
+            if decision != fresh and not legacy and not partial and self.session_open(current, active_at, now):
                 return None
             return DecisionChange(decision, versions={"actions": self.digest})
 
@@ -195,13 +195,12 @@ class _Run:
         decision = never_looser(
             row["decision"],
             fresh,
-            running=_running(active_at, self.config, now)
-            or row["content_seen_at"] is None
-            or legacy
-            or partial
-            or self.awaits_thresholds(row),
+            running=self.session_open(row, active_at, now) or legacy or partial or self.awaits_thresholds(row),
         )
         return decision, fresh, partial
+
+    def session_open(self, row: Mapping[str, Any], active_at: datetime | None, now: datetime) -> bool:
+        return _running(active_at, self.config, now) or row["content_seen_at"] is None
 
     def awaits_thresholds(self, row: Mapping[str, Any]) -> bool:
         return (
@@ -229,11 +228,15 @@ class _Run:
                 return None
             rules = with_provided(scanned, provided_answers(current["categories"]))
             merged = {**categories, **{name: value for name, (value, _by) in rules.items()}}
-            decision, fresh, _partial = self.redecided(current, _active_at(row, current), merged, legacy, now)
+            active_at = _active_at(row, current)
+            decision, fresh, _partial = self.redecided(current, active_at, merged, legacy, now)
+            settled = decision == fresh or (
+                self.awaits_thresholds(current) and not self.session_open(current, active_at, now)
+            )
             return DecisionChange(
                 decision,
                 categories={name: category_entry(name, value, by, floor=legacy) for name, (value, by) in rules.items()},
-                versions={"actions": self.digest} if decision == fresh or self.awaits_thresholds(current) else {},
+                versions={"actions": self.digest} if settled else {},
                 archive=True,
             )
 

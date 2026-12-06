@@ -681,8 +681,15 @@ def _quiet_erase(repo, thread_id):
         repo,
         thread_id,
         "erase",
-        categories={**SCORED, "personal": {"score": 90.0, "decision": "yes"}},
-        chunks=SCORED_CHUNKS,
+        categories={**SCORED, "pii_high": {"score": 92.0, "decision": "yes"}},
+        chunks=[
+            {
+                "idx": 0,
+                "sha256": "a",
+                "chars": 10,
+                "details": {"scores": {"mnpi": 60.0, "personal": 0.0, "pii_high": 92.0}},
+            }
+        ],
         versions={"thresholds": "old"},
         last_event_at=ended,
         content_seen_at=ended,
@@ -704,7 +711,7 @@ def test_a_rating_the_new_thresholds_cannot_recompute_is_stamped_and_keeps_its_v
 def test_a_rating_the_new_thresholds_cannot_recompute_follows_a_looser_action(pg_engine_at_head, monkeypatch):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     _quiet_erase(repo, "released")
-    _redecide(repo, monkeypatch, _with_a_new_category({"personal": "record"}))
+    _redecide(repo, monkeypatch, _with_a_new_category({"pii_high": "record"}))
     row = repo.get("analyst", "released")
     assert (row["decision"], row["erase_due_at"]) == ("normal", None)
 
@@ -741,6 +748,58 @@ def test_changed_actions_never_release_a_rating_that_waits_for_new_thresholds(pg
     assert (row["decision"], row["versions"]["actions"]) == ("restrict", run.digest)
     _redecide(repo, monkeypatch, config)
     assert repo.get("analyst", "held")["decision"] == "normal"
+
+
+def test_a_new_category_without_scores_still_applies_changed_thresholds_to_the_others(pg_engine_at_head, monkeypatch):
+    from dataclasses import replace
+
+    from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _quiet_erase(repo, "raised")
+    config = _with_a_new_category()
+    config = replace(
+        config,
+        builtin_categories={
+            **config.builtin_categories,
+            "pii_high": replace(DEFAULT_BUILTIN_CATEGORIES["pii_high"], threshold=95.0),
+        },
+    )
+    _redecide(repo, monkeypatch, config)
+    row = repo.get("analyst", "raised")
+    assert (row["decision"], row["erase_due_at"]) == ("normal", None)
+    assert row["categories"]["pii_high"] == {"score": 92.0, "decision": "no"}
+
+
+def test_a_looser_action_on_a_running_session_is_not_stamped_until_it_ends(pg_engine_at_head):
+    from datetime import timedelta
+
+    from app.worker import kinds_session_sensitivity as worker
+    from src.session_sensitivity.policy import DEFAULT_ACTIONS, SensitivityConfig, erase_delay
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    now = datetime.now(UTC)
+    _rate(
+        repo,
+        "live",
+        "erase",
+        categories={
+            **SCORED,
+            "personal": {"score": 90.0, "decision": "yes"},
+            "secrets": {"score": 0.0, "decision": "no", "by": "rule"},
+        },
+        chunks=SCORED_CHUNKS,
+        versions={"thresholds": "old", "actions": "old"},
+        last_event_at=now - timedelta(minutes=2),
+        content_seen_at=now - timedelta(minutes=2),
+    )
+    config = SensitivityConfig(
+        builtin_categories=_stricter_mnpi().builtin_categories, actions={**DEFAULT_ACTIONS, "personal": "record"}
+    )
+    run = worker._Run(repo, None, config)
+    run.redecide_row(repo.actions_stale_page(run.digest, 10)[0], now, erase_delay(config))
+    row = repo.get("analyst", "live")
+    assert (row["decision"], row["versions"]["actions"]) == ("erase", "old")
 
 
 def _redecide(repo, monkeypatch, config):

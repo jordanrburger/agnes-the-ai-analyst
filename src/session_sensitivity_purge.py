@@ -100,7 +100,7 @@ def _thresholds_redecide(
     chunks: Sequence[Mapping[str, Any]],
     now: datetime,
 ) -> Callable[[Mapping[str, Any]], DecisionChange | None]:
-    from src.session_sensitivity.builtin import aggregate
+    from src.session_sensitivity.builtin import _is_score, aggregate
 
     actions = actions_digest(config.actions)
 
@@ -115,32 +115,34 @@ def _thresholds_redecide(
             or versions.get("actions", actions) != actions
         ):
             return None
-        rated = aggregate(
-            [(chunk["chars"], (chunk["details"] or {}).get("scores")) for chunk in chunks],
-            config.builtin_categories,
-        )
+        scores = [(chunk["chars"], (chunk["details"] or {}).get("scores") or {}) for chunk in chunks]
+        covered = {
+            name: category
+            for name, category in config.builtin_categories.items()
+            if scores and all(_is_score(chunk.get(name)) for _chars, chunk in scores)
+        }
+        rated = (aggregate(scores, covered) or {}) if covered else {}
         stored, legacy = stored_categories(row["categories"])
-        quiet = not (
-            _running(row["last_event_at"], config.quiet_minutes, now) or row["content_seen_at"] is None or legacy
-        )
-        if rated is None or missing_required(rated, config.actions):
-            kept = never_looser(
-                row["decision"],
-                decide(stored, config.actions),
-                running=not quiet or missing_required(stored, config.actions),
-            )
-            return DecisionChange(kept, versions={"thresholds": digest})
-        builtin = {name: value for name, value in rated.items() if name not in RULE_CATEGORIES}
+        kept = {
+            name: value
+            for name, value in stored.items()
+            if name in config.builtin_categories and name not in rated and name not in RULE_CATEGORIES
+        }
+        builtin = {**kept, **{name: value for name, value in rated.items() if name not in RULE_CATEGORIES}}
+        complete = not missing_required(builtin, config.actions)
         decision = never_looser(
             row["decision"],
             decide({**builtin, **{name: stored[name] for name in RULE_CATEGORIES if name in stored}}, config.actions),
             running=_running(row["last_event_at"], config.quiet_minutes, now)
             or row["content_seen_at"] is None
-            or legacy,
+            or legacy
+            or not complete,
         )
         return DecisionChange(
             decision,
-            categories={name: category_entry(name, value) for name, value in builtin.items()},
+            categories={
+                name: category_entry(name, value) for name, value in rated.items() if name not in RULE_CATEGORIES
+            },
             versions={"thresholds": digest},
             dropped=tuple(
                 name for name in (row["categories"] or {}) if name not in RULE_CATEGORIES and name not in builtin
