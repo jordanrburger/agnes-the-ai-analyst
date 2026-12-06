@@ -583,6 +583,15 @@ ref that saved it: a pull request can read `main`'s caches but nothing it saves
 is visible to the merge queue or to `main`. A key is never overwritten once
 saved.
 
+`setup-uv` puts the runner's OS release (`ID` and `VERSION_ID` of
+`/etc/os-release`) and the Python it finds into the cache key, not the runner
+label. `lock-install-cache` therefore runs once per distinct image the reading
+jobs use: once on the self-hosted runners, whose scale sets all run one image,
+and on both `ubuntu-latest` and `ubuntu-24.04` when the jobs fall back to
+GitHub-hosted runners, one after the other so the second skips the install when
+both names are the same release. A reading job moved to an image no writer leg
+uses never hits the cache; add that image to the writer's matrix.
+
 Set it with `gh variable set CI_LOCK_INSTALL_CACHE --body true`; the next push
 to `main` fills the cache and later runs read it. Compare the `Install uv` and
 `Install dependencies` step durations of the merge-queue shards before and
