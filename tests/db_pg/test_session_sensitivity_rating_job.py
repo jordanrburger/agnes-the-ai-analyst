@@ -465,6 +465,65 @@ def test_a_rating_missing_a_newly_required_provider_score_still_gets_the_secrets
     assert (_stale_for(job, erase), job.run(actions=erase)["redecided"], len(job.provider.calls)) == ([], 0, 1)
 
 
+def _legacy_secrets_yes(job, thread_id, status="ok"):
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set decision = 'restrict', status = :s, "
+                """categories = categories || '{"secrets": {"score": 95, "decision": "yes"}}' where thread_id = :t"""
+            ),
+            {"s": status, "t": thread_id},
+        )
+
+
+def test_a_session_flagged_while_a_provider_score_is_missing_is_erased_when_secrets_rise_to_erase(job):
+    _append(job.engine, "s-rise", [TOKEN, "ok"], ENDED)
+    _received(job.engine, "s-rise", ENDED)
+    job.run(actions={**ALL_OFF, "personal": "erase", "pii_high": "erase"})
+    _set_categories(job, "s-rise", "categories - 'mnpi'")
+    job.run(actions=STRICT)
+    assert job.row("s-rise")["decision"] == "restrict"
+    job.run(actions={**STRICT, "secrets": "erase"})
+    row = job.row("s-rise")
+    assert (row["decision"], row["erase_due_at"] is not None, len(job.provider.calls)) == ("erase", True, 1)
+
+
+def test_content_rated_while_secrets_are_off_is_scanned_when_they_act_again(job):
+    _append(job.engine, "s-off", ["a", "b"], ENDED)
+    _received(job.engine, "s-off", ENDED)
+    job.run()
+    _legacy_secrets_yes(job, "s-off", status="error")
+    job.run()
+    assert job.row("s-off")["categories"]["secrets"]["floor"] is True
+    _append(job.engine, "s-off", [TOKEN, "ok"], ENDED, first=2)
+    job.run(actions=OFF_SECRETS)
+    assert (job.row("s-off")["categories"]["secrets"], job.row("s-off")["decision"]) == ({"floor": True}, "restrict")
+    job.run(actions={**OFF_SECRETS, "secrets": "erase"})
+    row = job.row("s-off")
+    assert (row["decision"], row["erase_due_at"] is not None, len(job.provider.calls)) == ("erase", True, 3)
+
+
+def test_a_rescanned_legacy_provider_answer_stays_in_the_rating_history(job):
+    _append(job.engine, "s-hist", ["a", "b"], ENDED)
+    _received(job.engine, "s-hist", ENDED)
+    job.run()
+    _legacy_secrets_yes(job, "s-hist")
+    job.run(actions=STRICT)
+    with job.engine.connect() as conn:
+        history = conn.execute(
+            sa.text("select categories, decision from session_classification_history where thread_id = 's-hist'")
+        ).all()
+    assert [(row.categories["secrets"], row.decision) for row in history] == [
+        ({"score": 95, "decision": "yes"}, "restrict")
+    ]
+    row = job.row("s-hist")
+    assert (row["decision"], row["categories"]["secrets"], len(job.provider.calls)) == (
+        "restrict",
+        {"score": 95.0, "decision": "yes", "by": "provider", "floor": True},
+        1,
+    )
+
+
 def _stale(job):
     from app.worker.kinds_session_sensitivity import actions_digest
 

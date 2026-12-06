@@ -99,6 +99,7 @@ def test_a_providers_secrets_yes_counts_and_its_no_never_loosens_the_scan():
     assert stored_categories(raw) == ({"secrets": _yes(95.0)}, False)
     floored = {"secrets": {"score": 0.0, "decision": "no", "by": "rule", "floor": True}}
     assert stored_categories(floored) == ({"secrets": _no(0.0)}, True)
+    assert stored_categories({"secrets": {"floor": True}}) == ({}, True)
 
 
 def test_a_missing_secrets_verdict_is_stale_only_when_its_action_acts():

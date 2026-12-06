@@ -3,4 +3,4 @@
 - Session sensitivity: raising the `secrets` action to `restrict` or `erase` now checks earlier sessions that have no `secrets` answer yet, once, on the next rating run, without calling the provider.
 
 ### Fixed
-- Session sensitivity: a session restricted by an old provider `secrets` answer now follows a raised `secrets` action once a provider confirms it again, and sessions rated with no categories, or missing a newly required one, are scanned for secrets too.
+- Session sensitivity: a session restricted by an old provider `secrets` answer now follows a raised `secrets` action once a provider confirms it again, sessions rated with no categories, or missing a newly required one, are scanned for secrets too and follow a later raise to `erase`, content rated while `secrets` was `off` is scanned once the action applies again, and the rating a scan replaces stays in the rating history.

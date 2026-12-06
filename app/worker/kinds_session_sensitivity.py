@@ -24,9 +24,11 @@ from src.session_sensitivity.policy import (
     category_entry,
     decide,
     erase_delay,
+    floor_entry,
     missing_required,
     missing_rule,
     never_looser,
+    provided_answers,
     provider_for,
     questions_version,
     rule_categories,
@@ -160,40 +162,20 @@ class _Run:
 
     def redecide_row(self, row: Mapping[str, Any], now: datetime, erase_after: timedelta) -> None:
         categories, legacy = stored_categories(row["categories"])
-        partial = missing_required(categories, self.config.actions)
-        rescanned = self.rescan(row) if missing_rule(categories, self.config.actions) else {}
-        if partial and not rescanned:
+        if missing_rule(categories, self.config.actions):
+            self.rescan(row, categories, legacy)
             return
-        categories |= rescanned
-        stored = (
-            {
-                **(row["categories"] or {}),
-                **{name: category_entry(name, value, floor=legacy) for name, value in rescanned.items()},
-            }
-            if rescanned
-            else None
-        )
+        if not categories:
+            return
+        partial = missing_required(categories, self.config.actions)
         fresh = decide(categories, self.config.actions)
         decision = never_looser(
             row["decision"],
             fresh,
-            running=_running(row["last_event_at"], self.config, now)
-            or row["content_seen_at"] is None
-            or legacy
-            or partial,
+            running=_running(row["active_at"], self.config, now) or row["content_seen_at"] is None or legacy or partial,
         )
         held_until_session_ends = decision != fresh and not legacy and not partial
         if held_until_session_ends:
-            if stored is not None:
-                self.repo.redecide(
-                    row["source"],
-                    row["thread_id"],
-                    decision=row["decision"],
-                    was_decision=row["decision"],
-                    was_rated_at=row["rated_at"],
-                    erase_after=erase_after,
-                    categories=stored,
-                )
             return
         if self.repo.redecide(
             row["source"],
@@ -202,17 +184,54 @@ class _Run:
             was_decision=row["decision"],
             was_rated_at=row["rated_at"],
             erase_after=erase_after,
-            categories=stored,
             versions={**(row["versions"] or {}), "actions": self.digest},
         ):
-            self.result["redecided"] += int(decision != row["decision"])
-            if decision not in (NORMAL, row["decision"]):
-                self.held.append((row["source"], row["thread_id"]))
+            self.counted(row, decision)
 
-    def rescan(self, row: Mapping[str, Any]) -> dict[str, CategoryResult]:
+    def rescan(self, row: Mapping[str, Any], categories: dict[str, CategoryResult], legacy: bool) -> None:
         events, _raw = _source_events(row)
         checked = row["checked"] if isinstance(row["checked"], list) else []
-        return rule_categories(events[: checked_prefix(events, checked)], self.config.actions)
+        rules = with_provided(
+            rule_categories(events[: checked_prefix(events, checked)], self.config.actions),
+            provided_answers(row["categories"]),
+        )
+        fresh = decide({**categories, **{name: value for name, (value, _by) in rules.items()}}, self.config.actions)
+        decision = never_looser(row["decision"], fresh, running=True)
+        versions = dict(row["versions"] or {})
+        if decision == fresh:
+            versions["actions"] = self.digest
+        due = row["erase_due_at"]
+        if decision != row["decision"] and row["last_event_at"] is not None:
+            due = _erase_due(decision, row["last_event_at"], self.config)
+        if self.repo.save_rating(
+            row["source"],
+            row["thread_id"],
+            user_id=row["user_id"],
+            provider=row["provider"],
+            status=row["status"],
+            error=row["error"],
+            categories={
+                **(row["categories"] or {}),
+                **{name: category_entry(name, value, by, floor=legacy) for name, (value, by) in rules.items()},
+            },
+            extras=row["extras"] or {},
+            versions=versions,
+            checked=checked,
+            checked_chars=row["checked_chars"],
+            decision=decision,
+            last_event_at=row["last_event_at"],
+            chunks=self.repo.chunk_details(row["source"], row["thread_id"]),
+            thresholds_version=row["thresholds_version"],
+            erase_due_at=due,
+            content_seen_at=row["content_seen_at"],
+            was_rated_at=row["rated_at"],
+        ):
+            self.counted(row, decision)
+
+    def counted(self, row: Mapping[str, Any], decision: str) -> None:
+        self.result["redecided"] += int(decision != row["decision"])
+        if decision not in (NORMAL, row["decision"]):
+            self.held.append((row["source"], row["thread_id"]))
 
     def error(self, row: Mapping[str, Any], reason: str) -> None:
         self.repo.record_error(
@@ -334,11 +353,7 @@ class _Run:
             **{name: category_entry(name, value, by, floor=legacy) for name, (value, by) in rules.items()},
         }
         if legacy:
-            stored |= {
-                name: entry
-                for name, entry in row["categories"].items()
-                if name in RULE_CATEGORIES and name not in stored
-            }
+            stored |= {name: floor_entry() for name in RULE_CATEGORIES if name not in stored}
         saved = self.repo.save_rating(
             source,
             thread_id,

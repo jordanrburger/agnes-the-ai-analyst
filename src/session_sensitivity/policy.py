@@ -167,17 +167,39 @@ def stored_categories(raw: object) -> tuple[dict[str, CategoryResult], bool]:
     if not isinstance(raw, Mapping):
         return parsed, legacy
     for name, entry in raw.items():
-        if not isinstance(entry, Mapping) or entry.get("decision") not in ("yes", "no"):
+        if not isinstance(entry, Mapping):
+            continue
+        legacy = legacy or (name in RULE_CATEGORIES and entry.get(FLOOR) is True)
+        if entry.get("decision") not in ("yes", "no"):
             continue
         if name in RULE_CATEGORIES and entry.get("by") not in RULE_SOURCES:
             legacy = legacy or entry["decision"] == "yes"
             continue
-        legacy = legacy or (name in RULE_CATEGORIES and entry.get(FLOOR) is True)
         score = entry.get("score")
         parsed[name] = CategoryResult(
             score=float(score) if isinstance(score, (int, float)) else 0.0, decision=entry["decision"]
         )
     return parsed, legacy
+
+
+def provided_answers(raw: object) -> dict[str, CategoryResult]:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {
+        name: CategoryResult(
+            score=float(entry["score"]) if isinstance(entry.get("score"), (int, float)) else 0.0,
+            decision=entry["decision"],
+        )
+        for name, entry in raw.items()
+        if name in RULE_CATEGORIES
+        and isinstance(entry, Mapping)
+        and entry.get("decision") in ("yes", "no")
+        and entry.get("by") != BY_RULE
+    }
+
+
+def floor_entry() -> dict[str, object]:
+    return {FLOOR: True}
 
 
 def never_looser(previous: str | None, new: str, *, running: bool) -> str:

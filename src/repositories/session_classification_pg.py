@@ -569,18 +569,7 @@ class SessionClassificationPgRepository:
             conditions.append(sa.tuple_(_TABLE.c.source, _TABLE.c.thread_id) > sa.tuple_(after[0], after[1]))
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.select(
-                    _TABLE.c.source,
-                    _TABLE.c.thread_id,
-                    _TABLE.c.user_id,
-                    _TABLE.c.checked,
-                    _TABLE.c.categories,
-                    _TABLE.c.versions,
-                    _TABLE.c.decision,
-                    _TABLE.c.rated_at,
-                    sa.func.greatest(_TABLE.c.last_event_at, received).label("last_event_at"),
-                    _TABLE.c.content_seen_at,
-                )
+                sa.select(_TABLE, sa.func.greatest(_TABLE.c.last_event_at, received).label("active_at"))
                 .where(*conditions)
                 .order_by(_TABLE.c.source, _TABLE.c.thread_id)
                 .limit(limit)
