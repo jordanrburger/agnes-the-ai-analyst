@@ -15585,12 +15585,14 @@ class ChatManager:
         session_lock = self._get_session_lock(session.id)
         live = self._live.get(session.id)
         if session_lock.locked() or (
-            live is not None and (live.state != SessionState.PAUSED or live._resume_lock.locked())
+            live is not None and (live.state != SessionState.PAUSED or live._resume_lock.locked() or live.sinks)
         ):
             return False
         async with session_lock:
             async with live._resume_lock if live is not None else contextlib.nullcontext():
-                if self._live.get(session.id) is not live or (live is not None and live.state != SessionState.PAUSED):
+                if self._live.get(session.id) is not live or (
+                    live is not None and (live.state != SessionState.PAUSED or live.sinks)
+                ):
                     return False
                 gateway_id = routing.this_gateway_id()
                 owner = await asyncio.to_thread(routing.owner_of, session.id)
@@ -15610,10 +15612,10 @@ class ChatManager:
                             "computer paused-runner cap: %s did not confirm its runner ended; kept it", session.id
                         )
                         return False
-                    await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
-                    if live is not None and self._live.get(session.id) is live:
-                        self._live.pop(session.id, None)
-                        self._drop_run_dispatch(session.id)
+                    if live is None:
+                        await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
+                    else:
+                        await self._kill_locked(session.id, reason="computer_runner_cap", sandbox_destroyed=True)
                     ended = True
                     return True
                 finally:
