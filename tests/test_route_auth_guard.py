@@ -19,6 +19,7 @@ routes this task happened to touch.
 
 from __future__ import annotations
 
+import functools
 import os
 
 # Public-by-design /api/* endpoints. Each entry documents WHY it carries no
@@ -251,6 +252,7 @@ _EXEMPT: dict[str, str] = {
 }
 
 
+@functools.cache
 def _live_api_routes():
     """Return the live (path, route) pairs for every APIRoute under /api/.
 

@@ -41,7 +41,10 @@ def _iter_resolver_calls():
     for root in _ROOTS:
         for path in (REPO_ROOT / root).rglob("*.py"):
             try:
-                tree = ast.parse(path.read_text(encoding="utf-8"))
+                text = path.read_text(encoding="utf-8")
+                if "env_var" not in text:
+                    continue
+                tree = ast.parse(text)
             except (SyntaxError, UnicodeDecodeError):
                 continue
             for node in ast.walk(tree):

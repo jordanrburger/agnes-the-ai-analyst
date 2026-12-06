@@ -468,7 +468,10 @@ def _direct_admin_check_calls(repo_root) -> dict[str, int]:
     found: Counter[str] = Counter()
     for root in ("app", "src"):
         for path in sorted((repo_root / root).rglob("*.py")):
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            text = path.read_text(encoding="utf-8")
+            if not any(name in text for name in DIRECT_ADMIN_CHECKS):
+                continue
+            for node in ast.walk(ast.parse(text)):
                 if not isinstance(node, ast.Call):
                     continue
                 func = node.func
