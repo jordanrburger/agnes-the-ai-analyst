@@ -631,6 +631,34 @@ def test_the_purge_defers_a_decision_made_under_a_policy_that_is_no_longer_curre
     assert _purge_run(repo, monkeypatch) == ["old-actions"]
 
 
+def test_a_decision_write_waits_for_an_erase_in_progress(pg_engine_at_head):
+    import threading
+    from datetime import timedelta
+
+    from src.session_sensitivity.policy import DecisionChange
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "erasing", "normal")
+    seen = []
+
+    def write():
+        seen.append(
+            repo.update_decision(
+                "analyst", "erasing", lambda row: DecisionChange("restrict"), erase_after=timedelta(days=1)
+            )
+        )
+
+    with repo.erase_lock("analyst", "erasing"):
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(timeout=1.5)
+        assert writer.is_alive()
+        repo.mark_purged("analyst", "erasing")
+    writer.join(timeout=30)
+    assert seen == [None]
+    assert repo.get("analyst", "erasing")["decision"] == "normal"
+
+
 def _redecide(repo, monkeypatch, config):
     from app import instance_config
     from src import session_purge, session_sensitivity_purge

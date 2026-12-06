@@ -802,6 +802,7 @@ class SessionClassificationPgRepository:
     ) -> tuple[str, DecisionChange] | None:
         where = (_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
         with self._engine.begin() as conn:
+            conn.execute(_ERASE_XACT_LOCK, _erase_key(source, thread_id))
             current = conn.execute(sa.select(_TABLE).where(*where).with_for_update()).mappings().first()
             if current is None or current["purged_at"] is not None:
                 return None
