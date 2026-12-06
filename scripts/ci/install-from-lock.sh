@@ -33,6 +33,10 @@ set -eu
 
 NO_DEV=""
 INSTALL_PROJECT=1
+NO_CACHE="--no-cache"
+if [ -n "${INSTALL_UV_CACHE:-}" ]; then
+    NO_CACHE=""
+fi
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-dev) NO_DEV="--no-dev" ;;
@@ -66,12 +70,12 @@ uv_pip_install() {
 }
 if grep -q '^torch' "$TORCH_REQ"; then
     if [ "$(uname -s)" = "Linux" ] && [ -n "$TORCH_INDEX" ]; then
-        uv_pip_install --no-cache --no-deps --index-url "$TORCH_INDEX" -r "$TORCH_REQ"
+        uv_pip_install ${NO_CACHE:+"$NO_CACHE"} --no-deps --index-url "$TORCH_INDEX" -r "$TORCH_REQ"
     else
-        uv_pip_install --no-cache --no-deps -r "$TORCH_REQ"
+        uv_pip_install ${NO_CACHE:+"$NO_CACHE"} --no-deps -r "$TORCH_REQ"
     fi
 fi
-uv_pip_install --no-cache --no-deps -r "$REQ"
+uv_pip_install ${NO_CACHE:+"$NO_CACHE"} --no-deps -r "$REQ"
 if [ -n "$INSTALL_PROJECT" ]; then
-    uv_pip_install --no-cache --no-deps .
+    uv_pip_install ${NO_CACHE:+"$NO_CACHE"} --no-deps .
 fi

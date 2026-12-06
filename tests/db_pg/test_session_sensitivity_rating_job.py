@@ -551,6 +551,19 @@ def test_a_rescanned_legacy_provider_answer_stays_in_the_rating_history(job):
     )
 
 
+def test_the_builtin_providers_own_secrets_score_never_replaces_the_scan(job, monkeypatch):
+    _append(job.engine, "s-builtin", ["a", "b"], ENDED)
+    _received(job.engine, "s-builtin", ENDED)
+    monkeypatch.setattr(job.provider, "name", "builtin")
+    job.provider.extra = {"secrets": CategoryResult(score=95.0, decision="yes")}
+    job.run(actions=STRICT)
+    row = job.row("s-builtin")
+    assert (row["decision"], row["categories"]["secrets"]) == (
+        "normal",
+        {"score": 0.0, "decision": "no", "by": "rule"},
+    )
+
+
 def _stale(job):
     from app.worker.kinds_session_sensitivity import actions_digest
 

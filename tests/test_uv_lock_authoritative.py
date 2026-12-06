@@ -40,10 +40,11 @@ class TestOneInstallPath:
         assert "uv export --frozen --no-emit-project" in s, (
             "--frozen: never rewrite the lock; --no-emit-project: the project goes on top"
         )
-        assert 'uv_pip_install --no-cache --no-deps -r "$REQ"' in s
-        assert "uv_pip_install --no-cache --no-deps ." in s, (
+        assert 'uv_pip_install ${NO_CACHE:+"$NO_CACHE"} --no-deps -r "$REQ"' in s
+        assert 'uv_pip_install ${NO_CACHE:+"$NO_CACHE"} --no-deps .' in s, (
             "the project itself, with its deps already pinned-installed"
         )
+        assert 'NO_CACHE="--no-cache"' in s
         assert 'uv pip install --system "$@"' in s and 'uv pip install --python "$INSTALL_PYTHON" "$@"' in s, (
             "system interpreter by default; INSTALL_PYTHON targets an explicit venv (the e2e jobs)"
         )
@@ -53,6 +54,7 @@ class TestOneInstallPath:
         d = _read(DOCKERFILE)
         assert "scripts/ci/install-from-lock.sh --no-dev --no-project server slack-socket telegram extraction" in d
         assert 'uv pip install --system --no-cache ".[' not in d, "range-resolving install is back in the image"
+        assert "INSTALL_UV_CACHE" not in d, "the image must not keep a uv cache in its layers"
         assert "$(printf '%s' \"$EXTRA_EXTRAS\" | tr ',' ' ')" in d, (
             "the rich-image ARG must still splice in (image-rich.yml passes ',docling,embeddings')"
         )
