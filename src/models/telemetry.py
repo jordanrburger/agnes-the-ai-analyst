@@ -340,6 +340,27 @@ class UsageSessionDay(Base):
     )
 
 
+class UsageEventDay(Base):
+    __tablename__ = "usage_event_days"
+
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    who: Mapped[str] = mapped_column(Text, primary_key=True)
+    events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    skill_events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (PrimaryKeyConstraint("day", "who", name="pk_usage_event_days"),)
+
+
+class UsageEventSkillDay(Base):
+    __tablename__ = "usage_event_skill_days"
+
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    skill_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (PrimaryKeyConstraint("day", "skill_name", name="pk_usage_event_skill_days"),)
+
+
 class UsageEventCount(Base):
     __tablename__ = "usage_event_counts"
 

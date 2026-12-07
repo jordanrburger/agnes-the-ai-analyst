@@ -267,6 +267,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "usage_activity_days": ["user_id", "day", "model"],
     "usage_activity_day_sessions": ["user_id", "day"],
     "usage_session_days": ["who", "day"],
+    "usage_event_days": ["day", "who"],
+    "usage_event_skill_days": ["day", "skill_name"],
     "usage_event_counts": ["day", "who"],
     "usage_skill_event_counts": ["day", "skill_name"],
     "usage_marketplace_item_daily": ["day", "source", "type", "parent_plugin", "name"],

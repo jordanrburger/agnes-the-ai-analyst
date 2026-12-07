@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-import pytest
 import sqlalchemy as sa
 
 from src.accounts.moves import move_ref
@@ -292,31 +291,32 @@ def _existing(conn, names) -> set[str]:
     }
 
 
-def test_the_deltas_migration_drops_event_marks_and_resets_the_events_fill(pg_engine_with_schema):
+def test_the_deltas_migration_leaves_the_old_tables_and_marker_to_old_code(pg_engine_with_schema):
     engine = pg_engine_with_schema
     module = _module(_DELTAS_REVISION)
     _run(engine, module.downgrade)
     try:
         with engine.begin() as conn:
-            assert _existing(conn, _OLD_TABLES) == set(_OLD_TABLES)
             _insert_events(conn, "a", [datetime(2026, 12, 1, 10, tzinfo=UTC)])
             _set_old_marker(conn)
             UsageDaysPgRepository._set_state(conn, "sessions", True, None)
         assert _marks(engine) == {("event_day", None, date(2026, 12, 1))}
     finally:
         _run(engine, module.upgrade)
-    assert _marks(engine) == set()
     with engine.connect() as conn:
-        assert _existing(conn, _OLD_TABLES) == set()
-        assert _OLD_MARKER not in _markers(conn)
+        assert _existing(conn, _OLD_TABLES) == set(_OLD_TABLES)
+        assert _OLD_MARKER in _markers(conn)
         assert UsageDaysPgRepository._state(conn, "events") == (False, None)
         assert UsageDaysPgRepository._state(conn, "sessions") == (True, None)
     with engine.begin() as conn:
         _insert_events(conn, "b", [datetime(2026, 12, 2, 10, tzinfo=UTC)])
     assert _deltas(engine)[1] == {(date(2026, 12, 2), "u1", None, 1, 0)}
+    assert _marks(engine) == {("event_day", None, date(2026, 12, 1))}
+    UsageDaysPgRepository(engine).apply_pending()
+    assert _marks(engine) == set()
 
 
-def test_old_code_running_after_the_upgrade_fails_and_changes_nothing(pg_engine_with_schema):
+def test_old_code_running_after_the_upgrade_changes_nothing_the_new_code_reads(pg_engine_with_schema):
     engine = pg_engine_with_schema
     with engine.begin() as conn:
         _insert_events(conn, "a", [datetime(2026, 12, 1, 10, tzinfo=UTC)], skill="alpha")
@@ -327,25 +327,27 @@ def test_old_code_running_after_the_upgrade_fails_and_changes_nothing(pg_engine_
     def snapshot() -> tuple:
         with engine.connect() as conn:
             return (
-                _markers(conn),
                 UsageDaysPgRepository._state(conn, "events"),
                 sorted(tuple(r) for r in conn.execute(sa.text("SELECT * FROM usage_event_counts"))),
                 sorted(tuple(r) for r in conn.execute(sa.text("SELECT * FROM usage_skill_event_counts"))),
+                days.adoption_events_series(date(2026, 12, 1)),
             )
 
     before = snapshot()
-    assert before[1] == (False, "compare") and before[2]
-    with pytest.raises(sa.exc.ProgrammingError):
-        with engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO session_processor_state "
-                    "(processor_name, session_file, username, processed_at, items_extracted, file_hash) "
-                    "VALUES (:p, '__rollup__', 'system', now(), 0, 'next:')"
-                ),
-                {"p": _OLD_MARKER},
-            )
-            conn.execute(sa.text("TRUNCATE usage_event_days, usage_event_skill_days"))
+    assert before[0] == (False, "compare") and before[1]
+    with engine.begin() as conn:
+        _set_old_marker(conn)
+        conn.execute(sa.text("TRUNCATE usage_event_days, usage_event_skill_days"))
+        conn.execute(
+            sa.text("INSERT INTO usage_event_days (day, who, events, skill_events) VALUES ('2026-12-01', 'u1', 7, 7)")
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE session_processor_state SET items_extracted = 0, file_hash = 'compare' "
+                "WHERE processor_name = :p AND session_file = '__rollup__'"
+            ),
+            {"p": _OLD_MARKER},
+        )
     assert snapshot() == before
 
 
