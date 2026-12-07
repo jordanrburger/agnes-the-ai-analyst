@@ -29,7 +29,7 @@ type DataSourcesSearch = {
   add?: string | number
   from?: 'package-builder'
   sharepoint?: string
-  sp?: 'scope' | 'share'
+  sp?: 'scope' | 'share' | 'connect'
   claude?: 'new'
   drive?: string
   confluence?: string
@@ -52,7 +52,7 @@ function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
     rawAdd === 'confluence_service'
       ? undefined
       : rawAdd
-  const sp = raw.sp === 'scope' || raw.sp === 'share' ? raw.sp : undefined
+  const sp = raw.sp === 'scope' || raw.sp === 'share' || raw.sp === 'connect' ? raw.sp : undefined
   const from = raw.from === 'package-builder' ? raw.from : undefined
   return {
     ...(sharepoint ? { sharepoint } : {}),
@@ -284,7 +284,12 @@ function AdminDataSourcesRoute() {
           client={client}
           entry={
             search.sharepoint && search.sharepoint !== 'new'
-              ? { kind: search.sp === 'share' ? 'share' : 'scope', connectionId: search.sharepoint }
+              ? search.sp === 'connect'
+                ? { kind: 'new', continueId: search.sharepoint }
+                : {
+                    kind: search.sp === 'share' ? 'share' : 'scope',
+                    connectionId: search.sharepoint,
+                  }
               : { kind: 'new' }
           }
         />

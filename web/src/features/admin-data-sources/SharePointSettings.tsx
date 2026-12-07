@@ -102,12 +102,6 @@ export function SharePointSettings({ source, client, connection }: Props) {
           </Button>
         }
       >
-        {cert?.status === 'awaiting_ids' && (
-          <Note tone="neutral">
-            Waiting for the tenant ID and client ID from the client&apos;s IT. When they arrive,
-            enter them under Add source → SharePoint → Continue an existing connection.
-          </Note>
-        )}
         {rows.length > 0 ? (
           <FactList
             layout="properties"

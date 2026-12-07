@@ -76,7 +76,9 @@ import {
 import type { SpScope, SpScopeBody, SpTreeItem } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
-export type SharePointEntry = { kind: 'new' } | { kind: 'scope' | 'share'; connectionId: string }
+export type SharePointEntry =
+  | { kind: 'new'; continueId?: string }
+  | { kind: 'scope' | 'share'; connectionId: string }
 
 export interface SharePointPanelProps {
   open: boolean
@@ -212,8 +214,9 @@ function ConnectBody({
               <FormGroup.Error role="alert">{nameError}</FormGroup.Error>
             ) : (
               <FormGroup.Help>
-                So you can tell connections apart, and find this one again when IT sends back the
-                IDs.
+                {form.credential === 'generate'
+                  ? 'So you can tell connections apart, and find this one again when IT sends back the IDs.'
+                  : 'So you can tell connections apart.'}
               </FormGroup.Help>
             )}
           </FormGroup>
@@ -468,7 +471,7 @@ export function SharePointPanel({
     setWasOpen(open)
     if (open) {
       setForm(EMPTY_SP_FORM)
-      setChosen(NEW_CONNECTION)
+      setChosen(entry.kind === 'new' && entry.continueId ? entry.continueId : NEW_CONNECTION)
       setConnectionId(entry.kind === 'new' ? null : entry.connectionId)
       setCredentialPending(false)
       setPendingCredential(null)

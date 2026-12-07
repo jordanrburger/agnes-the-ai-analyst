@@ -23,6 +23,7 @@ import { SharePointAccess } from './SharePointAccess'
 import { SharePointLegacy } from './SharePointLegacy'
 import { SharePointOps } from './SharePointOps'
 import { SharePointSettings } from './SharePointSettings'
+import { hasSpIdentity } from './sharepoint'
 import type { DataSource, SourceConnection } from './types'
 import { humanError } from '../../api/errorMessages'
 import { currentBrand, useBrand } from '../../brand'
@@ -398,25 +399,47 @@ export function SourceDetail({
           <AppLink href={next.href}>{next.cta}</AppLink>
         </SidePanelSection>
       )}
-      {source.source_type === 'sharepoint' && !source.derived && (
-        <SidePanelSection
-          title="Folders and sharing"
-          description="Choose which sites, libraries and folders are indexed, and who sees each collection."
-        >
-          <AppLink
-            href={`/admin/data-sources?source=${encodeURIComponent(source.id)}&sharepoint=${encodeURIComponent(source.id)}&sp=scope`}
+      {source.source_type === 'sharepoint' &&
+        !source.derived &&
+        connection &&
+        !hasSpIdentity(connection) && (
+          <SidePanelSection
+            title="Folders and sharing"
+            description="Waiting for the tenant ID and client ID from the client's IT. Folders, sharing and crawls open once they are entered."
           >
-            Add folders
-          </AppLink>
-          <AppLink
-            href={`/admin/data-sources?source=${encodeURIComponent(source.id)}&sharepoint=${encodeURIComponent(source.id)}&sp=share`}
+            <AppLink
+              href={`/admin/data-sources?source=${encodeURIComponent(source.id)}&sharepoint=${encodeURIComponent(source.id)}&sp=connect`}
+            >
+              Enter the tenant and client ID
+            </AppLink>
+          </SidePanelSection>
+        )}
+      {source.source_type === 'sharepoint' &&
+        !source.derived &&
+        (!connection || hasSpIdentity(connection)) && (
+          <SidePanelSection
+            title="Folders and sharing"
+            description="Choose which sites, libraries and folders are indexed, and who sees each collection."
           >
-            Edit sharing
-          </AppLink>
-        </SidePanelSection>
-      )}
+            <AppLink
+              href={`/admin/data-sources?source=${encodeURIComponent(source.id)}&sharepoint=${encodeURIComponent(source.id)}&sp=scope`}
+            >
+              Add folders
+            </AppLink>
+            <AppLink
+              href={`/admin/data-sources?source=${encodeURIComponent(source.id)}&sharepoint=${encodeURIComponent(source.id)}&sp=share`}
+            >
+              Edit sharing
+            </AppLink>
+          </SidePanelSection>
+        )}
       {source.source_type === 'sharepoint' && !source.derived && (
-        <SharePointOps source={source} client={client} api={api} />
+        <SharePointOps
+          source={source}
+          client={client}
+          api={api}
+          needsIdentity={Boolean(connection) && !hasSpIdentity(connection)}
+        />
       )}
       {source.source_type === 'sharepoint' && !source.derived && (
         <SharePointAccess source={source} client={client} connection={actions.connection} />

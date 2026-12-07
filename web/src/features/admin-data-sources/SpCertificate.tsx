@@ -7,7 +7,7 @@ const CERTIFICATE_NEXT =
   "Send it to the client's IT to upload to the app registration under Certificates & secrets. The private key stays in the server vault. The connection reads SharePoint once the certificate is uploaded and admin consent is granted."
 
 const IDENTITY_LATER =
-  'When IT sends back the tenant ID and client ID, open Connect SharePoint again, pick this connection under Continue an existing connection and enter them.'
+  'When IT sends back the tenant ID and client ID, open this connection on Data sources and choose Enter the tenant and client ID.'
 
 export function saveCertificate(filename: string, pem: string, announce = true): void {
   downloadCertificate(filename, pem)

@@ -198,8 +198,8 @@ change travels, and what hides a document, is in
    public certificate (a `.cer` named after the connection) to your computer.
    - **No IDs from IT yet:** leave **Tenant ID** and **Client (application)
      ID** empty and choose **Generate certificate**. Send the `.cer` to IT.
-     When they send back the IDs, open **Connect SharePoint** again, pick the
-     connection under **Continue an existing connection** and enter them.
+     When they send back the IDs, open the connection on Data sources and
+     choose **Enter the tenant and client ID**.
    - **IDs already known:** fill them in and choose **Connect**. The `.cer`
      downloads and the next step names it; the folder tree loads once IT has
      uploaded it and granted consent.

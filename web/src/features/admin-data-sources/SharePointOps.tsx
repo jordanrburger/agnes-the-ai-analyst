@@ -107,12 +107,13 @@ interface Props {
   source: DataSource
   client: AdminDataSourcesClient
   api: ApiClient
+  needsIdentity?: boolean
 }
 
 const RUN_NOW_DOCUMENT_MODE =
   'The content sync keeps documents current. Run now walks every library once by hand.'
 
-export function SharePointOps({ source, client, api }: Props) {
+export function SharePointOps({ source, client, api, needsIdentity = false }: Props) {
   const id = source.id
   const queryClient = useQueryClient()
   const statusKey = ['admin-data-sources', 'sp-status', id] as const
@@ -335,9 +336,13 @@ export function SharePointOps({ source, client, api }: Props) {
         type="button"
         variant="secondary"
         size="small"
-        disabled={busy}
+        disabled={busy || needsIdentity}
         disabledReason={
-          extractionReady ? undefined : extractionUnreadyText(fs?.extraction_unready_reason)
+          needsIdentity
+            ? 'Enter the tenant ID and client ID first.'
+            : extractionReady
+              ? undefined
+              : extractionUnreadyText(fs?.extraction_unready_reason)
         }
         onClick={() => setRunNowOpen(true)}
       >

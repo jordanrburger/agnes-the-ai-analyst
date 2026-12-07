@@ -322,7 +322,11 @@ _SPECS: Dict[str, ConnectionSpec] = {
         _validate_sharepoint,
         required=("tenant_id", "client_id"),
         optional=("auth_method",),
-        hints={"auth_method": "certificate | client_secret (default certificate)"},
+        hints={
+            "tenant_id": "needed to crawl; to generate the certificate first, add the connection with no config",
+            "client_id": "needed to crawl, together with tenant_id",
+            "auth_method": "certificate | client_secret (default certificate)",
+        },
         secret_help="agnes admin sharepoint certificate generate <id>  (the server makes the key "
         "pair and writes only the public .cer for IT; works before tenant_id/client_id), or "
         "agnes admin connection secret <id> --from-file cert.pem for your own certificate AND its "
