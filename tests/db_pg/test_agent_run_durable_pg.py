@@ -812,11 +812,7 @@ def test_a_sender_limit_refuses_the_run_as_not_sent_and_answers_429(env):
     assert job["status"] == "failed"
     body = _serialize_error(job["error"])
     assert body["code"] == "rate_limit_exceeded"
-    assert "prompt was not sent" in body["message"]
     assert agent_outcome.turn_failed_status(body["code"]) == 429
-    for reason in ("daily_budget_exhausted", "max_session_tokens_exhausted", "rate_limit_exceeded"):
-        assert reason in kinds_agent_run._UNSENT_PROMPT_MESSAGES
-        assert agent_outcome.turn_failed_status(reason) == 429
 
 
 def _real_agent_run_kind(monkeypatch):

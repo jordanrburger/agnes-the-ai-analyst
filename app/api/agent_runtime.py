@@ -1131,6 +1131,11 @@ async def _create_agent_response_impl(
                 # `chat.py`'s `kind`).
                 raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
             except RuntimeError as exc:
+                if str(exc) in agent_outcome.SENDER_LIMIT_MESSAGES:
+                    limit_detail = {"code": str(exc), "message": agent_outcome.SENDER_LIMIT_MESSAGES[str(exc)]}
+                    _abandon_run(run_id, limit_detail["code"], limit_detail["message"])
+                    _fulfil_idempotency(idem_key, user, agent, request_hash, {"detail": limit_detail}, 429)
+                    raise HTTPException(status_code=429, detail=limit_detail) from exc
                 if str(exc) != "message_too_long":
                     raise
                 _abandon_run(run_id, "message_too_long", "message exceeds the current character limit")
