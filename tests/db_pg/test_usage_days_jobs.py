@@ -62,7 +62,7 @@ def test_apply_job_drains_marks(pg_engine_with_schema, days):
     _seed(pg_engine_with_schema)
     assert _pending(pg_engine_with_schema) > 0
     result = job.run_usage_days_apply({})
-    assert result["left"] == 0 and result["sessions"] == 4 and result["event_days"] == 6
+    assert result["left"] == 0 and result["sessions"] == 4 and result["event_deltas"] == 9
     assert _pending(pg_engine_with_schema) == 0
     with pg_engine_with_schema.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM usage_session_days")).scalar() == 4
@@ -125,7 +125,7 @@ def test_jobs_are_registered_and_scheduled(monkeypatch):
         assert JOB_POSTURE[kind] == "job.run"
 
 
-def test_check_job_changes_nothing_when_only_coverage_is_missing(pg_engine_with_schema, days):
+def test_check_job_changes_nothing_when_only_coverage_is_missing(pg_engine_with_schema, days, monkeypatch):
     _seed(pg_engine_with_schema)
     job.run_usage_days_apply({})
     for _ in range(3):
@@ -145,6 +145,7 @@ def test_check_job_changes_nothing_when_only_coverage_is_missing(pg_engine_with_
         },
         processor_version=13,
     )
+    monkeypatch.setattr(days, "drain_pending", lambda: {"left": 0})
     checked = job.run_usage_days_check({})
     assert checked["activity"] == checked["sessions"] == "pending" and checked["events"] == "equal"
     assert all(days.ready(family) for family in FAMILIES)

@@ -22,8 +22,8 @@ DERIVED = (
     "usage_activity_days",
     "usage_activity_day_sessions",
     "usage_session_days",
-    "usage_event_days",
-    "usage_event_skill_days",
+    "usage_event_counts",
+    "usage_skill_event_counts",
 )
 WINDOWS = (1, 7, 30, 90)
 PROPERTY = settings(
@@ -49,7 +49,9 @@ def engine(pg_engine_with_schema, monkeypatch, tmp_path) -> Iterator[sa.Engine]:
 
 def _wipe(engine) -> None:
     with engine.begin() as conn:
-        conn.execute(sa.text(f"TRUNCATE {', '.join((*SOURCES, *DERIVED, 'usage_days_pending'))}"))
+        conn.execute(
+            sa.text(f"TRUNCATE {', '.join((*SOURCES, *DERIVED, 'usage_days_pending', 'usage_event_day_deltas'))}")
+        )
         conn.execute(sa.text("DELETE FROM session_processor_state WHERE session_file = '__rollup__'"))
 
 
@@ -75,16 +77,11 @@ def _rebuild_from_empty(engine) -> None:
                 )
             )
         ]
-        event_days = [
-            r[0]
-            for r in conn.execute(
-                sa.text("SELECT DISTINCT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) FROM usage_events")
-            )
-        ]
+        conn.execute(sa.text("DELETE FROM session_processor_state WHERE processor_name = 'usage_days_event_counts'"))
     repo = usage_days_repo()
     repo.refresh_sessions(_all_keys(engine))
     repo.rebuild_session_days(summary_days)
-    repo.rebuild_event_days(event_days)
+    assert repo._fill_events() == {"done": True, "steps": 1}
 
 
 def _derived(engine) -> dict[str, list[tuple]]:
@@ -501,6 +498,17 @@ def _marks(engine, kind: str, n: int, key: str | None = None) -> None:
         )
 
 
+def _deltas(engine, n: int) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_event_day_deltas (day, who, events) "
+                "SELECT CURRENT_DATE, 'u1', 1 FROM generate_series(1, :n)"
+            ),
+            {"n": n},
+        )
+
+
 def test_ready_needs_marker_and_a_small_backlog_of_its_own_family(engine):
     _wipe(engine)
     days = usage_days_repo()
@@ -508,7 +516,7 @@ def test_ready_needs_marker_and_a_small_backlog_of_its_own_family(engine):
     for family in FAMILIES:
         _set_state(engine, family, True, None)
     assert all(days.ready(f) for f in FAMILIES)
-    _marks(engine, "event_day", BACKLOG_LIMIT)
+    _deltas(engine, BACKLOG_LIMIT)
     assert days.ready("activity") and days.ready("sessions") and not days.ready("events")
     _marks(engine, "session", BACKLOG_LIMIT - 1)
     assert days.ready("activity")
@@ -612,10 +620,10 @@ def test_backfill_compares_only_below_the_family_backlog(engine):
     _set_state(engine, "events", False, "compare")
     for family in ("activity", "sessions"):
         _set_state(engine, family, True, None)
-    _marks(engine, "event_day", BACKLOG_LIMIT)
+    _deltas(engine, BACKLOG_LIMIT)
     assert usage_days_repo().backfill_step(20.0) == {"waiting": {"events": "compare"}}
     with engine.begin() as conn:
-        conn.execute(sa.text("DELETE FROM usage_days_pending"))
+        conn.execute(sa.text("DELETE FROM usage_event_day_deltas"))
     assert usage_days_repo().backfill_step(20.0) == {"compared": {"events": "complete"}}
 
 
@@ -735,30 +743,37 @@ def test_events_are_inserted_in_multi_row_statements(engine):
     ]
     usage_repo().upsert_events(rows + rows[:10], processor_version=1)
     with engine.connect() as conn:
-        marks = conn.execute(sa.text("SELECT count(*) FROM usage_days_pending WHERE kind = 'event_day'")).scalar()
+        deltas = conn.execute(sa.text("SELECT count(*), SUM(events) FROM usage_event_day_deltas")).one()
         events = conn.execute(sa.text("SELECT count(*) FROM usage_events")).scalar()
     assert events == 2_500
-    assert 1 <= marks <= 3
+    assert 1 <= deltas[0] <= 3 and deltas[1] == 2_500
 
 
-def test_reset_all_deletes_events_in_batches_and_marks_their_days(engine, monkeypatch):
+def test_reset_all_deletes_events_in_batches_and_takes_them_off_their_days(engine, monkeypatch):
     from src.repositories import usage_pg
 
     _wipe(engine)
     _session_and_event_fixture(engine)
     with engine.begin() as conn:
         days = {
-            r[0]
-            for r in conn.execute(sa.text("SELECT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) FROM usage_events"))
+            tuple(r)
+            for r in conn.execute(
+                sa.text("SELECT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE), -count(*) FROM usage_events GROUP BY 1")
+            )
         }
-        conn.execute(sa.text("DELETE FROM usage_days_pending"))
+        conn.execute(sa.text("DELETE FROM usage_event_day_deltas"))
     monkeypatch.setattr(usage_pg, "_EVENT_DELETE_ROWS", 5)
     out = usage_repo().reset_all()
     assert out["events"] == 12
     with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM usage_events")).scalar() == 0
-        marked = {r[0] for r in conn.execute(sa.text("SELECT day FROM usage_days_pending WHERE kind = 'event_day'"))}
-    assert marked == days
+        taken = {
+            tuple(r)
+            for r in conn.execute(
+                sa.text("SELECT day, SUM(events) FROM usage_event_day_deltas WHERE who IS NOT NULL GROUP BY day")
+            )
+        }
+    assert taken == days
 
 
 def test_unattributed_counts_survive_a_username_equal_to_a_user_id(engine):
@@ -802,8 +817,9 @@ def test_a_session_starting_today_does_not_reach_settled_days(engine):
     assert real == [] and coverage
 
 
-def test_the_build_keeps_a_family_in_compare_while_only_coverage_is_missing(engine):
+def test_the_build_keeps_a_family_in_compare_while_only_coverage_is_missing(engine, monkeypatch):
     _wipe(engine)
+    monkeypatch.setattr(days_module.UsageDaysPgRepository, "drain_pending", lambda self: {"left": 0})
     _settled_people(engine, 3)
     _set_state(engine, "activity", False, "compare")
     older = datetime.now(UTC) - timedelta(days=3)
@@ -815,3 +831,40 @@ def test_the_build_keeps_a_family_in_compare_while_only_coverage_is_missing(engi
     _drain()
     assert repo.backfill_step(20.0) == {"compared": {"activity": "complete"}}
     assert repo.ready("activity")
+
+
+def test_the_build_drains_pending_marks_before_it_compares(engine):
+    _wipe(engine)
+    _settled_people(engine, 3)
+    _set_state(engine, "activity", False, "compare")
+    older = datetime.now(UTC) - timedelta(days=3)
+    usage_repo().upsert_summary(_summary("q1/late.jsonl", "q1", older, older), processor_version=13)
+    repo = usage_days_repo()
+    assert repo.backfill_step(20.0) == {"compared": {"activity": "complete"}}
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM usage_days_pending")).scalar() == 0
+
+
+def test_the_events_fill_takes_every_delta_and_equals_the_source(engine):
+    _wipe(engine)
+    _session_and_event_fixture(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO usage_event_counts (day, who, events, skill_events) VALUES ('2020-01-01', 'x', 5, 0)")
+        )
+        assert conn.execute(sa.text("SELECT count(*) FROM usage_event_day_deltas")).scalar() > 0
+    for family in ("activity", "sessions"):
+        _set_state(engine, family, True, None)
+    _set_state(engine, "events", False, "next:2026-11-01")
+    repo = usage_days_repo()
+    assert repo.backfill_step(20.0) == {"filled": {"events": {"done": True, "steps": 1}}}
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM usage_event_day_deltas")).scalar() == 0
+        for table, select in (
+            ("usage_event_counts", days_module._EVENT_DAY_SELECT),
+            ("usage_skill_event_counts", days_module._EVENT_SKILL_DAY_SELECT),
+        ):
+            source = {tuple(r) for r in conn.execute(sa.text(select.format(source=days_module._EVENTS_ALL)))}
+            assert {tuple(r) for r in conn.execute(sa.text(f"SELECT * FROM {table}"))} == source
+    assert repo.backfill_step(20.0) == {"compared": {"events": "complete"}}
+    assert repo.ready("events")

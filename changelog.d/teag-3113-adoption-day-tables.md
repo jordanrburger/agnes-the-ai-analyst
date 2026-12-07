@@ -7,7 +7,7 @@
 
 ### Internal
 - Postgres instances keep per-day usage tables (`usage_activity_rows`, `usage_activity_days`,
-  `usage_activity_day_sessions`, `usage_session_days`, `usage_event_days`, `usage_event_skill_days`). Triggers on
+  `usage_activity_day_sessions`, `usage_session_days`, `usage_event_counts`, `usage_skill_event_counts`). Triggers on
   `usage_session_summary`, `usage_turn_days` and `usage_events` note every change in `usage_days_pending`; the jobs
   `usage-days-apply` (every minute), `usage-days-build` (every 5 minutes, fills and checks a family once) and
   `usage-days-check` (daily, compares the last 7 settled days) keep the tables equal to the previous reads.

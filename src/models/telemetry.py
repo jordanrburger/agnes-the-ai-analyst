@@ -10,12 +10,14 @@ has no ``src/db.py`` counterpart to mirror at all.
 
 from __future__ import annotations
 
-from datetime import datetime, date as _date
+from datetime import date as _date
+from datetime import datetime
 from typing import Any, ClassVar
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Index,
@@ -359,6 +361,27 @@ class UsageEventSkillDay(Base):
     __table_args__ = (PrimaryKeyConstraint("day", "skill_name", name="pk_usage_event_skill_days"),)
 
 
+class UsageEventCount(Base):
+    __tablename__ = "usage_event_counts"
+
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    who: Mapped[str] = mapped_column(Text, primary_key=True)
+    events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    skill_events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (PrimaryKeyConstraint("day", "who", name="pk_usage_event_counts"),)
+
+
+class UsageSkillEventCount(Base):
+    __tablename__ = "usage_skill_event_counts"
+
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    skill_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (PrimaryKeyConstraint("day", "skill_name", name="pk_usage_skill_event_counts"),)
+
+
 class UsageDaysPending(Base):
     __tablename__ = "usage_days_pending"
 
@@ -371,6 +394,23 @@ class UsageDaysPending(Base):
     __table_args__ = (
         PrimaryKeyConstraint("id", name="pk_usage_days_pending"),
         Index("ix_usage_days_pending_key", "kind", "session_key", "day"),
+    )
+
+
+class UsageEventDayDelta(Base):
+    __tablename__ = "usage_event_day_deltas"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    day: Mapped[_date] = mapped_column(Date, nullable=False)
+    who: Mapped[str | None] = mapped_column(Text, nullable=True)
+    skill_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    skill_events: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_usage_event_day_deltas"),
+        CheckConstraint("(who IS NULL) <> (skill_name IS NULL)", name="ck_usage_event_day_deltas_one_key"),
     )
 
 

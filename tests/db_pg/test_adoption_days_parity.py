@@ -336,7 +336,14 @@ def test_backlog_or_incomplete_family_uses_todays_path(engine, monkeypatch):
             sa.text(
                 "INSERT INTO usage_days_pending (kind, session_key, day) SELECT k.kind, "
                 "CASE WHEN k.kind = 'session' THEN 'x.jsonl' END, CURRENT_DATE "
-                "FROM (VALUES ('session'), ('summary_day'), ('event_day')) AS k(kind), generate_series(1, :n)"
+                "FROM (VALUES ('session'), ('summary_day')) AS k(kind), generate_series(1, :n)"
+            ),
+            {"n": BACKLOG_LIMIT + 1},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_event_day_deltas (day, who, events) "
+                "SELECT CURRENT_DATE, 'x', 0 FROM generate_series(1, :n)"
             ),
             {"n": BACKLOG_LIMIT + 1},
         )
@@ -344,6 +351,7 @@ def test_backlog_or_incomplete_family_uses_todays_path(engine, monkeypatch):
     assert called == []
     with engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM usage_days_pending"))
+        conn.execute(sa.text("DELETE FROM usage_event_day_deltas"))
     for family in FAMILIES:
         _set_complete(engine, FAMILIES, True)
         _set_complete(engine, [family], False)
