@@ -24,12 +24,12 @@ NODE_SEPARATOR = "::"
 SUPPORTED_VERSION = 1
 TOP_KEYS = frozenset({"version", "fallback", "labels", "prefixes"})
 PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*(?:\[[A-Za-z0-9_.-]+\])?$")
+TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*(?:\[[^\[\]\s\\]+\])?$")
 LABEL_PATTERN = re.compile(r"^domain:[a-z0-9]+(?:-[a-z0-9]+)*$")
 PARAMETER_OPEN = "["
 PARAMETER_CLOSE = "]"
 UI_PAGES_FILE = SUITE_PREFIX + "ui/test_pages.py"
-UI_VARIANT = re.compile(r"^[a-z]+-[0-9]+-(?P<page>.+)$")
+UI_VARIANT = re.compile(r"^(?:chromium|firefox|webkit)-[0-9]+-(?P<page>.+)$")
 SHOWN_VALUE_CHARS = 80
 
 EXIT_OK = 0
