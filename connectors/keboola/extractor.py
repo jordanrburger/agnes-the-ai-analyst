@@ -1018,9 +1018,8 @@ def _persist_materialized_inner_view(
 
     Idempotent: the table's own ``_meta`` row is replaced (the table carries no
     UNIQUE on ``table_name``) and its inner view recreated; other rows are left
-    untouched. A registration failure propagates, so the sync records the table
-    as failed instead of certifying an export whose view is missing, and the
-    next pass exports it again.
+    untouched. Fail-soft — the parquet is the canonical artifact, so a
+    registration failure is logged and the next pass gets another chance.
 
     How long the registration lives depends on whether the source also has
     ``query_mode='local'`` rows, and it is worth being precise about it:
@@ -1035,14 +1034,23 @@ def _persist_materialized_inner_view(
       extracted nothing keeps the previous file altogether.
     """
     safe_path = str(parquet_path).replace("'", "''")
-    with _extract_write_lock(extract_db_path.parent), edit_extract(extract_db_path) as conn:
-        _ensure_meta_table(conn)
-        conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-        conn.execute(
-            "INSERT INTO _meta VALUES (?, ?, ?, ?, current_timestamp, 'materialized')",
-            [table_id, "", rows, size_bytes],
+    try:
+        with _extract_write_lock(extract_db_path.parent), edit_extract(extract_db_path) as conn:
+            _ensure_meta_table(conn)
+            conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
+            conn.execute(
+                "INSERT INTO _meta VALUES (?, ?, ?, ?, current_timestamp, 'materialized')",
+                [table_id, "", rows, size_bytes],
+            )
+            conn.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_path}')")
+    except Exception as exc:
+        logger.warning(
+            "materialize %s: could not register _meta/inner view in %s (%s) — the parquet is "
+            "published, but the master view will be missing until the next pass",
+            table_id,
+            extract_db_path,
+            exc,
         )
-        conn.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_path}')")
 
 
 def _file_signature(path: Path) -> tuple[int, int] | None:

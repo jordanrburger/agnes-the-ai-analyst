@@ -39,8 +39,8 @@ def _row(name="orders", bucket="in.c-sales", source_table=None):
     return {"id": name, "name": name, "bucket": bucket, "source_table": source_table or name, "query_mode": "local"}
 
 
-def _times(last_import=EARLIER, last_change=None):
-    return cd.UpstreamChangeTimes(last_import=last_import, last_change=last_change)
+def _times(last_import=EARLIER, last_change=None, is_alias=False):
+    return cd.UpstreamChangeTimes(last_import=last_import, last_change=last_change, is_alias=is_alias)
 
 
 # ---- Layer 1: the rule ------------------------------------------------------
@@ -138,18 +138,10 @@ class TestSelectUnchanged:
         upstream = {"in.c-sales.orders": _times(last_import=None, last_change=None)}
         assert cd.select_unchanged([_row()], upstream, {"orders": T0}) == []
 
-    @pytest.mark.parametrize(
-        ("alias_fields", "skipped"),
-        [
-            ({"lastImportDate": EARLIER.isoformat()}, ["orders"]),
-            ({"lastImportDate": EARLIER.isoformat(), "aliasFilter": {"column": "c", "values": ["x"]}}, []),
-            ({"lastChangeDate": EARLIER.isoformat()}, []),
-        ],
-    )
-    def test_only_an_unfiltered_alias_with_an_import_date_can_be_skipped(self, alias_fields, skipped):
-        listing = [{"id": "in.c-sales.orders", "isAlias": True, **alias_fields}]
-        upstream = cd.fetch_upstream_change_times(lambda _bucket: listing, ["in.c-sales"])
-        assert [s["table"] for s in cd.select_unchanged([_row()], upstream, {"orders": T0})] == skipped
+    def test_alias_tables_are_never_skipped(self):
+        """An alias's own dates do not describe its source table."""
+        upstream = {"in.c-sales.orders": _times(EARLIER, is_alias=True)}
+        assert cd.select_unchanged([_row()], upstream, {"orders": T0}) == []
 
     def test_no_extract_on_disk_is_extracted(self):
         assert cd.select_unchanged([_row()], {"in.c-sales.orders": _times(EARLIER)}, {}) == []
