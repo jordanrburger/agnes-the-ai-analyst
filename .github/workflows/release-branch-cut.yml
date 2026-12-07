@@ -137,9 +137,10 @@ jobs:
           run_id="${url##*/}"
           [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::could not read which CI run the dispatch started (${url:-no output})"; exit 1; }
           echo "CI on the cut commit: $url" >> "$GITHUB_STEP_SUMMARY"
+          trap - EXIT
           deadline=$((SECONDS + RUN_VISIBLE_TIMEOUT_SECONDS))
           until state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.status) \(.conclusion) \(.head_sha)"' 2>"$RUNNER_TEMP/run-poll.err")"; do
-            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible ${RUN_VISIBLE_TIMEOUT_SECONDS}s after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again; $CI_BRANCH is kept for it"; trap - EXIT; exit 1; }
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible ${RUN_VISIBLE_TIMEOUT_SECONDS}s after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again; $CI_BRANCH is kept for it"; exit 1; }
             sleep "$RUN_VISIBLE_POLL_SECONDS"
           done
           read -r status conclusion head <<<"$state"
@@ -150,9 +151,10 @@ jobs:
               last_read=$SECONDS
               read -r status conclusion head <<<"$state"
             else
-              [ $((SECONDS - last_read)) -lt "$RUN_UNREADABLE_TIMEOUT_SECONDS" ] || { echo "::error::could not read run $run_id for ${RUN_UNREADABLE_TIMEOUT_SECONDS}s ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again; $CI_BRANCH is kept for it"; trap - EXIT; exit 1; }
+              [ $((SECONDS - last_read)) -lt "$RUN_UNREADABLE_TIMEOUT_SECONDS" ] || { echo "::error::could not read run $run_id for ${RUN_UNREADABLE_TIMEOUT_SECONDS}s ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again; $CI_BRANCH is kept for it"; exit 1; }
             fi
           done
+          git push --delete origin "$CI_BRANCH" >/dev/null 2>&1 || true
           [ "$head" = "$CUT" ] || { echo "::error::CI run $run_id tested $head, not the cut commit $CUT"; exit 1; }
           [ "$conclusion" = success ] || { echo "::error::CI on the cut commit ended $conclusion: $url; nothing is tagged"; exit 1; }
 
