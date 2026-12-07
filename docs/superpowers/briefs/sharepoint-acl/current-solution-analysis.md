@@ -762,5 +762,5 @@ New discrepancies, beyond those two lists:
 | How many uniquely-permissioned files and broken-inheritance folders exist under 00_Customers (the size of the "excluded rather than restricted" loss) and whether 200 000 folders per scope is enough | a sweep on a test copy, or the tenant's SharePoint admin reports |
 | Whether shared agents, Slack channel answers and knowledge digests are in use at Cuesta, and who is in those channels | instance DB (`agents`, grants, Slack bindings, `knowledge_digests`) |
 | Whether "existence visible, content not deducible" (R3) is the rule; the acceptable revocation window | Riley / Zach (customer), never asked |
-| Riveron's permission model (site per offering, user-level sharing, sharing links) | Riveron security scoping meeting (Leonard) |
+| Northwind's permission model (site per offering, user-level sharing, sharing links) | Northwind security scoping meeting (Leonard) |
 | Whether PR #2738's ADR ("Accepted": no identity forwarding) is the team's decision, given it is still unmerged | Jordan / Zdeněk |

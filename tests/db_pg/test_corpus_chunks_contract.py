@@ -919,7 +919,7 @@ def test_search_candidates_still_matches_rows_without_a_stored_tsvector(pg_repo)
 # one chat session returned `results: []` on a corpus that plainly held the
 # answer. Postgres candidate selection ran `plainto_tsquery` alone, which is
 # AND-semantics — every term in the SAME chunk — so a seven-word question
-# ("Riveron AI Execution workstreams scope pods sprint") selected nothing
+# ("Northwind AI Execution workstreams scope pods sprint") selected nothing
 # and the document the agent was asked to write from was never read.
 # ---------------------------------------------------------------------------
 
@@ -977,13 +977,13 @@ def test_search_candidates_finds_a_chunk_matching_only_some_query_terms(repo):
                 "corpus_id": CORPUS_ID,
                 "file_id": FILE_ID,
                 "ordinal": 0,
-                "text": "Riveron AI Execution — workstream overview and delivery pods.",
+                "text": "Northwind AI Execution — workstream overview and delivery pods.",
             }
         ]
     )
 
     rows = repo.search_candidates(
-        collection_scope([CORPUS_ID]), "Riveron AI Execution workstreams scope pods sprint", limit=10
+        collection_scope([CORPUS_ID]), "Northwind AI Execution workstreams scope pods sprint", limit=10
     )
 
     assert [r["ordinal"] for r in rows] == [0], (
@@ -995,7 +995,7 @@ def test_search_candidates_multi_term_does_not_drop_the_rare_term(repo):
     """Per-term fairness: a term common to every chunk must not crowd the
     rare term's chunk out of a tight candidate window.
 
-    ``scope`` is in all four chunks, ``riveron`` in exactly one. One OR'd
+    ``scope`` is in all four chunks, ``northwind`` in exactly one. One OR'd
     ``LIMIT`` fills entirely with ``scope`` rows; a reserved share per term
     does not.
 
@@ -1012,11 +1012,11 @@ def test_search_candidates_multi_term_does_not_drop_the_rare_term(repo):
             {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "scope of work one"},
             {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "scope of work two"},
             {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "scope of work three"},
-            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 3, "text": "Riveron scope"},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 3, "text": "Northwind scope"},
         ]
     )
 
-    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "riveron scope", limit=2)
+    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "northwind scope", limit=2)
 
     assert 3 in [r["ordinal"] for r in rows], "the chunk carrying the rare term was crowded out"
 
@@ -1024,9 +1024,9 @@ def test_search_candidates_multi_term_does_not_drop_the_rare_term(repo):
 def test_search_candidates_multi_term_never_returns_duplicate_chunks(repo):
     """A chunk matching several query terms is one candidate, not one per
     term — the any-term pass fans out per term and must de-duplicate."""
-    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "riveron scope sprint pods"}])
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "northwind scope sprint pods"}])
 
-    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "riveron scope sprint pods", limit=10)
+    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "northwind scope sprint pods", limit=10)
 
     ids = [r["id"] for r in rows]
     assert len(ids) == len(set(ids)), f"duplicate candidates: {ids}"
@@ -1036,12 +1036,12 @@ def test_search_candidates_multi_term_respects_the_limit(repo):
     """The per-term fan-out must not blow past ``limit`` in total."""
     repo.add_many(
         [
-            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": f"riveron scope row {i}"}
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": f"northwind scope row {i}"}
             for i in range(10)
         ]
     )
 
-    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "riveron scope", limit=4)
+    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "northwind scope", limit=4)
 
     assert len(rows) == 4
 
@@ -1049,9 +1049,9 @@ def test_search_candidates_multi_term_respects_the_limit(repo):
 def test_search_candidates_multi_term_still_scoped_to_given_corpora(repo):
     """The any-term pass is a new SQL path — RBAC scoping has to hold on it
     too, not just on the all-terms pass."""
-    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "riveron scope pods"}])
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "northwind scope pods"}])
 
-    assert repo.search_candidates(collection_scope(["col_other"]), "riveron scope pods", limit=10) == []
+    assert repo.search_candidates(collection_scope(["col_other"]), "northwind scope pods", limit=10) == []
 
 
 def test_search_candidates_include_individually_shared_file_only(repo_and_files):
@@ -1094,7 +1094,7 @@ def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
     """Corpus scoping: one collection routinely holds every client's files,
     so a caller who knows the folder must be able to search inside it."""
     repo, add_file = repo_and_files
-    add_file("cf_riv", "Riveron Scope.md", "00_Customers/Riveron/Riveron Scope.md")
+    add_file("cf_riv", "Northwind Scope.md", "00_Customers/Northwind/Northwind Scope.md")
     add_file("cf_wil", "Wilmington Invoice.md", "00_Customers/Wilmington/Wilmington Invoice.md")
     repo.add_many(
         [
@@ -1104,7 +1104,7 @@ def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
     )
 
     rows = repo.search_candidates(
-        collection_scope([CORPUS_ID]), "statement of work scope", limit=10, path_prefix="00_Customers/Riveron/"
+        collection_scope([CORPUS_ID]), "statement of work scope", limit=10, path_prefix="00_Customers/Northwind/"
     )
 
     assert [r["file_id"] for r in rows] == ["cf_riv"]
@@ -1151,8 +1151,8 @@ def test_search_candidates_path_prefix_matches_literally(repo_and_files):
     would silently match folders the caller did not ask for.
     """
     repo, add_file = repo_and_files
-    add_file("cf_a", "a.md", "00_Customers/Riveron/a.md")
-    add_file("cf_b", "b.md", "00XCustomers/Riveron/b.md")
+    add_file("cf_a", "a.md", "00_Customers/Northwind/a.md")
+    add_file("cf_b", "b.md", "00XCustomers/Northwind/b.md")
     repo.add_many(
         [
             {"corpus_id": CORPUS_ID, "file_id": "cf_a", "ordinal": 0, "text": "statement of work"},
@@ -1171,8 +1171,8 @@ def test_search_by_filename_path_prefix_narrows_to_one_folder(repo_and_files):
     """A scoped search that let a NAME from outside the scope answer would
     not be scoped at all — the filename path takes the prefix too."""
     repo, add_file = repo_and_files
-    add_file("cf_in", "riveron-sow.md", "00_Customers/Riveron/riveron-sow.md")
-    add_file("cf_out", "riveron-advisor.md", "00_Customers/HIG/riveron-advisor.md")
+    add_file("cf_in", "northwind-sow.md", "00_Customers/Northwind/northwind-sow.md")
+    add_file("cf_out", "northwind-advisor.md", "00_Customers/HIG/northwind-advisor.md")
     repo.add_many(
         [
             {"corpus_id": CORPUS_ID, "file_id": "cf_in", "ordinal": 0, "text": "body text"},
@@ -1181,7 +1181,7 @@ def test_search_by_filename_path_prefix_narrows_to_one_folder(repo_and_files):
     )
 
     rows = repo.search_by_filename(
-        collection_scope([CORPUS_ID]), ["riveron"], limit=10, path_prefix="00_Customers/Riveron/"
+        collection_scope([CORPUS_ID]), ["northwind"], limit=10, path_prefix="00_Customers/Northwind/"
     )
 
     assert [r["file_id"] for r in rows] == ["cf_in"]
@@ -1193,12 +1193,12 @@ def test_search_candidates_all_terms_pass_still_ranks_first_on_pg(pg_repo):
     first and its rows are returned ahead of the top-up's."""
     pg_repo.add_many(
         [
-            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "riveron only"},
-            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "riveron execution scope pods"},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "northwind only"},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "northwind execution scope pods"},
         ]
     )
 
-    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "riveron execution scope pods", limit=10)
+    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "northwind execution scope pods", limit=10)
 
     assert rows[0]["ordinal"] == 1
 
@@ -1206,9 +1206,9 @@ def test_search_candidates_all_terms_pass_still_ranks_first_on_pg(pg_repo):
 def test_search_candidates_top_up_does_not_re_run_for_a_single_term(pg_repo):
     """A one-term query's all-terms pass IS its any-term pass; re-running it
     would just duplicate rows."""
-    pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": "riveron"} for i in range(3)])
+    pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": "northwind"} for i in range(3)])
 
-    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "riveron", limit=10)
+    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "northwind", limit=10)
 
     ids = [r["id"] for r in rows]
     assert len(ids) == 3 == len(set(ids))

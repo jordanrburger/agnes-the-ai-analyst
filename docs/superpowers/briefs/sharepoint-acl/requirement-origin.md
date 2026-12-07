@@ -28,9 +28,9 @@ repo specs under docs/superpowers, Google Drive Gemini notes.
      mirroring, toward enforcement at retrieval/delegated access (compare PR #2738).
 3. **Cuesta itself can't test or benefit from it.** 00_Customers is one flat "Cuesta HQ: FTE" group plus a Teams
    private channel (Leonard 09-01 ✅, Dylan 08-31). Zach 09-01 ✅: "it's not set up the right way with Cuesta… more
-   relevant when we get to a company the size of Riveron… we need to prove that it works and feel comfortable with
+   relevant when we get to a company the size of Northwind… we need to prove that it works and feel comfortable with
    the mechanisms". Jordan's 09-16 notes: "Cuesta isn't security-sensitive for themselves; concern is client-facing";
-   the requested deliverable is a framework ("show our work"). **The real driver is Riveron and its clients.**
+   the requested deliverable is a framework ("show our work"). **The real driver is Northwind and its clients.**
 4. **What "done" means has never been agreed.** It moved from mirror → pre-filter (09-16) → "entity existence is
    open to everyone, findings are restricted" (09-17, TEAG-90) → "sanitized public graph + SharePoint enforces
    access at retrieval" (09-22). Jordan (TEAG-6, 09-21): "I don't believe anything has been officially decided". The
@@ -61,10 +61,10 @@ repo specs under docs/superpowers, Google Drive Gemini notes.
 | 08-31 | Slack SSO thread: Dylan [C-fact] | Access = Entra groups + Teams membership; 00_Customers = Teams private channel; "User access is already controlled, so I'm not following why the app would also need to check"; "all you'll need Agnes to care about is whether the person is in the Cuesta HQ: FTE group" | C0BSPF3L1CL p1788188874418999, p1788193467490669 |
 | 08-31 | Slack: Leonard [C] | "future state… only a select group of FTE would have access to compensation data/contracts… governance within FTE will become important"; each client will have different security setups | p1788193078167199 |
 | 08-31 | Slack: Ondřej / Zdeněk [D] | V0 = "User from Cuesta Entra ID = can read all files in the current scope"; "we don't need the mirroring now" | p1788205054325079, C0BS6H42SN5 p1788194844832589 |
-| 09-01 | Call: Leonard, Zach ✅ [C-fact, D] | Single FTE group sees everything → "not gonna be able to test at a file permission level"; Zach: prove the mechanism, relevant for Riveron; Leonard: a per-client security scoping meeting is needed before Riveron | L351, L407–433 |
+| 09-01 | Call: Leonard, Zach ✅ [C-fact, D] | Single FTE group sees everything → "not gonna be able to test at a file permission level"; Zach: prove the mechanism, relevant for Northwind; Leonard: a per-client security scoping meeting is needed before Northwind | L351, L407–433 |
 | 09-02 | Roadmap call, Zach [C] | Role-based access is a must-have "before we… roll this out more broadly" | transcript L243–247 |
 | 09-11 | Slack, Leonard [C] | "We should start to go into details about security /permissions" (after the demo) | p1789082545596589 |
-| 09-15 | Slack, Marcus Wong + Dylan [C] | "emulate… Microsoft permissions… federate through Entra rather than a separate model"; "can't walk around the knowledge graph"; Leonard: "a perspective on security before approaching the Riverons" | p1789506783261559 |
+| 09-15 | Slack, Marcus Wong + Dylan [C] | "emulate… Microsoft permissions… federate through Entra rather than a separate model"; "can't walk around the knowledge graph"; Leonard: "a perspective on security before approaching the Northwinds" | p1789506783261559 |
 | 09-16 | Jordan's call notes [D] | Pre-filter, ACLs copied per document at ingest; Cuesta shares at user level; "not security-sensitive for themselves"; deliverable = framework | C0BS6H42SN5 p1789551146220219 |
 | 09-16 | RBAC answers xlsx [K-fact] | "Agnes is NOT consulting SharePoint ACLs today"; 388 manual scopes; collection granted to Everyone; 12 secure folders possibly over-shared | Slack file F0C3C74A5LY |
 | 09-17 | Call notes [D?] | Entity existence/metadata open to all; findings/content only with SharePoint access → TEAG-90; TEAG-89 for Snowflake | p1789651822147379 |
@@ -89,7 +89,7 @@ repo specs under docs/superpowers, Google Drive Gemini notes.
 
 Riley's sign-off on "existence visible, content not deducible"; storing documents vs not; granularity (site / folder /
 file / user-level ad-hoc sharing); revocation window; contractors, guests and sharing links; the "Dylan artifact"
-(permissions framework, outstanding as of 09-22); the per-client security scoping for Riveron.
+(permissions framework, outstanding as of 09-22); the per-client security scoping for Northwind.
 
 ## Gaps in the sources
 
