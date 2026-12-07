@@ -17,6 +17,7 @@ SR-12 hardening:
 
 from __future__ import annotations
 
+from app.instance_config import with_brand
 import secrets
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -90,15 +91,17 @@ def bind_link(public_url: str, code: str) -> str:
 
 
 def bind_prompt(public_url: str, code: str) -> str:
-    """The reply Agnes sends an unbound Slack user — a single clickable link,
+    """The reply the bot sends an unbound Slack user — a single clickable link,
     no copy-paste. The link carries the short-lived one-time code; the bind
-    only completes once the caller is signed in to Agnes (the ``/slack/bind``
+    only completes once the caller is signed in (the ``/slack/bind``
     endpoint is auth-gated), so the code in the URL cannot bind anyone on its
     own."""
     return (
-        "👋 Welcome! To connect your Slack to Agnes, open this link while "
-        "signed in to Agnes — one click, no copy-paste:\n"
-        f"{bind_link(public_url, code)}\n"
+        with_brand(
+            "👋 Welcome! To connect your Slack to {brand}, open this link while "
+            "signed in to {brand} — one click, no copy-paste:\n"
+        )
+        + f"{bind_link(public_url, code)}\n"
         "(the link expires in 10 minutes)"
     )
 
