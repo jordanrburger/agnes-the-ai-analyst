@@ -24,11 +24,11 @@ NODE_SEPARATOR = "::"
 SUPPORTED_VERSION = 1
 TOP_KEYS = frozenset({"version", "fallback", "labels", "prefixes"})
 PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*(?:\[[A-Za-z0-9_.]+\])?$")
+TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*(?:\[[A-Za-z0-9_.-]+\])?$")
 LABEL_PATTERN = re.compile(r"^domain:[a-z0-9]+(?:-[a-z0-9]+)*$")
 PARAMETER_OPEN = "["
 PARAMETER_CLOSE = "]"
-PARAMETER_JOIN = "-"
+VARIANT_PREFIX = r"(?:[a-z]+-[0-9]+-)?"
 SHOWN_VALUE_CHARS = 80
 
 EXIT_OK = 0
@@ -96,7 +96,7 @@ def _parameter_matches(wanted: str | None, rest: str) -> bool:
     if wanted is None:
         return True
     actual = parameter(rest)
-    return actual is not None and (actual == wanted or actual.endswith(PARAMETER_JOIN + wanted))
+    return actual is not None and re.fullmatch(VARIANT_PREFIX + re.escape(wanted), actual) is not None
 
 
 def prefix_matches(prefix: str, node: str) -> bool:
@@ -127,7 +127,7 @@ class DomainMap:
         matches = [prefix for prefix in self.prefixes if prefix_matches(prefix, node)]
         if not matches:
             return Domain(self.fallback, False, None)
-        best = max(matches, key=len)
+        best = max(matches, key=lambda prefix: (len(prefix), PARAMETER_OPEN in prefix))
         return Domain(self.prefixes[best], True, best)
 
 

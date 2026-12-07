@@ -87,6 +87,8 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
             "ui/../test_mix.py::test_pages[chat]",
             "tests/remote/test_mix.py::test_pages[chromium-768-chat_admin]",
             "tests/remote/test_mix.py::test_pages",
+            "tests/remote/test_mix.py::test_pages[chromium-768-team-chat]",
+            "tests/remote/test_mix.py::test_agent_run[chat]",
         )
     }
     assert resolved == {
@@ -119,6 +121,8 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         "ui/../test_mix.py::test_pages[chat]": ("domain:brain", True),
         "tests/remote/test_mix.py::test_pages[chromium-768-chat_admin]": ("domain:shared", True),
         "tests/remote/test_mix.py::test_pages": ("domain:shared", True),
+        "tests/remote/test_mix.py::test_pages[chromium-768-team-chat]": ("domain:shared", True),
+        "tests/remote/test_mix.py::test_agent_run[chat]": ("domain:brain", True),
     }
 
 
