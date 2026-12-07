@@ -187,9 +187,9 @@ def test_two_confirms_with_one_key_create_one_run_and_one_job(scored_set):
     assert len(jobs_repo().list(kind="brain-score-run")) == 1
 
 
-def _confirmed_run(scored_set, budget_usd=15.0):
+def _confirmed_run(scored_set, budget_usd=15.0, **extra):
     c, h, set_id = scored_set["client"], scored_set["admin_headers"], scored_set["set_id"]
-    body = {"confirm": True, "budget_usd": budget_usd}
+    body = {"confirm": True, "budget_usd": budget_usd, **extra}
     return c.post(f"/api/admin/brain-score/sets/{set_id}/runs", json=body, headers=h).json()["run_id"]
 
 
@@ -667,7 +667,7 @@ def test_a_run_plays_its_story_first_and_answers_inside_the_run(scored_set, monk
     }
     assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
     preview = c.post(f"/api/admin/brain-score/sets/{set_id}/runs", json={}, headers=h).json()
-    assert preview["story"] == {"chats": 1, "estimate_usd": 0.07}
+    assert preview["story"] == {"chats": 1, "estimate_usd": 0.07, "mode": "live"}
     memory_domains_repo().ensure_seed(domain_id="md_fin", slug="finance", name="Finance")
     played = []
 
@@ -707,6 +707,79 @@ def test_a_run_plays_its_story_first_and_answers_inside_the_run(scored_set, monk
     assert (detail["story"]["checks_ok"], detail["story"]["checks_total"]) == (1, 2)
     failed = [ch for step in detail["story"]["steps"] for ch in step["checks"] if ch["ok"] is False]
     assert failed[0]["check"] == {"proposal": "update"} and failed[0]["step_failed"] == "capture"
+
+
+def test_a_recorded_story_replays_its_model_answers_with_the_runs_own_ids(scored_set, monkeypatch):
+    from connectors.llm.tape import taped
+    from src.brain_score import story_phase
+    from src.brain_score.recording import RecordingMismatch
+    from src.observability.llm_context import llm_context
+    from src.repositories import memory_domains_repo, memory_items_repo
+    from src.repositories.memory_items_pg import new_item_id
+
+    _settings(monkeypatch)
+    c, h, set_id = scored_set["client"], scored_set["admin_headers"], scored_set["set_id"]
+    story = {
+        "steps": [
+            {"chat": {"persona": "Eva", "messages": [{"role": "user", "content": "Revenue is 1,300 CZK now."}]}},
+            {"brain": {"to": "store"}, "checks": [{"stored": {"contains": "1,300"}}]},
+        ]
+    }
+    assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
+    memory_domains_repo().ensure_seed(domain_id="md_fin", slug="finance", name="Finance")
+    calls, learned, asked = [], [], {"prompt": "Learn from"}
+
+    class Model:
+        @taped
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
+            calls.append(prompt)
+            return {"statement": "Revenue is 1,300 CZK.", "source": prompt.split()[-1]}
+
+    def analyse(chat):
+        try:
+            with llm_context(purpose="session_facets"):
+                answer = Model().extract_json(f"{asked['prompt']} {chat.thread_id}", 100, {}, "facets")
+        except RecordingMismatch:
+            return "analysed"
+        learned.append((chat.thread_id, answer["source"]))
+        memory_items_repo().create_item(
+            item_id=new_item_id(),
+            title="revenue",
+            statement=answer["statement"],
+            entities=[],
+            scope="all",
+            domain_ids=["md_fin"],
+            provenance="proposal",
+            proposal_id=None,
+            created_by="persona_eva",
+        )
+        return "analysed"
+
+    def run(**extra):
+        run_id = _confirmed_run(scored_set, **extra)
+        run_brain_score(run_id, executor=StubExecutor(ANSWERS), judge=StubJudge(), diagnoser=StubDiagnoser())
+        return c.get(f"/api/admin/brain-score/runs/{run_id}", headers=h).json()["story"]
+
+    monkeypatch.setattr(story_phase, "_analyse", analyse)
+    monkeypatch.setattr(story_phase, "_propose", lambda thread_id: {})
+    recorded = run(story_mode="record")
+    preview = c.post(f"/api/admin/brain-score/sets/{set_id}/runs", json={}, headers=h).json()
+    replayed = run()
+    asked["prompt"] = "Learn anew from"
+    mismatched = run()
+
+    assert len(calls) == 1
+    assert (recorded["mode"], recorded["checks_ok"]) == ("record", 1)
+    assert preview["story"] == {"chats": 1, "estimate_usd": 0.0, "mode": "replay"}
+    assert (replayed["mode"], replayed["checks_ok"]) == ("replay", 1)
+    assert learned[1][0] == learned[1][1] != learned[0][1]
+    (entry,) = mismatched["steps"][1]["outcome"]["chats"]
+    (check,) = mismatched["steps"][1]["checks"]
+    assert (mismatched["checks_ok"], entry["error"], check["step_failed"]) == (
+        0,
+        "RecordingMismatch",
+        "recording_mismatch",
+    )
 
 
 def test_a_story_stops_at_the_budget_before_its_brain_step(scored_set, monkeypatch):

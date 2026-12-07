@@ -91,6 +91,7 @@ export function RunsIndex({
 
   const feed = (items: IndexRun[], recent: boolean) => (
     <ActivityList
+      search={{ elsewhere: 'Show all runs opens the full list with its own Search runs field.' }}
       layout="feed"
       label={recent ? 'Recent runs' : 'Runs'}
       items={items}

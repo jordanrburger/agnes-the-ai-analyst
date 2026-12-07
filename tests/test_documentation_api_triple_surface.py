@@ -1783,6 +1783,9 @@ _UNIT_GROUPS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/v2/marketplace/native-skill": (
+        "web-only publishing status and admin approval key; external MCP clients use the Skills extension"
+    ),
     "/api/workflow-steps/data/query": (
         "workflow step sandbox only: the agent of a running workflow step reaches it through the step's own "
         "`agnes mcp` tools (query_tables, search_collection, read_collection_file), and it refuses every other "
@@ -5505,6 +5508,10 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": (
         "dismiss one suggested type of an ontology draft — admin-only builder action, no analyst CLI/MCP analogue"
+    ),
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/restore": (
+        "put a dismissed suggested type back on an ontology draft — admin-only builder action, "
+        "no analyst CLI/MCP analogue"
     ),
     "/api/admin/ontology/drafts/{draft_id}/save": (
         "materialize the frozen draft into a semantic model — admin-only builder "

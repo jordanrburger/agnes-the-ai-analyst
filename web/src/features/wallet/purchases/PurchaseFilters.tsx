@@ -21,6 +21,7 @@ import {
   type PurchaseIdKey,
   type PurchaseSearch,
 } from './search'
+import { matchesAllTerms } from '../../../patterns/quickFilter'
 
 export type FilterNames = Partial<Record<PurchaseIdKey, Record<string, string>>>
 
@@ -103,8 +104,7 @@ function merchantLabel(merchant: Merchant): string {
 }
 
 function merchantMatches(merchant: Merchant, term: string): boolean {
-  const needle = term.toLowerCase()
-  return [merchant.display_name, merchant.origin].some((v) => v?.toLowerCase().includes(needle))
+  return matchesAllTerms([merchant.display_name ?? '', merchant.origin ?? ''], term)
 }
 
 const FILTER_LABEL: Record<PurchaseIdKey, string> = {

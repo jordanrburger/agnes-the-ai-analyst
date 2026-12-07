@@ -10,6 +10,8 @@ from datetime import UTC
 
 import pytest
 
+from app.instance_config import with_brand
+
 from services.slack_bot.binding import (
     issue_verification_code,
     lookup_user_email,
@@ -398,13 +400,13 @@ def test_slack_sink_runner_restart_says_one_sentence_only_for_an_unfinished_turn
         assert sent == []
         await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t2"})
         await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
-        assert sent == [sink_mod._RUNNER_RETRY_TEXT]
+        assert sent == [with_brand(sink_mod._RUNNER_RETRY_TEXT)]
         await bridge.send_json({"type": "tool_call", "turn_id": "t2"})
         await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
         await bridge.close()
 
     asyncio.run(_run())
-    assert sent == [sink_mod._RUNNER_RETRY_TEXT, sink_mod._RUNNER_GONE_TEXT]
+    assert sent == [with_brand(sink_mod._RUNNER_RETRY_TEXT), with_brand(sink_mod._RUNNER_GONE_TEXT)]
 
 
 def test_slack_sink_nudges_on_confirmation_required_when_unattended(monkeypatch):

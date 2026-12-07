@@ -25,7 +25,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -284,8 +284,8 @@ class OntologyDraftsPgRepository:
         new_names = {old: new for new, old in renames.items()}
 
         def rename(row: dict) -> dict:
-            pending = row["auto"].get("suggestions") or []
-            for item in pending:
+            held = [*(row["auto"].get("suggestions") or []), *(row["auto"].get("dismissed_items") or [])]
+            for item in held:
                 for end in ("src", "dst"):
                     if item["spec"].get(end) in new_names:
                         item["spec"][end] = new_names[item["spec"][end]]
@@ -293,7 +293,9 @@ class OntologyDraftsPgRepository:
 
         self.edit_auto(draft_id, rename)
 
-    def resolve_suggestion(self, draft_id: str, suggestion_id: str, accept: bool) -> dict | None:
+    def resolve_suggestion(
+        self, draft_id: str, suggestion_id: str, action: Literal["accept", "dismiss", "restore"]
+    ) -> dict | None:
         with self._engine.begin() as conn:
             row = (
                 conn.execute(sa.text("SELECT * FROM ontology_drafts WHERE id = :id FOR UPDATE"), {"id": draft_id})
@@ -303,13 +305,14 @@ class OntologyDraftsPgRepository:
             if row is None:
                 return None
             auto, nodes, edges = dict(row["auto"]), dict(row["node_types"]), dict(row["edge_types"])
-            pending = auto.get("suggestions") or []
-            found = next((item for item in pending if item["id"] == suggestion_id), None)
+            pool_key = "dismissed_items" if action == "restore" else "suggestions"
+            pool = auto.get(pool_key) or []
+            found = next((item for item in pool if item["id"] == suggestion_id), None)
             if found is None:
                 raise DraftTypeConflict("This suggestion has already been handled.")
-            auto["suggestions"] = [item for item in pending if item["id"] != suggestion_id]
+            auto[pool_key] = [item for item in pool if item["id"] != suggestion_id]
             changed = ""
-            if accept:
+            if action == "accept":
                 target = nodes if found["kind"] == "entity" else edges
                 if found["name"] in target:
                     raise DraftTypeConflict("A type with this name is already in the draft.")
@@ -320,14 +323,22 @@ class OntologyDraftsPgRepository:
                         raise DraftTypeConflict(f"Add these entity types first: {', '.join(absent)}.")
                 target[found["name"]] = {**spec, ACCEPTED_KEY: True}
                 changed = ", dry_run_results = '{}'::jsonb, saved_model_slug = NULL, updated_at = now()"
-            else:
+            elif action == "dismiss":
                 auto["dismissed"] = [*(auto.get("dismissed") or []), found["name"]]
-                if found["kind"] == "entity" and found["name"] not in nodes:
-                    auto["suggestions"] = [
-                        item
-                        for item in auto["suggestions"]
-                        if found["name"] not in (item["spec"].get("src"), item["spec"].get("dst"))
-                    ]
+                auto["dismissed_items"] = [*(auto.get("dismissed_items") or []), found]
+            else:
+                if found["name"] in (nodes if found["kind"] == "entity" else edges):
+                    raise DraftTypeConflict("A type with this name is already in the draft.")
+                if any(
+                    item["name"] == found["name"] and item["kind"] == found["kind"]
+                    for item in auto.get("suggestions") or []
+                ):
+                    raise DraftTypeConflict("A suggestion with this name is already listed.")
+                names = list(auto.get("dismissed") or [])
+                if found["name"] in names:
+                    names.remove(found["name"])
+                auto["dismissed"] = names
+                auto["suggestions"] = [*(auto.get("suggestions") or []), found]
             updated = (
                 conn.execute(
                     sa.text(

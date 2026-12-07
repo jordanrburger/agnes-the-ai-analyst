@@ -3,6 +3,7 @@ import {
   CircleDashedIcon,
   CircleMinusIcon,
   ClockIcon,
+  HandIcon,
   LoaderCircleIcon,
   OctagonAlertIcon,
   TriangleAlertIcon,
@@ -11,7 +12,8 @@ import type { ReactNode } from 'react'
 import { SETTLED_TONES, STATUS_COLOR, STATUS_WORDS, type StatusTone } from './statusWords'
 import './StatusMark.css'
 
-function markFor(tone: StatusTone, px: number, glyph = false): ReactNode {
+function markFor(tone: StatusTone, px: number, glyph = false, hand = false): ReactNode {
+  if (hand) return <HandIcon aria-hidden size={px} className="status-mark__shape" />
   if (glyph) {
     const quiet = quietGlyph(tone, px)
     if (quiet) return quiet
@@ -61,6 +63,7 @@ export interface StatusMarkProps {
   compact?: boolean
   bare?: boolean
   glyph?: boolean
+  hand?: boolean
   className?: string
 }
 
@@ -72,12 +75,13 @@ export function StatusMark({
   compact = false,
   bare = false,
   glyph = false,
+  hand = false,
   className,
 }: StatusMarkProps) {
   if (quiet && SETTLED_TONES.has(tone)) return null
   const word = label ?? STATUS_WORDS[tone]
   const color = STATUS_COLOR[tone]
-  const mark = markFor(tone, size === 'md' && !compact && !bare ? 15 : 13, glyph)
+  const mark = markFor(tone, size === 'md' && !compact && !bare ? 15 : 13, glyph, hand)
   const boxed = ['status-mark', 'status-mark--compact', className].filter(Boolean).join(' ')
   if (bare) {
     if (!mark) return null

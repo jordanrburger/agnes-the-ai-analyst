@@ -3165,6 +3165,9 @@ CATALOG: dict[str, AuditEvent] = {
     "ontology_draft.suggestion_dismiss": AuditEvent(
         "ontology_draft.suggestion_dismiss", "mutation", "A suggested type was dismissed from an ontology draft."
     ),
+    "ontology_draft.suggestion_restore": AuditEvent(
+        "ontology_draft.suggestion_restore", "mutation", "A dismissed suggested type was put back on an ontology draft."
+    ),
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
     ),

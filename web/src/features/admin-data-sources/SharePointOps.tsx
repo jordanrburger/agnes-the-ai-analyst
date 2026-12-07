@@ -783,6 +783,9 @@ function RunHistory({
   return (
     <>
       <CollapsibleList
+        search={{
+          debt: 'Lists the recent crawls of a connection; the runs endpoint has no search over older crawls.',
+        }}
         label="Runs"
         initialCount={10}
         items={shown.map((run, index) => ({

@@ -1,5 +1,6 @@
 """Instance configuration — loads instance.yaml and exposes to FastAPI."""
 
+import asyncio
 import base64
 import binascii
 import functools
@@ -2203,7 +2204,12 @@ _ARTICLE_BEFORE_BRAND = re.compile(r"\b([Aa])n? \{brand\}")
 def with_brand(text: str, *, html: bool = False) -> str:
     if BRAND_PLACEHOLDER not in text:
         return text
-    brand = html_escape(get_instance_brand_short()) if html else get_instance_brand_short()
+    return fill_brand(text, html_escape(get_instance_brand_short()) if html else get_instance_brand_short())
+
+
+def fill_brand(text: str, brand: str) -> str:
+    if BRAND_PLACEHOLDER not in text:
+        return text
     article = "n" if brand[:1].lower() in "aeiou" else ""
     text = _ARTICLE_BEFORE_BRAND.sub(lambda m: f"{m.group(1)}{article} {BRAND_PLACEHOLDER}", text)
     return text.replace(BRAND_PLACEHOLDER, brand)
@@ -2213,6 +2219,10 @@ def fix_brand_articles(text: str, brand: str) -> str:
     article = "n" if brand[:1].lower() in "aeiou" else ""
     pattern = re.compile(rf"\b([Aa])n? (?={re.escape(brand)}\b)")
     return pattern.sub(lambda m: f"{m.group(1)}{article} ", text)
+
+
+async def with_brand_async(text: str) -> str:
+    return await asyncio.to_thread(with_brand, text)
 
 
 def with_brand_deep(value: Any) -> Any:

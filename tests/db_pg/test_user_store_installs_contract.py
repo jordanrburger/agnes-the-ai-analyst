@@ -167,6 +167,27 @@ def test_approved_and_archived_serve_to_any_installer(repos, status):
     assert [r["id"] for r in installs.list_for_user(OTHER)] == [eid]
 
 
+def test_required_items_are_visible_without_materializing_installs(repos):
+    installs, entities, subs = repos
+    installed = _entity(entities, name="required-installed", visibility_status="approved")
+    late = _entity(entities, name="required-late", visibility_status="hidden")
+    blocked = _entity(entities, name="required-blocked", visibility_status="hidden")
+    _reject(subs, blocked)
+    installs.install(OTHER, installed)
+
+    rows = installs.list_for_user(
+        OTHER,
+        granted_ids=[late, blocked],
+        required_ids=[installed, late, late, blocked, "missing"],
+    )
+
+    assert [r["id"] for r in rows] == [installed, late]
+    assert rows[0]["installed_at"] is not None
+    assert rows[1]["installed_at"] is None
+    assert installs.installer_count(late) == installs.installer_count(blocked) == 0
+    assert [r["id"] for r in installs.list_for_user(OTHER, granted_ids=[late])] == [installed]
+
+
 def test_own_hidden_serves_to_its_author(repos):
     """The Private tier: an entity kept private reaches the Stack of the person
     who authored it."""

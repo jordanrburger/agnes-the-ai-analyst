@@ -267,6 +267,12 @@ const MESSAGES: Record<string, Message> = {
     'That does not make a valid semantic model. Check the names and descriptions, then try again.',
   no_readable_documents:
     'None of these documents has readable text yet. Pick other documents, or wait until they are indexed.',
+  collection_not_readable:
+    'You cannot read the text of this collection. Ask its owner to share it with you, or pick another collection.',
+  no_indexed_documents:
+    'This collection has no indexed documents to read. Files still being processed, rejected or waiting for review do not count. Check the collection, or pick another one.',
+  documents_without_text:
+    'None of the newest indexed documents has readable text, for example scans without text recognition. Older documents were not checked. Pick documents by hand, or another collection.',
   llm_not_configured:
     'No language model is set up on this instance. Ask an admin to configure one in Server config, AI.',
   llm_extraction_failed: 'The language model did not answer. Try again in a moment.',

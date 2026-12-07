@@ -79,6 +79,9 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
       <FactList layout="columns" facts={checkFacts(detail.data)} />
       {earlier.length > 0 && (
         <ActivityList
+          search={{
+            debt: 'Loads the latest 20 runs of a check; the runs endpoint has no search over older ones.',
+          }}
           label="Earlier runs"
           layout="table"
           columns={['Run', 'Result', 'When']}
@@ -119,12 +122,14 @@ export function ChecksList({
     return emptyText ? <StateView state="empty" message={emptyText} /> : null
   return (
     <CollapsibleList
+      search={{ text: (item) => item.words, noun: { one: 'check', other: 'checks' } }}
       label="Checks"
       initialCount={10}
       items={[...checks.data]
         .sort((a, b) => Number(worse.includes(b.id)) - Number(worse.includes(a.id)))
         .map((check) => ({
           id: check.id,
+          words: [check.title ?? '', check.question],
           defaultOpen: worse.includes(check.id),
           summary: (
             <>

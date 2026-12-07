@@ -1,0 +1,241 @@
+{
+  "debt": {
+    "hover-background": {
+      "app/web/static/css/detail-page.css": 3,
+      "app/web/static/css/filter_toolbar.css": 1,
+      "app/web/static/css/rail.css": 3,
+      "app/web/static/css/shell.css": 1,
+      "app/web/static/css/stack_card.css": 1,
+      "app/web/static/css/tour.css": 2,
+      "web/src/deck-preview/deck-preview.css": 1,
+      "web/src/patterns/AgnesDock.css": 2,
+      "web/src/patterns/AgnesSparkle.css": 1,
+      "web/src/patterns/ChatBlocks.css": 3,
+      "web/src/patterns/Composer.css": 1,
+      "web/src/patterns/LandingPage.css": 1,
+      "web/src/patterns/ViewerPage.css": 1,
+      "web/src/patterns/patterns.css": 2
+    },
+    "disabled-opacity": {
+      "app/web/static/css/admin_store_submissions.css": 1,
+      "app/web/static/css/catalog_card.css": 1,
+      "app/web/static/css/icon_btn.css": 1,
+      "app/web/static/css/tour.css": 1,
+      "web/src/patterns/AgnesSparkle.css": 1,
+      "web/src/patterns/ChatThread.css": 2,
+      "web/src/patterns/Composer.css": 1,
+      "web/src/patterns/LandingPage.css": 2,
+      "web/src/patterns/patterns.css": 1
+    },
+    "radius": {
+      "app/web/static/css/admin-nav.css": 2,
+      "app/web/static/css/admin_data_packages.css": 1,
+      "app/web/static/css/admin_mcp_sources.css": 5,
+      "app/web/static/css/admin_package_detail.css": 3,
+      "app/web/static/css/admin_store_lint.css": 2,
+      "app/web/static/css/admin_store_submissions.css": 4,
+      "app/web/static/css/agent_mark.css": 1,
+      "app/web/static/css/chat_row_menu.css": 1,
+      "app/web/static/css/components.css": 2,
+      "app/web/static/css/detail-page.css": 1,
+      "app/web/static/css/dev_preview.css": 2,
+      "app/web/static/css/filter_toolbar.css": 6,
+      "app/web/static/css/icon_btn.css": 1,
+      "app/web/static/css/issue_dialog.css": 2,
+      "app/web/static/css/knowledge_digests.css": 3,
+      "app/web/static/css/look-next.css": 11,
+      "app/web/static/css/motion.css": 3,
+      "app/web/static/css/paper-skin.css": 1,
+      "app/web/static/css/rail.css": 35,
+      "app/web/static/css/shell.css": 1,
+      "app/web/static/css/stack_card.css": 5,
+      "app/web/static/css/tour.css": 4,
+      "web/src/deck-preview/deck-preview.css": 7,
+      "web/src/patterns/AgnesDock.css": 4,
+      "web/src/patterns/AskPalette.css": 1,
+      "web/src/patterns/AskSearch.css": 3,
+      "web/src/patterns/ChatBlocks.css": 6,
+      "web/src/patterns/ChatCards.css": 4,
+      "web/src/patterns/Composer.css": 16,
+      "web/src/patterns/DeltaChip.css": 1,
+      "web/src/patterns/FlowDiagram.css": 1,
+      "web/src/patterns/GlassIcon.css": 1,
+      "web/src/patterns/KindSketch.css": 14,
+      "web/src/patterns/LandingPage.css": 20,
+      "web/src/patterns/MarkedText.css": 1,
+      "web/src/patterns/MetricCard.css": 1,
+      "web/src/patterns/OrgChart.css": 1,
+      "web/src/patterns/PageSheet.css": 6,
+      "web/src/patterns/ProseView.css": 1,
+      "web/src/patterns/SectionEmpty.css": 1,
+      "web/src/patterns/Segmented.css": 3,
+      "web/src/patterns/SetupSteps.css": 3,
+      "web/src/patterns/SignInPage.css": 1,
+      "web/src/patterns/SpaceFolderCard.css": 3,
+      "web/src/patterns/SpaceStack.css": 4,
+      "web/src/patterns/TileFigure.css": 5,
+      "web/src/patterns/WeekTimeline.css": 2,
+      "web/src/patterns/agents.css": 1,
+      "web/src/patterns/askDock.css": 3,
+      "web/src/patterns/aura/aura.css": 1,
+      "web/src/patterns/knowledge.css": 2,
+      "web/src/patterns/patterns.css": 61
+    },
+    "focus-outline": {
+      "app/web/static/css/components.css": 1,
+      "app/web/static/css/filter_toolbar.css": 1,
+      "app/web/static/css/rail.css": 2,
+      "app/web/static/css/tour.css": 1,
+      "web/src/deck-preview/deck-preview.css": 1,
+      "web/src/patterns/ContentsTree.css": 1,
+      "web/src/patterns/ViewerPage.css": 2,
+      "web/src/patterns/patterns.css": 6
+    }
+  },
+  "exceptions": [
+    {
+      "rule": "focus-outline",
+      "file": "web/src/patterns/MetricCard.css",
+      "selector": ".metric-tile__link:focus-visible",
+      "reason": "The ring is drawn on the enclosing element by a :has(:focus-visible) rule that uses --ds-focus-outline."
+    },
+    {
+      "rule": "focus-outline",
+      "file": "web/src/patterns/OrgChart.css",
+      "selector": ".org-chart__node .list-row__main:focus-visible",
+      "reason": "The ring is drawn on the enclosing element by a :has(:focus-visible) rule that uses --ds-focus-outline."
+    },
+    {
+      "rule": "focus-outline",
+      "file": "web/src/patterns/SignInPage.css",
+      "selector": ".sign-in-page__title[tabindex='-1']:focus",
+      "reason": "A heading focused by script for screen readers (tabindex -1), never reached with Tab."
+    },
+    {
+      "rule": "focus-outline",
+      "file": "web/src/patterns/patterns.css",
+      "selector": ".chat-transcript:focus-visible",
+      "reason": "The ring is drawn on the enclosing element by a :has(:focus-visible) rule that uses --ds-focus-outline."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/chat_row_menu.css",
+      "selector": ".chat-rowmenu__item.is-danger:hover, .chat-rowmenu__item.is-danger:focus-visible",
+      "reason": "A destructive control's hover is the danger role, not a neutral wash: the different-role exception of D21."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/detail-page.css",
+      "selector": "html:is([data-theme=\"paper\"], :where([data-theme=\"dark\"][data-theme-variant=\"paper\"])) .detail-hero__actions .btn-danger:hover:not([disabled])",
+      "reason": "A destructive control's hover is the danger role, not a neutral wash: the different-role exception of D21."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/detail-page.css",
+      "selector": "html:is([data-theme=\"paper\"], :where([data-theme=\"dark\"][data-theme-variant=\"paper\"])) .detail-hero__actions .btn-primary:hover, html:is([data-theme=\"paper\"], :where([data-theme=\"dark\"][data-theme-variant=\"paper\"])) .detail-hero__actions .btn.primary:hover, html:is([data-theme=\"paper\"], :where([data-theme=\"dark\"][data-theme-variant=\"paper\"])) .detail-hero__actions .btn-install:hover",
+      "reason": "A primary button is blue at rest and deepens its own blue on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/detail-page.css",
+      "selector": "html:is([data-theme=\"paper\"], :where([data-theme=\"dark\"][data-theme-variant=\"paper\"])) .detail-hero__actions .btn-secondary:hover",
+      "reason": "A secondary button carries the primary tint at rest (D23) and deepens that tint on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/detail-page.css",
+      "selector": "html:is([data-theme=\"paper\"], :where([data-theme=\"dark\"][data-theme-variant=\"paper\"])) .plugin-detail .btn-install:hover",
+      "reason": "A primary button is blue at rest and deepens its own blue on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/detail-page.css",
+      "selector": "html:is([data-theme=\"paper\"], :where([data-theme=\"dark\"][data-theme-variant=\"paper\"])) .plugin-detail .btn-remove:hover",
+      "reason": "A destructive control's hover is the danger role, not a neutral wash: the different-role exception of D21."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/filter_toolbar.css",
+      "selector": ".fbar-chip:hover",
+      "reason": "An applied filter chip is blue at rest and deepens its own blue on hover (D21 names it)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/icon_btn.css",
+      "selector": ".icon-btn.danger:hover",
+      "reason": "A destructive control's hover is the danger role, not a neutral wash: the different-role exception of D21."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/icon_btn.css",
+      "selector": ".icon-btn.primary:hover",
+      "reason": "A primary button is blue at rest and deepens its own blue on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/look-next.css",
+      "selector": ":root[data-look=\"next\"][data-palette=\"next\"] :is(.btn-primary, .btn.btn-primary):hover",
+      "reason": "A primary button is blue at rest and deepens its own blue on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/paper-skin.css",
+      "selector": ":is([data-theme=\"paper\"], :where([data-theme=\"dark\"][data-theme-variant=\"paper\"])) .btn-primary:hover",
+      "reason": "A primary button is blue at rest and deepens its own blue on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/paper-skin.css",
+      "selector": ":is([data-theme=\"paper\"], :where([data-theme=\"dark\"][data-theme-variant=\"paper\"])) .btn-secondary:hover",
+      "reason": "A secondary button carries the primary tint at rest (D23) and deepens that tint on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/paper-skin.css",
+      "selector": "html[data-look=\"next\"][data-palette=\"next\"]:is([data-theme=\"paper\"], [data-theme=\"dark\"][data-theme-variant=\"paper\"]) .btn-secondary:hover:not(:disabled), html[data-look=\"next\"][data-palette=\"next\"]:is([data-theme=\"paper\"], [data-theme=\"dark\"][data-theme-variant=\"paper\"]) .detail-hero__actions .btn-secondary:hover:not(:disabled)",
+      "reason": "A secondary button carries the primary tint at rest (D23) and deepens that tint on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/rail.css",
+      "selector": "html[data-ui-layout=\"rail\"] .cloud-chat-journey-step.active:hover",
+      "reason": "A selected item keeps its selected fill under the pointer, so hover does not unselect it (D21 selected)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/rail.css",
+      "selector": "html[data-ui-layout=\"rail\"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden) .rail-toggle:hover .rail-toggle-tip, html[data-ui-layout=\"rail\"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:hover) .rail-toggle:focus-visible .rail-toggle-tip, html[data-ui-layout=\"rail\"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)) .rail-i:hover .rail-i-label, html[data-ui-layout=\"rail\"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label",
+      "reason": "The background of a tooltip that appears on hover, not a hover wash on the control."
+    },
+    {
+      "rule": "hover-background",
+      "file": "app/web/static/css/rail.css",
+      "selector": "html[data-ui-layout=\"rail\"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip",
+      "reason": "The background of a tooltip that appears on hover, not a hover wash on the control."
+    },
+    {
+      "rule": "hover-background",
+      "file": "web/src/deck-preview/deck-preview.css",
+      "selector": ".deck-host .deck-pane__button--primary:hover",
+      "reason": "A primary button is blue at rest and deepens its own blue on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "web/src/patterns/patterns.css",
+      "selector": ".fbar-chip:hover",
+      "reason": "An applied filter chip is blue at rest and deepens its own blue on hover (D21 names it)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "web/src/patterns/patterns.css",
+      "selector": ".settings-sheet__pane .setting-group__rows [data-variant='secondary']:hover:not(:disabled)",
+      "reason": "A secondary button carries the primary tint at rest (D23) and deepens that tint on hover (D21)."
+    },
+    {
+      "rule": "hover-background",
+      "file": "web/src/patterns/patterns.css",
+      "selector": ":root[data-look='next'] .tab-strip__item.tab-strip__place.is-active:hover",
+      "reason": "A selected item keeps its selected fill under the pointer, so hover does not unselect it (D21 selected)."
+    }
+  ]
+}

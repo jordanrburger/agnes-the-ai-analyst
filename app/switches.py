@@ -776,6 +776,21 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_native_skills",
+        purpose="kill",
+        config_keys=("features", "mcp_native_skills"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Skills over MCP: compatible clients can discover approved skill versions and retrieve their files. "
+            "Turn off to withdraw the catalog and stop serving skill files immediately."
+        ),
+    ),
+    Switch(
         name="mcp_skill_read",
         purpose="rollout",
         issue=6910,

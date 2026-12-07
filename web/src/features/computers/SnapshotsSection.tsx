@@ -2,7 +2,13 @@ import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ActivityList, ConfirmAction, StateView, type ActivityItem } from '../../patterns'
+import {
+  ActivityList,
+  ConfirmAction,
+  StateView,
+  type ActivityItem,
+  activityText,
+} from '../../patterns'
 import { dateTime } from '../../patterns/moment'
 import {
   COMPUTERS_KEY,
@@ -81,6 +87,7 @@ export function SnapshotsSection({ computer }: { computer: Computer }) {
         <StateView state="empty" message={SNAPSHOTS_EMPTY} />
       ) : (
         <ActivityList
+          search={{ text: activityText, noun: { one: 'snapshot', other: 'snapshots' } }}
           label="Snapshots"
           layout="table"
           items={items}

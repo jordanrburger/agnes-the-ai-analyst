@@ -11,6 +11,7 @@ import {
 } from '../../patterns'
 import { plainPreview } from './plainPreview'
 import { TASK_WAITING_END } from '../../patterns/statusWords'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 
 export type ReportKind = RunReportKind
 export type IndexRun = AgentRun & { headline?: string | null; report_kind?: ReportKind | null }
@@ -89,10 +90,9 @@ export function runMoment(run: IndexRun): string | null {
 }
 
 export function matchesTerm(run: IndexRun, term: string): boolean {
-  const q = term.trim().toLowerCase()
-  if (!q) return true
-  return [run.headline, run.summary, isFailed(run.status) ? failureReason(run) : null].some((t) =>
-    t?.toLowerCase().includes(q),
+  return matchesAllTerms(
+    [run.headline ?? '', run.summary ?? '', isFailed(run.status) ? failureReason(run) : ''],
+    term,
   )
 }
 

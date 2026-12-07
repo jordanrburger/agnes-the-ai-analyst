@@ -139,9 +139,9 @@ def test_hardcoded_product_name_only_goes_down():
     current = ratchet.counts()
     fix = (
         "Take the product name from the instance brand: brandNames(bootstrap.instance) on the web, "
-        "get_instance_brand() / get_instance_brand_short() on the server, neutral wording "
-        "('the server', 'this instance') in CLI help and MCP tool descriptions. "
-        "Agnes CLI, Agnes Cowork, Agnes Desktop and Agnes.app stay."
+        "get_instance_brand() / get_instance_brand_short() on the server, a {brand} placeholder "
+        "filled by with_brand() in bot messages and MCP tool docstrings. "
+        "Agnes CLI (cli/, KEPT_NAME_ROOTS), Agnes Cowork, Agnes Desktop and Agnes.app stay."
     )
     grew = {path: (baseline[path], n) for path, n in current.items() if path in baseline and n > baseline[path]}
     assert not grew, f"hardcoded 'Agnes' added (baseline, now): {grew}. {fix}"

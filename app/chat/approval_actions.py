@@ -704,10 +704,10 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
     ),
     (
         "brain",
-        "Add to the Brain",
+        "Sourced for the Brain",
         lambda v: ("Yes, as a Brain Artifact" if v else "No") if isinstance(v, bool) else None,
     ),
-    ("brain_description", "What the Brain shows about it", _str),
+    ("brain_description", "Summary", _str),
     (
         "visibility",
         "Who can open it",

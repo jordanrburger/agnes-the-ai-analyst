@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.instance_config import get_public_url, get_session_analysis_config
+from app.instance_config import get_public_link_base, get_session_analysis_config
 from src.repositories import RequiresPostgresBackend, export_watermarks_repo, session_facets_repo
 from src.session_analysis.deterministic import failure_signatures
 
@@ -42,7 +42,7 @@ def run(payload: dict) -> dict[str, Any]:
 
     from app.worker.kinds_session_facets import _chat_records, record_from_conversation
 
-    host = urlsplit(get_public_url()).hostname
+    host = urlsplit(get_public_link_base()).hostname
     limit = _limit(payload)
     counts = {
         "checked": 0,

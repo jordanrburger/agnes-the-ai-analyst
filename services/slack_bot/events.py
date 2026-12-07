@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.instance_config import with_brand_async
 import asyncio
 import logging
 import re
@@ -83,14 +84,14 @@ async def _run_logged(
 
 
 _SENDER_LIMIT_MESSAGES = {
-    "message_too_long": "This message is too long for Agnes. Upload longer documents as files.",
-    "message_empty": "Type a message for Agnes to answer.",
+    "message_too_long": "This message is too long for {brand}. Upload longer documents as files.",
+    "message_empty": "Type a message for {brand} to answer.",
     "daily_budget_exhausted": "Your daily spend cap is reached — try again tomorrow.",
     "max_session_tokens_exhausted": "This thread has reached its token budget — start a new thread to continue.",
     "rate_limit_exceeded": "You are sending too many messages right now — try again in a few minutes.",
     # Unreachable from Slack by construction (a companion is web-only), listed
     # so the reason set and this map cannot drift.
-    "companion_access_revoked": "This conversation is closed — open Ask Agnes again from the artifact.",
+    "companion_access_revoked": "This conversation is closed — open Ask {brand} again from the artifact.",
 }
 
 #: ConcurrencyCapHit refusal text, shared by both roles that can raise it on a
@@ -149,7 +150,7 @@ async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: st
         msg = _SENDER_LIMIT_MESSAGES.get(str(exc))
         if msg is None:
             raise
-        await send_ephemeral_to_user(channel, slack_user_id, msg)
+        await send_ephemeral_to_user(channel, slack_user_id, await with_brand_async(msg))
 
 
 async def _send_dm_or_explain_migration(app, make_send, channel: str, thread_ts: str) -> None:
@@ -398,7 +399,7 @@ async def _handle_dm(app, event: dict) -> None:
             return
         code = issue_verification_code(repo._conn, slack_user_id=slack_user_id)
         public_url = getattr(app.state, "public_url", "")
-        await send_thread_reply(channel, thread_ts, bind_prompt(public_url, code))
+        await send_thread_reply(channel, thread_ts, await asyncio.to_thread(bind_prompt, public_url, code))
         _bind_prompted_message_ids[message_id] = time.monotonic()
         return
     # Cloud chat is an RBAC resource (default-deny). A bound Slack user still
@@ -413,7 +414,9 @@ async def _handle_dm(app, event: dict) -> None:
         await send_thread_reply(
             channel,
             thread_ts,
-            "You don't have access to Agnes chat yet — ask an admin to grant your group access on /admin/access.",
+            await with_brand_async(
+                "You don't have access to {brand} chat yet — ask an admin to grant your group access on /admin/access."
+            ),
         )
         return
     # F2d (audit-full-coverage plan, Task 6): a read event — the bot accepted
@@ -433,10 +436,10 @@ async def _handle_dm(app, event: dict) -> None:
     from app.instance_config import chat_message_max_chars
 
     if is_blank_message(text):
-        await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_empty"])
+        await send_thread_reply(channel, thread_ts, await with_brand_async(_SENDER_LIMIT_MESSAGES["message_empty"]))
         return
     if len(text) > chat_message_max_chars():
-        await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_too_long"])
+        await send_thread_reply(channel, thread_ts, await with_brand_async(_SENDER_LIMIT_MESSAGES["message_too_long"]))
         return
     mgr = app.state.chat_manager
     from app.chat.types import Surface
@@ -509,7 +512,7 @@ async def _handle_dm(app, event: dict) -> None:
             await send_thread_reply(
                 channel,
                 thread_ts,
-                "Agnes is still starting up — please resend your message in a few seconds.",
+                await with_brand_async("{brand} is still starting up — please resend your message in a few seconds."),
             )
             return
     elif not _has_slack_sink(mgr, session.id, channel):
@@ -554,7 +557,9 @@ async def _handle_mention(app, event: dict) -> None:
 
     # 3. Allowlist (direct Everyone grant — never can_access).
     if not is_channel_allowlisted(conn, channel):
-        await send_ephemeral_to_user(channel, slack_user_id, "Agnes isn't enabled in this channel.")
+        await send_ephemeral_to_user(
+            channel, slack_user_id, await with_brand_async("{brand} isn't enabled in this channel.")
+        )
         return
 
     # 4. Identity binding.
@@ -562,7 +567,7 @@ async def _handle_mention(app, event: dict) -> None:
     if user_email is None:
         code = issue_verification_code(conn, slack_user_id=slack_user_id)
         public_url = getattr(app.state, "public_url", "")
-        await send_ephemeral_to_user(channel, slack_user_id, bind_prompt(public_url, code))
+        await send_ephemeral_to_user(channel, slack_user_id, await asyncio.to_thread(bind_prompt, public_url, code))
         return
 
     # 5. CHAT grant.
@@ -575,7 +580,9 @@ async def _handle_mention(app, event: dict) -> None:
         await send_ephemeral_to_user(
             channel,
             slack_user_id,
-            "You don't have access to Agnes chat yet — ask an admin to grant your group access on /admin/access.",
+            await with_brand_async(
+                "You don't have access to {brand} chat yet — ask an admin to grant your group access on /admin/access."
+            ),
         )
         return
     # F2d (audit-full-coverage plan, Task 6): see _handle_dm's twin call for
@@ -659,11 +666,15 @@ async def _handle_mention(app, event: dict) -> None:
     bot_user_id = getattr(app.state, "slack_bot_user_id", None)
     if not bot_user_id:
         await send_ephemeral_to_user(
-            channel, slack_user_id, "Agnes is still connecting to Slack — please resend in a few seconds."
+            channel,
+            slack_user_id,
+            await with_brand_async("{brand} is still connecting to Slack — please resend in a few seconds."),
         )
         return
     if is_blank_message(_strip_bot_mention(text, bot_user_id)):
-        await send_ephemeral_to_user(channel, slack_user_id, _SENDER_LIMIT_MESSAGES["message_empty"])
+        await send_ephemeral_to_user(
+            channel, slack_user_id, await with_brand_async(_SENDER_LIMIT_MESSAGES["message_empty"])
+        )
         return
 
     if agent is not None:
@@ -771,7 +782,7 @@ async def _handle_mention(app, event: dict) -> None:
             await send_ephemeral_to_user(
                 channel,
                 slack_user_id,
-                "Agnes is still starting up — please resend in a few seconds.",
+                await with_brand_async("{brand} is still starting up — please resend in a few seconds."),
             )
             return
     elif not _has_slack_sink(mgr, session.id, channel):

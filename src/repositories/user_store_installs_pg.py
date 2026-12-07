@@ -69,7 +69,9 @@ class UserStoreInstallsPgRepository:
             ).first()
         return row is not None
 
-    def list_for_user(self, user_id: str, granted_ids: Sequence[str] = ()) -> List[Dict[str, Any]]:
+    def list_for_user(
+        self, user_id: str, granted_ids: Sequence[str] = (), *, required_ids: Sequence[str] = ()
+    ) -> List[Dict[str, Any]]:
         """PG sibling of the DuckDB ``list_for_user`` — see that docstring for
         which visibility states serve, why a hidden entity serves to its own
         author, and what ``granted_ids`` is."""
@@ -86,11 +88,29 @@ class UserStoreInstallsPgRepository:
                 " OR (se.visibility_status = 'hidden' AND se.id IN (" + ",".join(keys) + ")"
                 f" AND NOT {_QUARANTINED_SQL})"
             )
+        required_sql = ""
+        required = sorted(set(required_ids))
+        if required:
+            values = ",".join(f"(:r{i})" for i in range(len(required)))
+            params.update({f"r{i}": value for i, value in enumerate(required)})
+            required_sql = f"""
+                UNION ALL
+                SELECT required.entity_id, NULL
+                FROM (VALUES {values}) AS required(entity_id)
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM user_store_installs installed
+                    WHERE installed.user_id = :u AND installed.entity_id = required.entity_id
+                )
+            """
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"""SELECT
+                        f"""WITH installs AS (
+                           SELECT entity_id, installed_at FROM user_store_installs WHERE user_id = :u
+                           {required_sql}
+                       )
+                       SELECT
                            se.id, se.owner_user_id, se.owner_username, se.type,
                            se.name, se.description, se.category, se.version,
                            se.photo_path, se.video_url, se.file_size,
@@ -98,10 +118,9 @@ class UserStoreInstallsPgRepository:
                            se.visibility_status,
                            se.title, se.tagline, se.synthetic_name,
                            usi.installed_at
-                       FROM user_store_installs usi
+                       FROM installs usi
                        JOIN store_entities se ON se.id = usi.entity_id
-                       WHERE usi.user_id = :u
-                         AND (
+                       WHERE (
                            se.visibility_status IN ('approved', 'archived')
                            OR (
                              se.visibility_status = 'hidden'
@@ -110,7 +129,7 @@ class UserStoreInstallsPgRepository:
                            )
                            {granted_sql}
                          )
-                       ORDER BY usi.installed_at DESC, se.id"""
+                       ORDER BY usi.installed_at DESC NULLS LAST, se.id"""
                     ),
                     params,
                 )

@@ -1,3 +1,5 @@
+import { NativeSkillDistribution } from '../marketplace-detail/NativeSkillDistribution'
+import { nativeSkillIdentity } from '../marketplace-detail/nativeSkills'
 import { displayName, hasSlugName, hasStoredName, humanize } from './display'
 import { Button, SearchInput } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
@@ -415,6 +417,7 @@ export function libraryAside({
     onDetails: () => undefined,
   } as unknown as ColumnContext
   const tryAsking = page.try_asking?.trim()
+  const skill = entry.section.key === 'skill' ? nativeSkillIdentity(entry.detailPath) : null
   return {
     open: true,
     label: 'Details',
@@ -468,6 +471,7 @@ export function libraryAside({
           layout="properties"
           facts={catalog ? catalogFacts(entry, handlers) : drawerFacts(entry, handlers)}
         />
+        {skill && <NativeSkillDistribution api={handlers.api} identity={skill} />}
         {catalog && tryAsking && (
           <SidePanelSection
             title="Try asking"

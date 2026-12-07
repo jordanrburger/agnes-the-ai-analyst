@@ -38,9 +38,9 @@ export function summarizeBulk(results: readonly (BrainResult | null)[]): string 
   const ownerOnly = results.filter((r) => r?.result === 'owner_only').length
   const notAdded = done - added - ownerOnly
   return [
-    added > 0 ? `${pluralize(added, 'artifact')} added to the Brain` : '',
-    notAdded > 0 ? `${pluralize(notAdded, 'artifact')} not added` : '',
-    ownerOnly > 0 ? `${pluralize(ownerOnly, 'artifact')} only the owner can add` : '',
+    added > 0 ? `${pluralize(added, 'artifact')} sourced for the Brain` : '',
+    notAdded > 0 ? `${pluralize(notAdded, 'artifact')} not sourced` : '',
+    ownerOnly > 0 ? `${pluralize(ownerOnly, 'artifact')} only the owner can source` : '',
   ]
     .filter(Boolean)
     .join(', ')
@@ -70,18 +70,26 @@ export function detailTarget(
   a: BrainFields & {
     title?: string | null
     access_label?: string | null
+    visibility?: string | null
+    instance_audience?: string | null
+    everyone_ended?: boolean | null
     reach?: { who?: { text?: string } | null } | null
     settings?: { reach?: { who?: { text?: string } | null } | null } | null
   },
   reach?: string,
 ): MarkFinalTarget {
+  const everyone =
+    a.visibility === 'instance' && a.instance_audience === 'everyone' && a.everyone_ended !== true
   return {
     id,
     title: a.title || 'Untitled artifact',
     summary: a.head_summary ?? null,
     canAddToBrain: a.can_add_to_brain === true,
     brainAvailable: a.brain_available === true,
-    reach: reachWords(a.access_label, reach ?? a.reach?.who?.text ?? a.settings?.reach?.who?.text),
+    reach: reachWords(
+      a.access_label ?? (everyone ? 'everyone' : null),
+      reach ?? a.reach?.who?.text ?? a.settings?.reach?.who?.text,
+    ),
   }
 }
 

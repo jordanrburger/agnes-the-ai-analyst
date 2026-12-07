@@ -20,6 +20,7 @@ ROOTS = (
     REPO / "config" / "claude_md_template.txt",
     REPO / "docs" / "api-reference.md",
 )
+KEPT_NAME_ROOTS = (REPO / "cli",)
 SUFFIXES = {".py", ".ts", ".tsx", ".js", ".html", ".jinja", ".md", ".txt", ".json"}
 JSON_COPY_ROOT = REPO / "app" / "agnes_features"
 SKIP_DIRS = {"tests", "__tests__", "testing", "node_modules", "vendor", "spa", "__pycache__", "fonts"}
@@ -36,6 +37,8 @@ def _skipped(path: Path) -> bool:
     if not path.is_file() or path.suffix not in SUFFIXES or path.name in GENERATED:
         return True
     if SKIP_DIRS.intersection(path.relative_to(REPO).parts):
+        return True
+    if any(path.is_relative_to(root) for root in KEPT_NAME_ROOTS):
         return True
     if path.suffix == ".md" and path.is_relative_to(REPO / "web" / "src"):
         return True

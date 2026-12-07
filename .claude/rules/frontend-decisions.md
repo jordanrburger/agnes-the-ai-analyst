@@ -168,7 +168,11 @@ classic page or in React, uses `--ds-radius-card`, which equals the corner the
 `@keboola/design` `Card` renders; never round a card with a literal or another
 step. A card's corner changes for all cards at once, in that one token, and only
 together with the design-system Card. React components get the same values
-from `@keboola/design` through the brand file.
+from `@keboola/design` through the brand file. `web/src/patterns/stylesheet-tokens-guard.test.ts`
+parses every stylesheet under `web/src` and `app/web/static/css` and fails a new `:hover` background,
+disabled opacity, corner or `:focus` outline removal that bypasses these tokens; its baseline
+(`stylesheet-tokens-baseline.json`) only shrinks, and a deliberate exception (a destructive control's
+danger hover, a primary button deepening its own blue) is listed there with its reason.
 **Why:** The UI had 23 hand-written radii, cards in ten different corners, ~99
 hover colours and ~32 "selected" treatments; a state written once is a state
 that matches.

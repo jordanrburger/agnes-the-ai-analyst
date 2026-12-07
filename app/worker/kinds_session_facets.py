@@ -59,7 +59,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
+from app.instance_config import get_memory_config, get_public_link_base, get_session_analysis_config
 from src.observability.brain_step import Step, brain_step
 from src.corporate_memory.autopilot import improve_at_once
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
@@ -503,7 +503,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
 
 
 def with_public_host(records: list[ConversationRecord]) -> list[ConversationRecord]:
-    host = urlsplit(get_public_url()).hostname
+    host = urlsplit(get_public_link_base()).hostname
     return [replace(record, public_host=host) for record in records] if host else records
 
 

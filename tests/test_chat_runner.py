@@ -1792,20 +1792,10 @@ def test_idle_watchdog_interrupts_a_wedged_turn(monkeypatch):
     assert len([f for f in emitted if f == {"type": "done"}]) == 2
 
 
-def test_restore_context_appended_to_system_prompt(monkeypatch, tmp_path):
-    """Everything the runner adds to the CLI's stock system prompt goes
-    through ONE append slot (claude_code preset + append): the always-on
-    ``next_actions`` trailer contract, plus the restored-conversation
-    transcript when the manager staged one. They compose — an earlier shape
-    had the restore branch own the slot outright, which is the seam where a
-    second addition silently replaces the first."""
-    from app.chat import runner
-
-    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
-    # Give the fake options dataclass a system_prompt field so the kwarg is
-    # accepted and observable.
+def _fake_sdk_with_system_prompt(monkeypatch):
     import dataclasses
 
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
     fields = [
         (f, object, dataclasses.field(default=None))
         for f in (
@@ -1821,6 +1811,19 @@ def test_restore_context_appended_to_system_prompt(monkeypatch, tmp_path):
     ]
     fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
     mod.ClaudeAgentOptions = dataclasses.make_dataclass("ClaudeAgentOptions", fields)
+    return mod
+
+
+def test_restore_context_appended_to_system_prompt(monkeypatch, tmp_path):
+    """Everything the runner adds to the CLI's stock system prompt goes
+    through ONE append slot (claude_code preset + append): the always-on
+    ``next_actions`` trailer contract, plus the restored-conversation
+    transcript when the manager staged one. They compose — an earlier shape
+    had the restore branch own the slot outright, which is the seam where a
+    second addition silently replaces the first."""
+    from app.chat import runner
+
+    mod = _fake_sdk_with_system_prompt(monkeypatch)
 
     ctx_file = tmp_path / "agnes-context.md"
     ctx_file.write_text("## Restored conversation context\n\n**User:**\nolder question\n")
@@ -1841,6 +1844,23 @@ def test_restore_context_appended_to_system_prompt(monkeypatch, tmp_path):
     assert isinstance(sp2, dict) and sp2.get("preset") == "claude_code"
     assert "```next_actions" in sp2.get("append", "")
     assert "older question" not in sp2.get("append", "")
+
+
+def test_claude_code_tells_the_agent_to_build_person_links_on_the_public_url_not_the_relay(monkeypatch):
+    from app.chat import runner
+
+    mod = _fake_sdk_with_system_prompt(monkeypatch)
+    monkeypatch.setattr(runner, "_CONTEXT_RESTORE_PATH", "/nonexistent/agnes-context.md")
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("AGNES_SERVER_BASE", "http://127.0.0.1:8765")
+    monkeypatch.setenv("AGNES_PUBLIC_URL", "https://agnes.example.com")
+
+    script = [mod.AssistantMessage(content=[mod.TextBlock(text="ok")]), mod.ResultMessage()]
+    _emitted, client = _run_real_agent_turn(monkeypatch, mod, script, [{"type": "user_msg", "text": "hi"}])
+
+    append = client.options.system_prompt["append"]
+    assert "https://agnes.example.com" in append
+    assert "127.0.0.1:8765" not in append
 
 
 def test_mcp_server_startup_warnings_name_every_server_that_did_not_connect():

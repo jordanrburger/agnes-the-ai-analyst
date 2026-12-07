@@ -304,7 +304,9 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     chunks_rule = scope.readable_chunks("c")
     with get_engine().connect() as conn:
         listed = {r[0] for r in conn.execute(sa.text(f"SELECT f.id FROM {files.text}"), files.params)}
-        chunk_files = {r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)}
+        chunk_files = {
+            r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)
+        }
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed
@@ -409,6 +411,96 @@ def test_source_paths_are_hidden_when_the_reader_check_fails(store, monkeypatch)
 
     assert source["paths"] == []
     assert source["connection_name"] == "Corp"
+
+
+def test_concurrent_source_checks_of_one_reader_run_a_single_probe(store, monkeypatch):
+    import threading
+
+    from src.collection_sources import collection_sources
+    from src.sharepoint_access import source_scopes
+
+    _exec("UPDATE corpus_files SET path = 'Finance/Public/direct.docx' WHERE id = 'f_direct'")
+    _connect_scopes([_folder_scope("Public")])
+    reader = _reader("u_direct", "document", monkeypatch)
+    source_scopes.invalidate()
+    real_probe, real_fresh = source_scopes._readable_probes, source_scopes._fresh
+    release, both_missed, calls, askers = threading.Event(), threading.Event(), [], set()
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        release.wait(5)
+        return real_probe(*args, **kwargs)
+
+    def asking(key):
+        askers.add(threading.get_ident())
+        if len(askers) == 2:
+            both_missed.set()
+        return real_fresh(key)
+
+    monkeypatch.setattr(source_scopes, "_readable_probes", counting)
+    monkeypatch.setattr(source_scopes, "_fresh", asking)
+    results = []
+    workers = [
+        threading.Thread(target=lambda: results.append(collection_sources(reader)["col_a"]["paths"])) for _ in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    assert both_missed.wait(5)
+    release.set()
+    for worker in workers:
+        worker.join(10)
+
+    assert len(calls) == 1
+    assert results == [["Finance/Public"]] * 2
+
+
+def test_a_source_check_overtaken_by_an_invalidation_is_not_cached(store, monkeypatch):
+    from src.collection_sources import collection_sources
+    from src.sharepoint_access import source_scopes
+
+    _exec("UPDATE corpus_files SET path = 'Finance/Public/direct.docx' WHERE id = 'f_direct'")
+    _connect_scopes([_folder_scope("Public")])
+    reader = _reader("u_direct", "document", monkeypatch)
+    source_scopes.invalidate()
+    real, calls = source_scopes._readable_probes, []
+
+    def invalidating(*args, **kwargs):
+        calls.append(1)
+        rows = real(*args, **kwargs)
+        source_scopes.invalidate()
+        return rows
+
+    monkeypatch.setattr(source_scopes, "_readable_probes", invalidating)
+
+    collection_sources(reader)
+    collection_sources(reader)
+
+    assert len(calls) == 2
+
+
+def test_source_check_results_are_shared_only_between_readers_with_the_same_rules(store, monkeypatch):
+    import dataclasses
+
+    from src.collection_sources import collection_sources
+    from src.sharepoint_access import source_scopes
+
+    _exec("UPDATE corpus_files SET path = 'Finance/Public/direct.docx' WHERE id = 'f_direct'")
+    _connect_scopes([_folder_scope("Public")])
+    reader = _reader("u_direct", "document", monkeypatch)
+    shared_with_one_file = dataclasses.replace(reader, direct_search_files=(("f_tenant", "col_a"),))
+    source_scopes.invalidate()
+    real, calls = source_scopes._readable_probes, []
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(source_scopes, "_readable_probes", counting)
+
+    for scope in (reader, shared_with_one_file, reader, shared_with_one_file):
+        collection_sources(scope)
+
+    assert len(calls) == 2
 
 
 def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):

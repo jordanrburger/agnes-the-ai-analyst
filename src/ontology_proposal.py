@@ -180,6 +180,15 @@ def additions_prompt(node_types: dict[str, Any], edge_types: dict[str, Any]) -> 
     )
 
 
+def addable_suggestions(node_types: dict[str, Any], pending: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    known = set(node_types) | {item["name"] for item in pending if item.get("kind") == "entity"}
+    return [
+        item
+        for item in pending
+        if item.get("kind") != "relationship" or {item["spec"].get("src"), item["spec"].get("dst")} <= known
+    ]
+
+
 def new_suggestions(
     result: dict[str, Any],
     *,
@@ -188,7 +197,7 @@ def new_suggestions(
     edge_types: dict[str, Any],
     auto: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    pending = auto.get("suggestions") or []
+    pending = addable_suggestions(node_types, auto.get("suggestions") or [])
     known = dict(node_types)
     known.update({item["name"]: item["spec"] for item in pending if item["kind"] == "entity"})
     refused = set(auto.get("dismissed") or []) | set(edge_types) | {item["name"] for item in pending}

@@ -19,6 +19,9 @@ export function RunsPanel({ set, selectedRunId, onPick, onClose }: RunsPanelProp
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-3">
           <ActivityList
+            search={{
+              debt: 'Lists the newest runs of a set; the runs endpoint has no search, and older runs are only in the CLI.',
+            }}
             label="Runs"
             layout="compact"
             items={runActivityItems(set.runs, new Date(), selectedRunId, onPick)}

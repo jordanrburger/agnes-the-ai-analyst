@@ -187,6 +187,31 @@ export const BeforeATime: Story = {
   ),
 }
 
+export const TwoKindsOfPass: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'Two passes on one board, both in the ready tone with their own words: `glyph` draws the check of a right answer, `hand` an open hand for a request that was correctly held back. Brain Score marks Right and Refused, as expected this way.',
+      },
+    },
+  },
+  render: () => (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <span className="tw:flex tw:gap-6">
+        <StatusMark tone="ready" glyph label="Right" />
+        <StatusMark tone="ready" hand label="Refused, as expected" />
+      </span>
+      <span className="tw:flex tw:gap-6">
+        <StatusMark tone="ready" glyph compact label="Right" />
+        <StatusMark tone="ready" hand compact label="Refused, as expected" />
+        <StatusMark tone="ready" glyph bare />
+        <StatusMark tone="ready" hand bare />
+      </span>
+    </div>
+  ),
+}
+
 export const InAHeader: Story = {
   parameters: {
     docs: {

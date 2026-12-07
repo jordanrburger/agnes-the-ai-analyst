@@ -152,7 +152,13 @@ def _run(repo: Any) -> dict[str, Any]:
                     auto=current,
                 )
             )
-            return {**current, "suggestions": [*(current.get("suggestions") or []), *found]}
+            replaced = {item["name"] for item in found if item["kind"] == "relationship"}
+            kept = [
+                item
+                for item in current.get("suggestions") or []
+                if not (item["kind"] == "relationship" and item["name"] in replaced)
+            ]
+            return {**current, "suggestions": [*kept, *found]}
 
         repo.edit_auto(draft["id"], add)
         return {"suggested": len(found)}

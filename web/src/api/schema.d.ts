@@ -5023,6 +5023,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/ontology/dry-run": {
         parameters: {
             query?: never;
@@ -27711,6 +27727,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/marketplace/native-skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["native_skill_status_api_v2_marketplace_native_skill_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/marketplace/skill": {
         parameters: {
             query?: never;
@@ -35406,12 +35438,15 @@ export interface components {
         BrainScoreStoryPlanOut: {
             chats: number;
             estimate_usd: number;
+            mode: "live" | "record" | "replay";
         };
         BrainScoreStoryResultOut: {
             checks_ok: number;
             checks_total: number;
             first_failed_step?: string | null;
+            mode: "live" | "record" | "replay";
             not_checked: number;
+            recording_mismatches: number;
             steps: components["schemas"]["BrainScoreStoryStepResultOut"][];
         };
         BrainScoreStoryStepOut: {
@@ -47561,6 +47596,11 @@ export interface components {
         MyWatchesResponse: {
             data: components["schemas"]["ArtifactWatch"][];
         };
+        NativeSkillStatus: {
+            approval_key?: string | null;
+            state: "available" | "not_added" | "disabled" | "unpublished" | "unsupported";
+            version?: string | null;
+        };
         NavPin: {
             app_name: string;
             app_slug: string;
@@ -52034,6 +52074,7 @@ export interface components {
             confirm: boolean;
             idempotency_key?: string | null;
             persona_ids?: string[] | null;
+            story_mode?: ("live" | "record") | null;
         };
         RunTranscriptMessageOut: {
             created_at?: string | null;
@@ -76823,6 +76864,50 @@ export interface operations {
         };
     };
     dismiss_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                draft_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OntologyDraftOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__restore_post: {
         parameters: {
             query?: never;
             header?: {
@@ -153269,6 +153354,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    native_skill_status_api_v2_marketplace_native_skill_get: {
+        parameters: {
+            query: {
+                marketplace: string;
+                plugin: string;
+                name?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeSkillStatus"];
                 };
             };
             401: {

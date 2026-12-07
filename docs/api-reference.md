@@ -1792,10 +1792,23 @@ holds it, and nothing is saved.
   write. Checks on a chat step are evaluated after the next brain step. The
   questions are then asked inside the run, so answers see the story's facts.
   The preview (`POST .../runs` without `confirm`) adds `story: {chats,
-  estimate_usd}` and the estimate includes it; a story that speaks as a
-  person the caller may not use answers 409 `story_persona_blocked`. The run
-  detail adds `story: {checks_ok, checks_total, not_checked,
-  first_failed_step, steps}`, where each step has its `outcome` and its checks
+  estimate_usd, mode}` and the estimate includes it; a story that speaks as a
+  person the caller may not use answers 409 `story_persona_blocked`.
+  `story_mode` in the body chooses how the story plays: `record` plays it with
+  the model and keeps every model answer of its Brain steps as the set's
+  recording, `live` plays it with the model without recording. Without it, a
+  run replays the recording when one matches the story and is less than 14
+  days old, the window personal-memory capture accepts (`mode: replay`,
+  priced at 0) and plays live otherwise, also when sensitivity rating uses
+  the HTTP provider or the decision model, which a recording does not cover.
+  A replay calls no model. A call the recording has no answer for, or one that
+  names a different real fact than the recording, marks that chat's Brain step
+  `RecordingMismatch` and fails its checks with `step_failed:
+  recording_mismatch`. Only a record run that is still running when its story
+  ends replaces the set's recording. `story_mode` on a set without a story answers 409
+  `no_story`. The run detail adds `story: {mode, recording_mismatches, checks_ok, checks_total, not_checked,
+  first_failed_step, steps}` (`recording_mismatches` counts the chats whose Brain step missed the recording,
+  and makes `first_failed_step` `recording_mismatch` when no check failed), where each step has its `outcome` and its checks
   with `ok`, `found` and, for a failed check, `step_failed` (the first loop
   step that did not produce what the check needed). A correction the run
   approves to a real fact changes the run's own copy of it, never the fact.
@@ -4740,6 +4753,7 @@ materializes it — conversation and import never apply on their own.
 - /api/admin/ontology/drafts/{draft_id}/save
 - /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept
 - /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss
+- /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/restore
 - /api/admin/ontology/dry-run
 
 `POST/GET /drafts` create and list drafts; `GET/PUT/DELETE /drafts/{id}` read,
@@ -4748,7 +4762,7 @@ ontology (the producer's YAML) into the draft, reporting the leftovers the
 translator could not place structurally (mirrors the allowlisted
 `/api/admin/metrics/import`). `POST …/save` validates the frozen draft against
 the vendored Ossie schema and materializes it into a semantic model through
-the same path `agnes admin semantic import` uses. `POST …/propose` (`collection_id`, `sample_size` 1 to 12, `replace`, or `use_draft_sample` to read the first 12 documents of the draft's own sample and leave the sample as it is) sends the sampled documents to the server-side LLM in one call and fills an empty draft with a wide ontology: at most 16 entity and 16 relationship types, each type with the other names the documents use and, as `builder_example`, one quote that was found word for word in a sampled document. A caller who cannot read that document does not get the quote, and `save` never puts it into the semantic model. It answers `409 draft_not_empty` for a draft that already has types (unless `replace` is true), `409 draft_changed` when the types changed while the model ran, `422 no_readable_documents` or `empty_proposal`, and a typed `501` when no LLM provider is configured. `POST /dry-run` runs
+the same path `agnes admin semantic import` uses. `POST …/propose` (`collection_id`, `sample_size` 1 to 12, `replace`, or `use_draft_sample` to read the first 12 documents of the draft's own sample and leave the sample as it is) sends the sampled documents to the server-side LLM in one call and fills an empty draft with a wide ontology: at most 16 entity and 16 relationship types, each type with the other names the documents use and, as `builder_example`, one quote that was found word for word in a sampled document. A caller who cannot read that document does not get the quote, and `save` never puts it into the semantic model. It answers `409 draft_not_empty` for a draft that already has types (unless `replace` is true), `409 draft_changed` when the types changed while the model ran, `422 no_readable_documents`, `collection_not_readable`, `no_indexed_documents`, `documents_without_text` or `empty_proposal`, and a typed `501` when no LLM provider is configured. `POST /dry-run` runs
 the draft's current types over one selected document through the server-side
 LLM and returns proposed facts/edges plus a **not-captured** block; it is a
 typed `501` when no LLM provider is configured. Admin-only authoring with no
@@ -4759,8 +4773,10 @@ With `features.ontology_auto_proposal` on, the hourly `ontology-auto-proposal`
 job fills an empty draft, or adds `suggestions` (`id`, `kind`, `name`, `spec`)
 to a draft that has types. `POST …/suggestions/{suggestion_id}/accept` adds that
 type to the draft and answers `409` when a type with its name exists or a
-relationship's entity types are missing; `POST …/dismiss` drops it, and its name
-is not suggested again. `POST …/propose` and `POST /dry-run` answer
+relationship's entity types are missing; `POST …/dismiss` takes it off the list, and its name
+is not suggested again; `POST …/restore` puts a dismissed suggestion back (`409` when it was already
+restored or a type with its name exists). A relationship suggestion is listed only while both of its
+entity types are in the draft or are pending entity suggestions. `POST …/propose` and `POST /dry-run` answer
 `429 spend_cap_reached` once the daily extraction spend cap is reached.
 
 ### `/api/admin/contributed-skills` — Contributed skill management
@@ -16463,6 +16479,7 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 ### `/api/v2` — v2 catalog and query APIs
 
 - /api/v2/catalog
+- /api/v2/marketplace/native-skill
 - /api/v2/marketplace/skill
 - /api/v2/marketplace/skills
 - /api/v2/metadata-cache/refresh
@@ -16471,6 +16488,23 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 - /api/v2/scan
 - /api/v2/scan/estimate
 - /api/v2/schema/{table_id}
+
+### Native Skills over MCP
+
+The streamable OAuth server advertises `io.modelcontextprotocol/skills` in
+`server/discover` for MCP 2026-07-28 or later. Find approved versions using
+`skills/list`, get a manifest by URI through `skills/get`, and read its files
+with `resources/read`. The catalog is scoped to the authenticated caller.
+The manifest covers every file with its SHA-256 and exact byte length.
+Clients need to support the extension to discover skills natively.
+The existing MCP tools continue to serve their own callers.
+
+The signed-in Plugins detail reads `GET /api/v2/marketplace/native-skill`
+with `marketplace`, `plugin`, and `name`. For a standalone Store skill,
+use `marketplace=store` and the entity ID as `plugin`. The server can resolve
+the packaged name from that entity. The route returns delivery status for the
+caller and includes the version's approval key for an administrator when the
+package is eligible for native distribution.
 
 ### `/api/version` and `/api/welcome` — Instance info
 

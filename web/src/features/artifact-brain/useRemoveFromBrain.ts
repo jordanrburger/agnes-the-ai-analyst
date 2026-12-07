@@ -21,7 +21,9 @@ export function useRemoveFromBrain(api: ApiClient, id: string, canAdd = true): (
       throw new Error(
         errorText(
           error,
-          added ? 'It couldn’t be added to the Brain.' : 'It couldn’t be removed from the Brain.',
+          added
+            ? 'It couldn’t be sourced for the Brain.'
+            : 'It couldn’t be removed from the Brain.',
         ),
       )
     return data
@@ -29,7 +31,7 @@ export function useRemoveFromBrain(api: ApiClient, id: string, canAdd = true): (
   const undo = async () => {
     try {
       const data = await setAdded(true)
-      toast.success(brainMessage(data?.message, 'Added back to the Brain.'))
+      toast.success(brainMessage(data?.message, 'Sourced for the Brain again.'))
       await refresh()
     } catch (e) {
       toast.error(humanError(e))

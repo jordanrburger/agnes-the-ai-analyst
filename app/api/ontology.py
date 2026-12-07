@@ -58,6 +58,7 @@ from src.ontology_proposal import (
     SAMPLE_DEFAULT,
     SAMPLE_MAX,
     SYSTEM_PROMPT,
+    addable_suggestions,
     build_prompt,
     call_model,
     fence,
@@ -280,6 +281,10 @@ def _without_hidden_example(spec: Any, scope: ReadScope, reserved: frozenset[str
     return spec
 
 
+def _addable_suggestions(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return addable_suggestions(row.get("node_types") or {}, (row.get("auto") or {}).get("suggestions") or [])
+
+
 def _visible_draft(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
     visible = dict(row)
     reserved = reserved_collection_ids()
@@ -295,8 +300,7 @@ def _visible_draft(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
         entry for entry in row.get("document_sample") or [] if _file_readable(entry, scope, reserved)
     ]
     visible["suggestions"] = [
-        {**item, "spec": _without_hidden_example(item["spec"], scope, reserved)}
-        for item in (row.get("auto") or {}).get("suggestions") or []
+        {**item, "spec": _without_hidden_example(item["spec"], scope, reserved)} for item in _addable_suggestions(row)
     ]
     visible["example_links"] = _example_links(visible)
     return visible
@@ -404,7 +408,30 @@ def get_draft(
     return visible
 
 
-def _suggested_sample(collection_id: str, size: int, scope: ReadScope) -> List[Dict[str, str]]:
+def _no_sample_reason(collection_id: str, user: dict, scope: ReadScope, indexed: int) -> Dict[str, str]:
+    from app.auth.super_admin import admin_blocked_from_collection
+
+    if (
+        not scope.can_read_corpus(collection_id)
+        or collection_id in scope.text_withheld_collections
+        or admin_blocked_from_collection(user, collection_id)
+    ):
+        return {
+            "error": "collection_not_readable",
+            "message": "You cannot read the text of this collection's documents. Ask its owner to share it with you.",
+        }
+    if not indexed:
+        return {
+            "error": "no_indexed_documents",
+            "message": "This collection has no indexed documents you can use. Files still being processed, rejected or waiting for review do not count.",
+        }
+    return {
+        "error": "documents_without_text",
+        "message": f"None of the {indexed} newest indexed documents you can read has text. Older documents were not checked.",
+    }
+
+
+def _suggested_sample(collection_id: str, size: int, scope: ReadScope, user: dict) -> List[Dict[str, str]]:
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
     if reserved_connection_id(collection_id) or not file_corpora_repo().get(collection_id):
@@ -419,13 +446,7 @@ def _suggested_sample(collection_id: str, size: int, scope: ReadScope) -> List[D
         for row in pick_sample(candidates, size)
     ]
     if not picked:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error": "no_readable_documents",
-                "message": "This collection has no indexed document with text you can read.",
-            },
-        )
+        raise HTTPException(status_code=422, detail=_no_sample_reason(collection_id, user, scope, len(indexed)))
     return picked
 
 
@@ -468,7 +489,7 @@ def update_draft(
             for entry in (sample if sample is not None else current.get("document_sample") or [])
             if not (isinstance(entry, dict) and entry.get("collection_id") == chosen)
         ]
-        sample = kept + _suggested_sample(chosen, body.suggest_sample.size, scope)
+        sample = kept + _suggested_sample(chosen, body.suggest_sample.size, scope, user)
     reserved = reserved_collection_ids()
     if sample is not None:
         sample = sample + [
@@ -503,11 +524,13 @@ def update_draft(
     return _visible_draft(row, scope)
 
 
-def _resolve_suggestion(draft_id: str, suggestion_id: str, accept: bool, scope: ReadScope) -> Dict[str, Any]:
+def _resolve_suggestion(
+    draft_id: str, suggestion_id: str, action: Literal["accept", "dismiss", "restore"], scope: ReadScope
+) -> Dict[str, Any]:
     from src.repositories.ontology_drafts_pg import DraftTypeConflict
 
     try:
-        row = ontology_drafts_repo().resolve_suggestion(draft_id, suggestion_id, accept)
+        row = ontology_drafts_repo().resolve_suggestion(draft_id, suggestion_id, action)
     except DraftTypeConflict as exc:
         raise HTTPException(status_code=409, detail={"error": "suggestion_conflict", "message": exc.args[0]}) from exc
     if row is None:
@@ -524,7 +547,7 @@ def accept_suggestion(
 ):
     """Add one suggested type to the draft's types. Nothing is published, and a
     type already in the draft is never overwritten."""
-    return _resolve_suggestion(draft_id, suggestion_id, True, scope)
+    return _resolve_suggestion(draft_id, suggestion_id, "accept", scope)
 
 
 @router.post("/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss", response_model=OntologyDraftOut)
@@ -534,8 +557,20 @@ def dismiss_suggestion(
     user: dict = Depends(require_admin),
     scope: ReadScope = Depends(get_read_scope),
 ):
-    """Remove one suggestion and remember its name, so it is not suggested again."""
-    return _resolve_suggestion(draft_id, suggestion_id, False, scope)
+    """Take one suggestion off the list and remember its name, so it is not suggested again.
+    The suggestion is kept, so ``restore`` can bring it back."""
+    return _resolve_suggestion(draft_id, suggestion_id, "dismiss", scope)
+
+
+@router.post("/drafts/{draft_id}/suggestions/{suggestion_id}/restore", response_model=OntologyDraftOut)
+def restore_suggestion(
+    draft_id: str,
+    suggestion_id: str,
+    user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
+):
+    """Put a dismissed suggestion back on the list and let it be suggested again."""
+    return _resolve_suggestion(draft_id, suggestion_id, "restore", scope)
 
 
 @router.delete("/drafts/{draft_id}", status_code=204)
@@ -688,7 +723,7 @@ def propose_ontology(
     if body.use_draft_sample:
         picked = [entry for entry in row.get("document_sample") or [] if isinstance(entry, dict)][:SAMPLE_MAX]
     else:
-        picked = _suggested_sample(str(body.collection_id), body.sample_size, scope)
+        picked = _suggested_sample(str(body.collection_id), body.sample_size, scope, user)
     sources: List[Tuple[Dict[str, str], str]] = []
     for entry in picked:
         document = _readable_sample_document(entry, user, scope)

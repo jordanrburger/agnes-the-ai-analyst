@@ -367,12 +367,17 @@ def store_prefixed_name(entity_id: str) -> str:
     return f"store-{entity_id}"
 
 
-def served_store_installs(conn: duckdb.DuckDBPyConnection | None, user_id: str) -> List[dict]:
+def served_store_installs(
+    conn: duckdb.DuckDBPyConnection | None, user_id: str, *, materialize_required: bool = True
+) -> List[dict]:
     installs_repo = user_store_installs_repo()
-    required_entity_ids = required_store_entity_keys(conn, user_id)
+    required_entity_ids = sorted(required_store_entity_keys(conn, user_id))
+    granted_entity_ids = sorted(granted_store_entity_keys(conn, user_id))
+    if not materialize_required:
+        return installs_repo.list_for_user(user_id, granted_entity_ids, required_ids=required_entity_ids)
     if required_entity_ids:
-        installs_repo.install_required_for_user(user_id, sorted(required_entity_ids))
-    return installs_repo.list_for_user(user_id, sorted(granted_store_entity_keys(conn, user_id)))
+        installs_repo.install_required_for_user(user_id, required_entity_ids)
+    return installs_repo.list_for_user(user_id, granted_entity_ids)
 
 
 def resolve_manifest_name(plugin_dir: Path, fallback: str) -> str:
@@ -476,7 +481,9 @@ def readable_plugin_keys(principal: Any) -> frozenset[tuple[str, str]]:
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(principal, PRINCIPAL_TYPES):
-        entries = _resolve_principal_marketplace(None, principal)
+        entries = _resolve_principal_marketplace(
+            None, principal, fingerprint_bundle=False, materialize_required_store_installs=True
+        )
         return frozenset((e["marketplace_id"], e["original_name"]) for e in entries if e.get("source") == "marketplace")
     from app.auth.access import _reaches_everyone_scope, can_access
     from app.resource_types import ResourceType
@@ -722,7 +729,13 @@ def _store_install_in_scope(row: dict, scoped: frozenset[str]) -> bool:
     return row.get("id") in scoped or f"{STORE_MARKETPLACE_ID}/{row.get('name')}" in scoped
 
 
-def _resolve_principal_marketplace(conn: duckdb.DuckDBPyConnection | None, principal) -> List[dict]:
+def _resolve_principal_marketplace(
+    conn: duckdb.DuckDBPyConnection | None,
+    principal,
+    *,
+    fingerprint_bundle: bool,
+    materialize_required_store_installs: bool,
+) -> List[dict]:
     """Served plugin set for a restricted principal (V1d seam 3).
 
     The live intersection is the authority: an admin-curated entry survives
@@ -768,7 +781,13 @@ def _resolve_principal_marketplace(conn: duckdb.DuckDBPyConnection | None, princ
     scoped_plugins = agent_scope_filter(getattr(principal, "agent_id", None), "plugins_mode", "plugin")
     store_filter = None if scoped_plugins is None else partial(_store_install_in_scope, scoped=scoped_plugins)
 
-    candidates = resolve_user_marketplace(conn, {"id": owner_user_id}, store_install_filter=store_filter)
+    candidates = resolve_user_marketplace(
+        conn,
+        {"id": owner_user_id},
+        store_install_filter=store_filter,
+        fingerprint_bundle=fingerprint_bundle,
+        materialize_required_store_installs=materialize_required_store_installs,
+    )
     return [e for e in candidates if e.get("source") != "marketplace" or _grant_key(e) in allowed]
 
 
@@ -820,6 +839,8 @@ def resolve_user_marketplace(
     user,
     *,
     store_install_filter: Optional[Callable[[dict], bool]] = None,
+    fingerprint_bundle: bool = True,
+    materialize_required_store_installs: bool = True,
 ) -> List[dict]:
     """Final, served plugin set for a user (``dict``) or ``Principal``.
 
@@ -851,7 +872,12 @@ def resolve_user_marketplace(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        return _resolve_principal_marketplace(conn, user)
+        return _resolve_principal_marketplace(
+            conn,
+            user,
+            fingerprint_bundle=fingerprint_bundle,
+            materialize_required_store_installs=materialize_required_store_installs,
+        )
 
     user_id = user.get("id")
     if not user_id:
@@ -874,7 +900,7 @@ def resolve_user_marketplace(
         p["source"] = "marketplace"
 
     store_root = get_store_dir()
-    installs = served_store_installs(conn, user_id)
+    installs = served_store_installs(conn, user_id, materialize_required=materialize_required_store_installs)
     if store_install_filter is not None:
         installs = [row for row in installs if store_install_filter(row)]
     store_plugin_entries: List[dict] = []
@@ -925,7 +951,7 @@ def resolve_user_marketplace(
     bundle_entry: List[dict] = []
     if bundle_rows:
         bundle_dirs = [store_root / r["id"] / "plugin" for r in bundle_rows]
-        version = _compute_bundle_version(bundle_dirs)
+        version = _compute_bundle_version(bundle_dirs) if fingerprint_bundle else None
         bundle_entry.append(
             {
                 "marketplace_id": STORE_MARKETPLACE_ID,

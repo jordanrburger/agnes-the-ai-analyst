@@ -12,13 +12,13 @@
 
 **Enforcement:**
 
-- spa: `IndexPage` and `IndexSection` own the matching (`web/src/patterns/quickFilter.ts`), so a page supplies `searchText` and cannot get case, accents or multi-word wrong. Tests: `web/src/patterns/quickFilter.test.ts`, `web/src/patterns/IndexPage.test.tsx`, `web/src/patterns/IndexSection.test.tsx`, `web/src/patterns/FacetFilter.test.tsx`. Guard: `web/src/patterns/ux-list-quick-filter.test.ts` fails an `IndexPage` or `IndexSection` without `search` unless its file is in `web/ux-exemptions.json`, and the number of `debt` entries there only goes down.
+- spa: `IndexPage` and `IndexSection` own the matching (`web/src/patterns/quickFilter.ts`), so a page supplies `searchText` and cannot get case, accents or multi-word wrong. Tests: `web/src/patterns/quickFilter.test.ts`, `web/src/patterns/IndexPage.test.tsx`, `web/src/patterns/IndexSection.test.tsx`, `web/src/patterns/FacetFilter.test.tsx`. `ActivityList`, `CollapsibleList` and `LandingList` take a required `search` declaration, so a list without one does not compile: `text` (the words of each row; the pattern filters in the browser), `onSearch` (the list's query searches the whole collection on the server), `bounded` (why it never holds more than 6), `elsewhere` (which search on the page covers the whole collection) or `debt` (why it has no search yet). The field shows once a searchable list holds more than 6 items, and a list of 6 or fewer renders exactly as before. Guard: `web/src/patterns/ux-list-quick-filter.test.ts` fails an `IndexPage` or `IndexSection` without `search`, any of the three with a `debt` declaration, and a `text` declaration in a file that loads its list page by page, unless the file is in `web/ux-exemptions.json`; the number of `debt` declarations and entries only goes down. `web/src/patterns/hand-written-matcher-guard.test.ts` fails a new `toLowerCase().includes(` in `web/src/features` or `web/src/routes`, and its baseline only shrinks.
 - jinja: review only. When a Jinja list is touched, follow the approach of PR #3700 in `app/web/templates/admin_users.html`.
 
 **Known gaps:**
 
 - `EditableRows` choice columns (`web/src/patterns/EditableRows.tsx`); a long option list belongs in a `select` column, which filters.
 - The direct `Combobox` in `web/src/features/artifacts-filters/ArtifactSharing.tsx`.
-- `CollapsibleList`: showing 5 items does not bound a collection.
 - Cursor-paginated `/notifications` needs a server-side search.
-- Every `debt` entry in `web/ux-exemptions.json`.
+- Every `debt` entry in `web/ux-exemptions.json`, including the lists whose endpoint has no search or that page or cap their rows before filtering.
+- A list rendered by hand, outside the patterns above, is caught only in review.

@@ -2256,6 +2256,7 @@ def _session_options(
             "Answer tool-free questions directly."
         ),
         runner.branded(runner._DENIAL_PROMPT),
+        runner._person_links_prompt(),
     ]
     if instructions:
         prompt.append(instructions)

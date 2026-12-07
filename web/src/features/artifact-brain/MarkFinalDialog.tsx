@@ -1,6 +1,7 @@
 import { Button, Checkbox, FormGroup, Label, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { InfoTip } from '../../patterns/IconButton'
 import { DESCRIPTION_MAX, type MarkFinalTarget } from './types'
 
 export interface MarkFinalChoice {
@@ -59,36 +60,45 @@ export function MarkFinalDialog({
           checked={brain}
           disabled={pending}
           onCheckedChange={(on) => setBrain(on === true)}
+          description={
+            single
+              ? `Conversations check it before other artifacts, for people who can open it: ${single.reach}.`
+              : 'Conversations check them before other artifacts, for people who can open them.'
+          }
         >
-          Add to the Brain
+          Sourced for the Brain
         </Checkbox>
       ) : (
         <p className="tw:m-0 tw:text-sm">
           {single
-            ? 'Ask the owner to add it to the Brain.'
-            : 'Only the owners can add these to the Brain.'}
+            ? 'Ask the owner to source it for the Brain.'
+            : 'Only the owners can source these for the Brain.'}
         </p>
       )}
-      {brainOffered && !single && anyCanAdd && (
+      {brainOffered && !single && anyCanAdd && addable < targets.length && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          {addable} of {targets.length} can be added to the Brain.
+          {addable} of {targets.length} can be sourced for the Brain.
         </p>
       )}
       {brainOffered && single && anyCanAdd && brain && (
         <FormGroup>
-          <Label htmlFor={descriptionId}>What the Brain shows about it</Label>
+          <div className="tw:flex tw:items-center tw:gap-1">
+            <Label htmlFor={descriptionId}>Summary</Label>
+            <InfoTip label="What the summary does">
+              Shown in search results; conversations read it to decide whether to open the artifact.
+              A change here changes the artifact’s summary everywhere.
+            </InfoTip>
+          </div>
           <Textarea
             id={descriptionId}
             value={description}
+            placeholder="One or two sentences: what this is and who it is for."
             maxLength={DESCRIPTION_MAX}
             minRows={3}
             disabled={pending}
             onValueChange={setDescription}
           />
         </FormGroup>
-      )}
-      {single && brainOffered && (
-        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Reaches: {single.reach}</p>
       )}
     </DialogShell>
   )

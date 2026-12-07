@@ -8,6 +8,7 @@ describe('ActivityList', () => {
     const onOpen = vi.fn()
     render(
       <ActivityList
+        search={{ bounded: 'A test fixture.' }}
         label="Runs"
         items={[
           {
@@ -31,6 +32,7 @@ describe('ActivityList', () => {
     const onOpen = vi.fn()
     render(
       <ActivityList
+        search={{ bounded: 'A test fixture.' }}
         label="Schedules"
         layout="table"
         columns={['Schedule', 'Last run', 'Next run']}
@@ -69,6 +71,7 @@ function feed(
 ) {
   return (
     <ActivityList
+      search={{ bounded: 'A test fixture.' }}
       layout="feed"
       label="Runs"
       now={NOW}
@@ -130,5 +133,28 @@ describe('ActivityList feed', () => {
     expect(last).toHaveFocus()
     await userEvent.keyboard('{ArrowUp}{ArrowUp}')
     expect(first).toHaveFocus()
+  })
+})
+
+describe('ActivityList quick filter', () => {
+  it('hands the term to a server search and keeps the rows it is given', async () => {
+    const onSearch = vi.fn()
+    const items = Array.from({ length: 7 }, (_, i) => ({
+      id: `r${i}`,
+      tone: 'ready' as const,
+      title: `Run ${i}`,
+    }))
+    render(
+      <ActivityList
+        label="Runs"
+        items={items}
+        search={{ onSearch, noun: { one: 'run', other: 'runs' } }}
+      />,
+    )
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search runs' }), 'x')
+    expect(onSearch).toHaveBeenLastCalledWith('x')
+    expect(
+      within(screen.getByRole('list', { name: 'Runs' })).getAllByRole('listitem'),
+    ).toHaveLength(7)
   })
 })

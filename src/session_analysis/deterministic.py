@@ -289,7 +289,10 @@ _TOOL_OUTPUT_SIGNATURES: dict[str, re.Pattern[str]] = {
     "egress_denied": re.compile(r"is not in the (?:Agnes )?egress allowlist|\Aegress denied: "),
 }
 _MISSING_FILE_RE = re.compile(r"\A(?:<tool_use_error>)?(?:Error calling tool \(Read\): )?File does not exist\b")
-_LINK_HOST_RE = re.compile(r"\bhttps?://([A-Za-z0-9.:\[\]-]+)", re.IGNORECASE)
+_LINK_HOST_RE = re.compile(r"\bhttps?://([A-Za-z0-9.:\[\]-]+)(/[^\s?#)\]>\"'`]*)?", re.IGNORECASE)
+_LOCAL_OAUTH_CALLBACK_RE = re.compile(
+    r"/(?:o?auth2?/)?(?:(?:o?auth2?[_-]?)?callback|o?auth2?[_-]?redirect)/?[.,;:!*_]*", re.IGNORECASE
+)
 _NO_TOOL_RE = re.compile(
     r"\b(?:"
     r"I (?:don't|do not|don’t) (?:have|see) (?:a|an|any|the) (?:[\w-]+ ){0,3}tools?\b"
@@ -318,34 +321,38 @@ def _matches(code: str, result: ToolResult) -> bool:
     return code == "upload_missing" and "uploads/" in result.input and bool(_MISSING_FILE_RE.match(result.output))
 
 
-def _foreign_host(host: str, public_host: str | None) -> bool:
+def _foreign_host(host: str, path: str, public_host: str | None) -> bool:
     if public_host and host == public_host.lower():
         return False
+    if host == "localhost":
+        return not _LOCAL_OAUTH_CALLBACK_RE.fullmatch(path)
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
         return "." not in host
-    return address.is_private or address.is_loopback or address.is_link_local
+    if address.is_loopback:
+        return not _LOCAL_OAUTH_CALLBACK_RE.fullmatch(path)
+    return address.is_private or address.is_link_local
 
 
-def _link_hosts(text: str) -> set[str]:
-    hosts: set[str] = set()
+def _link_hosts(text: str) -> set[tuple[str, str]]:
+    links: set[tuple[str, str]] = set()
     for match in _LINK_HOST_RE.finditer(text):
         try:
             host = urlsplit(f"http://{match.group(1)}").hostname
         except ValueError:
             continue
         if host:
-            hosts.add(host.lower())
-    return hosts
+            links.add((host, match.group(2) or ""))
+    return links
 
 
 def _has_foreign_link(record: ConversationRecord) -> bool:
     return any(
-        _foreign_host(host, record.public_host)
+        _foreign_host(host, path, record.public_host)
         for message in record.messages
         if message.role == "assistant"
-        for host in _link_hosts(message.content)
+        for host, path in _link_hosts(message.content)
     )
 
 

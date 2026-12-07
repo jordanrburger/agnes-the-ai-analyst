@@ -39333,11 +39333,21 @@
           "estimate_usd": {
             "title": "Estimate Usd",
             "type": "number"
+          },
+          "mode": {
+            "enum": [
+              "live",
+              "record",
+              "replay"
+            ],
+            "title": "Mode",
+            "type": "string"
           }
         },
         "required": [
           "chats",
-          "estimate_usd"
+          "estimate_usd",
+          "mode"
         ],
         "title": "BrainScoreStoryPlanOut",
         "type": "object"
@@ -39363,8 +39373,22 @@
             ],
             "title": "First Failed Step"
           },
+          "mode": {
+            "enum": [
+              "live",
+              "record",
+              "replay"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "not_checked": {
             "title": "Not Checked",
+            "type": "integer"
+          },
+          "recording_mismatches": {
+            "default": 0,
+            "title": "Recording Mismatches",
             "type": "integer"
           },
           "steps": {
@@ -39376,6 +39400,7 @@
           }
         },
         "required": [
+          "mode",
           "checks_ok",
           "checks_total",
           "not_checked",
@@ -120909,6 +120934,48 @@
         "title": "MyWatchesResponse",
         "type": "object"
       },
+      "NativeSkillStatus": {
+        "properties": {
+          "approval_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Key"
+          },
+          "state": {
+            "enum": [
+              "available",
+              "not_added",
+              "disabled",
+              "unpublished",
+              "unsupported"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "NativeSkillStatus",
+        "type": "object"
+      },
       "NavPin": {
         "properties": {
           "app_name": {
@@ -151101,6 +151168,21 @@
               }
             ],
             "title": "Persona Ids"
+          },
+          "story_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "record"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story Mode"
           }
         },
         "title": "RunStartBody",
@@ -229870,7 +229952,7 @@
     },
     "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": {
       "post": {
-        "description": "Remove one suggestion and remember its name, so it is not suggested again.",
+        "description": "Take one suggestion off the list and remember its name, so it is not suggested again.\nThe suggestion is kept, so ``restore`` can bring it back.",
         "operationId": "dismiss_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__dismiss_post",
         "parameters": [
           {
@@ -229937,6 +230019,80 @@
           }
         },
         "summary": "Dismiss Suggestion",
+        "tags": [
+          "ontology"
+        ]
+      }
+    },
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/restore": {
+      "post": {
+        "description": "Put a dismissed suggestion back on the list and let it be suggested again.",
+        "operationId": "restore_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Suggestion",
         "tags": [
           "ontology"
         ]
@@ -356396,6 +356552,102 @@
         "summary": "Catalog",
         "tags": [
           "v2"
+        ]
+      }
+    },
+    "/api/v2/marketplace/native-skill": {
+      "get": {
+        "description": "Report a skill version's external distribution status for the signed-in person.",
+        "operationId": "native_skill_status_api_v2_marketplace_native_skill_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "marketplace",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Marketplace",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plugin",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Plugin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Name"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeSkillStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Native Skill Status",
+        "tags": [
+          "marketplace-v2"
         ]
       }
     },

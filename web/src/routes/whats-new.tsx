@@ -35,12 +35,14 @@ function versionBody(version: WhatsNewVersion) {
   }
   return (
     <CollapsibleList
+      search={{ text: (item) => item.words, noun: { one: 'change', other: 'changes' } }}
       label={`Changes in ${version.is_build ? 'this build' : version.version}`}
       initialCount={PREVIEW_ENTRIES}
       wrap
       items={version.sections.flatMap((section) =>
         section.entries.map((entry, index) => ({
           id: `${section.name}-${index}`,
+          words: [section.name, entry.headline],
           group: section.name,
           summary: (
             <>

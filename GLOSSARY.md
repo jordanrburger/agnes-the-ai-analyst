@@ -551,7 +551,7 @@ _Avoid_: metadata (unqualified), front matter, Attribute
 An Artifact whose content can still be changed. Draft describes work in progress, not who may read it; a shared Draft remains shared.
 
 **Final Artifact**:
-An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space. Its owner can add it to the Brain as a Brain Artifact.
+An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space. Its owner can source it for the Brain as a Brain Artifact.
 
 **Artifact reader experience**:
 How an Artifact opens and which presentation choices, reader-menu shortcuts and companion chat it offers. These display choices do not grant or revoke access to the Artifact, its data or commenting.
@@ -1173,6 +1173,10 @@ _Avoid_: eval set, test set, dataset, question file
 An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data, and each step's checks are graded in the run.
 _Avoid_: scenario, fixture, test case
 
+**Story recording**:
+The model answers a Story's Brain steps got when an admin recorded it, kept with its Brain Score set. Later runs replay them instead of calling the model, so the story costs nothing and comes out the same, until the story changes or a step asks something the recording does not have.
+_Avoid_: cassette, fixture, cache
+
 **Persona** (scoring):
 A real person's account a Brain Score set answers as, with their groups, data packages and row rules and with admin powers off, the rule of View as them. Only an admin who may view as that person adds, runs or reads it; a run never shows in that person's history, memory or budget.
 _Avoid_: test user, impersonation
@@ -1218,7 +1222,7 @@ The Space where one Brain reads company memory as Brain Pages: **Brain · Compan
 _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
 
 **Brain Artifact**:
-A Final Artifact its owner or an admin added to the Brain. It is listed on its Brain's page and found first by artifact search, with its description; the Brain picks its Memory Domain. Nothing about it is pushed into sessions.
+A Final Artifact its owner or an admin sourced for the Brain (the **Sourced for the Brain** box when it is marked Final). Sessions are told to check Brain Artifacts before other artifacts; each is listed on its Brain's page and found first by artifact search, with its summary, and the Brain picks its Memory Domain. No Brain Artifact's summary or content is pushed into sessions.
 _Avoid_: Brain reference, indexed artifact, Library
 
 **Brain Page**:
@@ -2271,6 +2275,9 @@ _Avoid_: Metric certification, metric link
 ## MCP
 
 External Model Context Protocol servers whose tools Agnes offers to its people.
+
+**Skills over MCP**:
+The MCP extension that lets a connected assistant discover skills and read their instructions and supporting files from Agnes. External distribution requires an approved version and the caller's own access and stack membership. The assistant chooses when to load and use a skill.
 
 **MCP OAuth Redirect Allowlist**:
 The destinations an MCP client may send a person to after browser sign-in. An admin's list replaces the built-in destinations; HTTP(S) callbacks to the person's own computer (`localhost`, `127.0.0.1`, `::1`) are always allowed.

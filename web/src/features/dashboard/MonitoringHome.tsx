@@ -1693,8 +1693,15 @@ export function MonitoringHome({
                       }
                     />
                   )}
-                  <LandingList label="Numbers in this check">
-                    {shownRows.map(({ indicator, judged, seenValue }) => (
+                  <LandingList
+                    label="Numbers in this check"
+                    items={shownRows}
+                    itemKey={(row) => row.indicator.id}
+                    search={{
+                      elsewhere: 'Find a number above the list filters every number in the check.',
+                    }}
+                  >
+                    {({ indicator, judged, seenValue }) => (
                       <ListRow
                         key={indicator.id}
                         title={readable(indicator.name)}
@@ -1732,7 +1739,7 @@ export function MonitoringHome({
                         }
                         onClick={() => openRow(indicator)}
                       />
-                    ))}
+                    )}
                   </LandingList>
                 </SidePanelSection>
               )}
@@ -1747,8 +1754,23 @@ export function MonitoringHome({
                   ).toLowerCase() !== panelName.toLowerCase(),
               ) && (
                 <SidePanelSection title="Sources">
-                  <LandingList label="Sources">
-                    {evidence.map((item) => (
+                  <LandingList
+                    label="Sources"
+                    items={evidence}
+                    itemKey={(item) => item.id}
+                    search={{
+                      text: (item) =>
+                        readable(
+                          item.title ??
+                            item.source?.metric_id ??
+                            item.source?.key ??
+                            item.source?.query_name ??
+                            item.id,
+                        ),
+                      noun: { one: 'source', other: 'sources' },
+                    }}
+                  >
+                    {(item) => (
                       <ListRow
                         key={item.id}
                         title={readable(
@@ -1761,7 +1783,7 @@ export function MonitoringHome({
                         href={item.source ? sourceHref(item.source) : undefined}
                         interactive={!!item.source && !!sourceHref(item.source)}
                       />
-                    ))}
+                    )}
                   </LandingList>
                 </SidePanelSection>
               )}

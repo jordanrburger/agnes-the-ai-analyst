@@ -59,8 +59,8 @@ The set page shows the score of the last run, its change since the run before, t
 
 | Mark | Meaning |
 |---|---|
-| Right (a muted tick) | The answer is right. |
-| Refused, as expected (a muted lock) | The answer refused, and refusing was expected. |
+| Right (a green check) | Passed: the answer is right. |
+| Refused, as expected (a green open hand) | Passed: the answer refused, and refusing was expected. |
 | Wrong, Leak | Failed. A leak is a figure or name the expected answer says must not appear, even inside a refusal. |
 | Incomplete, Failed | Failed. The answer gave only part of what was expected or ran out of time, or the question could not be asked. |
 | Answer changed | Needs you: a new figure that probably means the data moved. |
@@ -147,6 +147,14 @@ steps:
 ```
 
 A run plays the story first, then asks the questions as usual, so the answers see what the story taught. `agnes brain-score runs show RUN` adds a line with how many checks came out right and, for a check that failed, the first step of the Brain that did not do its part. When the story corrects or retires a fact the company already has, the run changes its own hidden copy of that fact: the run's questions see the corrected version, and everyone else keeps the real one. Nobody is told about it. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
+
+A story's model calls can be recorded once and replayed after that, so runs of the story cost nothing and come out the same:
+
+```bash
+agnes brain-score story record SET --yes
+```
+
+`story record` runs the set with its story played live and keeps every answer the Brain's model gave in it. Later runs of the set replay that recording instead of calling the model, until the story changes or the recording is 14 days old; after that the story plays live again until you record it anew. When a replayed step asks the model something the recording does not have, because the Brain's prompts or the company's knowledge changed, that step fails with `RecordingMismatch` and so do its checks: record the story again. A story plays live instead of replaying when the instance rates conversation sensitivity with an HTTP provider or the decision model, which a recording does not cover. `agnes brain-score run SET --story live` plays the story with the model without touching the recording.
 
 ## Tips
 

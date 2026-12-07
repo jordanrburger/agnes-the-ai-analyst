@@ -2962,7 +2962,7 @@ class ArtifactsService:
             raise ArtifactError(
                 "brain_requires_final",
                 422,
-                "only a Final artifact can be added to the Brain",
+                "only a Final artifact can be sourced for the Brain",
                 hint='set status to "final" in the same request',
             )
         if leaving and state == "added":
@@ -3097,7 +3097,7 @@ class ArtifactsService:
 
     def _brain_set_step(self, intent: dict[str, Any], current: dict, actor: Any, backfill: bool) -> _BrainStep:
         if current.get("status") != "final":
-            raise ArtifactError("brain_requires_final", 422, "only a Final artifact can be added to the Brain")
+            raise ArtifactError("brain_requires_final", 422, "only a Final artifact can be sourced for the Brain")
         if intent["brain"] is False and current.get("brain_state") == "added":
             allowed = self._owner_or_admin(actor, current) or self._owns_brain_domain(actor, current)
             if not allowed:

@@ -396,7 +396,7 @@ async def get_prompt(
 
     meta = _repo(kind).get_meta()
     server_url = str(request.base_url).rstrip("/")
-    default = _live_default(kind, conn, user=user, server_url=server_url)
+    default = await run_in_threadpool(_live_default, kind, conn, user=user, server_url=server_url)
 
     if meta["source_mode"] == "git":
         git_content, _mode = resolve_prompt(kind, conn)
@@ -624,7 +624,8 @@ async def preview_prompt(
         return {"content": payload.content}
     server_url = str(request.base_url).rstrip("/")
     env = make_prompt_env()  # F4: sandboxed — admin-authored content
-    try:
+
+    def _render() -> str:
         template = env.from_string(payload.content)
         if kind == "workspace":
             from src.claude_md import build_claude_md_context
@@ -634,7 +635,10 @@ async def preview_prompt(
             from src.welcome_template import build_context
 
             ctx = build_context(user=user, server_url=server_url)
-        rendered = template.render(**ctx)
+        return template.render(**ctx)
+
+    try:
+        rendered = await run_in_threadpool(_render)
     except TemplateError as e:
         raise HTTPException(status_code=400, detail=f"Template invalid: {e}") from e
     if kind == "install":
@@ -938,8 +942,7 @@ async def bind_agent_prompt(
             detail={
                 "code": "agent_not_found",
                 "message": (
-                    f"agent {agent_id!r} stopped being a valid bind target while the binding "
-                    "was being written"
+                    f"agent {agent_id!r} stopped being a valid bind target while the binding was being written"
                 ),
             },
         )

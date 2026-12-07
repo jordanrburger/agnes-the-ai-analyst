@@ -1,0 +1,2 @@
+### Added
+- **Story recordings.** `agnes brain-score story record SET` runs a Brain Score set with its story played live and keeps every model answer the story's Brain steps got. Later runs replay the recording instead of calling the model, so the story costs nothing and comes out the same until the story changes; a step that asks the model something the recording does not have fails with `RecordingMismatch`. `agnes brain-score run SET --story live` plays a story with the model without the recording, and run output says whether the story was live, recorded or replayed.

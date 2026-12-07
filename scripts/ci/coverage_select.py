@@ -74,11 +74,14 @@ class Selection:
         self.fixed.setdefault(component, set()).update(files)
         self.files.update(files)
 
+    def selected_args(self) -> list[str]:
+        ids = sorted(t for t in self.tests if t.split("::", 1)[0] not in self.files)
+        return sorted(self.files) + ids
+
     def pytest_args(self) -> list[str]:
         if self.full:
             return list(FULL_SUITE_ROOTS)
-        ids = sorted(t for t in self.tests if t.split("::", 1)[0] not in self.files)
-        return sorted(self.files) + ids
+        return self.selected_args()
 
     def note(self, path: str, rule: str) -> None:
         self.rules.setdefault(path, [])
@@ -244,8 +247,15 @@ def meaningful(source: str | None, lines: set[int]) -> set[int]:
 
 
 class Selector:
-    def __init__(self, repo: Repo, coverage_map: dict | None, sample_hot_scopes: bool = False):
+    def __init__(
+        self,
+        repo: Repo,
+        coverage_map: dict | None,
+        sample_hot_scopes: bool = False,
+        finish_selection: bool = False,
+    ):
         self.repo = repo
+        self.finish_selection = finish_selection
         self.has_map = coverage_map is not None
         self.map_tests: list[str] = coverage_map["tests"] if coverage_map else []
         self.map_files: dict[str, dict[str, list[int]]] = coverage_map["files"] if coverage_map else {}
@@ -279,9 +289,10 @@ class Selector:
         for change in changes:
             self.select_rules(change)
             self.select_change(change)
-        if self._hot and not self.sel.full:
+        finishing = self.finish_selection or not self.sel.full
+        if self._hot and finishing:
             self.select_hot_scopes()
-        if not self.sel.full:
+        if finishing:
             self.hold_back_migration_only_tests(changes)
         return self.sel
 

@@ -228,10 +228,10 @@ def test_http_save_evidence_required_false_survives_into_the_model(tmp_path, mon
     assert "NOT required" in document
 
 
-def _seed_documents(texts):
+def _seed_documents(texts, slug="propose-src"):
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
-    corpus_id = file_corpora_repo().create(name="propose-src", slug="propose-src", description=None, created_by="u1")
+    corpus_id = file_corpora_repo().create(name=slug, slug=slug, description=None, created_by="u1")
     for index, text in enumerate(texts):
         file_id = corpus_files_repo().add(
             corpus_id=corpus_id,
@@ -425,6 +425,28 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
     assert from_sample.json()["detail"]["error"] == "no_readable_documents"
 
 
+def test_sample_step_says_why_a_collection_cannot_be_sampled(tmp_path, monkeypatch, pg_engine_at_head):
+    from src.repositories import corpus_files_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
+    headers = _auth(admin_token)
+    draft = client.post("/api/admin/ontology/drafts", json={"name": "why"}, headers=headers).json()["id"]
+    blank = _seed_documents(["   ", "\n"])
+    pending = _seed_documents(["queued text"], slug="queued-src")
+    for row in corpus_files_repo().list_for_corpus(pending, limit=10):
+        corpus_files_repo().set_status(row["id"], status="pending", detail={})
+    errors = {}
+    for name, collection in {"blank": blank, "pending": pending}.items():
+        response = client.put(
+            f"/api/admin/ontology/drafts/{draft}",
+            json={"suggest_sample": {"collection_id": collection}},
+            headers=headers,
+        )
+        assert response.status_code == 422
+        errors[name] = response.json()["detail"]["error"]
+    assert errors == {"blank": "documents_without_text", "pending": "no_indexed_documents"}
+
+
 def test_http_guided_flow_keeps_questions_and_sample_and_never_publishes_a_document_quote(
     tmp_path, monkeypatch, pg_engine_at_head
 ):
@@ -515,6 +537,21 @@ def _add_document(corpus_id, name, text):
     corpus_chunks_repo().add_many([{"corpus_id": corpus_id, "file_id": file_id, "ordinal": 0, "text": text}])
 
 
+def test_a_relationship_suggestion_is_listed_only_while_both_ends_can_be_added():
+    from app.api.ontology import _addable_suggestions
+
+    link = {"id": "r", "kind": "relationship", "name": "owned_by", "spec": {"src": "service", "dst": "team"}}
+    team = {"id": "t", "kind": "entity", "name": "team", "spec": {}}
+    row = {"node_types": {"service": {}}, "auto": {"suggestions": [link, team]}}
+    assert _addable_suggestions(row) == [link, team]
+    row["auto"]["suggestions"] = [link]
+    assert _addable_suggestions(row) == []
+    row["node_types"]["team"] = {}
+    assert _addable_suggestions(row) == [link]
+    row["node_types"] = {}
+    assert _addable_suggestions(row) == []
+
+
 def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, pg_engine_at_head):
     import app.instance_config as ic
     import src.ontology_auto as ontology_auto
@@ -575,6 +612,23 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     assert set(after["node_types"]) == {"app", "team"} and set(after["edge_types"]) == {"owned_by"}
     assert after["node_types"]["team"]["builder_accepted"] is True
     assert after["suggestions"] == []
+    restored = client.post(f"{base}/{ids['vendor']}/restore", headers=headers)
+    assert {item["name"] for item in restored.json()["suggestions"]} == {"vendor", "sells_to"}
+    assert client.post(f"{base}/{ids['vendor']}/restore", headers=headers).status_code == 409
+    assert client.post(f"{base}/{ids['vendor']}/dismiss", headers=headers).json()["suggestions"] == []
+    ontology_drafts_repo().edit_auto(
+        draft["id"],
+        lambda row: {
+            **row["auto"],
+            "dismissed_items": [
+                {"id": "x1", "kind": "relationship", "name": "uses", "spec": {"src": "team", "dst": "app"}}
+            ],
+        },
+    )
+    ontology_drafts_repo().rename_suggested_ends(draft["id"], {"crew": "team"})
+    renamed_item = ontology_drafts_repo().get(draft["id"])["auto"]["dismissed_items"][0]
+    assert renamed_item["spec"]["src"] == "crew"
+    ontology_drafts_repo().edit_auto(draft["id"], lambda row: {**row["auto"], "dismissed_items": []})
 
     _add_document(corpus_id, "invoice.md", "An invoice.")
     assert tick("vendor", relationships=[("sells_to", "vendor", "team")]) == {"suggested": 0}

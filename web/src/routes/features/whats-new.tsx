@@ -268,6 +268,9 @@ function WhatsNewTimelineRoute() {
               )}
               {group.normal.length > 0 && (
                 <CollapsibleList
+                  search={{
+                    elsewhere: 'The page search above filters every change in the timeline.',
+                  }}
                   label={`Changes in ${group.theme.title}`}
                   initialCount={NORMAL_PREVIEW}
                   wrap

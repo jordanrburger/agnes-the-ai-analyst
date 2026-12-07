@@ -24,6 +24,8 @@ from src.repositories.usage_pg import _CALLS_SUM, _TURN_KEY, UsagePgRepository
 
 BACKLOG_LIMIT = 5000
 APPLY_BATCH = 2000
+DELTA_BATCH = 20000
+DRAIN_SECONDS = 30.0
 FAMILIES = ("activity", "sessions", "events")
 ADVISORY_LOCK = 0x75646179
 FILL_SLICE = 2000
@@ -38,9 +40,9 @@ logger = logging.getLogger(__name__)
 _MARKERS = {
     "activity": "usage_days_activity",
     "sessions": "usage_days_sessions",
-    "events": "usage_days_events",
+    "events": "usage_days_event_counts",
 }
-_MARK_KINDS = {"activity": "session", "sessions": "summary_day", "events": "event_day"}
+_MARK_KINDS = {"activity": "session", "sessions": "summary_day"}
 _FILLING = "next:"
 _COMPARE = "compare"
 _FAILED = "failed:"
@@ -51,9 +53,6 @@ _MARK_IDS = """
     UNION ALL
     SELECT id FROM usage_days_pending
     WHERE kind = 'summary_day' AND session_key IS NULL AND day = ANY(CAST(:summary_days AS date[]))
-    UNION ALL
-    SELECT id FROM usage_days_pending
-    WHERE kind = 'event_day' AND session_key IS NULL AND day = ANY(CAST(:event_days AS date[]))
 """
 
 _TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
@@ -108,11 +107,11 @@ _DAY_RANGE = """
      AND src.{column} < CAST(d.day + 1 AS timestamp) AT TIME ZONE 'UTC'
 """
 _SUMMARIES_ON_DAYS = f"SELECT d.day, src.* {_DAY_RANGE.format(table='usage_session_summary', column='started_at')}"
-_EVENTS_ON_DAYS = f"SELECT d.day, src.* {_DAY_RANGE.format(table='usage_events', column='occurred_at')}"
 _SUMMARIES_SINCE = (
     "SELECT CAST((started_at AT TIME ZONE 'UTC') AS DATE) AS day, s.* FROM usage_session_summary s "
     "WHERE started_at >= :since"
 )
+_EVENTS_ALL = "SELECT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day, e.* FROM usage_events e"
 _EVENTS_SINCE = (
     "SELECT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day, e.* FROM usage_events e WHERE occurred_at >= :since"
 )
@@ -144,6 +143,68 @@ _EVENT_SKILL_DAY_SELECT = """
     WHERE skill_name IS NOT NULL
     GROUP BY day, skill_name
 """
+_EVENT_DAYS_NOW = """
+    SELECT day, who, SUM(events) AS events, SUM(skill_events) AS skill_events
+    FROM (
+        SELECT day, who, events, skill_events FROM usage_event_counts WHERE {where}
+        UNION ALL
+        SELECT day, who, events, skill_events FROM usage_event_day_deltas WHERE who IS NOT NULL AND {where}
+    ) e
+    GROUP BY day, who
+    HAVING SUM(events) <> 0
+"""
+_EVENT_SKILL_DAYS_NOW = """
+    SELECT day, skill_name, SUM(events) AS events
+    FROM (
+        SELECT day, skill_name, events FROM usage_skill_event_counts WHERE {where}
+        UNION ALL
+        SELECT day, skill_name, events FROM usage_event_day_deltas WHERE skill_name IS NOT NULL AND {where}
+    ) e
+    GROUP BY day, skill_name
+    HAVING SUM(events) <> 0
+"""
+_FILL_EVENTS = f"""
+    WITH gone AS (DELETE FROM usage_event_day_deltas),
+    people AS (
+        INSERT INTO usage_event_counts (day, who, events, skill_events)
+        {_EVENT_DAY_SELECT.format(source=_EVENTS_ALL)}
+    )
+    INSERT INTO usage_skill_event_counts (day, skill_name, events)
+    {_EVENT_SKILL_DAY_SELECT.format(source=_EVENTS_ALL)}
+"""
+_FOLD_DELTAS = """
+    WITH taken AS (
+        DELETE FROM usage_event_day_deltas
+        WHERE id IN (SELECT id FROM usage_event_day_deltas ORDER BY id LIMIT :n)
+        RETURNING day, who, skill_name, events, skill_events
+    ),
+    people AS (
+        INSERT INTO usage_event_counts (day, who, events, skill_events)
+        SELECT day, who, SUM(events), SUM(skill_events) FROM taken WHERE who IS NOT NULL GROUP BY day, who
+        ON CONFLICT (day, who) DO UPDATE SET
+            events = usage_event_counts.events + EXCLUDED.events,
+            skill_events = usage_event_counts.skill_events + EXCLUDED.skill_events
+        RETURNING day, who, events
+    ),
+    skills AS (
+        INSERT INTO usage_skill_event_counts (day, skill_name, events)
+        SELECT day, skill_name, SUM(events) FROM taken WHERE skill_name IS NOT NULL GROUP BY day, skill_name
+        ON CONFLICT (day, skill_name) DO UPDATE SET events = usage_skill_event_counts.events + EXCLUDED.events
+        RETURNING day, skill_name, events
+    )
+    SELECT (SELECT count(*) FROM taken),
+           ARRAY(SELECT day FROM people WHERE events = 0), ARRAY(SELECT who FROM people WHERE events = 0),
+           ARRAY(SELECT day FROM skills WHERE events = 0), ARRAY(SELECT skill_name FROM skills WHERE events = 0)
+"""
+
+
+def _events_now(where: str) -> str:
+    return _EVENT_DAYS_NOW.format(where=where)
+
+
+def _skills_now(where: str) -> str:
+    return _EVENT_SKILL_DAYS_NOW.format(where=where)
+
 
 _CHAT_ID = "substring(k FROM '^chat-(.*)[.]jsonl$')"
 _SUMMARIES_OF_KEYS = f"""
@@ -289,39 +350,10 @@ class UsageDaysPgRepository:
         )
         return len(wanted)
 
-    @staticmethod
-    def _rebuild_event_days(conn: Connection, days: Sequence[date]) -> int:
-        wanted = sorted(set(days))
-        if not wanted:
-            return 0
-        params = {"days": wanted}
-        conn.execute(sa.text("DELETE FROM usage_event_days WHERE day = ANY(CAST(:days AS date[]))"), params)
-        conn.execute(sa.text("DELETE FROM usage_event_skill_days WHERE day = ANY(CAST(:days AS date[]))"), params)
-        conn.execute(
-            sa.text(
-                "INSERT INTO usage_event_days (day, who, events, skill_events) "
-                f"{_EVENT_DAY_SELECT.format(source=_EVENTS_ON_DAYS)}"
-            ),
-            params,
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO usage_event_skill_days (day, skill_name, events) "
-                f"{_EVENT_SKILL_DAY_SELECT.format(source=_EVENTS_ON_DAYS)}"
-            ),
-            params,
-        )
-        return len(wanted)
-
     def rebuild_session_days(self, days: Sequence[date]) -> int:
         with self._engine.begin() as conn:
             self._lock(conn)
             return self._rebuild_session_days(conn, days)
-
-    def rebuild_event_days(self, days: Sequence[date]) -> int:
-        with self._engine.begin() as conn:
-            self._lock(conn)
-            return self._rebuild_event_days(conn, days)
 
     @staticmethod
     def _pending(conn: Connection, kind: str | None = None) -> int:
@@ -332,6 +364,38 @@ class UsageDaysPgRepository:
         ).scalar()
         return int(count or 0)
 
+    @staticmethod
+    def _deltas(conn: Connection) -> int:
+        count = conn.execute(
+            sa.text("SELECT count(*) FROM (SELECT 1 FROM usage_event_day_deltas LIMIT :cap) d"),
+            {"cap": BACKLOG_LIMIT},
+        ).scalar()
+        return int(count or 0)
+
+    def _backlog(self, conn: Connection, family: str) -> int:
+        if family == "events":
+            return self._deltas(conn)
+        return self._pending(conn, _MARK_KINDS[family])
+
+    @staticmethod
+    def _fold_deltas(conn: Connection, limit: int) -> int:
+        row = conn.execute(sa.text(_FOLD_DELTAS), {"n": limit}).one()
+        conn.execute(
+            sa.text(
+                "DELETE FROM usage_event_counts WHERE events = 0 AND (day, who) IN "
+                "(SELECT d, w FROM unnest(CAST(:days AS date[]), CAST(:whos AS text[])) AS t(d, w))"
+            ),
+            {"days": list(row[1]), "whos": list(row[2])},
+        )
+        conn.execute(
+            sa.text(
+                "DELETE FROM usage_skill_event_counts WHERE events = 0 AND (day, skill_name) IN "
+                "(SELECT d, s FROM unnest(CAST(:days AS date[]), CAST(:skills AS text[])) AS t(d, s))"
+            ),
+            {"days": list(row[3]), "skills": list(row[4])},
+        )
+        return int(row[0] or 0)
+
     def _apply(self, conn: Connection, limit: int) -> dict[str, int]:
         marks = conn.execute(
             sa.text("SELECT id, kind, session_key, day FROM usage_days_pending ORDER BY id LIMIT :n"),
@@ -340,16 +404,20 @@ class UsageDaysPgRepository:
         keys = {
             "sessions": sorted({m[2] for m in marks if m[1] == "session" and m[2]}),
             "summary_days": sorted({m[3] for m in marks if m[1] == "summary_day" and m[3] is not None}),
-            "event_days": sorted({m[3] for m in marks if m[1] == "event_day" and m[3] is not None}),
         }
         ids = {m[0] for m in marks} | {r[0] for r in conn.execute(sa.text(_MARK_IDS), keys).fetchall()}
         self._refresh(conn, keys["sessions"])
         self._rebuild_session_days(conn, keys["summary_days"])
-        self._rebuild_event_days(conn, keys["event_days"])
         conn.execute(
             sa.text("DELETE FROM usage_days_pending WHERE id = ANY(CAST(:ids AS bigint[]))"), {"ids": sorted(ids)}
         )
-        return {**{name: len(values) for name, values in keys.items()}, "marks": len(ids), "left": self._pending(conn)}
+        folded = self._fold_deltas(conn, DELTA_BATCH)
+        return {
+            **{name: len(values) for name, values in keys.items()},
+            "event_deltas": folded,
+            "marks": len(ids),
+            "left": self._pending(conn) + self._deltas(conn),
+        }
 
     def apply_pending(self, limit: int = APPLY_BATCH) -> dict[str, int]:
         with self._engine.connect() as conn:
@@ -363,6 +431,13 @@ class UsageDaysPgRepository:
                 if getattr(exc.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
                     raise
                 return {"busy": 1}
+
+    def drain_pending(self, seconds: float = DRAIN_SECONDS) -> dict[str, int]:
+        deadline = time.monotonic() + seconds
+        while True:
+            result = self.apply_pending()
+            if result.get("busy") or result["left"] == 0 or time.monotonic() >= deadline:
+                return result
 
     @staticmethod
     def _state(conn: Connection, family: str) -> tuple[bool, str | None]:
@@ -397,7 +472,7 @@ class UsageDaysPgRepository:
     def ready(self, family: str) -> bool:
         with self._engine.connect() as conn:
             complete, _cursor = self._state(conn, family)
-            return complete and self._pending(conn, _MARK_KINDS[family]) < BACKLOG_LIMIT
+            return complete and self._backlog(conn, family) < BACKLOG_LIMIT
 
     def mark_incomplete(self, family: str) -> None:
         if family not in FAMILIES:
@@ -431,15 +506,10 @@ class UsageDaysPgRepository:
         self._store_rows(conn, [r[0] for r in slice_ if r[1]])
         return _FILLING + last
 
-    def _fill_days(self, conn: Connection, family: str, cursor: str | None) -> str:
-        if family == "sessions":
-            tables: tuple[str, ...] = ("usage_session_days",)
-            source, column, rebuild = "usage_session_summary", "started_at", self._rebuild_session_days
-        else:
-            tables = ("usage_event_days", "usage_event_skill_days")
-            source, column, rebuild = "usage_events", "occurred_at", self._rebuild_event_days
+    def _fill_days(self, conn: Connection, cursor: str | None) -> str:
+        source, column = "usage_session_summary", "started_at"
         if cursor is None:
-            conn.execute(sa.text(f"TRUNCATE {', '.join(tables)}"))
+            conn.execute(sa.text("TRUNCATE usage_session_days"))
             return _FILLING
         done = cursor[len(_FILLING) :]
         if done:
@@ -452,10 +522,26 @@ class UsageDaysPgRepository:
         if newest is None:
             return _COMPARE
         day = newest.astimezone(UTC).date()
-        rebuild(conn, [day])
+        self._rebuild_session_days(conn, [day])
         return _FILLING + day.isoformat()
 
+    def _fill_events(self) -> dict:
+        with self._engine.begin() as conn:
+            self._lock(conn)
+            complete, cursor = self._state(conn, "events")
+            if complete or cursor == _COMPARE:
+                return {"done": True, "steps": 0}
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = '{COMPARE_TIMEOUT}'"))
+            conn.execute(sa.text("SET LOCAL jit = off"))
+            conn.execute(sa.text("DELETE FROM usage_event_counts"))
+            conn.execute(sa.text("DELETE FROM usage_skill_event_counts"))
+            conn.execute(sa.text(_FILL_EVENTS))
+            self._set_state(conn, "events", False, _COMPARE)
+        return {"done": True, "steps": 1}
+
     def _fill(self, family: str, deadline: float) -> dict:
+        if family == "events":
+            return self._fill_events()
         steps = 0
         while True:
             with self._engine.begin() as conn:
@@ -468,7 +554,7 @@ class UsageDaysPgRepository:
                 if family == "activity":
                     cursor = self._fill_activity(conn, cursor)
                 else:
-                    cursor = self._fill_days(conn, family, cursor)
+                    cursor = self._fill_days(conn, cursor)
                 self._set_state(conn, family, False, cursor)
             steps += 1
             if cursor == _COMPARE:
@@ -479,7 +565,7 @@ class UsageDaysPgRepository:
     def backfill_step(self, budget_seconds: float = 20.0) -> dict:
         with self._engine.connect() as conn:
             states = {family: self._state(conn, family) for family in FAMILIES}
-            backlog = {family: self._pending(conn, _MARK_KINDS[family]) for family in FAMILIES}
+            backlog = {family: self._backlog(conn, family) for family in FAMILIES}
         today = _today()
         failed_today = _FAILED + today.isoformat()
         waiting = [f for f in FAMILIES if not states[f][0] and states[f][1] == _COMPARE]
@@ -488,6 +574,7 @@ class UsageDaysPgRepository:
             if backlog[family] >= BACKLOG_LIMIT:
                 compared[family] = "backlog"
                 continue
+            self.drain_pending()
             differences = self.compare(family, until=today - timedelta(days=1))
             with self._engine.begin() as conn:
                 self._lock(conn)
@@ -643,7 +730,7 @@ class UsageDaysPgRepository:
             {"d": since_day},
         ).one()
         skills = conn.execute(
-            sa.text("SELECT COUNT(DISTINCT skill_name) FROM usage_event_skill_days WHERE day >= :d"),
+            sa.text(f"SELECT COUNT(DISTINCT skill_name) FROM ({_skills_now('day >= :d')}) s"),
             {"d": since_day},
         ).scalar()
         return {
@@ -711,8 +798,7 @@ class UsageDaysPgRepository:
     def _adoption_events_series(conn: Connection, start_date: date) -> dict[date, dict]:
         rows = conn.execute(
             sa.text(
-                "SELECT day, COUNT(*), SUM(skill_events) FROM usage_event_days WHERE day >= :sd "
-                "GROUP BY day ORDER BY day"
+                f"SELECT day, COUNT(*), SUM(skill_events) FROM ({_events_now('day >= :sd')}) e GROUP BY day ORDER BY day"
             ),
             {"sd": start_date},
         ).fetchall()
@@ -881,34 +967,30 @@ class UsageDaysPgRepository:
         return out
 
     def _compare_events(self, conn: Connection, today_path: UsagePgRepository, w: _Window) -> list[str]:
-        pending = {m[2] for m in w.marks if m[0] == "event_day"}
         since_day = w.since.date()
         last = w.until or _today() + timedelta(days=36500)
         out = _differ(
             f"{w.label} series",
-            {d: v for d, v in today_path.adoption_events_series(since_day).items() if d not in pending and d <= last},
-            {d: v for d, v in self._adoption_events_series(conn, since_day).items() if d not in pending and d <= last},
+            {d: v for d, v in today_path.adoption_events_series(since_day).items() if d <= last},
+            {d: v for d, v in self._adoption_events_series(conn, since_day).items() if d <= last},
         )
         source_sql = _EVENTS_SINCE + ("" if w.until is None else " AND occurred_at < :until_end")
-        for name, select, table, columns in (
-            ("people", _EVENT_DAY_SELECT, "usage_event_days", "day, who, events, skill_events"),
-            ("skills", _EVENT_SKILL_DAY_SELECT, "usage_event_skill_days", "day, skill_name, events"),
+        in_window = "day >= :d AND day <= :u"
+        for name, select, stored_sql in (
+            ("people", _EVENT_DAY_SELECT, _events_now(in_window)),
+            ("skills", _EVENT_SKILL_DAY_SELECT, _skills_now(in_window)),
         ):
             source = conn.execute(
                 sa.text(select.format(source=source_sql)), {"since": w.since, "until_end": _until_end(last)}
             ).fetchall()
-            stored = conn.execute(
-                sa.text(f"SELECT {columns} FROM {table} WHERE day >= :d AND day <= :u"), {"d": since_day, "u": last}
-            ).fetchall()
-            keys = {(r[0], r[1]) for r in (*source, *stored)}
-            w.seen.update((f"event {name}", *k) for k in keys)
-            w.skipped.update((f"event {name}", *k) for k in keys if k[0] in pending)
+            stored = conn.execute(sa.text(stored_sql), {"d": since_day, "u": last}).fetchall()
+            w.seen.update((f"event {name}", r[0], r[1]) for r in (*source, *stored))
             out += _differ(
                 f"{w.label} {name}",
-                {(r[0], r[1]): tuple(int(v) for v in r[2:]) for r in source if r[0] not in pending},
-                {(r[0], r[1]): tuple(int(v) for v in r[2:]) for r in stored if r[0] not in pending},
+                {(r[0], r[1]): tuple(int(v) for v in r[2:]) for r in source},
+                {(r[0], r[1]): tuple(int(v) for v in r[2:]) for r in stored},
             )
-        if w.until is None and not {d for d in pending if d >= since_day}:
+        if w.until is None:
             out += _differ(
                 f"{w.label} distinct skills",
                 {"distinct_skills": today_path.adoption_kpis(w.since)["distinct_skills"]},

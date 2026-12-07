@@ -1420,13 +1420,26 @@ async def agent_credential_refused(source: dict[str, Any], agent_id: str | None,
     return await asyncio.to_thread(_agent_credential_sent, source, agent_id)
 
 
+def _brand() -> str:
+    from app.instance_config import get_instance_brand_short
+
+    return get_instance_brand_short()
+
+
+def _brand_article() -> str:
+    from app.instance_config import with_brand
+
+    return with_brand("an {brand}")
+
+
 def _failure_reason(diag: Any, source: dict[str, Any], owner_view: bool = True) -> str:
     detail = f": {diag.message}" if diag.message else ""
     outcome = diag.outcome
     if diag.credential_unavailable:
+        brand = _brand()
         return (
-            f"Agnes could not load the credential for this source right now ({diag.error_class}). "
-            "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
+            f"{brand} could not load the credential for this source right now ({diag.error_class}). "
+            f"This is a temporary problem in {brand}, not with your sign-in; try again shortly."
         )
     if diag.agent_credential:
         return (
@@ -1436,7 +1449,7 @@ def _failure_reason(diag: Any, source: dict[str, Any], owner_view: bool = True) 
     if diag.personal_credential and diag.fresh_credential_refused:
         return (
             f"the source refused a sign-in it issued moments ago (HTTP {diag.http_status}), "
-            "so reconnecting will not fix it. Ask an Agnes admin to check this source."
+            f"so reconnecting will not fix it. Ask {_brand_article()} admin to check this source."
         )
     if diag.personal_credential:
         return (
@@ -1474,7 +1487,9 @@ def connection_error_text(
     quoted = _quoted(label)
     text = f"Connection to MCP source {quoted} failed: {_failure_reason(diag, source, owner_view)}"
     if not diag.personal_credential and not diag.credential_unavailable:
-        text += f" This is a problem with the {quoted} connection in Agnes, not with the service its tools work with."
+        text += (
+            f" This is a problem with the {quoted} connection in {_brand()}, not with the service its tools work with."
+        )
         known, ok_at = last_ok
         if known:
             text += f" Last successful call: {ok_at.astimezone(timezone.utc).isoformat() if ok_at else 'never'}."

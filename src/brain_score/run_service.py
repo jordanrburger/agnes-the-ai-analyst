@@ -134,6 +134,7 @@ def start_run(
     budget_usd: Decimal | None,
     idempotency_key: str | None,
     persona_ids: list[str] | None,
+    story_mode: str | None = None,
 ) -> tuple[int, dict]:
     found = _set_or_404(set_id)
     repo = brain_score_repo()
@@ -144,7 +145,7 @@ def start_run(
     if found["archived_at"] is not None:
         raise BrainScoreRefusal(409, "set_archived", "This set is archived. Unarchive it to run it.")
     chosen = _checked_personas(set_id, persona_ids)
-    plan = planning.build_plan(set_id, caller_user_id=user["id"], persona_ids=chosen)
+    plan = planning.build_plan(set_id, caller_user_id=user["id"], persona_ids=chosen, story_mode=story_mode)
     if not plan.slots:
         raise _nothing_to_run(plan)
     if len(plan.slots) > planning.MAX_ANSWERS_PER_RUN:
@@ -154,6 +155,8 @@ def start_run(
             f"A run asks at most {planning.MAX_ANSWERS_PER_RUN} answers; this one would ask {len(plan.slots)}. "
             "Choose fewer people or questions.",
         )
+    if story_mode is not None and plan.story is None:
+        raise BrainScoreRefusal(409, "no_story", "This set has no story to record or play live.")
     if plan.story_blocked:
         reasons = " ".join(str(b["reason"]) for b in plan.story_blocked)
         raise BrainScoreRefusal(
@@ -183,7 +186,13 @@ def start_run(
             "budget_usd": _usd(budget),
             "blocked_personas": plan.blocked_personas,
             **(
-                {"story": {"chats": story_chats(plan.story), "estimate_usd": _usd(story_estimate_usd(plan.story))}}
+                {
+                    "story": {
+                        "chats": story_chats(plan.story),
+                        "estimate_usd": _usd(story_estimate_usd(plan.story)),
+                        "mode": plan.story["mode"],
+                    }
+                }
                 if plan.story
                 else {}
             ),
@@ -420,7 +429,7 @@ def run_detail(run_id: str) -> dict:
         "grid": grid,
         "questions": _run_questions(run, plan, attempts),
         "personas": _run_personas(run, plan, attempts),
-        **({"story": story_summary(run_id)} if plan.story else {}),
+        **({"story": story_summary(run_id, plan.story.get("mode"))} if plan.story else {}),
     }
 
 

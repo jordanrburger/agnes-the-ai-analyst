@@ -217,7 +217,15 @@ shadow in place of the real item; a read of a table in `SHADOWED_TABLES` that
 can return real rows must use them (both guards check it). Each loop step's decision is an
 `agnes.brain.step` span (`@brain_step(step, describe)`,
 `src/observability/brain_step.py`); a new step gets the decorator and a
-describer that reads its own return value.
+describer that reads its own return value. A story's
+model calls go through the providers' `extract_json`, which `@taped`
+(`connectors/llm/tape.py`) hands to a bound tape: `src/brain_score/recording.py`
+records them, or replays them keyed by purpose and a request digest with ids
+and timestamps masked, remapping the run's own ids into the answer. A replay
+builds each story chat's conversation record at the clock the recording kept
+(`clocks`), so dates a prompt states match and recorded answers stay right;
+never mask or shift a date instead. A Brain step that
+calls a model another way is not recorded, so route it through `extract_json`.
 
 **Copies from another instance.** An Instance mirror target holds rows copied
 from a source instance (`src/instance_mirror/`,

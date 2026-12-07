@@ -16,6 +16,7 @@ import {
   type ReportIntent,
   type ReportTarget,
 } from './report'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 
 const NOTE_MAX = 2000
 const NOTE_ID = 'knowledge-report-note'
@@ -166,7 +167,7 @@ export function ReportOrAskDialog({
         items={areas.data ?? []}
         value={(areas.data ?? []).find((a) => a.value === areaId) ?? null}
         allowClear={false}
-        filter={(option, query) => option.label.toLowerCase().includes(query.toLowerCase())}
+        filter={(option, query) => matchesAllTerms(option.label, query)}
         itemToStringLabel={(option) => option.label}
         isItemEqualToValue={(a, b) => a.value === b.value}
         onValueChange={(next) => setAreaId(next ? next.value : null)}

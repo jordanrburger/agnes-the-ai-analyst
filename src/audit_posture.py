@@ -1181,6 +1181,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/ontology/drafts/{draft_id}/propose": "ontology_draft.propose",
     "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept": "ontology_draft.suggestion_accept",
     "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": "ontology_draft.suggestion_dismiss",
+    "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/restore": "ontology_draft.suggestion_restore",
     "POST /api/admin/ontology/drafts/{draft_id}/save": "ontology_draft.save",
     "POST /api/admin/ontology/dry-run": "ontology_draft.dry_run",
     "PUT /api/admin/ontology/drafts/{draft_id}": "ontology_draft.update",
@@ -2921,6 +2922,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/catalog": "catalog.list",
     # -- app.api.v2_marketplace --
     "GET /api/v2/marketplace/skills": "exempt:ui_support",
+    "GET /api/v2/marketplace/native-skill": "exempt:ui_support",
     "GET /api/v2/marketplace/skill": "marketplace.skill.read",
     # -- app.api.v2_sample --
     "GET /api/v2/sample/{table_id}": "catalog.sample",

@@ -82,7 +82,11 @@ The review lasts across {{ brand }} upgrades.
   `agnes`, has query, snapshots and pull. Codex starts it for you.
 - **Skills and plugins.** The skills in your workspace, and the plugins in your
   stack, load in a new Codex session. Plugin sub-agents are not available in
-  Codex.
+  Codex. When Codex cannot read a plugin's manifest, the rest of your plugins
+  still install, `agnes update` names that plugin as refused by Codex with
+  Codex's reason, and `agnes global status` lists it as missing. Updating Codex
+  fixes most of these; otherwise ask the plugin's author to fix its
+  `plugin.json`.
 - **Session upload.** Your Codex sessions in the workspace are uploaded when a
   session ends, like Claude Code sessions.
 

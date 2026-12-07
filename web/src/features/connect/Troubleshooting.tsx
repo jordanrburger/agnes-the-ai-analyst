@@ -74,7 +74,11 @@ export function TroubleList({ items }: { items: TroubleItem[] }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">Having trouble?</h3>
-      <CollapsibleList label="Having trouble?" items={items} />
+      <CollapsibleList
+        search={{ bounded: 'At most four help topics, fixed in code.' }}
+        label="Having trouble?"
+        items={items}
+      />
     </div>
   )
 }

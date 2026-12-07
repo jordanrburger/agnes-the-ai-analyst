@@ -421,6 +421,7 @@ class ReadScope:
     def prepare_source_anchors(self) -> None:
         if self._anchor_reads.exist:
             _ = self._audience_context
+            _ = self._readable_managed_collections
 
     def anchor_evidence_readable(self, corpus_id: str, corpus_file_id: str) -> bool:
         reads = self._anchor_reads
@@ -1125,7 +1126,30 @@ class ReadScope:
             "SELECT c.id FROM unnest(CAST(:rs_candidates AS text[])) AS c(id) "
             "WHERE NOT EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin = 'sharepoint')"
         )
-        return sorted(row[0] for row in self._execute(query, {"rs_candidates": sorted(readable)}))
+        rows = self._execute(query, {"rs_candidates": sorted(readable)})
+        return sorted(row[0] for row in rows if row[0] not in self._readable_managed_collections)
+
+    @cached_property
+    def _readable_managed_collections(self) -> frozenset[str]:
+        readable = self.accessible_collection_ids
+        if not self.managed_documents or not readable:
+            return frozenset()
+        query = sa.text(
+            "SELECT collection_id FROM document_source_collections WHERE collection_id = ANY(:rs_candidates)"
+        )
+        return frozenset(row[0] for row in self._execute(query, {"rs_candidates": sorted(readable)}))
+
+    def _managed_alias_files(self, alias: str) -> Sql | None:
+        managed = self._readable_managed_collections
+        if not managed:
+            return None
+        rule = self.file_visible("sf")
+        return Sql(
+            "EXISTS (SELECT 1 FROM node_alias_file_sources s JOIN corpus_files sf ON sf.id = s.corpus_file_id "
+            f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
+            f" AND sf.corpus_id = ANY(:rs_alias_managed) AND {rule.text})",
+            {"rs_alias_managed": sorted(managed), **rule.params},
+        )
 
     def _anchor_alias_arm(self, alias: str) -> Sql | None:
         reads = self._anchor_reads
@@ -1227,13 +1251,13 @@ class ReadScope:
                 if self._anchor_reads.every_kind_all:
                     return _TRUE
                 return self._admin_alias_visible(alias, revealed_expr)
-            admitted = f" OR {arm.text}" if arm else ""
+            extras = [part for part in (self._managed_alias_files(alias), arm) if part]
             return Sql(
                 f"({self._alias_revealed(alias, revealed_expr)} OR EXISTS ("
                 "SELECT 1 FROM node_alias_sources s "
-                f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key AND s.corpus_id = ANY(:rs_readable)"
-                f"){admitted})",
-                {"rs_readable": sorted(readable), **(arm.params if arm else {})},
+                f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
+                f" AND s.corpus_id = ANY(:rs_alias_unmanaged)){''.join(f' OR {part.text}' for part in extras)})",
+                {"rs_alias_unmanaged": sorted(readable - self._readable_managed_collections), **merge_params(*extras)},
             )
         collection = self._collection_clause("sf.corpus_id")
         file_rule = self.file_visible("sf")
