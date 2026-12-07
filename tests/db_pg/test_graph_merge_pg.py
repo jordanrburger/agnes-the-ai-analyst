@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
@@ -458,6 +459,17 @@ def test_a_retained_quote_leaves_with_its_document(pg_env, graph, merges):
         assert conn.execute(sa.text("SELECT COUNT(*) FROM graph_merge_retained_claims")).scalar() == 0
 
 
+def _name_joining_off():
+    from app.switches import switch_value
+
+    return patch(
+        "app.switches.switch_value",
+        side_effect=lambda name: (
+            False if name in {"graph_write_time_resolution", "graph_auto_reconcile"} else switch_value(name)
+        ),
+    )
+
+
 def test_undo_after_a_re_extraction_does_not_bring_back_the_old_quote(pg_env, graph, merges):
     from tests.db_pg.test_graph_ingest_pg import _node as _ingest_node
     from tests.db_pg.test_graph_ingest_pg import _seed_ready_doc
@@ -466,12 +478,13 @@ def test_undo_after_a_re_extraction_does_not_bring_back_the_old_quote(pg_env, gr
     old_quote = "Northwind Trading signed the deal."
     new_quote = "Northwind Trading renewed in spring."
     doc = _seed_ready_doc(pg_env, text=f"{old_quote} {new_quote}")
-    graph.ingest_batch(
-        nodes=[
-            _ingest_node("client:northwind-trading", doc, old_quote),
-            _ingest_node("client:northwind-trading-co", doc, old_quote),
-        ]
-    )
+    with _name_joining_off():
+        graph.ingest_batch(
+            nodes=[
+                _ingest_node("client:northwind-trading", doc, old_quote),
+                _ingest_node("client:northwind-trading-co", doc, old_quote),
+            ]
+        )
     with pg_env.connect() as conn:
         owners = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM node_aliases")).all())
     canonical = owners["client:northwind-trading"]
