@@ -338,6 +338,18 @@ class MemoryItemsPgRepository:
         )
         return shadow
 
+    def shadowed_ids(self, *, reader: MemoryReader) -> frozenset[str]:
+        reader.require_organisation()
+        run = current_test_run()
+        if run is None:
+            return frozenset()
+        items = self._items
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.select(items.c.shadow_of).where(items.c.test_run_id == run, items.c.shadow_of.is_not(None))
+            )
+            return frozenset(str(row.shadow_of) for row in rows)
+
     def lock_items(self, item_ids: Sequence[str], *, conn: Connection) -> dict[str, str]:
         wanted = sorted(set(item_ids))
         if not wanted:

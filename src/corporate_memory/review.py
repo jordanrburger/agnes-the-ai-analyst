@@ -448,8 +448,9 @@ def decide(
         if proposal["status"] not in OPEN_STATUSES:
             raise ReviewError("proposal_not_open", 409)
         kind = proposal.get("target_kind") or TARGET_KIND_MEMORY
-        if kind == TARGET_KIND_MEMORY:
+        if kind == TARGET_KIND_MEMORY and decision == "approve":
             proposal = _onto_shadows(conn, proposal)
+            original = proposal["payload"] or {}
         if kind == annotation_review.TARGET_KIND:
             semantic = _decide_semantic(
                 conn,
