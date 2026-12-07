@@ -585,8 +585,12 @@ rest seeded by the head SHA, up to 30% of the recorded runtime. An
 unclassifiable diff or unreadable `.test_durations` runs the smoke set in one
 `test-shard` and one `test-pg`. A selection under the cap, the docs lane, a
 draft's light lane, the `guards` job, merge-queue entries and pushes are not
-affected. The `full-ci` label still runs the full suite on the pull request; an
-ejection retest that could not be planned no longer does. The `decide` step
+affected. Two things still run the full suite on the pull request: the
+`full-ci` label, and an ejection retest whose files cannot all run (it could
+not be planned, or the files the merge queue left failed or unfinished do not
+fit under the cap). Those files are never sampled out, because
+`ejection-retest` and `scripts/ci/queue_reentry_guard.py` read a green run as
+proof that they ran. The `decide` step
 summary has a `Pull-request rule` line with the rule that applied and what was
 left for the merge queue.
 

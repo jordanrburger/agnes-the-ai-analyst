@@ -964,24 +964,50 @@ def test_a_full_suite_trigger_runs_what_the_selector_chose_for_the_rest_of_the_d
 
 
 def test_a_selection_over_the_cap_is_cut_to_the_smoke_set_the_changed_tests_and_a_seeded_sample(
-    repo: Path, impacted_base: str
+    repo: Path, impacted_base: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    everything = ["tests/test_unrelated.py", "tests/db_pg/test_other_pg.py"]
+    monkeypatch.setattr(ci_scope, "PR_SELECTION_CAP", 0.12)
+    monkeypatch.setattr(ci_scope, "SAMPLE_TIME_SHARE", 0.11)
+    named = {"tests/test_orders.py", "tests/db_pg/test_orders_pg.py"}
     head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
-    uncapped = plan(repo, impacted_base, head, impacted=True, main_shards=4, pg_shards=4, also=everything)
-    assert _share(repo, uncapped.tests) > PR_SELECTION_CAP
-    result = _queue_only(repo, impacted_base, head, also=everything)
+    uncapped = _plan(repo, impacted_base, head)
+    assert named <= set(uncapped.tests) and _share(repo, uncapped.tests) > 0.12
+    result = _queue_only(repo, impacted_base, head)
+    assert result.scope == IMPACTED and result.rule
+    assert set(REPO_WIDE_GATES) <= set(result.tests)
+    assert len(named & set(result.tests)) == 1
+    assert _share(repo, result.tests) <= 0.12
+    assert result.tests == _queue_only(repo, impacted_base, head).tests
+    edited = _commit(repo, {"tests/test_orders.py": "from src.orders import total  # noqa\n"}, "edit the test")
+    kept = _queue_only(repo, impacted_base, edited)
+    assert named & set(kept.tests) == {"tests/test_orders.py"}
+    assert _share(repo, kept.tests) <= 0.12
+
+
+def test_the_files_the_merge_queue_left_failed_always_run_or_the_full_suite_does(
+    repo: Path, impacted_base: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    monkeypatch.setattr(ci_scope, "PR_SELECTION_CAP", 0.5)
+    sampled = _queue_only(repo, impacted_base, head, also=["tests/test_unrelated.py"])
+    assert sampled.scope == IMPACTED and "tests/test_unrelated.py" in sampled.tests
+    assert _share(repo, sampled.tests) <= 0.5
+    too_many = _queue_only(repo, impacted_base, head, also=["tests/test_unrelated.py", "tests/db_pg/test_other_pg.py"])
+    assert (too_many.scope, too_many.main_groups, too_many.pg_groups) == (FULL, [1, 2, 3, 4], [1, 2, 3, 4])
+    unsized = _commit(repo, {".test_durations": "not json"}, "broken durations")
+    unknown = _queue_only(repo, impacted_base, unsized, also=["tests/test_unrelated.py"])
+    assert (unknown.scope, unknown.main_groups) == (FULL, [1, 2, 3, 4])
+
+
+def test_a_full_suite_trigger_beside_a_hot_function_keeps_the_functions_tests(
+    repo: Path, coverage_base: tuple[str, Path]
+) -> None:
+    base, map_path = coverage_base
+    change = {"uv.lock": "x\n", "src/report.py": COVERAGE_SOURCE.replace("sum(rows)", "sum(rows) + 1")}
+    head = _commit(repo, change, "lock and total")
+    result = _queue_only(repo, base, head, selector="coverage", coverage_map=map_path, sample_hot_scopes=True)
     assert result.scope == IMPACTED
-    assert set(REPO_WIDE_GATES) | {"tests/test_orders.py"} <= set(result.tests)
-    assert not set(everything) & set(result.tests)
-    assert _share(repo, result.tests) <= ci_scope.SAMPLE_TIME_SHARE
-    assert len(result.main_groups) < 4 and len(result.pg_groups) < 4
-    assert result.tests == _queue_only(repo, impacted_base, head, also=everything).tests
-    assert result.rule and len(result.tests) < len(uncapped.tests)
-    edited = _commit(repo, {"tests/test_unrelated.py": 'NAME = "changed"\n'}, "edit a slow test")
-    kept = _queue_only(repo, impacted_base, edited, also=everything)
-    assert "tests/test_unrelated.py" in kept.tests and "tests/db_pg/test_other_pg.py" not in kept.tests
-    assert _share(repo, kept.tests) <= PR_SELECTION_CAP
+    assert any(entry.startswith("tests/test_report.py") for entry in result.tests)
 
 
 def test_a_selection_under_the_cap_is_the_same_with_and_without_the_full_suite_on_pull_requests(

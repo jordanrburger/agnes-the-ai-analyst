@@ -432,7 +432,12 @@ def fit_argument_limit(tests: list[str], limit: int) -> list[str] | None:
 
 
 def coverage_scope(
-    repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None, sample_hot_scopes: bool = False
+    repo_dir: Path,
+    base_sha: str,
+    head_sha: str,
+    map_path: Path | None,
+    sample_hot_scopes: bool = False,
+    finish_selection: bool = False,
 ) -> tuple[str, list[str], str]:
     from scripts.ci.coverage_map import load_map
     from scripts.ci.coverage_select import Repo, Selector
@@ -448,7 +453,8 @@ def coverage_scope(
         except (OSError, ValueError, EOFError) as error:
             note = f"coverage map unusable ({error}), rule layer only"
     try:
-        selection = Selector(Repo(repo_dir, base_sha, head_sha), coverage_map, sample_hot_scopes).run()
+        repo = Repo(repo_dir, base_sha, head_sha)
+        selection = Selector(repo, coverage_map, sample_hot_scopes, finish_selection).run()
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         return FULL, [], f"coverage selection failed: {error}"
     if selection.full:
@@ -535,6 +541,7 @@ def decide(
     coverage_map: Path | None = None,
     sample_hot_scopes: bool = False,
     markdown_reads: Path | None = None,
+    finish_selection: bool = False,
 ) -> tuple[str, list[str], str]:
     for sha in (base_sha, head_sha):
         if not _SHA_PATTERN.match(sha):
@@ -549,7 +556,7 @@ def decide(
         return FULL, [], "empty diff"
     code = [path for path in changed if not is_markdown_only_path(path)]
     if code and impacted and selector == COVERAGE:
-        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map, sample_hot_scopes)
+        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map, sample_hot_scopes, finish_selection)
     if code and impacted:
         return impacted_scope(repo_dir, changed, code, head_sha)
     if code:
@@ -560,7 +567,7 @@ def decide(
     except (RuntimeError, SyntaxError, UnicodeDecodeError) as error:
         return FULL, [], f"test selection failed: {error}"
     if consumer and impacted and selector == COVERAGE:
-        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map, sample_hot_scopes)
+        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map, sample_hot_scopes, finish_selection)
     if consumer and impacted:
         return impacted_scope(repo_dir, changed, changed, head_sha)
     if consumer:
@@ -624,12 +631,15 @@ def seeded_sample(
 
 
 def queue_only_lane(
-    repo_dir: Path, base_sha: str, head_sha: str, scope: str, tests: list[str], reason: str
-) -> tuple[list[str], str, str]:
+    repo_dir: Path, base_sha: str, head_sha: str, scope: str, tests: list[str], retest: list[str], reason: str
+) -> tuple[list[str], str, str] | None:
     smoke = sorted(smoke_tests(repo_dir))
     edited = _edited_tests(repo_dir, base_sha, head_sha)
-    selected = sorted({*tests, *smoke, *edited})
+    selected = sorted({*tests, *retest, *smoke, *edited})
     durations = _recorded_durations(repo_dir)
+    required = _within_cap(sorted({*smoke, *retest}), durations) if durations else None
+    if retest and required is None:
+        return None
     share = selection_share(durations, selected)
     asked = (
         "the full suite was asked for" if scope == FULL else f"the selection is ~{share:.0%} of the recorded runtime"
@@ -655,7 +665,8 @@ def queue_only_lane(
                 "and the merge queue runs the full suite"
             ),
         )
-    kept = _within_cap(sorted({*smoke, *edited}), durations) or smoke
+    required = required or smoke
+    kept = _within_cap(sorted({*required, *edited}), durations) or required
     rest = sorted(set(selected) - set(kept))
     sample = sorted({*kept, *seeded_sample(repo_dir, kept, rest, head_sha, durations)})
     sampled = _within_cap(sample, durations) or kept
@@ -807,6 +818,7 @@ def plan(
         coverage_map=coverage_map,
         sample_hot_scopes=sample_hot_scopes,
         markdown_reads=markdown_reads,
+        finish_selection=queue_only,
     )
     extra = sorted(set(also) - set(tests))
     if extra and scope in (IMPACTED, DOCS, SAMPLE):
@@ -814,8 +826,16 @@ def plan(
         reason = f"{reason}; plus {len(extra)} test files the merge queue left failed or unfinished"
     rule = ""
     if queue_only and scope != DOCS:
-        tests, reason, rule = queue_only_lane(repo_dir, base_sha, head_sha, scope, [*tests, *also], reason)
-        scope = SAMPLE if scope == SAMPLE else IMPACTED
+        lane_plan = queue_only_lane(repo_dir, base_sha, head_sha, scope, tests, also, reason)
+        if lane_plan is None:
+            scope, tests = FULL, []
+            reason = (
+                f"{reason}; the {len(also)} test files the merge queue left failed or unfinished "
+                f"cannot all run under the {PR_SELECTION_CAP:.0%} pull-request cap, so the full suite runs"
+            )
+        else:
+            tests, reason, rule = lane_plan
+            scope = SAMPLE if scope == SAMPLE else IMPACTED
     if scope in (IMPACTED, SAMPLE):
         fitted = fit_argument_limit(tests, TESTS_ARG_MAX_BYTES)
         if fitted is None:

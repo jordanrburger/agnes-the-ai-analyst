@@ -191,6 +191,23 @@ def pack(weights: dict[str, float], splits: int) -> list[list[str]]:
     return [sorted(shard) for shard in shards]
 
 
+def read_durations(path: Path) -> dict[str, float]:
+    try:
+        durations = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        durations = None
+        problem = str(error)
+    else:
+        problem = "not a JSON object"
+    if isinstance(durations, dict):
+        return durations
+    print(
+        f"::warning title=Shard weights::{path} is unreadable ({problem}); every test file weighs the same",
+        file=sys.stderr,
+    )
+    return {}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--splits", type=int, required=True)
@@ -203,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= args.group <= args.splits:
         parser.error(f"--group must be within 1..{args.splits}")
 
-    durations = json.loads(Path(args.durations).read_text())
+    durations = read_durations(Path(args.durations))
     weights = weights_for(args.roots, args.ignore, durations)
     if args.only is not None:
         weights = select_units(weights, Path(args.only).read_text().split(), durations)

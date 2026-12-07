@@ -116,7 +116,7 @@ jobs:
         run: |
           python3 -c "import scripts.ci.ejection_retest"
           if ! python3 -m scripts.ci.ejection_retest --repo "$GITHUB_REPOSITORY" --pr "$PR" --out "$RUNNER_TEMP/retest.txt" > "$RUNNER_TEMP/retest-plan.txt"; then
-            echo "::warning title=Ejection retest::could not plan the re-run; this PR runs the full suite unless PR_FULL_SUITE=queue-only leaves it to the merge queue"
+            echo "::warning title=Ejection retest::could not plan the re-run; this PR runs the full suite"
             : > "$RUNNER_TEMP/retest.txt"
             printf 'ejected=true\nretest_full=true\nretest_count=0\n' > "$RUNNER_TEMP/retest-plan.txt"
           fi
@@ -198,7 +198,7 @@ jobs:
           MQ_BASE: ${{ github.event.merge_group.base_sha }}
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
           DRAFT: ${{ github.event.pull_request.draft }}
-          FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || (steps.retest.outputs.retest_full == 'true' && vars.PR_FULL_SUITE != 'queue-only') }}
+          FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || steps.retest.outputs.retest_full == 'true' }}
           MQ_SCOPE: ${{ vars.MERGE_QUEUE_SCOPE }}
           CQ_PLUS_PERCENT: ${{ vars.MERGE_QUEUE_CQ_PLUS_PERCENT || '10' }}
           MAIN_SHARDS: "10"
@@ -250,7 +250,7 @@ jobs:
             echo "### Test selection"
             sed -n 's/^# selector: \(.*\)$/- Selector: \1/p; s/^# selection: \(.*\)$/- Selection: \1/p; s/^# reason: \(.*\)$/- Reason: \1/p; s/^# pull-request rule: \(.*\)$/- Pull-request rule (`PR_FULL_SUITE=queue-only`): \1/p' "$RUNNER_TEMP/ci_scope.txt"
             if [ "$EVENT" = pull_request ] && [ "$PR_FULL_SUITE" = queue-only ] && [ "$FULL_CI_LABEL" = true ]; then
-              echo '- Pull-request rule (`PR_FULL_SUITE=queue-only`): the `full-ci` label asks for the full suite on this pull request, so nothing is left for the merge queue alone'
+              echo '- Pull-request rule (`PR_FULL_SUITE=queue-only`): the `full-ci` label, or an ejection retest that could not be planned, asks for the full suite on this pull request, so nothing is left for the merge queue alone'
             fi
             if [ -z "$COVERAGE_MAP" ] && { { [ "$EVENT" = pull_request ] && [ "$PR_SELECTION" = coverage ]; } || { [ "$EVENT" = merge_group ] && [ "$MQ_SCOPE" = selected ]; }; }; then
               echo "- No coverage-map artifact was available: the coverage selector ran its rule layer only"

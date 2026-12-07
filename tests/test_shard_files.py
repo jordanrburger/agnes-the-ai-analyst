@@ -115,6 +115,13 @@ class TestCli:
             outputs.append(capsys.readouterr().out)
         assert sorted(outputs) == ["tests/test_a.py\n", "tests/test_b.py\n"]
 
+    def test_unreadable_durations_still_pack_every_file(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        _touch(tmp_path, "tests/test_a.py", "tests/test_b.py")
+        (tmp_path / "durations.json").write_text("not json")
+        assert main(["--splits", "1", "--group", "1", "--durations", "durations.json", "tests"]) == 0
+        assert capsys.readouterr().out == "tests/test_a.py\ntests/test_b.py\n"
+
     def test_only_restricts_the_shards_to_the_listed_files(self, tmp_path, monkeypatch, capsys):
         monkeypatch.chdir(tmp_path)
         _touch(tmp_path, "tests/test_a.py", "tests/test_b.py", "tests/test_c.py")
