@@ -139,7 +139,7 @@ jobs:
           echo "CI on the cut commit: $url" >> "$GITHUB_STEP_SUMMARY"
           deadline=$((SECONDS + RUN_VISIBLE_TIMEOUT_SECONDS))
           until state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.status) \(.conclusion) \(.head_sha)"' 2>"$RUNNER_TEMP/run-poll.err")"; do
-            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible ${RUN_VISIBLE_TIMEOUT_SECONDS}s after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible ${RUN_VISIBLE_TIMEOUT_SECONDS}s after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again; $CI_BRANCH is kept for it"; trap - EXIT; exit 1; }
             sleep "$RUN_VISIBLE_POLL_SECONDS"
           done
           read -r status conclusion head <<<"$state"
@@ -150,7 +150,7 @@ jobs:
               last_read=$SECONDS
               read -r status conclusion head <<<"$state"
             else
-              [ $((SECONDS - last_read)) -lt "$RUN_UNREADABLE_TIMEOUT_SECONDS" ] || { echo "::error::could not read run $run_id for ${RUN_UNREADABLE_TIMEOUT_SECONDS}s ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
+              [ $((SECONDS - last_read)) -lt "$RUN_UNREADABLE_TIMEOUT_SECONDS" ] || { echo "::error::could not read run $run_id for ${RUN_UNREADABLE_TIMEOUT_SECONDS}s ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again; $CI_BRANCH is kept for it"; trap - EXIT; exit 1; }
             fi
           done
           [ "$head" = "$CUT" ] || { echo "::error::CI run $run_id tested $head, not the cut commit $CUT"; exit 1; }
@@ -180,7 +180,7 @@ jobs:
           echo "tag-release: $url" >> "$GITHUB_STEP_SUMMARY"
           deadline=$((SECONDS + RUN_VISIBLE_TIMEOUT_SECONDS))
           until state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.status) \(.conclusion)"' 2>"$RUNNER_TEMP/run-poll.err")"; do
-            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible ${RUN_VISIBLE_TIMEOUT_SECONDS}s after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again, and if it publishes v${VERSION}, open the back-merge by hand"; exit 1; }
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible ${RUN_VISIBLE_TIMEOUT_SECONDS}s after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; wait for that run: if it succeeds, open the back-merge by hand, otherwise repair it as docs/RELEASING.md describes"; exit 1; }
             sleep "$RUN_VISIBLE_POLL_SECONDS"
           done
           read -r status conclusion <<<"$state"
@@ -191,7 +191,7 @@ jobs:
               last_read=$SECONDS
               read -r status conclusion <<<"$state"
             else
-              [ $((SECONDS - last_read)) -lt "$RUN_UNREADABLE_TIMEOUT_SECONDS" ] || { echo "::error::could not read run $run_id for ${RUN_UNREADABLE_TIMEOUT_SECONDS}s ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again, and if it publishes v${VERSION}, open the back-merge by hand"; exit 1; }
+              [ $((SECONDS - last_read)) -lt "$RUN_UNREADABLE_TIMEOUT_SECONDS" ] || { echo "::error::could not read run $run_id for ${RUN_UNREADABLE_TIMEOUT_SECONDS}s ($(cat "$RUNNER_TEMP/run-poll.err")): $url; wait for that run: if it succeeds, open the back-merge by hand, otherwise repair it as docs/RELEASING.md describes"; exit 1; }
             fi
           done
           [ "$conclusion" = success ] || { echo "::error::tag-release ended $conclusion: $url; repair it as docs/RELEASING.md describes, then open the back-merge by hand"; exit 1; }
