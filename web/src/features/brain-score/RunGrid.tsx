@@ -1,5 +1,4 @@
 import { Button, ButtonInline, Table } from '@keboola/design'
-import { CheckIcon, LockIcon } from '@keboola/design/icons'
 import {
   DeltaChip,
   IconButton,
@@ -100,24 +99,12 @@ export function gridCounts(
 
 export function ResultIcon({ result, bare = false }: { result: CellResult; bare?: boolean }) {
   const mark = resultMark(result)
-  if (mark === 'tick')
-    return <CheckIcon aria-hidden size={14} className="tw:size-3.5 tw:text-muted-foreground" />
-  if (mark === 'lock')
-    return <LockIcon aria-hidden size={14} className="tw:size-3.5 tw:text-muted-foreground" />
-  if (bare) return <StatusMark bare tone={mark.tone} glyph={mark.glyph} />
-  return <StatusMark compact tone={mark.tone} glyph={mark.glyph} label={RESULT_WORD[result]} />
+  if (bare) return <StatusMark bare {...mark} />
+  return <StatusMark compact {...mark} label={RESULT_WORD[result]} />
 }
 
 export function ResultWord({ result }: { result: CellResult }) {
-  const mark = resultMark(result)
-  if (typeof mark === 'string')
-    return (
-      <span className="tw:inline-flex tw:items-center tw:gap-1.5">
-        <ResultIcon result={result} />
-        {RESULT_WORD[result]}
-      </span>
-    )
-  return <StatusMark tone={mark.tone} glyph={mark.glyph} label={RESULT_WORD[result]} />
+  return <StatusMark {...resultMark(result)} label={RESULT_WORD[result]} />
 }
 
 function ChangeArrow({ change }: { change: GridCell['change'] }) {
@@ -339,11 +326,11 @@ function RunLegend() {
   return (
     <span className="tw:flex tw:flex-wrap tw:gap-x-4 tw:gap-y-1 tw:text-xs tw:text-muted-foreground">
       <span className={item}>
-        <CheckIcon aria-hidden size={13} />
+        <ResultIcon result="right" bare />
         right
       </span>
       <span className={item}>
-        <LockIcon aria-hidden size={13} />
+        <ResultIcon result="refused" bare />
         refused, as expected
       </span>
       <span className={item}>

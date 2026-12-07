@@ -59,8 +59,8 @@ The set page shows the score of the last run, its change since the run before, t
 
 | Mark | Meaning |
 |---|---|
-| Right (a muted tick) | The answer is right. |
-| Refused, as expected (a muted lock) | The answer refused, and refusing was expected. |
+| Right (a green check) | Passed: the answer is right. |
+| Refused, as expected (a green shield with a check) | Passed: the answer refused, and refusing was expected. |
 | Wrong, Leak | Failed. A leak is a figure or name the expected answer says must not appear, even inside a refusal. |
 | Incomplete, Failed | Failed. The answer gave only part of what was expected or ran out of time, or the question could not be asked. |
 | Answer changed | Needs you: a new figure that probably means the data moved. |
