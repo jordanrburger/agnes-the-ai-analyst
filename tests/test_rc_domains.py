@@ -154,6 +154,8 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         '"tests/remote/test_mix.py::test_[a b]": "domain:shared"',
         '"tests/remote/test_mix.py::test_[a]b]": "domain:shared"',
         '"tests/remote/test_mix.py::test_[a\\x07b]": "domain:shared"',
+        '"tests/remote/test_mix.py::test_[a\\x9bb]": "domain:shared"',
+        '"tests/remote/test_mix.py::test_[a\\u202eb]": "domain:shared"',
         '? [a, b]\n  : "domain:shared"',
     ],
 )

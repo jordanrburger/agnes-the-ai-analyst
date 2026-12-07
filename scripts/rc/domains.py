@@ -181,7 +181,7 @@ def _prefix_problem(prefix: str) -> str | None:
     if not all(PATH_SEGMENT.fullmatch(segment) for segment in segments):
         return "path segments must be plain names (no '', '.', '..' or backslash)"
     if name is not None:
-        if is_directory or not path.endswith(".py") or not TEST_NAME_PREFIX.fullmatch(name):
+        if is_directory or not path.endswith(".py") or not (TEST_NAME_PREFIX.fullmatch(name) and name.isprintable()):
             return f"a test prefix must be <file>.py{NODE_SEPARATOR}test_<name>, optionally followed by [<parameter>]"
         return None
     if not (is_directory or path.endswith(".py")):
