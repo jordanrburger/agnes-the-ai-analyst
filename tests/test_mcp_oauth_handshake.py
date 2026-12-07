@@ -2386,7 +2386,9 @@ def test_native_skills_at_the_authenticated_connector_url(seeded_app_fresh):
     notes.parent.mkdir()
     notes.write_bytes(b"Read the source passage first.\r\n")
     grant = _grant("analyst1", "native", "research")
-    release = native_skill_catalog.native_skill_release_for_admin("native", "research", "company-documents")
+    release = native_skill_catalog.native_skill_release_for_admin(
+        "native", "research", "company-documents", admin={"id": "admin1"}
+    )
     assert release is not None
     overlay = data_dir / "state" / "instance.yaml"
     overlay.parent.mkdir(exist_ok=True)

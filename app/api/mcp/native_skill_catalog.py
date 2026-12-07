@@ -254,12 +254,23 @@ def native_skill_release(principal: Any, identity: SkillIdentity) -> NativeSkill
     return next(_releases(entries, {identity}), None)
 
 
-def native_skill_release_for_admin(marketplace: str, plugin: str, name: str) -> NativeSkill | None:
+def native_skill_release_for_admin(marketplace: str, plugin: str, name: str, *, admin: dict) -> NativeSkill | None:
     if not (_COMPONENT.fullmatch(marketplace) and _COMPONENT.fullmatch(plugin) and _valid_name(name)):
         return None
     if marketplace == STORE_MARKETPLACE_ID:
+        from app.api.store import _entity_review_blocked, admin_reads_entity
+        from app.services.library_sharing import current_share_group_ids
+
         entity = store_entities_repo().get(plugin)
-        if entity is None or entity.get("visibility_status") != "approved":
+        if entity is None:
+            return None
+        visibility = entity.get("visibility_status")
+        if visibility != "approved" and not (
+            visibility == "hidden"
+            and admin_reads_entity(entity, admin)
+            and current_share_group_ids("store_entity", plugin)
+            and not _entity_review_blocked(entity)
+        ):
             return None
         entries = [{"source": "store", "entity_id": plugin, "plugin_dir": get_store_dir() / plugin / "plugin"}]
     else:

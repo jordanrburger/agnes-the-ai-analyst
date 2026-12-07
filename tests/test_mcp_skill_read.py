@@ -526,3 +526,85 @@ def test_native_skill_status_requires_stack_and_only_admin_gets_approval_key(env
     overlay.parent.mkdir(exist_ok=True)
     overlay.write_text(json.dumps({"mcp": {"native_skill_approvals": [admin["approval_key"]]}}))
     assert status(env["analyst_token"]) == {"state": "available", "version": admin["version"], "approval_key": None}
+
+
+def test_native_skill_approval_for_group_shared_store_skill(env):
+    from app.api.mcp.native_skill_catalog import resolve_native_skills
+    from app.utils import get_store_dir
+    from src.repositories import (
+        resource_grants_repo,
+        store_entities_repo,
+        store_submissions_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        user_store_installs_repo,
+    )
+
+    entity_id = uuid.uuid4().hex
+    name = "group-documents"
+    store_entities_repo().create(
+        id=entity_id,
+        owner_user_id="viewer1",
+        owner_username="viewer",
+        type="skill",
+        name=name,
+        description="Find group documents.",
+        category=None,
+        version="v1",
+        file_size=100,
+        visibility_status="hidden",
+        synthetic_name=name,
+    )
+    skill_path = get_store_dir() / entity_id / "plugin" / "skills" / name / "SKILL.md"
+    skill_path.parent.mkdir(parents=True)
+    skill_path.write_text(_skill_text(name, "Find the document and cite it."), encoding="utf-8")
+    submissions = store_submissions_repo()
+    reviewed_id = submissions.create(
+        submitter_id="viewer1",
+        submitter_email="viewer@test.com",
+        type="skill",
+        name=name,
+        version="v1",
+        status="approved",
+        entity_id=entity_id,
+    )
+    store_entities_repo().update_history_submission_id(entity_id, 1, reviewed_id)
+    client = env["client"]
+    params = {"marketplace": "store", "plugin": entity_id}
+
+    def status(token):
+        response = client.get(
+            "/api/v2/marketplace/native-skill",
+            params=params,
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    assert status(env["admin_token"])["approval_key"] is None
+    group = user_groups_repo().create(name="Documents approval group", description=None)
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin")
+    resource_grants_repo().create(group["id"], "store_entity", entity_id)
+    user_store_installs_repo().install("analyst1", entity_id)
+    admin = status(env["admin_token"])
+    assert admin["state"] == "unpublished"
+    assert admin["approval_key"].startswith(f"store/{entity_id}/{name}@")
+
+    overlay = env["data_dir"] / "state" / "instance.yaml"
+    overlay.parent.mkdir(exist_ok=True)
+    overlay.write_text(json.dumps({"mcp": {"native_skill_approvals": [admin["approval_key"]]}}))
+    _, available = resolve_native_skills(env["analyst_token"])
+    assert [skill.approval_key for skill in available] == [admin["approval_key"]]
+    assert resolve_native_skills(env["admin_token"])[1] == ()
+
+    submissions.create(
+        submitter_id="viewer1",
+        submitter_email="viewer@test.com",
+        type="skill",
+        name=name,
+        version="v1",
+        status="blocked_llm",
+        entity_id=entity_id,
+    )
+    assert status(env["admin_token"])["approval_key"] is None
+    assert resolve_native_skills(env["analyst_token"])[1] == ()

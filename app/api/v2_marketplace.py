@@ -99,7 +99,7 @@ def native_skill_status(
     is_admin = non_interactive_credential_kind(request) is None and is_unrestricted_admin(user)
     release = installed
     if release is None and is_admin:
-        release = native_skill_release_for_admin(*identity)
+        release = native_skill_release_for_admin(*identity, admin=user)
     if release is None:
         return NativeSkillStatus(state="unsupported" if is_admin else "not_added")
     approved = release.approval_key in native_skill_approvals()
