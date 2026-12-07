@@ -35,6 +35,8 @@ COVERAGE = "coverage"
 SAMPLE_TIME_SHARE = 0.30
 SAMPLE_MIN_SHARE = 0.15
 TESTS_ARG_MAX_BYTES = 100_000
+QUEUE_ONLY = "queue-only"
+PR_SELECTION_CAP = 0.75
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
@@ -450,7 +452,11 @@ def coverage_scope(
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         return FULL, [], f"coverage selection failed: {error}"
     if selection.full:
-        return FULL, [], f"coverage selector ({note}) asks for the full suite: {'; '.join(selection.full[:3])}"
+        return (
+            FULL,
+            selection.selected_args(),
+            f"coverage selector ({note}) asks for the full suite: {'; '.join(selection.full[:3])}",
+        )
     tests = selection.pytest_args()
     if not tests:
         return IMPACTED, smoke_tests(repo_dir), f"coverage selector ({note}) selected nothing: the smoke set"
@@ -571,6 +577,101 @@ class Plan(NamedTuple):
     reason: str
     selector: str = "full"
     summary: str = ""
+    rule: str = ""
+
+
+def full_suite_in_queue_only(value: str) -> bool:
+    return value == QUEUE_ONLY
+
+
+def _edited_tests(repo_dir: Path, base_sha: str, head_sha: str) -> list[str]:
+    try:
+        changed = changed_paths(repo_dir, base_sha, head_sha)
+    except RuntimeError:
+        return []
+    return [path for path in changed if is_test_path(path) and (repo_dir / path).is_file()]
+
+
+def _recorded_durations(repo_dir: Path) -> dict[str, float]:
+    try:
+        durations = json.loads((repo_dir / DURATIONS).read_text())
+    except (OSError, ValueError):
+        return {}
+    return durations if isinstance(durations, dict) else {}
+
+
+def _within_cap(tests: list[str], durations: dict[str, float]) -> list[str] | None:
+    fitted = fit_argument_limit(tests, TESTS_ARG_MAX_BYTES)
+    if fitted is None or selection_share(durations, fitted) > PR_SELECTION_CAP:
+        return None
+    return fitted
+
+
+def seeded_sample(
+    repo_dir: Path, kept: list[str], rest: list[str], head_sha: str, durations: dict[str, float]
+) -> list[str]:
+    weights: dict[str, float] = {}
+    for roots, ignore in (MAIN_SUITE, PG_SUITE):
+        suite = weights_for(roots, ignore, durations, repo_dir)
+        weights.update(select_units(suite, [*kept, *rest], durations))
+    budget = SAMPLE_TIME_SHARE * sum(durations.values()) - sum(weights.get(entry, 0.0) for entry in kept)
+    chosen: list[str] = []
+    for entry in sorted(set(rest) & set(weights), key=lambda candidate: _sample_rank(head_sha, candidate)):
+        if weights[entry] <= budget:
+            chosen.append(entry)
+            budget -= weights[entry]
+    return chosen
+
+
+def queue_only_lane(
+    repo_dir: Path, base_sha: str, head_sha: str, scope: str, tests: list[str], reason: str
+) -> tuple[list[str], str, str]:
+    smoke = sorted(smoke_tests(repo_dir))
+    edited = _edited_tests(repo_dir, base_sha, head_sha)
+    selected = sorted({*tests, *smoke, *edited})
+    durations = _recorded_durations(repo_dir)
+    share = selection_share(durations, selected)
+    asked = (
+        "the full suite was asked for" if scope == FULL else f"the selection is ~{share:.0%} of the recorded runtime"
+    )
+    if not durations:
+        return (
+            smoke,
+            f"{reason}; {DURATIONS} is unreadable, so the smoke set runs",
+            f"{asked} and its size is unknown: the smoke set runs and the merge queue runs the full suite",
+        )
+    whole = _within_cap(selected, durations)
+    if whole is not None and scope != FULL:
+        return whole, reason, "the selection runs whole; the merge queue runs the tests outside it"
+    if whole is not None:
+        return (
+            whole,
+            (
+                f"{reason}; the smoke set, the changed test files and "
+                f"what the selector chose for the rest of the diff run: {len(whole)} entries"
+            ),
+            (
+                f"{asked}: the pull request runs ~{selection_share(durations, whole):.0%} of the recorded runtime "
+                "and the merge queue runs the full suite"
+            ),
+        )
+    kept = _within_cap(sorted({*smoke, *edited}), durations) or smoke
+    rest = sorted(set(selected) - set(kept))
+    sample = sorted({*kept, *seeded_sample(repo_dir, kept, rest, head_sha, durations)})
+    sampled = _within_cap(sample, durations) or kept
+    return (
+        sampled,
+        (
+            f"{reason}; over the {PR_SELECTION_CAP:.0%} pull-request cap, so the smoke set, the changed test files "
+            f"and a sample seeded by the head SHA up to {SAMPLE_TIME_SHARE:.0%} of the recorded runtime run: "
+            f"{len(sampled)} of {len(selected)} entries"
+        ),
+        (
+            f"{asked}, over the {PR_SELECTION_CAP:.0%} cap: the pull request runs "
+            f"~{selection_share(durations, sampled):.0%} and the merge queue runs the "
+            f"{len(selected) - len(sampled)} entries left out and the rest of the suite"
+        ),
+    )
 
 
 def suite_groups(
@@ -693,8 +794,10 @@ def plan(
     coverage_map: Path | None = None,
     sample_hot_scopes: bool = False,
     markdown_reads: Path | None = None,
+    queue_only: bool = False,
 ) -> Plan:
     lane = selector if impacted else "full"
+    also = list(also)
     scope, tests, reason = decide(
         repo_dir,
         base_sha,
@@ -709,6 +812,10 @@ def plan(
     if extra and scope in (IMPACTED, DOCS, SAMPLE):
         scope, tests = (SAMPLE if scope == SAMPLE else IMPACTED), sorted({*tests, *extra})
         reason = f"{reason}; plus {len(extra)} test files the merge queue left failed or unfinished"
+    rule = ""
+    if queue_only and scope != DOCS:
+        tests, reason, rule = queue_only_lane(repo_dir, base_sha, head_sha, scope, [*tests, *also], reason)
+        scope = SAMPLE if scope == SAMPLE else IMPACTED
     if scope in (IMPACTED, SAMPLE):
         fitted = fit_argument_limit(tests, TESTS_ARG_MAX_BYTES)
         if fitted is None:
@@ -728,18 +835,25 @@ def plan(
     if scope == DOCS:
         return Plan(DOCS, tests, [], [], False, reason, "markdown", f"markdown lane, {len(tests)} test files")
     try:
-        durations = json.loads((repo_dir / DURATIONS).read_text())
+        durations = _recorded_durations(repo_dir) if queue_only else json.loads((repo_dir / DURATIONS).read_text())
         main_groups = suite_groups(repo_dir, MAIN_SUITE, tests, durations, main_shards)
         pg_groups = suite_groups(repo_dir, PG_SUITE, tests, durations, pg_shards)
-        web = touches_web(repo_dir, changed_paths(repo_dir, base_sha, head_sha))
     except (OSError, ValueError, RuntimeError) as error:
         return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")._replace(selector=lane)
+    if queue_only and not durations:
+        main_groups, pg_groups = main_groups[:1], pg_groups[:1]
+    try:
+        web = touches_web(repo_dir, changed_paths(repo_dir, base_sha, head_sha))
+    except (OSError, ValueError, RuntimeError) as error:
+        if not queue_only:
+            return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")._replace(selector=lane)
+        web = True
     ids = sum(1 for entry in tests if is_test_id(entry))
     summary = (
         f"{len(tests) - ids} test files and {ids} test ids, "
         f"~{selection_share(durations, tests):.1%} of the recorded runtime"
     )
-    return Plan(scope, tests, main_groups, pg_groups, web, reason, lane, summary)
+    return Plan(scope, tests, main_groups, pg_groups, web, reason, lane, summary, rule)
 
 
 def in_cq_plus(head_sha: str, percent: int) -> bool:
@@ -791,6 +905,11 @@ def main(argv: list[str] | None = None) -> int:
         help="pull requests only: the coverage selector runs a hot scope's close tests and a seeded sample of the rest",
     )
     parser.add_argument(
+        "--pr-full-suite",
+        default="",
+        help="pull requests only: 'queue-only' never plans the full suite and caps the selection; anything else keeps it",
+    )
+    parser.add_argument(
         "--also-file", type=Path, help="test files to add to an impacted or markdown scope, one per line"
     )
     parser.add_argument(
@@ -822,6 +941,7 @@ def main(argv: list[str] | None = None) -> int:
             coverage_map=args.coverage_map,
             sample_hot_scopes=args.sample_hot_scopes,
             markdown_reads=args.markdown_reads,
+            queue_only=args.impacted and args.queue_scope is None and full_suite_in_queue_only(args.pr_full_suite),
         )
         try:
             docker_build = touches_docker_build(Path.cwd(), changed_paths(Path.cwd(), *args.shas))
@@ -839,6 +959,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"# reason: {result.reason}")
     print(f"# selector: {result.selector}")
     print(f"# selection: {result.summary}")
+    if result.rule:
+        print(f"# pull-request rule: {result.rule}")
     cq_plus = bool(args.shas) and result.scope in (IMPACTED, SAMPLE) and in_cq_plus(args.shas[1], cq_plus_percent)
     print(f"cq_plus={'true' if cq_plus else 'false'}")
     print(

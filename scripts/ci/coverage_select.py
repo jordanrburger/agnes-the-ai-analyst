@@ -74,11 +74,14 @@ class Selection:
         self.fixed.setdefault(component, set()).update(files)
         self.files.update(files)
 
+    def selected_args(self) -> list[str]:
+        ids = sorted(t for t in self.tests if t.split("::", 1)[0] not in self.files)
+        return sorted(self.files) + ids
+
     def pytest_args(self) -> list[str]:
         if self.full:
             return list(FULL_SUITE_ROOTS)
-        ids = sorted(t for t in self.tests if t.split("::", 1)[0] not in self.files)
-        return sorted(self.files) + ids
+        return self.selected_args()
 
     def note(self, path: str, rule: str) -> None:
         self.rules.setdefault(path, [])
