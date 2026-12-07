@@ -148,10 +148,12 @@ def test_a_long_passage_link_carries_its_first_and_last_words_and_lands_on_the_w
     start = text.index("Our plans")
     end = text.index("publish, billed each month.") + len("publish, billed each month.")
     built = run_passage("P.withPassage('#cenik', P.linkSelector(text, start, end))", text=text, start=start, end=end)
-    assert built.startswith("#cenik&agnes-passage=Our%20plans%20start") and len(built) < 110, built
-    assert "~publish%2C%20billed%20each%20month." in built, built
+    assert built.startswith("#cenik&agnes-passage=~Our%20plans%20start") and len(built) < 110, built
+    assert "~publish%2C%20billed%20each%20month.~~" in built, built
     spec = run_passage("P.split(hash).spec", hash=built)
     assert run_passage("P.locate(text, spec)", text=text, spec=spec) == {"start": start, "end": end, "tied": False}
+    changed = text.replace("ten dollars", "nine dollars")
+    assert run_passage("P.locate(text, spec)", text=changed, spec=spec) is None
 
     twice = text + " Again: " + para + " Done."
     second = twice.rindex("Our plans")
@@ -191,5 +193,5 @@ def test_a_long_passage_link_carries_its_first_and_last_words_and_lands_on_the_w
     lone = "Start. " + "plain words go here and there " * 15 + "bad \ud800 tail end."
     assert run_passage("P.linkSelector(text, 7, text.length, '') !== null", text=lone)
 
-    for broken in ("#agnes-passage=a~b~c~d~e", "#agnes-passage=%20~b"):
-        assert run_passage("P.split(hash).spec", hash=broken) is None, broken
+    for broken in ("a~b", "a~b~c~d", "~a~b~~1", "~a~b~~ZZ.1", "~%20~b~~1.1", "~a~b~~1.12345678"):
+        assert run_passage("P.split(hash).spec", hash="#agnes-passage=" + broken) is None, broken

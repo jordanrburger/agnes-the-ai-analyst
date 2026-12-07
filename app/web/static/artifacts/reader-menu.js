@@ -1432,9 +1432,8 @@ html.agnes-presenting .pubmenu-notice { display: none; }
         var captured = passageApi.capture(selection);
         if (!captured) { return null; }
         var review = passageApi.selector(captured.text, captured.start, captured.end, MAX_EXACT);
-        var link = passageApi.linkSelector(captured.text, captured.start, captured.end, window.location.hash);
-        if (!review || !link) { return null; }
-        return { rect: captured.rect, review: review, link: link };
+        if (!review) { return null; }
+        return { rect: captured.rect, review: review, captured: captured };
       }
 
       function reviewUrl(spec) {
@@ -1490,7 +1489,9 @@ html.agnes-presenting .pubmenu-notice { display: none; }
 
       if (linkChip) {
         linkChip.addEventListener("click", function () {
-          var url = picked ? passageApi.linkFor(copyUrl, base, version, window.location.hash, picked.link) : null;
+          var captured = picked ? picked.captured : null;
+          var link = captured ? passageApi.linkSelector(captured.text, captured.start, captured.end, window.location.hash) : null;
+          var url = link ? passageApi.linkFor(copyUrl, base, version, window.location.hash, link) : null;
           if (!url) { return; }
           function fallback() {
             hide();

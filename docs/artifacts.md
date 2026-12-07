@@ -7073,9 +7073,13 @@ Space index has no selection bar. **Copy link** copies a passage link: the reade
 pinned (`/p/{s}/v/{n}`, `/p/{s}/pages/{p}/v/{n}`, keeping the validated space context), with
 the fragment `#agnes-passage=<exact>`, or `#agnes-passage=<prefix>~<exact>~<suffix>` when the
 exact text occurs more than once in the document. A selection of at least 80 characters
-(whitespace-collapsed) is linked by its first and last words instead, `#agnes-passage=<start>~<end>`
-or `#agnes-passage=<prefix>~<start>~<end>~<suffix>`: opening it highlights from the first `<start>`
-to the nearest `<end>` after it, matched on whitespace-collapsed text. When copying, `passage.js`
+(whitespace-collapsed) is linked by its first and last words instead,
+`#agnes-passage=<prefix>~<start>~<end>~<suffix>~<fingerprint>` (prefix and suffix usually empty),
+where the fingerprint is the collapsed selection's length and a 32-bit FNV-1a hash, both in base 36
+and joined by a dot. Opening it highlights from a `<start>` to the nearest `<end>` after it, on
+whitespace-collapsed text, only where the text between them has that length and hash, so a
+per-reader report that renders different text between the same words reports the passage
+missing instead of highlighting another one. When copying (on Copy link, not on every selection), `passage.js`
 runs that same match on the version being read and adds words (3 to 24 on each side, or 10 to 60
 characters in text without spaces), then context, until the match is exactly the selection; it
 copies this form when it covers a selection longer than 300 characters or is shorter than the

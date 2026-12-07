@@ -18,6 +18,7 @@
   var AUTHORED_MAX = 512;
   var AUTHORED_SAFE = /^[A-Za-z0-9!$&'()*+,\-./:;=?@_~%]*$/;
   var WS = /[\s ]/;
+  var FP = /^[0-9a-z]{1,6}\.[0-9a-z]{1,7}$/;
   var WAIT_MS = 6000;
   var RETRY_MS = 250;
   var HIGHLIGHT = "agnes-passage";
@@ -85,11 +86,19 @@
     return value.replace(/^ +/, "").replace(/ +$/, "");
   }
 
-  function spanIn(flat, spec) {
+  function fingerprint(value) {
+    var hash = 0x811c9dc5;
+    for (var i = 0; i < value.length; i++) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return value.length.toString(36) + "." + hash.toString(36);
+  }
+
+  function spanAt(hay, spec) {
     var from = trimmed(collapseText(spec.from));
     var to = trimmed(collapseText(spec.to));
     if (!from || !to) { return null; }
-    var hay = flat.text;
     var prefix = collapseText(spec.prefix || "");
     var suffix = collapseText(spec.suffix || "");
     var best = -1;
@@ -102,13 +111,21 @@
       if (tail < at + from.length) { tail = hay.indexOf(to, at + from.length); }
       if (tail < 0) { break; }
       var stop = tail + to.length;
-      var score = overlap(hay.slice(Math.max(0, at - CTX), at), prefix, true) +
-        overlap(hay.slice(stop, stop + CTX), suffix, false);
-      if (score > bestScore) { bestScore = score; best = at; bestStop = stop; ties = 1; } else if (score === bestScore) { ties += 1; }
+      if (!spec.fp || (stop - at === spec.size && fingerprint(hay.slice(at, stop)) === spec.fp)) {
+        var score = overlap(hay.slice(Math.max(0, at - CTX), at), prefix, true) +
+          overlap(hay.slice(stop, stop + CTX), suffix, false);
+        if (score > bestScore) { bestScore = score; best = at; bestStop = stop; ties = 1; } else if (score === bestScore) { ties += 1; }
+      }
       at = hay.indexOf(from, at + 1);
     }
     if (best < 0) { return null; }
-    return { start: flat.starts[best], end: flat.ends[bestStop - 1], tied: ties > 1 };
+    return { at: best, stop: bestStop, tied: ties > 1 };
+  }
+
+  function spanIn(flat, spec) {
+    var hit = spanAt(flat.text, spec);
+    if (!hit) { return null; }
+    return { start: flat.starts[hit.at], end: flat.ends[hit.stop - 1], tied: hit.tied };
   }
 
   function locate(text, spec) {
@@ -189,7 +206,10 @@
   function rangeAt(text, start, end) {
     var body = trimmed(collapseText(text.slice(start, end)));
     if (body.length < RANGE_MIN) { return null; }
-    var flat = collapseFlat(text);
+    var hay = collapseText(text);
+    var at = collapseText(text.slice(0, start)).length;
+    var stop = at + body.length;
+    var fp = fingerprint(body);
     var prefix = context(text.slice(Math.max(0, start - CTX * 4), start), true);
     var suffix = context(text.slice(end, end + CTX * 4), false);
     var parts = units(body);
@@ -198,16 +218,17 @@
         from: parts.list.slice(0, n).join(parts.glue),
         to: parts.list.slice(-n).join(parts.glue),
         prefix: "",
-        suffix: ""
+        suffix: "",
+        fp: fp
       };
       for (var round = 0; round < 2; round++) {
         if (round === 1) {
           if (!prefix && !suffix) { break; }
-          spec = { from: spec.from, to: spec.to, prefix: prefix, suffix: suffix };
+          spec = { from: spec.from, to: spec.to, prefix: prefix, suffix: suffix, fp: fp };
         }
         var back = parsed(encoded(spec).slice(KEY.length));
-        var hit = back ? spanIn(flat, back) : null;
-        if (hit && !hit.tied && hit.start === start && hit.end === end) { return spec; }
+        var hit = back ? spanAt(hay, back) : null;
+        if (hit && !hit.tied && hit.at === at && hit.stop === stop) { return spec; }
       }
     }
     return null;
@@ -253,10 +274,7 @@
 
   function encoded(spec) {
     if (typeof spec.from === "string") {
-      var from = piece(spec.from);
-      var to = piece(spec.to);
-      if (!spec.prefix && !spec.suffix && !/^%7B/i.test(from)) { return KEY + from + "~" + to; }
-      return KEY + piece(spec.prefix || "") + "~" + from + "~" + to + "~" + piece(spec.suffix || "");
+      return KEY + [spec.prefix || "", spec.from, spec.to, spec.suffix || ""].map(piece).join("~") + "~" + spec.fp;
     }
     var exact = piece(spec.exact);
     if (!spec.prefix && !spec.suffix && !/^%7B/i.test(exact)) { return KEY + exact; }
@@ -289,15 +307,15 @@
 
   function compact(value) {
     var parts = value.split("~");
-    if (parts.length < 1 || parts.length > 4) { return null; }
+    if (parts.length !== 1 && parts.length !== 3 && parts.length !== 5) { return null; }
+    if (parts.length === 5 && !FP.test(parts[4])) { return null; }
     try {
       parts = parts.map(decodeURIComponent);
     } catch (err) {
       return null;
     }
     if (parts.length === 1) { return { exact: parts[0], prefix: "", suffix: "" }; }
-    if (parts.length === 2) { return { from: parts[0], to: parts[1], prefix: "", suffix: "" }; }
-    if (parts.length === 4) { return { from: parts[1], to: parts[2], prefix: parts[0], suffix: parts[3] }; }
+    if (parts.length === 5) { return { from: parts[1], to: parts[2], prefix: parts[0], suffix: parts[3], fp: parts[4] }; }
     return { exact: parts[1], prefix: parts[0], suffix: parts[2], collapsed: !!(parts[0] || parts[2]) };
   }
 
@@ -307,11 +325,12 @@
     if (!data) { return null; }
     var prefix = typeof data.prefix === "string" ? data.prefix.slice(-CTX) : "";
     var suffix = typeof data.suffix === "string" ? data.suffix.slice(0, CTX) : "";
-    if (typeof data.from === "string" && typeof data.to === "string") {
+    if (typeof data.from === "string" && typeof data.to === "string" && typeof data.fp === "string") {
       var from = data.from.slice(0, LINK_EXACT);
       var to = data.to.slice(-LINK_EXACT);
       if (!from.replace(/\s+/g, "") || !to.replace(/\s+/g, "")) { return null; }
-      return { from: from, to: to, prefix: prefix, suffix: suffix };
+      if (!FP.test(data.fp)) { return null; }
+      return { from: from, to: to, prefix: prefix, suffix: suffix, fp: data.fp, size: parseInt(data.fp.split(".")[0], 36) };
     }
     if (typeof data.exact !== "string") { return null; }
     var exact = data.exact.slice(0, LINK_EXACT);
@@ -346,7 +365,8 @@
   function withPassage(hash, spec) {
     var head = headOf(hash);
     if (typeof spec.from === "string") {
-      var span = { from: spec.from, to: String(spec.to || ""), prefix: String(spec.prefix || ""), suffix: String(spec.suffix || "") };
+      if (!FP.test(String(spec.fp || ""))) { return null; }
+      var span = { from: spec.from, to: String(spec.to || ""), prefix: String(spec.prefix || ""), suffix: String(spec.suffix || ""), fp: spec.fp };
       return fits(head, span) ? "#" + head + encoded(span) : null;
     }
     var current = { exact: String(spec.exact || ""), prefix: String(spec.prefix || ""), suffix: String(spec.suffix || "") };
