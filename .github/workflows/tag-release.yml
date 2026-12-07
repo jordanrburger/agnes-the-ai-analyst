@@ -40,6 +40,13 @@ on:
     paths:
       - pyproject.toml
 
+env:
+  RUN_VISIBLE_TIMEOUT_SECONDS: "120"
+  RUN_VISIBLE_POLL_SECONDS: "5"
+  RUN_POLL_SECONDS: "30"
+  RUN_UNREADABLE_TIMEOUT_SECONDS: "600"
+  SMOKE_READ_TIMEOUT_SECONDS: "300"
+
 permissions:
   contents: write # create the tag ref + the Release
 
@@ -317,27 +324,27 @@ jobs:
             exit 1
           fi
           echo "dispatched release.yml on $TAG: $url" >> "$GITHUB_STEP_SUMMARY"
-          deadline=$((SECONDS + 120))
+          deadline=$((SECONDS + RUN_VISIBLE_TIMEOUT_SECONDS))
           until state="$(gh api "repos/$REPO/actions/runs/$run_id" --jq '.status' 2>"$RUNNER_TEMP/run-poll.err")"; do
-            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible two minutes after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
-            sleep 5
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible ${RUN_VISIBLE_TIMEOUT_SECONDS}s after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
+            sleep "$RUN_VISIBLE_POLL_SECONDS"
           done
           read -r status <<<"$state"
           last_read=$SECONDS
           while [ "$status" != completed ]; do
-            sleep 30
+            sleep "$RUN_POLL_SECONDS"
             if state="$(gh api "repos/$REPO/actions/runs/$run_id" --jq '.status' 2>"$RUNNER_TEMP/run-poll.err")"; then
               last_read=$SECONDS
               read -r status <<<"$state"
             else
-              [ $((SECONDS - last_read)) -lt 600 ] || { echo "::error::could not read run $run_id for ten minutes ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
+              [ $((SECONDS - last_read)) -lt "$RUN_UNREADABLE_TIMEOUT_SECONDS" ] || { echo "::error::could not read run $run_id for ${RUN_UNREADABLE_TIMEOUT_SECONDS}s ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
             fi
           done
-          deadline=$((SECONDS + 300))
+          deadline=$((SECONDS + SMOKE_READ_TIMEOUT_SECONDS))
           until smoke="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
             --jq 'first(.jobs[] | select(.name == "smoke-test")) | .conclusion // "pending"')"; do
             [ "$SECONDS" -lt "$deadline" ] || { smoke="unreadable"; break; }
-            sleep 15
+            sleep "$RUN_POLL_SECONDS"
           done
           if [ "$smoke" != "success" ]; then
             echo "::error::release.yml run $run_id on $TAG ended with smoke-test ${smoke:-missing}; $TAG does not take the Latest badge"
