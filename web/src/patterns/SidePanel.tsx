@@ -161,7 +161,7 @@ export interface SidePanelProps {
   leadEnd?: ReactNode
   /** Drops the header's hairline, so a first block can sit right under it. Only with `lead`. */
   flush?: boolean
-  size?: 'narrow' | 'default' | 'wide'
+  size?: PanelSize
   headless?: boolean
   modeless?: boolean
   /** A dialog stacked on the panel is open: Escape belongs to it, so the panel stays. */
@@ -197,17 +197,22 @@ export function tooltipHoldsEscape(event: KeyboardEvent, panel: Element | null):
   )
 }
 
-const PANEL_STYLE = {
-  narrow: { width: 'min(26rem, 100vw)' },
-  default: { width: 'min(37.5rem, 100vw)' },
-  wide: { width: 'min(46rem, 100vw)' },
-} as const
+type PanelSize = 'narrow' | 'default' | 'wide'
 
-const CONTAINED_WIDTH = {
-  narrow: 'min(26rem, 100%)',
-  default: 'min(37.5rem, 100%)',
-  wide: 'min(46rem, 100%)',
-} as const
+const SIZE_REM: Record<PanelSize, number> = { narrow: 26, default: 37.5, wide: 46 }
+
+const PANEL_STYLE = (size: PanelSize, phone: boolean) => ({
+  width: phone ? '100vw' : `min(${SIZE_REM[size]}rem, 100vw)`,
+})
+
+const CONTAINED_WIDTH = (size: PanelSize) => `min(${SIZE_REM[size]}rem, 100%)`
+
+const FILLS_SCREEN_QUERY = (size: PanelSize) => `(max-width: ${SIZE_REM[size]}rem)`
+
+const remPx = () =>
+  typeof document === 'undefined'
+    ? 16
+    : Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
 
 const PANE_NARROW = 720
 
@@ -250,6 +255,11 @@ function SheetPanel({
   const contained = host !== null
   const paneWidth = useElementWidth(host?.element ?? null)
   const narrowPane = contained && paneWidth > 0 && paneWidth < PANE_NARROW
+  const phone = useNarrow()
+  const fillsScreen = useNarrow(FILLS_SCREEN_QUERY(size)) || phone
+  const fullWidth = contained
+    ? narrowPane || (paneWidth > 0 && paneWidth <= SIZE_REM[size] * remPx())
+    : fillsScreen
   const openerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(false)
   if (open && !wasOpenRef.current) {
@@ -330,6 +340,7 @@ function SheetPanel({
         <Sheet.Content
           ref={contentRef}
           data-side-panel
+          data-full-width={fullWidth ? '' : undefined}
           side="right"
           onInputCapture={modeless ? undefined : guard.touch}
           onSubmitCapture={guard.settle}
@@ -344,7 +355,7 @@ function SheetPanel({
                   bottom: footer ? 'auto' : 0,
                   left: 'auto',
                   zIndex: 6,
-                  width: narrowPane ? '100%' : CONTAINED_WIDTH[size],
+                  width: narrowPane ? '100%' : CONTAINED_WIDTH(size),
                   maxWidth: 'none',
                   height: 'auto',
                   maxHeight: footer
@@ -352,7 +363,7 @@ function SheetPanel({
                     : undefined,
                   pointerEvents: 'auto',
                 }
-              : PANEL_STYLE[size]
+              : PANEL_STYLE(size, phone)
           }
           onInteractOutside={(event) => {
             if (contained) event.preventDefault()
