@@ -107,8 +107,14 @@ OPEN_LINK = re.compile(r"^Open:\s*http://127\.0\.0\.1:(\d+)(/\S*)", re.MULTILINE
 SCREENSHOTS_ENOUGH = re.compile(r"^Screenshots are enough:\s*yes\b", re.IGNORECASE | re.MULTILINE)
 NOT_COMPLETE = "UI flow not complete:"
 MAX_HOLDS = 3
-MAX_REVIEW_ROUNDS = 3
+MAX_REVIEW_ROUNDS = {PROTOTYPE: 2, IMPLEMENTATION: 3}
 ROUNDS = "review-rounds"
+FULL_REVIEW = "review-full.md"
+VERIFY_LINE = "Verify fixes of"
+VERIFIED = re.compile(r"^Verified (F\d+):\s*(fixed\b)?", re.MULTILINE | re.IGNORECASE)
+FINDINGS_LINE = re.compile(r"^Findings:(.*)$", re.MULTILINE)
+DECLARED_ID = re.compile(r"\bF\d+\b")
+INVENTORY_PREFIX = "inventory-"
 LISTED_PATHS = 8
 
 
@@ -510,7 +516,11 @@ def field_block(text: str, name: str) -> list[str]:
         if line.startswith(name):
             block = [line[len(name) :].strip()]
             for following in lines[index + 1 :]:
-                if any(following.startswith(other) for other in NOTE_FIELDS) or not following.strip():
+                if (
+                    any(following.startswith(other) for other in NOTE_FIELDS)
+                    or not following.strip()
+                    or following.startswith("State ")
+                ):
                     break
                 block.append(following.strip())
             return block
@@ -529,9 +539,17 @@ def finding_ids(review: str) -> list[str]:
     return list(dict.fromkeys(FINDING_ID.findall(review)))
 
 
-def unlisted_findings(review: str, note: str) -> list[str]:
+def open_findings(review: str, full: str | None) -> list[str]:
+    if full is None or review == full:
+        return finding_ids(review)
+    fixed = {found for found, verdict in VERIFIED.findall(review) if verdict}
+    left = [found for found in finding_ids(full) if found not in fixed]
+    return list(dict.fromkeys([*left, *finding_ids(review)]))
+
+
+def unlisted_findings(review: str, note: str, full: str | None = None) -> list[str]:
     listed_text = "\n".join(field_block(note, "Known defects:") + field_block(note, "Existing defects:"))
-    return [found for found in finding_ids(review) if not re.search(rf"\b{found}\b", listed_text)]
+    return [found for found in open_findings(review, full) if not re.search(rf"\b{found}\b", listed_text)]
 
 
 def is_none(value: str | None) -> bool:
@@ -813,8 +831,23 @@ def change_stamp(root: Path) -> str | None:
         return None
     newest = newest_change(root, watched)
     found = read_text(evidence(sandbox_of(root), mode_of(root), "states.md"))
-    inventory = hashlib.sha256(found[0].encode() if found else b"").hexdigest()[:8]
-    return f"{len(watched)}:{newest if newest is not None else 0:.3f}:{inventory}"
+    return f"{len(watched)}:{newest if newest is not None else 0:.3f}:{inventory_hash(found[0] if found else '')}"
+
+
+def inventory_hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:8]
+
+
+def reviewer_stamp(root: Path) -> str | None:
+    stamp = change_stamp(root)
+    sandbox = sandbox_of(root)
+    mode = mode_of(root)
+    found = read_text(evidence(sandbox, mode, "states.md"))
+    snapshot = evidence(sandbox, mode, f"{INVENTORY_PREFIX}{inventory_hash(found[0] if found else '')}.md")
+    if stamp is not None and snapshot is not None:
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        snapshot.write_text(found[0] if found else "")
+    return stamp
 
 
 def counted_reviews(root: Path) -> tuple[int, str]:
@@ -852,30 +885,119 @@ def review_version(root: Path) -> str:
         return ""
 
 
+def full_review_path(root: Path) -> Path | None:
+    mode = mode_of(root)
+    return evidence(sandbox_of(root), mode, FULL_REVIEW) if mode == PROTOTYPE else None
+
+
+def full_review_of(sandbox: Sandbox, mode: str) -> str | None:
+    found = read_text(evidence(sandbox, mode, FULL_REVIEW)) if mode == PROTOTYPE else None
+    return found[0] if found else None
+
+
 def count_review_round(root: Path) -> None:
     rounds, seen = counted_reviews(root)
     version = review_version(root)
     if version and version != seen:
         write_review_rounds(root, rounds + 1, version)
+        keep = full_review_path(root)
+        review = evidence(sandbox_of(root), mode_of(root), "review.md")
+        if rounds == 0 and keep is not None and review is not None:
+            keep.write_bytes(review.read_bytes())
 
 
 def reset_review_rounds(root: Path) -> None:
     write_review_rounds(root, 0, review_version(root))
+    keep = full_review_path(root)
+    if keep is not None:
+        keep.unlink(missing_ok=True)
+
+
+def is_fix_check(text: str, full: str | None) -> bool:
+    return full is not None and text != full
+
+
+def written_by_reviewer(text: str, full: str | None) -> bool:
+    return REVIEW_SIGNATURE.match(text) is not None and (is_fix_check(text, full) or len(text) >= REVIEW_MIN_CHARS)
+
+
+def review_content_problem(text: str, full: str | None) -> str | None:
+    if is_fix_check(text, full):
+        verdicts = {found for found, _fixed in VERIFIED.findall(text)}
+        missing = [found for found in finding_ids(full or "") if found not in verdicts]
+        if missing:
+            return (
+                f"its check of the fixes gives no verdict for {', '.join(missing)}: one line "
+                "`Verified F<n>: fixed` or `Verified F<n>: still there, <what it sees>` per finding of the first review"
+            )
+        closing = FINDINGS_LINE.search(text)
+        if closing is None:
+            return "its check of the fixes has no `Findings:` line (`Findings: none`, or the ids of new findings)"
+        declared = set(DECLARED_ID.findall(closing.group(1)))
+        described = set(finding_ids(text))
+        if declared != described:
+            unmatched = ", ".join(sorted(declared ^ described, key=lambda found: int(found[1:])))
+            return (
+                f"its `Findings:` line and its finding entries disagree on {unmatched}: "
+                "each new finding has its own entry starting with its id, and the line lists exactly those ids"
+            )
+        return None
+    if not finding_ids(text) and not NO_FINDINGS.search(text):
+        return "its findings carry no ids: each starts with `F1`, `F2`, …, or it says `Findings: none`"
+    return None
 
 
 def signed_review(root: Path) -> bool:
-    found = read_text(evidence(sandbox_of(root), mode_of(root), "review.md"))
-    return found is not None and REVIEW_SIGNATURE.match(found[0]) is not None and len(found[0]) >= REVIEW_MIN_CHARS
+    sandbox = sandbox_of(root)
+    mode = mode_of(root)
+    found = read_text(evidence(sandbox, mode, "review.md"))
+    return found is not None and written_by_reviewer(found[0], full_review_of(sandbox, mode))
+
+
+def rounds_limit(mode: str) -> str:
+    if mode == PROTOTYPE:
+        return "twice for this request (the full review and the check of its fixes), which is the limit"
+    return f"{MAX_REVIEW_ROUNDS[mode]} times for this request, which is the limit"
 
 
 def review_round_refusal(root: Path) -> str | None:
-    if review_rounds(root) < MAX_REVIEW_ROUNDS or not signed_review(root):
+    mode = mode_of(root)
+    if review_rounds(root) < MAX_REVIEW_ROUNDS[mode] or not signed_review(root):
         return None
     return (
-        f"The reviewer has run {MAX_REVIEW_ROUNDS} times for this request, which is the limit. Do not review or fix "
-        "further: name every finding that is left by its id under `Known defects:` in the note and give the person "
-        f"the result. Their next message starts a new count ({SKILL})."
+        f"The reviewer has run {rounds_limit(mode)}. Do not review or fix further: name every finding that is left "
+        "by its id under `Known defects:` in the note and give the person the result; a state added since gets its "
+        f"own capture and a `State <id>:` line in the note instead of a review. Their next message starts a new "
+        f"count ({SKILL})."
     )
+
+
+def walked(state_id: str, text: str | None) -> bool:
+    return text is not None and f"State {state_id}:" in text
+
+
+def review_scope(sandbox: Sandbox, mode: str, review: str | None) -> set[str] | None:
+    signed = REVIEW_SIGNATURE.match(review or "")
+    if signed is None:
+        return None
+    seen = signed.group(1).rsplit(":", 1)[-1]
+    snapshot = read_text(evidence(sandbox, mode, f"{INVENTORY_PREFIX}{seen}.md"))
+    current = read_text(evidence(sandbox, mode, "states.md"))
+    if snapshot is None and current is not None and inventory_hash(current[0]) == seen:
+        snapshot = current
+    if snapshot is None:
+        return None
+    states, _problems = parse_states(snapshot[0])
+    return {state.label for state in states}
+
+
+def covered(state: State, review: str | None, scope: set[str] | None) -> bool:
+    return scope is not None and state.label in scope and walked(state.id, review)
+
+
+def current_states(sandbox: Sandbox, mode: str) -> list[State]:
+    found = read_text(evidence(sandbox, mode, "states.md"))
+    return parse_states(found[0])[0] if found else []
 
 
 def review_todo(root: Path, sandbox: Sandbox, mode: str, stamp: str | None) -> Todo | None:
@@ -890,34 +1012,82 @@ def review_todo(root: Path, sandbox: Sandbox, mode: str, stamp: str | None) -> T
     if found is None:
         return Todo("review", how + where + after)
     text = found[0]
+    full = full_review_of(sandbox, mode)
     signed = REVIEW_SIGNATURE.match(text)
-    if signed is None or len(text) < REVIEW_MIN_CHARS:
+    if signed is None or not written_by_reviewer(text, full):
         return Todo("review", how + f"{where} (the file there is not a review written by the reviewer)" + after)
     if rounds_are_reset_by_hooks(root):
         count_review_round(root)
-    capped = review_rounds(root) >= MAX_REVIEW_ROUNDS
+    full = full_review_of(sandbox, mode)
+    verification = is_fix_check(text, full)
+    capped = review_rounds(root) >= MAX_REVIEW_ROUNDS[mode]
+    if full is not None and not verification:
+        how = (
+            f"run the `{REVIEWER}` agent as a subagent to check the fixes, with only the person's request, the path "
+            f"of the screen and the line `{VERIFY_LINE} {evidence(sandbox, mode, FULL_REVIEW)}`, and wait for it; it "
+            "re-walks only the states the first review's findings named and the states added or changed since, says "
+            "of each finding whether it is fixed, adds no new cosmetic finding and saves its own reply to "
+        )
+        after = (
+            ". This is the last review for this request: what it finds still open goes under `Known defects:`; "
+            "never write that file yourself"
+        )
     if capped:
         how = (
-            f"the reviewer has run {MAX_REVIEW_ROUNDS} times, which is the limit, and its last review is incomplete: "
-            "do not run it again, tell the person what the review left out and that their next message allows a new "
-            "one; the review is at "
+            f"the reviewer has run {rounds_limit(mode)}, and its last review is incomplete: do not run it again, tell "
+            "the person what the review left out and that their next message allows a new one; the review is at "
         )
         after = ""
     if signed.group(1) != stamp and not capped:
-        return Todo("review-stale", how + f"{where} (files changed after the last review)" + after)
-    states_found = read_text(evidence(sandbox, mode, "states.md"))
-    states, _problems = parse_states(states_found[0]) if states_found else ([], [])
-    unwalked = [state.id for state in states if f"State {state.id}:" not in text]
-    if unwalked:
-        return Todo("review-states", how + f"{where} (it did not walk the states {', '.join(unwalked)})" + after)
-    if not finding_ids(text) and not NO_FINDINGS.search(text):
+        code = "review-verify" if full is not None and not verification else "review-stale"
+        return Todo(code, how + f"{where} (files changed after the last review)" + after)
+    scope = review_scope(sandbox, mode, text)
+    full_scope = review_scope(sandbox, mode, full) if verification else None
+    due = [state for state in current_states(sandbox, mode) if not (verification and covered(state, full, full_scope))]
+    unwalked = [state for state in due if not covered(state, text, scope)]
+    if unwalked and not capped:
+        names = ", ".join(state.id for state in unwalked)
+        return Todo("review-states", how + f"{where} (it did not walk the states {names})" + after)
+    missed = [state.id for state in unwalked if scope is None or state.label in scope]
+    if missed:
         return Todo(
-            "review-unnumbered",
-            how
-            + f"{where} (its findings carry no ids: each starts with `F1`, `F2`, …, or it says `Findings: none`)"
-            + after,
+            "review-missed-states",
+            f"the last review the request allows ({where}) did not walk the states {', '.join(missed)}, which were in "
+            "the inventory it was given. It cannot run again and you may not check them in its place: tell the "
+            "person these states were not reviewed, so the flow ends not complete; their next message allows a new "
+            "review",
         )
+    problem = review_content_problem(text, full)
+    if problem is not None:
+        return Todo("review-incomplete" if verification else "review-unnumbered", how + f"{where} ({problem})" + after)
     return None
+
+
+def late_state_todos(root: Path, sandbox: Sandbox, mode: str) -> list[Todo]:
+    if review_rounds(root) < MAX_REVIEW_ROUNDS[mode]:
+        return []
+    review = read_text(evidence(sandbox, mode, "review.md"))
+    if review is None:
+        return []
+    note_path = evidence(sandbox, mode, NOTES[mode])
+    note = read_text(note_path)
+    full = full_review_of(sandbox, mode)
+    scope = review_scope(sandbox, mode, review[0])
+    full_scope = review_scope(sandbox, mode, full) if is_fix_check(review[0], full) else None
+    if scope is None:
+        return []
+    return [
+        Todo(
+            "late-state",
+            f"the state `{state.id}` was added or changed after the last review the request allows, so it gets no "
+            f"review: capture it (`{state.command}`), read its screenshots and layout findings, fix what you can, and "
+            f"write the line `State {state.id}: <what you saw>` in the note `{note_path}`",
+        )
+        for state in current_states(sandbox, mode)
+        if state.label not in scope
+        and not covered(state, full, full_scope)
+        and not walked(state.id, note[0] if note else None)
+    ]
 
 
 def findings_todo(sandbox: Sandbox, mode: str) -> Todo | None:
@@ -926,14 +1096,14 @@ def findings_todo(sandbox: Sandbox, mode: str) -> Todo | None:
     note = read_text(note_path)
     if review is None or note is None:
         return None
-    unlisted = unlisted_findings(review[0], note[0])
+    unlisted = unlisted_findings(review[0], note[0], full_review_of(sandbox, mode))
     if not unlisted:
         return None
     return Todo(
         "findings-unlisted",
         f"the review has findings the note `{note_path}` does not name ({', '.join(unlisted)}): fix each one and run "
-        "the reviewer again, or name each by its id under `Known defects:` (under `Existing defects:` when it was "
-        "there before the change)",
+        "the reviewer again while the request allows it, or name each by its id under `Known defects:` (under "
+        "`Existing defects:` when it was there before the change)",
     )
 
 
@@ -971,9 +1141,10 @@ def stop_todos(root: Path) -> list[Todo]:
         unlisted = findings_todo(sandbox, mode)
         if unlisted is not None:
             todos.append(unlisted)
+    todos += late_state_todos(root, sandbox, mode)
     if mode == PROTOTYPE:
         shared = artifact_todo(root)
-        if shared is not None:
+        if shared is not None and (shared.code != "artifact-ask" or not todos):
             todos.append(shared)
     if mode == PROTOTYPE and not screenshots_enough and not instance_is_up(sandbox):
         todos.append(
@@ -1134,11 +1305,33 @@ def states_listing(root: Path) -> str:
     return "\n".join([*lines, *(f"problem: {p}" for p in problems)])
 
 
+def verify_scope(root: Path) -> str:
+    mode = mode_of(root)
+    sandbox = sandbox_of(root)
+    full = full_review_of(sandbox, mode)
+    if full is None:
+        return "no first review to verify: this is a full review of every state"
+    scope = review_scope(sandbox, mode, full)
+    added = [
+        f"{state.id}: {state.command}" for state in current_states(sandbox, mode) if not covered(state, full, scope)
+    ]
+    return "\n".join(
+        [
+            f"first review: {evidence(sandbox, mode, FULL_REVIEW)}",
+            f"findings to verify: {', '.join(finding_ids(full)) or 'none'}",
+            f"new findings start at F{len(finding_ids(full)) + 1}",
+            "states added or changed since the first review, or not walked by it:" + ("" if added else " none"),
+            *(f"  {line}" for line in added),
+        ]
+    )
+
+
 def status(root: Path) -> str:
     mode = mode_of(root)
     sandbox = sandbox_of(root)
     lines = [
         f"ui flow: {mode} mode on branch {branch_of(root) or 'unknown'}",
+        f"review rounds: {review_rounds(root)} of {MAX_REVIEW_ROUNDS[mode]}",
         f"instance: {'up' if instance_is_up(sandbox) else 'not running'} (port {sandbox.port}, {sandbox.run_dir})"
         + sandbox_problem(sandbox),
         f"before capture: {'yes' if newest_capture(sandbox, BEFORE_LABEL) else 'no'}",
@@ -1209,7 +1402,7 @@ def skip_requests(root: Path, args: list[str]) -> list[Skip]:
 
 
 def main(argv: list[str]) -> int:
-    commands = ("status", "stamp", "review-path", "states")
+    commands = ("status", "stamp", "review-path", "states", "verify-scope")
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
     if top.returncode != 0:
         sys.stderr.write("ui_flow: FAILED not in a git checkout\n")
@@ -1240,7 +1433,7 @@ def main(argv: list[str]) -> int:
             return 0
         if len(argv) != 2 or argv[1] not in commands:
             sys.stderr.write(
-                "usage: ui_flow.py status|stamp|review-path|states\n"
+                "usage: ui_flow.py status|stamp|review-path|states|verify-scope\n"
                 '       ui_flow.py skip <path>... "<why it is not visual>"\n'
                 '       ui_flow.py skip --from <file of paths> "<why it is not visual>"\n'
                 "       ui_flow.py skip --again <path>...\n"
@@ -1249,7 +1442,7 @@ def main(argv: list[str]) -> int:
             )
             return 2
         if argv[1] == "stamp":
-            print(change_stamp(root) or "none")
+            print(reviewer_stamp(root) or "none")
         elif argv[1] == "review-path":
             path = evidence(sandbox_of(root), mode_of(root), "review.md")
             if path is None:
@@ -1258,6 +1451,8 @@ def main(argv: list[str]) -> int:
             print(path)
         elif argv[1] == "states":
             print(states_listing(root))
+        elif argv[1] == "verify-scope":
+            print(verify_scope(root))
         else:
             print(status(root))
     except GateError as error:

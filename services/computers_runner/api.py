@@ -28,6 +28,7 @@ from services.computers_runner.sessions import (
     CwdFailed,
     SessionExists,
     SessionExited,
+    SignalTimeout,
     SessionRegistry,
     SessionState,
     as_agent,
@@ -461,6 +462,8 @@ async def session_signal(body: SignalBody, session_id: str, name: str = Depends(
         await _sessions().signal(_incus(), name, item, SIGNALS[body.signal])
     except SessionExited:
         raise HTTPException(status_code=409, detail="session_exited") from None
+    except SignalTimeout:
+        raise HTTPException(status_code=504, detail="signal_timeout") from None
     return {"status": "ok", "signal": body.signal}
 
 

@@ -4,6 +4,8 @@ import { CONTENT_SCROLL_EVENT, contentScrollY, isTextField, nextHidden } from '.
 const NARROW = '(max-width: 1024px)'
 const OPEN_POPUP = '[aria-haspopup][aria-expanded="true"]'
 const CONTENT = {}
+const INTENT_MS = 1500
+const INTENT_EVENTS = ['wheel', 'touchstart', 'touchmove', 'keydown', 'pointerdown'] as const
 
 export const useHideOnScroll = (railRef: RefObject<HTMLElement | null>, place: string) => {
   useEffect(() => {
@@ -33,10 +35,20 @@ export const useHideOnScroll = (railRef: RefObject<HTMLElement | null>, place: s
       )
     }
 
-    const report = (source: object, y: number) => {
+    let intent = Number.NEGATIVE_INFINITY
+    const onIntent = () => {
+      intent = performance.now()
+    }
+
+    const report = (
+      source: object,
+      y: number,
+      byPerson = performance.now() - intent < INTENT_MS,
+    ) => {
       const previous = last.get(source) ?? 0
       last.set(source, y)
-      show(held() ? false : nextHidden(hidden, previous, y))
+      if (held()) show(false)
+      else if (byPerson) show(nextHidden(hidden, previous, y))
     }
 
     const onScroll = (event: Event) => {
@@ -51,7 +63,7 @@ export const useHideOnScroll = (railRef: RefObject<HTMLElement | null>, place: s
 
     const onContent = (event: Event) => {
       const y = contentScrollY(event)
-      if (y !== null) report(CONTENT, y)
+      if (y !== null) report(CONTENT, y, true)
     }
 
     const onFocus = () => {
@@ -61,11 +73,15 @@ export const useHideOnScroll = (railRef: RefObject<HTMLElement | null>, place: s
     const onNarrow = () => show(false)
 
     document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    for (const type of INTENT_EVENTS)
+      window.addEventListener(type, onIntent, { capture: true, passive: true })
     window.addEventListener(CONTENT_SCROLL_EVENT, onContent)
     document.addEventListener('focusin', onFocus)
     narrow.addEventListener('change', onNarrow)
     return () => {
       document.removeEventListener('scroll', onScroll, { capture: true })
+      for (const type of INTENT_EVENTS)
+        window.removeEventListener(type, onIntent, { capture: true })
       window.removeEventListener(CONTENT_SCROLL_EVENT, onContent)
       document.removeEventListener('focusin', onFocus)
       narrow.removeEventListener('change', onNarrow)

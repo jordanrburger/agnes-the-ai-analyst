@@ -457,7 +457,7 @@ def _can_read_model(user: dict, model_row: dict, conn: duckdb.DuckDBPyConnection
     is worse than no control at all, because it reports success while granting
     nothing.
     """
-    from app.auth.access import can_access, can_access_session, is_user_admin
+    from app.auth.access import can_access, can_access_session
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
@@ -468,8 +468,6 @@ def _can_read_model(user: dict, model_row: dict, conn: duckdb.DuckDBPyConnection
     user_id = user.get("id") if isinstance(user, dict) else None
     if not user_id:
         return False
-    if is_user_admin(user_id, conn):
-        return True
     if can_access(user_id, ResourceType.SEMANTIC_MODEL.value, model_row["id"], conn):
         return True
     package_ids = semantic_model_repo().list_packages_for_model(model_row["id"])

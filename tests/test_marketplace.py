@@ -1005,13 +1005,10 @@ def test_api_rejects_bad_slug_and_non_https(seeded_app):
 
 
 def test_api_ssrf_allowlist_permits_trusted_host(seeded_app, monkeypatch):
-    """A deployer-configured allowlist (AGNES_SSRF_ALLOWED_HOSTS) exempts an
-    internal host from the private/reserved-network reject — the escape hatch
-    for an on-prem git host on a private network. Uses a link-local IP literal
-    as both URL host and allowlist entry so the match happens at the hostname
-    stage before any DNS resolution (hermetic); register() writes the registry
-    row only, no clone runs at request time."""
-    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "169.254.169.254")
+    """The SSRF allowlist lets a listed internal host on a private network
+    (RFC 1918) be registered, but never a listed metadata or loopback address.
+    IP literals keep it hermetic; register() writes the registry row only."""
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "10.0.0.5")
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     curator = {"curator_name": "Curator", "curator_email": "c@example.com"}
@@ -1021,11 +1018,25 @@ def test_api_ssrf_allowlist_permits_trusted_host(seeded_app, monkeypatch):
         json={
             "name": "Internal",
             "slug": "internal",
-            "url": "https://169.254.169.254/x.git",
+            "url": "https://10.0.0.5/x.git",
             **curator,
         },
     )
     assert r.status_code == 201, r.text
+
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "169.254.169.254,127.0.0.1")
+    for host in ("169.254.169.254", "127.0.0.1"):
+        r = client.post(
+            "/api/marketplaces",
+            headers=token_headers,
+            json={
+                "name": f"Meta {host}",
+                "slug": f"meta-{host.replace('.', '-')}",
+                "url": f"https://{host}/x.git",
+                **curator,
+            },
+        )
+        assert r.status_code == 400, (host, r.text)
 
 
 def test_api_rejects_a_password_embedded_in_the_clone_url(seeded_app, monkeypatch):
@@ -1033,10 +1044,10 @@ def test_api_rejects_a_password_embedded_in_the_clone_url(seeded_app, monkeypatc
     log and rendered in the admin table, so a secret in it would sit in the clear
     — the 400 points at the access-token field instead (#2558).
 
-    Uses the allowlisted link-local host so the SSRF gate (which runs first)
+    Uses the allowlisted private host so the SSRF gate (which runs first)
     passes without a DNS lookup.
     """
-    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "169.254.169.254")
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "10.0.0.5")
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     curator = {"curator_name": "Curator", "curator_email": "c@example.com"}
@@ -1047,7 +1058,7 @@ def test_api_rejects_a_password_embedded_in_the_clone_url(seeded_app, monkeypatc
         json={
             "name": "X",
             "slug": "withpass",
-            "url": "https://x-token-auth:SECRET123@169.254.169.254/x.git",
+            "url": "https://x-token-auth:SECRET123@10.0.0.5/x.git",
             **curator,
         },
     )
@@ -1059,12 +1070,12 @@ def test_api_rejects_a_password_embedded_in_the_clone_url(seeded_app, monkeypatc
 def test_api_accepts_a_credential_username_in_the_clone_url(seeded_app, monkeypatch):
     """`https://<username>@host/...` is how a Bitbucket or GitLab marketplace
     names the Basic-auth username its host requires (#2558)."""
-    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "169.254.169.254")
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "10.0.0.5")
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     curator = {"curator_name": "Curator", "curator_email": "c@example.com"}
 
-    url = "https://x-token-auth@169.254.169.254/ws/repo.git"
+    url = "https://x-token-auth@10.0.0.5/ws/repo.git"
     r = client.post(
         "/api/marketplaces",
         headers=token_headers,
@@ -1076,7 +1087,7 @@ def test_api_accepts_a_credential_username_in_the_clone_url(seeded_app, monkeypa
 
 def test_api_patch_applies_the_same_clone_url_rules(seeded_app, monkeypatch):
     """Both write paths validate — the edit modal is the easier one to forget."""
-    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "169.254.169.254")
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "10.0.0.5")
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     curator = {"curator_name": "Curator", "curator_email": "c@example.com"}
@@ -1084,14 +1095,14 @@ def test_api_patch_applies_the_same_clone_url_rules(seeded_app, monkeypatch):
     r = client.post(
         "/api/marketplaces",
         headers=token_headers,
-        json={"name": "Ed", "slug": "ed", "url": "https://169.254.169.254/x.git", **curator},
+        json={"name": "Ed", "slug": "ed", "url": "https://10.0.0.5/x.git", **curator},
     )
     assert r.status_code == 201, r.text
 
     r = client.patch(
         "/api/marketplaces/ed",
         headers=token_headers,
-        json={"url": "https://u:SECRET123@169.254.169.254/x.git"},
+        json={"url": "https://u:SECRET123@10.0.0.5/x.git"},
     )
     assert r.status_code == 400, r.text
     assert "SECRET123" not in r.text
@@ -1099,10 +1110,10 @@ def test_api_patch_applies_the_same_clone_url_rules(seeded_app, monkeypatch):
     r = client.patch(
         "/api/marketplaces/ed",
         headers=token_headers,
-        json={"url": "https://oauth2@169.254.169.254/x.git"},
+        json={"url": "https://oauth2@10.0.0.5/x.git"},
     )
     assert r.status_code == 200, r.text
-    assert r.json()["url"] == "https://oauth2@169.254.169.254/x.git"
+    assert r.json()["url"] == "https://oauth2@10.0.0.5/x.git"
 
 
 def test_ssrf_allowed_hosts_parsing(monkeypatch):

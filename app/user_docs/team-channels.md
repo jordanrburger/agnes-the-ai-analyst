@@ -1,7 +1,7 @@
 ---
 title: Team channels with a shared agent
 summary: Talk with one agent together, in lasting team topics, using only data every member may read.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 14
 requires: chat_channels
 ---
@@ -18,7 +18,7 @@ Your channels have a section of their own in the navigation, **Channels**, separ
 
 A message counts as read only once it is on your screen while the tab is in front of you, and the dot only counts team topics you can currently open: if you lose access to part of the channel's data, or the channel is sealed, its dot and its history disappear for you. When you join a channel, everything said before is already counted as read. When you open a topic that held unread messages from other people, a **New since** divider with the time of the first of them marks it, also when you arrive from a notification's **Open page**, and those messages are briefly tinted, fading out after about three seconds, even though they are marked read as you see them.
 
-New messages appear by themselves, but not instantly: Agnes checks for them every few seconds while the tab is in front of you and every fifteen seconds while it is in the background, and straight away when you come back to it. So a message from a colleague, or the moment someone else asks the agent a question, can show up about three seconds late, or up to fifteen when you were away from the tab.
+New messages appear by themselves, but not instantly: {{ brand }} checks for them every few seconds while the tab is in front of you and every fifteen seconds while it is in the background, and straight away when you come back to it. So a message from a colleague, or the moment someone else asks the agent a question, can show up about three seconds late, or up to fifteen when you were away from the tab.
 
 ## Asking the agent
 
@@ -31,11 +31,11 @@ While the agent works, the team topic says who asked and that an answer is on it
 
 ## The data a channel uses
 
-When you create a channel you declare its **scope**: the data packages, tables and collections the agent may use. Agnes expands them once into the concrete tables and collections they hold, and the scope never changes afterwards; a table added to a package later is not in the channel. Only data you can read yourself, and the agent can read, may be declared, and data with a row-level policy or per-document access cannot, because it looks different to each person. A channel may also have no data at all: its agent then uses no table or collection there and works from its instructions and the documentation, which suits an agent whose job is not analysing tables.
+When you create a channel you declare its **scope**: the data packages, tables and collections the agent may use. {{ brand }} expands them once into the concrete tables and collections they hold, and the scope never changes afterwards; a table added to a package later is not in the channel. Only data you can read yourself, and the agent can read, may be declared, and data with a row-level policy or per-document access cannot, because it looks different to each person. A channel may also have no data at all: its agent then uses no table or collection there and works from its instructions and the documentation, which suits an agent whose job is not analysing tables.
 
 A person can be added only if they can already read all of it. If a member later loses part of it, that member can no longer read the channel and the agent stops answering for everyone until an owner or manager fixes it, by removing the member or by getting the access back. If a row-level policy or per-document access is added to a table in the scope, the channel is **sealed**: its history is hidden from every member until that rule is lifted or the channel is archived. Owners and managers see who lost what; other members see only that the agent is paused.
 
-The agent never uses memory, personal notes, standing instructions, connections or credentials of any person in a channel, and it cannot change anything in Agnes from there. When a question needs data that differs per person, ask the agent in a conversation of your own.
+The agent never uses memory, personal notes, standing instructions, connections or credentials of any person in a channel, and it cannot change anything in {{ brand }} from there. When a question needs data that differs per person, ask the agent in a conversation of your own.
 
 ## Who can do what
 
@@ -55,7 +55,7 @@ The agent's owner decides whether the agent may take part at all: allowing it pe
 
 ## How an answer arrives
 
-The agent answers one question at a time in a team topic. While it works the team topic shows that it is answering and nothing else: nothing is streamed. When it finishes, Agnes checks the answer against the members as they are at that moment, and only then does the answer appear as a message. If a member was removed or lost access while it worked, the answer is dropped and the thread says so without showing any of it. Whoever @mentioned the agent pays for the answer, and a second @mention while it is answering is refused with a clear message; the message itself is kept. In a channel the agent can only read data: it can run queries, look up tables, metrics, documentation and the collections the channel covers, and nothing else. If this instance runs the agent on a chat engine that cannot keep it to those reads, @mentioning it is refused with `channel_engine_unsupported`, and with `channel_tools_unavailable` while the engine's tool broker is switched off.
+The agent answers one question at a time in a team topic. While it works the team topic shows that it is answering and nothing else: nothing is streamed. When it finishes, {{ brand }} checks the answer against the members as they are at that moment, and only then does the answer appear as a message. If a member was removed or lost access while it worked, the answer is dropped and the thread says so without showing any of it. Whoever @mentioned the agent pays for the answer, and a second @mention while it is answering is refused with a clear message; the message itself is kept. In a channel the agent can only read data: it can run queries, look up tables, metrics, documentation and the collections the channel covers, and nothing else. If this instance runs the agent on a chat engine that cannot keep it to those reads, @mentioning it is refused with `channel_engine_unsupported`, and with `channel_tools_unavailable` while the engine's tool broker is switched off.
 
 ## Creating and managing a channel
 

@@ -527,3 +527,19 @@ def test_list_active_member_ids_by_group_skips_deactivated_and_zero_fills(repos)
 
     assert out == {finance["id"]: ["a1"], empty["id"]: []}
     assert members.list_active_member_ids_by_group([]) == {}
+
+
+def test_list_member_ids_by_group_keeps_deactivated_and_zero_fills(repos):
+    ug, members, users, _, _backend = repos
+    users.create(id="b1", email="b1@example.com", name="B1")
+    users.create(id="b2", email="b2@example.com", name="B2")
+    users.update("b2", active=False)
+    finance = ug.ensure("finance-all")
+    empty = ug.ensure("empty-all")
+    members.add_member("b1", finance["id"], source="admin")
+    members.add_member("b2", finance["id"], source="admin")
+
+    out = members.list_member_ids_by_group([finance["id"], empty["id"], finance["id"]])
+
+    assert {k: sorted(v) for k, v in out.items()} == {finance["id"]: ["b1", "b2"], empty["id"]: []}
+    assert members.list_member_ids_by_group([]) == {}

@@ -13,10 +13,10 @@ const versionAnswers = (...statuses: number[]) => {
   return probe
 }
 
-const panel = (queryFn: () => Promise<string>) => {
+const panel = (queryFn: () => Promise<string>, meta?: Record<string, unknown>) => {
   const client = createQueryClient()
   const stop = reloadQueriesWhenServerIsBack(client)
-  const observer = new QueryObserver(client, { queryKey: ['panel'], queryFn, retry: false })
+  const observer = new QueryObserver(client, { queryKey: ['panel'], queryFn, retry: false, meta })
   const unsubscribe = observer.subscribe(() => undefined)
   return {
     observer,
@@ -62,6 +62,19 @@ describe('a panel that failed to load while the server restarted', () => {
     expect(queryFn).toHaveBeenCalledTimes(4)
     await vi.advanceTimersByTimeAsync(7_000)
     expect(queryFn).toHaveBeenCalledTimes(4)
+    await done()
+  })
+
+  it('leaves a panel that opted out alone: no probe, no refetch', async () => {
+    const probe = versionAnswers()
+    const queryFn = vi
+      .fn<() => Promise<string>>()
+      .mockImplementation(() => Promise.reject(restartAnswer()))
+    const { observer, done } = panel(queryFn, { recoverWhenServerIsBack: false })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(probe).not.toHaveBeenCalled()
+    expect(queryFn).toHaveBeenCalledTimes(1)
+    expect(observer.getCurrentResult().status).toBe('error')
     await done()
   })
 })

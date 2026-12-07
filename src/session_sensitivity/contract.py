@@ -3,9 +3,10 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from src.session_sensitivity.events import SessionEvent
+if TYPE_CHECKING:
+    from src.session_sensitivity.events import SessionEvent
 
 CONTRACT_VERSION = 1
 CONTENT_TYPE = "session"

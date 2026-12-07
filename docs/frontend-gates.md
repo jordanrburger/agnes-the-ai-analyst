@@ -98,6 +98,19 @@ The `frontend-gates` job is the one check name that answers for the
 workflow: it passes when the gates that had to run passed, or when none had
 to, so a pull request that selects nothing still reports success.
 
+The gate shards build the bundle and run the browser gates; they do not run
+the TypeScript typecheck or the API-types freshness check. Those run once per
+commit in the `web-static` job of `ci.yml` (part of the required `test`
+check), whenever the diff touches `web/`, an API snapshot or a file outside
+`web/` that a web source imports. A manual dispatch of `frontend-gates.yml`
+has no `ci.yml` run beside it, so it runs both in shard 1.
+
+In the merge queue the first failed step of a shard ejects the entry: the
+shard skips the client-navigation smoke, uploads its report and cancels the
+run, so the other shard stops too. A gate that fails gets its one Playwright
+retry (`retries` in `web/playwright.config.ts`) inside the step before the
+step fails. On a pull request every shard runs to the end.
+
 ## Running locally
 
 ```bash

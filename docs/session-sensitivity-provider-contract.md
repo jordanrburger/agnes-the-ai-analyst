@@ -94,8 +94,12 @@ answers an error, and the round counts as failed.
 What Agnes does to the text before it sends it:
 
 - known secret shapes (API keys, JWTs, personal access tokens, chat bot
-  tokens) are replaced with `<secret>`, in the events and in each line of
-  `raw_lines` (the placeholder keeps a line valid JSON);
+  tokens, AWS access keys, private key blocks from header to footer) are
+  replaced with `<secret>`, in the events and in each line of
+  `raw_lines` (the placeholder keeps a line valid JSON); as in earlier
+  versions, `sk-` followed by 12 or more letters, digits, `_` or `-` is
+  replaced too, also inside a word (`task-management-service` arrives as
+  `ta<secret>`);
 - the client's injected reminder and hook blocks are removed from user and
   assistant text;
 - empty events are dropped.
@@ -137,9 +141,16 @@ Agnes turns an answer into an error when any rule above fails, when the body
 is not JSON or larger than 5 MB, or when a category it needs is missing. The categories it needs
 are those whose configured action is not `off`; with the shipped
 configuration that is `mnpi`, `personal` and `pii_high`
-(`session_analysis.sensitivity.actions`). You may return more categories: a
-`yes` on a category the instance has no action for restricts the session. A
-`no` never restricts anything.
+(`session_analysis.sensitivity.actions`). The `secrets` category is not one of
+them: Agnes sets it from its own secret scan and never requires it from a
+provider. You may still return it: a `secrets` `yes` from you counts as a `yes`
+even when the scan found nothing, while your `no` never overrides a `yes` from
+the scan. The stored entry's `by` says who said yes: `rule` (the scan, also on
+a `no`), `provider` or `both`. With the action `off`, a `secrets` key you
+return is ignored. The built-in provider's own `secrets` score never counts:
+only an external provider's answer is merged. You may return more
+categories: a `yes` on a category the instance has no action for restricts the
+session. A `no` never restricts anything.
 
 Agnes alone decides what a `yes` means. With the shipped actions, a `yes` on
 `personal` or `pii_high` erases the session after it ends and a hold, a `yes`
@@ -223,7 +234,7 @@ opens anything; it only delays ratings.
    quiet for `quiet_minutes`, and start a run with
    `agnes admin jobs enqueue session-sensitivity-rate`. `agnes admin jobs
    show <id>` reports how many sessions were rated and how many failed.
-4. `agnes sessions ratings --all` (super admin) shows the stored scores,
+4. `agnes sessions ratings --all` (super admin; `--history --all` for earlier ratings; `--history` alone shows your own) shows the stored scores,
    decision, provider and versions. A session that never got a successful
    answer is not listed; one that did keeps its last good scores with status
    `error` after a failed round. Failures are counted as `errors` in the run's

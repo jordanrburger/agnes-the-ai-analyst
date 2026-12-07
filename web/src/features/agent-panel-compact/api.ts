@@ -150,6 +150,12 @@ export function compactPanelApi(api: ApiClient) {
         }),
       )
     },
+    removeConnection: (agentId: string, sourceId: string) =>
+      unwrap(
+        api.DELETE('/api/v1/chat-connections/{source_id}/agent', {
+          params: { path: { source_id: sourceId }, query: { agent: agentId } },
+        }),
+      ),
     savePlugins: async (agentId: string, plugins: string[]) =>
       unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {

@@ -1,0 +1,2 @@
+### Fixed
+- Opening an artifact no longer passes through a generic table skeleton first: the page loads in the viewer's own frame, its top bar and an empty canvas, so the bar and the document appear where the frame stood. App pages built on the same viewer load the same way. For an admin opening an artifact link from another site, the redirect page that keeps the view-as cookie stays blank in the app's background and shows its Continue link only when the redirect has not happened within two seconds.

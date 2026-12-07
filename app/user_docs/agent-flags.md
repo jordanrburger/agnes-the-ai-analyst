@@ -1,7 +1,7 @@
 ---
 title: Findings and actions an agent flags for you
 summary: An agent can put a finding or an action in front of you, in your Inbox and under Needs you on Home, with the company, document and report it concerns. It closes when the problem is gone, or when you dismiss it with a reason.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 16
 requires: agent_flags
 ---

@@ -55,8 +55,9 @@ prototype.
 
 Before you see it, a separate reviewer agent that did not build it clicks
 through every state the agent listed (each popover or dialog, long content,
-empty, error, phone width). What it found and the agent could not fix comes
-to you as known defects; nothing is hidden. If something fails (Agnes does
+empty, error, phone width). After the agent fixes what it found, the reviewer
+runs once more, only to check those fixes; it does not start a new review.
+What is still open then comes to you as known defects; nothing is hidden. If something fails (Agnes does
 not start, a screenshot fails), the agent stops and tells you what and why
 instead of guessing.
 

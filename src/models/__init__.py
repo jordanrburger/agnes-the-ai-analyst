@@ -88,6 +88,14 @@ from src.models.artifacts import (
     PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
+from src.models.knowledge_imports import (
+    KnowledgeImport,
+    KnowledgeImportArtifact,
+    KnowledgeImportFlow,
+    KnowledgeImportItem,
+    KnowledgeImportPage,
+    KnowledgeImportRun,
+)
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_admin_changes import ChatAdminChange, ChatOutsideContent, ChatOutsideValue
 from src.models.chat_channels import (
@@ -462,7 +470,7 @@ from src.models.wallet import (
     WalletPurchase,
 )
 from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
-from src.models.web_journeys import WebJourneySample
+from src.models.web_journeys import WebEvent, WebJourneySample
 from src.models.workflows import (
     Workflow,
     WorkflowActivation,
@@ -613,6 +621,12 @@ __all__ = [
     "ArtifactThumb",
     "ArtifactSheetDraft",
     "ArtifactSheetDraftChange",
+    "KnowledgeImport",
+    "KnowledgeImportFlow",
+    "KnowledgeImportItem",
+    "KnowledgeImportArtifact",
+    "KnowledgeImportRun",
+    "KnowledgeImportPage",
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
@@ -939,6 +953,7 @@ __all__ = [
     "UserSyncSettings",
     "UserWorkdir",
     "ViewOwnership",
+    "WebEvent",
     "WebJourneySample",
     "McpClientName",
     "ProductEvent",

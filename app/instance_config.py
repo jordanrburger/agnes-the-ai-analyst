@@ -2209,6 +2209,12 @@ def with_brand(text: str, *, html: bool = False) -> str:
     return text.replace(BRAND_PLACEHOLDER, brand)
 
 
+def fix_brand_articles(text: str, brand: str) -> str:
+    article = "n" if brand[:1].lower() in "aeiou" else ""
+    pattern = re.compile(rf"\b([Aa])n? (?={re.escape(brand)}\b)")
+    return pattern.sub(lambda m: f"{m.group(1)}{article} ", text)
+
+
 def with_brand_deep(value: Any) -> Any:
     if isinstance(value, str):
         return with_brand(value)
@@ -2342,40 +2348,36 @@ def get_instance_support() -> str:
 
 
 def get_ssrf_allowed_hosts() -> frozenset[str]:
-    """Deployer-trusted hostnames exempt from the private/reserved-network
-    SSRF guard in ``app.api.admin._validate_url_not_private``.
+    """Operator-trusted host names exempt from the private-network SSRF guard.
 
-    Because that is the shared validator, a listed host is exempt on EVERY
-    admin URL that routes through it, not just git clone URLs: the marketplace
-    + initial-workspace clone URLs, the Keboola ``stack_url`` in the configure
-    wizard, and the URL-bearing server-config fields checked by
-    ``_validate_urls_in_patch`` (``data_source.keboola.stack_url``,
-    ``marketplace.curators_url``).
+    A listed host may resolve to a private address on every guarded path: the
+    shared admin URL validator ``app.api.admin._validate_url_not_private``
+    (marketplace and initial-workspace clone URLs, the Keboola ``stack_url``,
+    URL-bearing server-config fields), the SSO issuer check, the MCP source
+    URL policy and the outbound MCP OAuth client. Loopback, link-local and
+    metadata addresses stay refused for a listed host.
 
-    The motivating case is an organization hosting its git behind an internal
-    GitHub Enterprise / GitLab on a private network — a legitimate clone target
-    the guard would otherwise reject because the hostname resolves to an
-    RFC-1918 / reserved address. Listing the host is an explicit operator
-    opt-in: every affected URL is already admin-gated, so this is a
-    deployment-level trust decision, not a user-facing one.
-
-    Empty default keeps the OSS distribution fail-closed and vendor-neutral —
-    the concrete internal host is set in deployment config, outside this repo.
-
-    Resolution: ``AGNES_SSRF_ALLOWED_HOSTS`` env (comma-separated) >
-    ``security.ssrf_allowed_hosts`` in instance.yaml (a YAML list *or* a
-    comma-separated string) > empty. Hostnames are split on commas, stripped,
-    and lowercased.
+    The list is ``security.ssrf_allowed_hosts``, an admin setting edited in
+    the server-config editor and read on every call, so a change applies
+    without a restart. ``AGNES_SSRF_ALLOWED_HOSTS`` (comma-separated), set by
+    older deployments, adds its hosts to the setting rather than replacing
+    it. Empty by default, so the guard is fail-closed. Host names are
+    stripped and lowercased; the setting also accepts a comma-separated
+    string.
     """
-    raw = os.environ.get("AGNES_SSRF_ALLOWED_HOSTS")
-    if raw is None:
-        raw = get_value("security", "ssrf_allowed_hosts", default="")
-    if isinstance(raw, (list, tuple)):
-        tokens: list[str] = []
-        for item in raw:
+    return ssrf_allowed_hosts_with(get_value("security", "ssrf_allowed_hosts", default=""))
+
+
+def ssrf_allowed_hosts_with(setting: Any) -> frozenset[str]:
+    """The allowlist :func:`get_ssrf_allowed_hosts` returns when the
+    ``security.ssrf_allowed_hosts`` setting holds ``setting``: its hosts plus
+    those of ``AGNES_SSRF_ALLOWED_HOSTS``."""
+    tokens: list[str] = str(os.environ.get("AGNES_SSRF_ALLOWED_HOSTS") or "").split(",")
+    if isinstance(setting, (list, tuple)):
+        for item in setting:
             tokens.extend(str(item).split(","))
     else:
-        tokens = str(raw or "").split(",")
+        tokens.extend(str(setting or "").split(","))
     return frozenset(token.strip().lower() for token in tokens if token.strip())
 
 
@@ -4515,6 +4517,8 @@ SESSION_SENSITIVITY_INT_BOUNDS: dict[tuple[str, ...], tuple[int, int, int]] = {
     ("triggers", "min_tail_chars"): (_SENSITIVITY_DEFAULTS.min_tail_chars, 0, 200_000),
     ("error_after_attempts",): (_SENSITIVITY_DEFAULTS.error_after_attempts, 1, 1000),
     ("concurrency",): (_SENSITIVITY_DEFAULTS.concurrency, 1, 64),
+    ("redecide", "max_per_run"): (_SENSITIVITY_DEFAULTS.redecide_max_per_run, 0, 100_000_000),
+    ("redecide", "pause_ms"): (_SENSITIVITY_DEFAULTS.redecide_pause_ms, 0, 60_000),
     ("builtin", "questions_version"): (_SENSITIVITY_DEFAULTS.builtin_questions_version, 1, 1_000_000),
 }
 SESSION_SENSITIVITY_FLOAT_BOUNDS: dict[tuple[str, ...], tuple[float, float, float]] = {
@@ -4622,6 +4626,8 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
         min_tail_chars=_sensitivity_int("triggers", "min_tail_chars"),
         error_after_attempts=_sensitivity_int("error_after_attempts"),
         concurrency=_sensitivity_int("concurrency"),
+        redecide_max_per_run=_sensitivity_int("redecide", "max_per_run"),
+        redecide_pause_ms=_sensitivity_int("redecide", "pause_ms"),
         builtin_categories=_sensitivity_builtin_categories(),
         builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
         builtin_scorer=("decision_model" if switch_value("session_sensitivity_scorer") == "decision_model" else "llm"),

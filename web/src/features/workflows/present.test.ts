@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { clockWords } from '../../patterns/cadence'
 import { SETTLED_TONES } from '../../patterns/statusWords'
-import type { WorkflowConsent } from './types'
+import type { Definition, WorkflowConsent } from './types'
 import {
   activationConsequences,
   activationHeadline,
+  openRunsWarning,
   otherChangesText,
   stepChangeText,
 } from './activationCopy'
@@ -104,6 +105,23 @@ describe('step explanations', () => {
   }
   const steps = summarizeSteps(definition as never)
   const find = (path: string) => steps.find((s) => s.path === path)!
+
+  it('says when and to whom a person step escalates', () => {
+    const escalating = (escalate: Record<string, unknown>) =>
+      summarizeSteps({
+        ...definition,
+        bindings: { ...definition.bindings, boss: { person: 'bo@example.com' } },
+        do: [{ ask: { human: '$bindings.reviewer', task: 'fine?', escalate } }],
+      } as never)[0]!.details.find((detail) => detail.label === 'Escalates')
+    const added = escalating({ after_hours: 24, to: 'manager' })
+    expect(added?.text).toContain('24 hours')
+    expect(added?.text).toContain('manager')
+    const passed = escalating({ after_hours: 48, to: '$bindings.boss', mode: 'hand_over' })
+    expect(passed?.text).toContain('48 hours')
+    expect(passed?.text).toContain('bo@example.com')
+    expect(passed?.text).not.toBe(added?.text)
+    expect(escalating({})).toBeUndefined()
+  })
 
   it('says what a person step asks, who answers, where and what the answer holds', () => {
     const ask = find('Ask')
@@ -538,7 +556,7 @@ describe.each([
     2,
     SCHEDULED,
     HOOKED,
-    [/Runs of version 2/, /webhook will no longer start/],
+    [/webhook will no longer start/],
     [/schedule of version/, /Scheduled runs/],
   ],
   [
@@ -546,7 +564,7 @@ describe.each([
     2,
     MANUAL,
     SCHEDULED,
-    [/Runs of version 2/, /schedule of version 2 will no longer/],
+    [/schedule of version 2 will no longer/],
     [/webhook/, /Scheduled runs \(/],
   ],
   [
@@ -554,8 +572,8 @@ describe.each([
     2,
     SCHEDULED,
     SCHEDULED,
-    [/Runs of version 2/],
-    [/no longer start/, /Scheduled runs/],
+    [],
+    [/Runs of version/, /no longer start/, /Scheduled runs/],
   ],
 ])('activationConsequences: %s', (_name, active, target, was, present, absent) => {
   it('lists only what applies', () => {
@@ -572,5 +590,85 @@ describe('consentStatus', () => {
     expect(SETTLED_TONES.has(consentStatus(consent({})).tone)).toBe(true)
     expect(SETTLED_TONES.has(consentStatus(consent({ revoked_at: '2026-11-01' })).tone)).toBe(false)
     expect(SETTLED_TONES.has(consentStatus(consent({ live: false })).tone)).toBe(false)
+  })
+})
+
+describe('openRunsWarning', () => {
+  type Impact = NonNullable<Parameters<typeof openRunsWarning>[0]>
+  const run = (id: string, patch: Partial<Impact['runs'][number]>): Impact['runs'][number] => ({
+    id,
+    mode: 'live',
+    state: 'running',
+    trigger_kind: 'manual',
+    initiator_name: 'Dana',
+    initiator_user_id: 'u1',
+    created_at: '2026-12-05T09:00:00Z',
+    unsettled: false,
+    nested: false,
+    calling_workflow: null,
+    waits_for: [],
+    ...patch,
+  })
+  const impact = (runs: Impact['runs']): Impact => ({
+    activation_id: 'a1',
+    version_number: 3,
+    capped: false,
+    runs,
+  })
+  it('says nothing without open runs', () => {
+    expect(openRunsWarning(undefined, 'wf')).toBeNull()
+    expect(openRunsWarning(impact([]), 'wf')).toBeNull()
+  })
+  it('names each kind of run and keeps unsettled runs out of the ending count', () => {
+    const warning = openRunsWarning(
+      impact([
+        run('a', { waits_for: [{ kind: 'question', who: 'person', name: 'Ana', you: false }] }),
+        run('b', {
+          mode: 'test',
+          waits_for: [{ kind: 'question', who: 'person', name: 'Dana', you: true }],
+        }),
+        run('c', { nested: true, calling_workflow: { id: 'wf2', title: 'Monthly close' } }),
+        run('d', { nested: true, calling_workflow: null }),
+        run('e', { unsettled: true, state: 'outcome_unknown' }),
+      ]),
+      'wf',
+    )
+    const ending = warning?.willEnd
+    expect(ending?.items.map((item) => item.id)).toEqual(['c', 'd', 'a', 'b'])
+    expect(ending?.heading).toContain('4')
+    expect(ending?.items[0]?.title).toContain('Monthly close')
+    expect(ending?.items[0]?.href).toContain('/workflows/wf2')
+    expect(ending?.items[2]?.detail).toContain('Ana')
+    expect(ending?.items[3]?.title).toContain('Test run')
+    expect(ending?.items[3]?.detail).toContain('your')
+    expect(warning?.staysOpen?.items.map((item) => item.id)).toEqual(['e'])
+    expect(warning?.staysOpen?.items[0]?.tone).toBe('neutral')
+  })
+  it('lists every calling run first and counts only the own runs in the overflow row', () => {
+    const own = ['a', 'b', 'c', 'd', 'e'].map((id) => run(id, {}))
+    const calling = [run('x', { nested: true, calling_workflow: { id: 'wf2', title: 'Close' } })]
+    const warning = openRunsWarning(impact([...own, ...calling]), 'wf')
+    const ids = warning?.willEnd?.items.map((item) => item.id)
+    expect(ids).toEqual(['x', 'a', 'b', 'c', 'rest'])
+    expect(warning?.willEnd?.items[4]?.href).toContain('/workflows/wf?tab=runs')
+  })
+  it('does not link a nested run whose calling workflow the viewer may not open', () => {
+    const warning = openRunsWarning(impact([run('d', { nested: true })]), 'wf')
+    expect(warning?.willEnd?.items[0]?.href).toBeNull()
+    expect(warning?.willEnd?.items[0]?.title).toContain('another workflow')
+    expect(warning?.staysOpen).toBeNull()
+  })
+})
+
+describe('a step that runs an app job', () => {
+  it('is named by the job and the app, not by its id', () => {
+    const definition = {
+      workflow: 'w',
+      trigger: { manual: {} },
+      do: [{ run_job: { call: 'app.run_job', input: { app: 'demo', job: 'sync' } } }],
+    } as unknown as Definition
+    expect(stepTitles(definition, new Map([['demo', 'Workflow demo sync']])).get('run_job')).toBe(
+      'Runs sync of Workflow demo sync',
+    )
   })
 })

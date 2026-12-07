@@ -1237,7 +1237,11 @@ SWITCHES: tuple[Switch, ...] = (
             "p95 at GET /api/admin/telemetry/web-journeys "
             "(`agnes admin telemetry web-journeys`). A flip reaches every "
             "chat opened after the save without a restart; a tab already open "
-            "keeps the value it loaded with until it reloads."
+            "keeps the value it loaded with until it reloads. The same "
+            "switch governs storing browser activity (pageviews, actions, "
+            "errors and timings, WITH the user id) sent to POST "
+            "/api/telemetry/web-events; with it off nothing is stored, and "
+            "browser errors are still written to the log without any user id."
         ),
     ),
     Switch(
@@ -4441,7 +4445,10 @@ SWITCHES: tuple[Switch, ...] = (
             "and an archive that needs the `page_tree` or `original_dates` capability is refused. Original dates: with it on, an imported artifact "
             "lists, sorts and shows its source dates; off, the system dates. Origin: with it on the Artifacts list filters by "
             "where an artifact came from; off, an explicit `origin` answers `404 confluence_import_disabled`. Stored trees are kept and every "
-            "response stays complete. Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
+            "response stays complete. Connecting Confluence ships in the same switch: an admin connects it from the Artifacts page "
+            "(`/api/knowledge-imports`); off, every route except close answers `404 confluence_import_disabled`, and close still wipes the credentials. "
+            "A read-only inventory of the connected site (counts and metadata, no page content) ships in the same switch and stops when it goes off. "
+            "Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -4991,10 +4998,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=9148,
         introduced="2026-12-03",
+        default_on_since="2026-12-04",
         config_keys=("features", "collections_mention_count"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5010,10 +5018,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=8750,
         introduced="2026-11-30",
+        default_on_since="2026-12-07",
         config_keys=("features", "collections_rerank"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5254,10 +5263,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=8225,
         introduced="2026-11-25",
+        default_on_since="2026-12-04",
         config_keys=("features", "ontology_query_map"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,

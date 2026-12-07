@@ -1004,7 +1004,7 @@ export const createChatStream = (deps: StreamDeps) => {
     checkingAdmissions = false
     clearRetry()
     clearIdle()
-    settleReopening(false)
+    if (chatId !== id) settleReopening(false)
     clearStop()
     if (chatId !== id) {
       clearRunnerRecovery()
@@ -1031,7 +1031,10 @@ export const createChatStream = (deps: StreamDeps) => {
     startFailures = 0
     refused = false
     chatId = id
-    if (readOnly || revoked) return
+    if (readOnly || revoked) {
+      settleReopening(false)
+      return
+    }
     status('connecting')
     const at = gen
     try {
@@ -1040,7 +1043,10 @@ export const createChatStream = (deps: StreamDeps) => {
       connect(id, ticket)
     } catch (error: unknown) {
       if (at !== gen || chatId !== id) return
-      if (preparation) return
+      if (preparation) {
+        settleReopening(false)
+        return
+      }
       if (isTemporaryUnavailable(error)) {
         scheduleQuiesce(id, 'server_upgrading')
         return

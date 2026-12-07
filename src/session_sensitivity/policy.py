@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
@@ -9,6 +11,7 @@ from src.session_sensitivity.contract import CategoryResult
 
 if TYPE_CHECKING:
     from src.session_sensitivity.contract import Provider
+    from src.session_sensitivity.events import SessionEvent
 
 PENDING = "pending"
 NORMAL = "normal"
@@ -20,6 +23,13 @@ DECISIONS = (PENDING, NORMAL, RESTRICT, ERASE)
 ACTIONS = (RESTRICT, ERASE, RECORD, OFF)
 PROVIDERS = ("builtin", "http")
 AGGREGATES = ("max", "share")
+SECRETS = "secrets"
+RULE_CATEGORIES = (SECRETS,)
+BY_RULE = "rule"
+BY_PROVIDER = "provider"
+BY_BOTH = "both"
+RULE_SOURCES = (BY_RULE, BY_PROVIDER, BY_BOTH)
+FLOOR = "floor"
 LLM_SCORER = "llm"
 DECISION_MODEL_SCORER = "decision_model"
 _STRICTNESS = {PENDING: 0, NORMAL: 1, RESTRICT: 2, ERASE: 3}
@@ -36,6 +46,7 @@ DEFAULT_ACTIONS: Mapping[str, Literal["restrict", "erase", "record", "off"]] = {
     "personal": ERASE,
     "pii_high": ERASE,
     "mnpi": RESTRICT,
+    SECRETS: RECORD,
 }
 
 DEFAULT_BUILTIN_CATEGORIES: Mapping[str, BuiltinCategory] = {
@@ -83,9 +94,24 @@ class SensitivityConfig:
     min_tail_chars: int = 500
     error_after_attempts: int = 24
     concurrency: int = 8
+    redecide_max_per_run: int = 50_000
+    redecide_pause_ms: int = 0
     builtin_categories: Mapping[str, BuiltinCategory] = field(default_factory=lambda: dict(DEFAULT_BUILTIN_CATEGORIES))
     builtin_questions_version: int = 1
     builtin_scorer: Literal["llm", "decision_model"] = "llm"
+
+
+@dataclass(frozen=True)
+class DecisionChange:
+    decision: str
+    categories: Mapping[str, object] = field(default_factory=dict)
+    versions: Mapping[str, object] = field(default_factory=dict)
+    dropped: tuple[str, ...] = ()
+    archive: bool = False
+
+
+def actions_digest(actions: Mapping[str, str]) -> str:
+    return hashlib.sha256(json.dumps(dict(actions), sort_keys=True).encode()).hexdigest()[:16]
 
 
 def erase_delay(config: SensitivityConfig) -> timedelta:
@@ -113,7 +139,84 @@ def decide(
 
 
 def missing_required(categories: Mapping[str, CategoryResult], actions: Mapping[str, str]) -> bool:
-    return any(name not in categories for name, action in actions.items() if action != OFF)
+    return any(
+        name not in categories for name, action in actions.items() if action != OFF and name not in RULE_CATEGORIES
+    )
+
+
+def missing_rule(categories: Mapping[str, CategoryResult], actions: Mapping[str, str]) -> bool:
+    return any(name not in categories for name in RULE_CATEGORIES if actions.get(name) not in (RECORD, OFF))
+
+
+def rule_categories(events: Sequence[SessionEvent], actions: Mapping[str, str]) -> dict[str, CategoryResult]:
+    if actions.get(SECRETS) == OFF:
+        return {}
+    if any(event.has_secret for event in events):
+        return {SECRETS: CategoryResult(score=100.0, decision="yes")}
+    return {SECRETS: CategoryResult(score=0.0, decision="no")}
+
+
+def with_provided(
+    rules: Mapping[str, CategoryResult], provided: Mapping[str, CategoryResult]
+) -> dict[str, tuple[CategoryResult, str]]:
+    merged: dict[str, tuple[CategoryResult, str]] = {}
+    for name, rule in rules.items():
+        answer = provided.get(name)
+        if answer is None or answer.decision != "yes":
+            merged[name] = (rule, BY_RULE)
+        elif rule.decision == "yes":
+            merged[name] = (CategoryResult(score=max(rule.score, answer.score), decision="yes"), BY_BOTH)
+        else:
+            merged[name] = (answer, BY_PROVIDER)
+    return merged
+
+
+def category_entry(name: str, value: CategoryResult, by: str = BY_RULE, *, floor: bool = False) -> dict[str, object]:
+    entry: dict[str, object] = {"score": value.score, "decision": value.decision}
+    if name not in RULE_CATEGORIES:
+        return entry
+    return {**entry, "by": by, FLOOR: True} if floor else {**entry, "by": by}
+
+
+def stored_categories(raw: object) -> tuple[dict[str, CategoryResult], bool]:
+    parsed: dict[str, CategoryResult] = {}
+    legacy = False
+    if not isinstance(raw, Mapping):
+        return parsed, legacy
+    for name, entry in raw.items():
+        if not isinstance(entry, Mapping):
+            continue
+        legacy = legacy or (name in RULE_CATEGORIES and entry.get(FLOOR) is True)
+        if entry.get("decision") not in ("yes", "no"):
+            continue
+        if name in RULE_CATEGORIES and entry.get("by") not in RULE_SOURCES:
+            legacy = legacy or entry["decision"] == "yes"
+            continue
+        score = entry.get("score")
+        parsed[name] = CategoryResult(
+            score=float(score) if isinstance(score, (int, float)) else 0.0, decision=entry["decision"]
+        )
+    return parsed, legacy
+
+
+def provided_answers(raw: object) -> dict[str, CategoryResult]:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {
+        name: CategoryResult(
+            score=float(entry["score"]) if isinstance(entry.get("score"), (int, float)) else 0.0,
+            decision=entry["decision"],
+        )
+        for name, entry in raw.items()
+        if name in RULE_CATEGORIES
+        and isinstance(entry, Mapping)
+        and entry.get("decision") in ("yes", "no")
+        and entry.get("by") != BY_RULE
+    }
+
+
+def floor_entry() -> dict[str, object]:
+    return {FLOOR: True}
 
 
 def never_looser(previous: str | None, new: str, *, running: bool) -> str:

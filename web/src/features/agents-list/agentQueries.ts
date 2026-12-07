@@ -7,6 +7,9 @@ export const AGENT_OPEN_FRESH_MS = 10_000
 
 export const agentDetailKey = (agentId: string) => ['agent-detail', agentId] as const
 
+export const agentWorkflowsUsingKey = (agentId: string) =>
+  ['agent-workflows-using', agentId] as const
+
 export const agentReachKey = (agentId: string) => ['agent-reach', agentId] as const
 
 export const AGENT_REACH_FRESH_MS = 5_000
@@ -49,6 +52,7 @@ export const refreshAgentOnWrite = (queryClient: QueryClient): Middleware => ({
     const agentId = decodeURIComponent(id)
     forgetAgentDetail(queryClient, agentId)
     void queryClient.invalidateQueries({ queryKey: agentReachKey(agentId) })
+    void queryClient.invalidateQueries({ queryKey: agentWorkflowsUsingKey(agentId) })
     return undefined
   },
 })

@@ -719,6 +719,21 @@ class WorkflowEnginePgRepository:
                 .all()
             )
 
+    def roots_pinned_to_activation(self, activation_id: str, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT root.* FROM workflow_runs root WHERE root.parent_run_id IS NULL "
+                        "AND root.state = ANY(CAST(:states AS VARCHAR[])) AND root.cancel_requested_at IS NULL "
+                        "AND EXISTS (SELECT 1 FROM workflow_runs r WHERE r.root_run_id = root.id "
+                        "AND r.activation_id = :activation AND r.state = ANY(CAST(:states AS VARCHAR[]))) "
+                        "ORDER BY root.created_at DESC, root.id DESC LIMIT :limit"
+                    ),
+                    {"activation": activation_id, "states": list(OPEN_RUN_STATES), "limit": limit},
+                )
+            )
+
     def wake_switched_off(self) -> int:
         with self._engine.begin() as conn:
             return conn.execute(

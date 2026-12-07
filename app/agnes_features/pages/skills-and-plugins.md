@@ -1,14 +1,14 @@
 # Skills and plugins
 
-**In Agnes:** Library, Marketplace, Store
+**In {{ brand }}:** Library, Marketplace, Store
 
-Write down once how your team does a thing, and every agent you use follows it: in the web chat, in Claude Code, in your own agents and in other AI tools connected to Agnes.
+Write down once how your team does a thing, and every agent you use follows it: in the web chat, in Claude Code, in your own agents and in other AI tools connected to {{ brand }}.
 
 > **Status:** Available
 
 ## Why it matters {#why}
 
-Every team has procedures an AI assistant cannot guess, such as which tables a churn analysis must use. Kept in personal notes, they are re-explained in every chat and drift apart. Agnes gives them one governed place.
+Every team has procedures an AI assistant cannot guess, such as which tables a churn analysis must use. Kept in personal notes, they are re-explained in every chat and drift apart. {{ brand }} gives them one governed place.
 
 **Skill or plugin?**
 
@@ -25,13 +25,13 @@ Every team has procedures an AI assistant cannot guess, such as which tables a c
 
 **Add it to your stack** · Available — **Add to my agents** puts an item in your *stack*, the set of things your agents use. Remove it the same way. Plugins your admin marks as required are always in your stack.
 
-**Use it everywhere** · Available — In the web chat, type `/` to pick a skill (the web chat itself is turned on by your admin). Claude Code receives your stack when a session starts; Codex and other folders get it with `agnes global enable`. Your own agents use only what you enable under their **Capabilities**. AI tools connected through the Agnes MCP connector can list your skills with their full text.
+**Use it everywhere** · Available — In the web chat, type `/` to pick a skill (the web chat itself is turned on by your admin). Claude Code receives your stack when a session starts; Codex and other folders get it with `agnes global enable`. Your own agents use only what you enable under their **Capabilities**. AI tools connected through the {{ brand }} MCP connector can list your skills with their full text.
 
 **Write your own in the Builder** · Available — Describe the procedure or attach a file; the Builder drafts it for you to edit. Then choose who can use it: **Only me**, **These groups** or **Everyone in the organization**. A plugin or a skill with supporting files is uploaded as a zip.
 
 **Share in the Store** · Available — The *Store* is where people share what they built and others install, rate and vote on it. Older pages still say Flea Market. If an upload does not pass review you are told why. After an update, colleagues keep the previous approved version until the new one passes.
 
-**Get curated plugins** · Available — Admins register git repositories of plugins maintained by a team. Agnes syncs them nightly and shows each plugin only to the groups granted it.
+**Get curated plugins** · Available — Admins register git repositories of plugins maintained by a team. {{ brand }} syncs them nightly and shows each plugin only to the groups granted it.
 
 **Use tools from other systems** · Available — An admin connects other systems as *MCP sources* (MCP is the standard way AI tools call outside services). A tool marked **Writes not allowed** changes data and stays unavailable until an admin allows writes for one of your groups. Some connections need your own sign-in at **Settings › Connections** first.
 
@@ -82,24 +82,24 @@ caption: Type / to pick a skill in the web chat.
 ## How it works {#how}
 
 ```diagram
-title: How skills and plugins enter Agnes
+title: How skills and plugins enter {{ brand }}
 kind: layers
-nodes: Curated git repositories; Store uploads; Built-in plugins; MCP sources; Store review; Agnes catalog
-edges: Curated git repositories -> Agnes catalog: nightly sync; Store uploads -> Store review: checks, then model review; Store review -> Agnes catalog: approved or group-shared; Built-in plugins -> Agnes catalog: shipped with Agnes; MCP sources -> Agnes catalog: tools, granted per group
+nodes: Curated git repositories; Store uploads; Built-in plugins; MCP sources; Store review; {{ brand }} catalog
+edges: Curated git repositories -> {{ brand }} catalog: nightly sync; Store uploads -> Store review: checks, then model review; Store review -> {{ brand }} catalog: approved or group-shared; Built-in plugins -> {{ brand }} catalog: shipped with {{ brand }}; MCP sources -> {{ brand }} catalog: tools, granted per group
 caption: Every source lands in one catalog. Store uploads get instant checks first and a model review after.
 ```
 
 ```diagram
 title: How they reach people
 kind: layers
-nodes: Agnes catalog; Grants and your stack; Library page; Web chat sandbox; Claude Code (marketplace.zip / marketplace.git); Your agents; MCP clients
-edges: Agnes catalog -> Grants and your stack: filter per person; Grants and your stack -> Library page: browse, add, remove; Grants and your stack -> Web chat sandbox: installed at session start; Grants and your stack -> Claude Code (marketplace.zip / marketplace.git): one personal marketplace; Grants and your stack -> Your agents: Capabilities; Grants and your stack -> MCP clients: skills tool
+nodes: {{ brand }} catalog; Grants and your stack; Library page; Web chat sandbox; Claude Code (marketplace.zip / marketplace.git); Your agents; MCP clients
+edges: {{ brand }} catalog -> Grants and your stack: filter per person; Grants and your stack -> Library page: browse, add, remove; Grants and your stack -> Web chat sandbox: installed at session start; Grants and your stack -> Claude Code (marketplace.zip / marketplace.git): one personal marketplace; Grants and your stack -> Your agents: Capabilities; Grants and your stack -> MCP clients: skills tool
 caption: Each person receives only what is granted and in their stack.
 ```
 
 **Sources.** Curated git repositories an admin registers (cloned nightly, read from `.claude-plugin/marketplace.json`), the Store, and the built-in plugins (`agnes-analyst`, `agnes-operator`, `artifact-publisher`, `data-app-builder`, and `agent-wallet` where the Agent Wallet is on).
 
-**One marketplace per person.** Agnes re-serves the catalog filtered by the person's group grants and narrowed to their stack: required grants always, available grants once added. A plugin an admin disabled is removed before any grant is considered. Admins are not shown everything; they curate their own view by granting to a group they belong to. Claude Code fetches it with the person's token as `GET /marketplace.zip` (refreshed by a session-start hook) or by cloning `/marketplace.git`. After a mid-session change, `/update-agnes-plugins` then `/reload-plugins` refreshes Claude Code. The web chat installs the same skills into the chat sandbox at session start.
+**One marketplace per person.** {{ brand }} re-serves the catalog filtered by the person's group grants and narrowed to their stack: required grants always, available grants once added. A plugin an admin disabled is removed before any grant is considered. Admins are not shown everything; they curate their own view by granting to a group they belong to. Claude Code fetches it with the person's token as `GET /marketplace.zip` (refreshed by a session-start hook) or by cloning `/marketplace.git`. After a mid-session change, `/update-agnes-plugins` then `/reload-plugins` refreshes Claude Code. The web chat installs the same skills into the chat sandbox at session start.
 
 **One Library model.** The `/library` page, `/api/library`, `agnes library` and the `library_*` MCP tools read the same model, so name, owner, sharing and access state never differ between surfaces.
 
@@ -166,5 +166,5 @@ Designed, not available yet:
 
 ## Learn more {#more}
 
-- User docs: *Skills and plugins* (`/documentation/skills-and-plugins`), *Connecting your AI tools* (`/documentation/connect-your-tools`), *The Agnes CLI and Claude Code* (`/documentation/cli-and-claude-code`), *Using Agnes from Codex* (`/documentation/using-agnes-from-codex`). Worked examples of passing and failing submissions: **Submission examples** (`/store/examples`).
-- Related pages: [Chat with Agnes](/features/ask-agnes), [Agents that work for you](/features/agents), [Publish and collaborate](/features/artifacts), [Connect your own tools](/features/your-tools), [Governance, privacy and cost](/features/governance), [Technical deep dive](/features/technical).
+- User docs: *Skills and plugins* (`/documentation/skills-and-plugins`), *Connecting your AI tools* (`/documentation/connect-your-tools`), *The Agnes CLI and Claude Code* (`/documentation/cli-and-claude-code`), *Using {{ brand }} from Codex* (`/documentation/using-agnes-from-codex`). Worked examples of passing and failing submissions: **Submission examples** (`/store/examples`).
+- Related pages: [Chat with {{ brand }}](/features/ask-agnes), [Agents that work for you](/features/agents), [Publish and collaborate](/features/artifacts), [Connect your own tools](/features/your-tools), [Governance, privacy and cost](/features/governance), [Technical deep dive](/features/technical).

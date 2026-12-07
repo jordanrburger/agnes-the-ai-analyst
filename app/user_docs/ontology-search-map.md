@@ -49,11 +49,17 @@ search within about ten seconds. See [Build the ontology](/documentation/ontolog
 - It is not the claim extraction. Claims are read from documents by the model
   under the ontology as before, and that stays off unless you switch it on.
 
-## Turning it on
+## Who gets it
 
-Switch on **Search Collections with the ontology's synonyms** in Instance
-settings (Knowledge Graph). It is off by default. Off: search and the prompt are
-exactly as before.
+The map uses only the ontologies the person asking can read. Chat does not count
+admin rights, so an admin gets nothing there either until the ontology's semantic
+model is granted to one of their groups or linked to a data package they have.
+
+## Turning it off
+
+**Search Collections with the ontology's synonyms** in Instance settings
+(Knowledge Graph) is on by default. Off: search and the prompt ignore the
+ontology.
 
 ## Tips
 

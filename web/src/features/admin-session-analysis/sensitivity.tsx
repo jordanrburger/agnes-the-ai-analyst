@@ -1,11 +1,5 @@
 import { Button } from '@keboola/design'
-import {
-  keepPreviousData,
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { errorDetail } from '../../api/errors'
 import {
@@ -14,7 +8,6 @@ import {
   DateRangeFilter,
   IndexBody,
   KpiTiles,
-  LoadMore,
   Note,
   StateView,
   Timestamp,
@@ -34,20 +27,13 @@ import type {
   BackfillEstimate,
   BackfillWindow,
   HeldSession,
-  Rating,
   SensitivityDecision,
   SensitivityReport,
   SessionAnalysisApi,
 } from './api'
 import { fmtN } from './format'
+import { DECISION_LABELS, RatingsTable, ratingColumns } from './ratings'
 import type { PageContext } from './sections'
-
-const DECISION_LABELS: Record<string, string> = {
-  normal: 'Normal',
-  restrict: 'Restricted',
-  erase: 'To be erased',
-  pending: 'Not checked yet',
-}
 
 type ChoiceValue = SensitivityDecision | 'score'
 
@@ -245,7 +231,6 @@ function HeldTable({ client, report }: { client: SessionAnalysisApi; report: Sen
   )
 }
 
-const RATINGS_PAGE = 50
 const MAX_BACKFILL_MS = 366 * 24 * 60 * 60 * 1000
 const BACKFILL_PRESETS = [
   { label: 'Last 7 days', days: 7 },
@@ -342,78 +327,6 @@ function BackfillAction({ client }: { client: SessionAnalysisApi }) {
   )
 }
 
-const RATING_COLUMNS: Column<Rating>[] = [
-  {
-    id: 'session',
-    header: 'Session',
-    cell: (row) => (
-      <span className="tw:flex tw:flex-col">
-        <span>{row.thread_id}</span>
-        <small className="tw:text-muted-foreground">{row.user_id ?? 'no owner'}</small>
-      </span>
-    ),
-  },
-  {
-    id: 'decision',
-    header: 'Decision',
-    cell: (row) => DECISION_LABELS[row.decision] ?? row.decision,
-  },
-  { id: 'scores', header: 'Scores', cell: (row) => scoreText(row.categories) },
-  { id: 'provider', header: 'Provider', cell: (row) => row.provider ?? '—' },
-  {
-    id: 'rated',
-    header: 'Rated',
-    cell: (row) => (row.rated_at ? <Timestamp value={row.rated_at} /> : '—'),
-  },
-]
-
-function RatingsTable({ client }: { client: SessionAnalysisApi }) {
-  const ratings = useInfiniteQuery({
-    queryKey: ['admin-session-analysis', 'sensitivity-ratings'],
-    queryFn: ({ pageParam }) => client.sensitivityRatings(pageParam, RATINGS_PAGE),
-    initialPageParam: 0,
-    getNextPageParam: (last) => {
-      const next = last.offset + last.rows.length
-      return next < last.total ? next : undefined
-    },
-  })
-  const rows = ratings.data?.pages.flatMap((page) => page.rows) ?? []
-  const total = ratings.data?.pages[0]?.total ?? 0
-  return (
-    <IndexBody<Rating>
-      columns={RATING_COLUMNS}
-      rows={rows}
-      rowKey={(row) => `${row.source}/${row.thread_id}`}
-      state={
-        ratings.isPending
-          ? 'loading'
-          : ratings.isError
-            ? 'failed'
-            : rows.length === 0
-              ? 'empty'
-              : 'ready'
-      }
-      onRetry={() => void ratings.refetch()}
-      tableClassName="ds-table"
-      messages={{
-        loading: 'Loading ratings…',
-        empty: 'No session has been rated yet.',
-        failed: 'Failed to load ratings.',
-      }}
-      footer={
-        rows.length > 0 ? (
-          <LoadMore
-            hasMore={ratings.hasNextPage}
-            busy={ratings.isFetchingNextPage}
-            onLoad={() => void ratings.fetchNextPage()}
-            shown={{ count: rows.length, noun: `of ${formatNumber(total)} ratings` }}
-          />
-        ) : undefined
-      }
-    />
-  )
-}
-
 export function useSensitivity(client: SessionAnalysisApi, days: number, enabled: boolean) {
   return useQuery({
     queryKey: ['admin-session-analysis', 'sensitivity', days],
@@ -471,7 +384,15 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
             id: 'ratings',
             title: 'Ratings',
             meta: 'Every rated session with its scores, newest first. Only super admins see scores.',
-            body: <RatingsTable client={client} />,
+            body: (
+              <RatingsTable
+                queryKey={['admin-session-analysis', 'sensitivity-ratings']}
+                load={client.sensitivityRatings}
+                columns={ratingColumns({ owner: true })}
+                empty="No session has been rated yet."
+                searchParam="ratings_q"
+              />
+            ),
           },
         ]
       : []),

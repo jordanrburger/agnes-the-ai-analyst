@@ -1,27 +1,23 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, type ReactNode } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
+import { IndexPage } from '../../patterns'
+import { issuesApi } from '../../features/issues/api'
 import {
-  ExclusiveFacetFilter,
-  IndexPage,
-  SidePanel,
-  ViewTabs,
-  type ExclusiveFacet,
-} from '../../patterns'
-import { useCommentComposer } from '../../features/issues/useCommentComposer'
-import { DETAIL_REFRESH_MS, issuesApi, LIST_REFRESH_MS } from '../../features/issues/api'
-import { issueColumns } from '../../features/issues/columns'
+  listStateOf,
+  useIssuesList,
+  validateIssuesSearch,
+  type IssuesSearch,
+} from '../../features/issues/useIssuesList'
 import {
-  IssueDetailSheetBody,
-  issueDetailSubtitle,
-  issueDetailTitle,
-} from '../../features/issues/IssueDetailSheet'
-import { useIssueResponderPanel } from '../../features/issues/useIssueResponderPanel'
-import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
-import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
+  keptFilters,
+  STAFF_ISSUE_FILTERS,
+  type IssueFilterKey,
+} from '../../features/issues/issueFacets'
+import type { IssueQueueRow } from '../../features/issues/types'
 import { humanError } from '../../api/errorMessages'
+import { stringifySearch } from '../../searchParams'
 import { useValidatedSearch } from '../../useValidatedSearch'
 
 declare global {
@@ -30,50 +26,70 @@ declare global {
   }
 }
 
-const SUBJECT = 'Everything you’ve reported through “Report a problem”, and where each one stands.'
-
-const ASSIGNED_SUBJECT =
-  'Reports assigned to a team you are in. Reply, resolve, or pass one to another team.'
-
-const SHARED_SUBJECT =
-  'Reports someone else filed and added you to. Read them and reply as they can.'
-
 type Scope = 'mine' | 'assigned' | 'shared'
 
 const SUBJECTS: Record<Scope, string> = {
-  mine: SUBJECT,
-  assigned: ASSIGNED_SUBJECT,
-  shared: SHARED_SUBJECT,
+  mine: 'Everything you’ve reported through “Report a problem”, and where each one stands.',
+  assigned: 'Reports assigned to a team you are in. Reply, resolve, or pass one to another team.',
+  shared: 'Reports someone else filed and added you to. Read them and reply as they can.',
 }
 
-const STATUS_FACET: ExclusiveFacet = {
-  key: 'status',
-  label: 'Filter by status',
-  options: [
-    { value: 'active', label: 'Open' },
-    { value: 'resolved', label: 'Resolved' },
-    { value: 'all', label: 'All' },
-  ],
-  defaultValue: 'active',
+const LABELS: Record<Scope, string> = {
+  mine: 'My reports',
+  assigned: 'Assigned to my teams',
+  shared: 'Shared with me',
+}
+
+const EMPTY: Record<Scope, ReactNode> = {
+  mine: (
+    <>
+      <p>You haven&rsquo;t reported anything yet.</p>
+      <p>
+        Click <strong>Report a problem</strong> on this page, or in the Help menu, to file one.
+      </p>
+    </>
+  ),
+  assigned: (
+    <p>
+      Nothing is assigned to your teams. A report shows up here when triage or a teammate assigns it
+      to a team you are in, and you get an item in your Inbox when it does.
+    </p>
+  ),
+  shared: (
+    <p>
+      Nobody has added you to a report yet. When someone does, it shows up here and you get its
+      updates in your Inbox.
+    </p>
+  ),
 }
 
 const QUERY_BASE = ['my-issues'] as const
 
+const FILTERS: Record<Scope, readonly IssueFilterKey[]> = {
+  mine: ['category', 'created'],
+  assigned: STAFF_ISSUE_FILTERS,
+  shared: ['category', 'reporter', 'created'],
+}
+
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
-type MyIssuesSearch = { report?: string; scope?: 'assigned' | 'shared'; q?: string }
+type MyIssuesSearch = IssuesSearch & { scope?: 'assigned' | 'shared' }
 
 function validateSearch(raw: Record<string, unknown>): MyIssuesSearch {
-  const { q } = listSearch(raw)
   return {
-    ...(typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}),
+    ...validateIssuesSearch(raw),
     ...(raw.scope === 'assigned' || raw.scope === 'shared' ? { scope: raw.scope } : {}),
-    ...(q ? { q } : {}),
   }
 }
 
-function scopeHref(scope: Scope): string {
-  return scope === 'mine' ? '/me/issues' : '/me/issues?scope=' + scope
+function scopeHref(scope: Scope, search: MyIssuesSearch): string {
+  return (
+    '/me/issues' +
+    stringifySearch({
+      ...(scope === 'mine' ? {} : { scope }),
+      ...listStateOf(search, FILTERS[scope]),
+    })
+  )
 }
 
 export const Route = createFileRoute('/me/issues')({
@@ -85,36 +101,18 @@ function MyIssuesRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => issuesApi(api), [api])
   const queryClient = useQueryClient()
-  const [status, setStatus] = useState<IssueQueueStatus>('active')
   const routed = useValidatedSearch(Route)
-  const { report: openId, scope, q } = useMemo(() => validateSearch(routed), [routed])
+  const search = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
-  const { term, setTerm } = useUrlSearchTerm()
+  const current: Scope = search.scope ?? 'mine'
+  const onAssigned = current === 'assigned'
 
-  const openReport = (id: string | null) => {
+  const update = (patch: Partial<MyIssuesSearch>) =>
     void navigate({
       resetScroll: false,
-      search: { ...(scope ? { scope } : {}), ...(q ? { q } : {}), ...(id ? { report: id } : {}) },
+      search: (prev: MyIssuesSearch) => ({ ...prev, ...patch }),
       replace: true,
     })
-  }
-
-  const mine = useQuery({
-    queryKey: [...QUERY_BASE, status, q ?? ''],
-    queryFn: () => client.mine(status, q),
-    refetchInterval: LIST_REFRESH_MS,
-  })
-  const responderQueue = mine.data?.responderQueue === true
-  const current: Scope = scope ?? 'mine'
-  const onAssigned = current === 'assigned'
-  const onShared = current === 'shared'
-  const scoped = useQuery({
-    queryKey: [...QUERY_BASE, current, status, q ?? ''],
-    queryFn: () => (onAssigned ? client.assigned(status, q) : client.shared(status, q)),
-    enabled: current !== 'mine',
-    refetchInterval: LIST_REFRESH_MS,
-  })
-  const issues = current === 'mine' ? mine : scoped
 
   const refresh = useCallback(
     () => queryClient.invalidateQueries({ queryKey: QUERY_BASE }),
@@ -126,16 +124,9 @@ function MyIssuesRoute() {
     return () => window.removeEventListener(ISSUE_REPORTED_EVENT, refresh)
   }, [refresh])
 
-  const detail = useQuery({
-    queryKey: [...QUERY_BASE, 'detail', openId],
-    queryFn: () => client.detail(openId!),
-    enabled: openId !== undefined,
-    refetchInterval: DETAIL_REFRESH_MS,
-  })
-
   const escalate = useMutation({
-    mutationFn: () => client.escalate(openId!),
-    onSuccess: (done) => {
+    mutationFn: () => client.escalate(search.report!),
+    onSuccess: (done: { report: IssueQueueRow }) => {
       toast('Sent #' + done.report.number + ' to the team.', 'success')
       return refresh()
     },
@@ -145,144 +136,57 @@ function MyIssuesRoute() {
     },
   })
 
-  const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
-    openReport(null),
-  )
-  const responderPanel = useIssueResponderPanel(client, detail.data, refresh, {
-    onReassigned: () => openReport(null),
+  const list = useIssuesList({
+    client,
+    queryBase: QUERY_BASE,
+    search,
+    update,
+    source: { key: current, load: client[current] },
+    filters: FILTERS[current],
+    header: { eyebrow: 'Account', title: LABELS[current], subtitle: SUBJECTS[current] },
+    views: ({ responderQueue }) => ({
+      items: (['mine', 'assigned', 'shared'] as const)
+        .filter((id) => id !== 'assigned' || responderQueue || onAssigned)
+        .map((id) => ({ id, label: LABELS[id], href: scopeHref(id, search) })),
+      active: current,
+      onSelect: (id) => {
+        const scope: Scope = id === 'assigned' || id === 'shared' ? id : 'mine'
+        update({
+          scope: scope === 'mine' ? undefined : scope,
+          report: undefined,
+          f: keptFilters(search.f, FILTERS[scope]),
+        })
+      },
+    }),
+    primaryAction: { label: 'Report a problem', onClick: () => window.AgnesIssueReport?.open() },
+    searchPlaceholder: 'Title, message or #number…',
+    table: {
+      basePath: scopeHref(current, search),
+      viewer: onAssigned ? 'admin' : current === 'shared' ? 'participant' : 'reporter',
+      showTeam: onAssigned,
+    },
+    messages: { loading: 'Loading…', empty: EMPTY[current] },
+    panel: {
+      viewer: (detail) =>
+        detail?.triage ? 'admin' : current === 'shared' ? 'participant' : 'reporter',
+      actions: (_detail, responderPanel) => responderPanel,
+      responder: { onReassigned: () => update({ report: undefined }) },
+      sheet: {
+        onEscalate: () => escalate.mutate(),
+        escalating: escalate.isPending,
+        onReportNew: window.AgnesIssueReport
+          ? () => {
+              update({ report: undefined })
+              window.AgnesIssueReport?.open()
+            }
+          : undefined,
+      },
+    },
   })
-
-  const composer = useCommentComposer({
-    issueId: openId,
-    postComment: client.comment,
-    onChanged: refresh,
-    toast,
-    repliesClosed: detail.data?.replies_open === false,
-    maxUploadBytes: detail.data?.max_upload_bytes,
-  })
-
-  useEffect(() => {
-    if (issues.error) toast('Failed to load: ' + humanError(issues.error), 'error')
-  }, [issues.error])
-
-  const rows = issues.data?.rows
-  const showCategory =
-    issues.data?.categorizes ?? (rows ?? []).some((r) => Boolean(r.external_category))
 
   return (
-    <IndexPage
-      header={{
-        eyebrow: 'Account',
-        title: 'My reports',
-        subtitle: SUBJECTS[current],
-      }}
-      views={
-        <ViewTabs
-          views={[
-            { id: 'mine', label: 'My reports', href: scopeHref('mine') },
-            ...(responderQueue || onAssigned
-              ? [{ id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') }]
-              : []),
-            { id: 'shared', label: 'Shared with me', href: scopeHref('shared') },
-          ]}
-          activeId={current}
-          onSelect={(id) =>
-            void navigate({
-              search: {
-                ...(id === 'assigned' || id === 'shared' ? { scope: id } : {}),
-                ...(q ? { q } : {}),
-              },
-              replace: true,
-              resetScroll: false,
-            })
-          }
-        />
-      }
-      search={{
-        label: 'Search reports',
-        placeholder: 'Title, message or #number…',
-        value: term,
-        onChange: setTerm,
-        server: true,
-      }}
-      filter={
-        <ExclusiveFacetFilter
-          facet={STATUS_FACET}
-          value={status}
-          onChange={(next) => setStatus(next as IssueQueueStatus)}
-        />
-      }
-      primaryAction={{ label: 'Report a problem', onClick: () => window.AgnesIssueReport?.open() }}
-      query={{
-        data: rows,
-        isPending: issues.isPending,
-        isError: issues.isError,
-        error: issues.error,
-      }}
-      body={{
-        columns: issueColumns(showCategory, {
-          basePath: scopeHref(current),
-          viewer: onAssigned ? 'admin' : 'reporter',
-          showTeam: onAssigned,
-          showTicket:
-            issues.data?.categorizes === true || (rows ?? []).some((r) => Boolean(r.external_key)),
-          onOpen: (r) => openReport(r.id),
-        }),
-        rowKey: (r: IssueQueueRow) => r.id,
-        onRowActivate: (r: IssueQueueRow) => openReport(r.id),
-        tableExtraClassName: 'iss-table',
-        messages: {
-          loading: 'Loading…',
-          empty: onAssigned ? (
-            <p>
-              Nothing is assigned to your teams. A report shows up here when triage or a teammate
-              assigns it to a team you are in, and you get an item in your Inbox when it does.
-            </p>
-          ) : onShared ? (
-            <p>
-              Nobody has added you to a report yet. When someone does, it shows up here and you get
-              its updates in your Inbox.
-            </p>
-          ) : (
-            <>
-              <p>You haven&rsquo;t reported anything yet.</p>
-              <p>
-                Click <strong>Report a problem</strong> on this page, or in the Help menu, to file
-                one.
-              </p>
-            </>
-          ),
-          failed: issues.error ? 'Failed to load: ' + issues.error.message : undefined,
-        },
-      }}
-    >
-      <SidePanel
-        open={openId !== undefined}
-        onOpenChange={(open) => !open && openReport(null)}
-        title={issueDetailTitle(detail.data)}
-        subtitle={issueDetailSubtitle(detail.data)}
-      >
-        <IssueDetailSheetBody
-          detail={detail.data}
-          loading={detail.isPending}
-          failed={detail.isError ? detail : null}
-          composer={composer}
-          viewer={detail.data?.triage ? 'admin' : 'reporter'}
-          participantsPanel={participantsPanel}
-          onOpenReport={openReport}
-          onEscalate={() => escalate.mutate()}
-          escalating={escalate.isPending}
-          adminPanel={responderPanel}
-          onReportNew={
-            window.AgnesIssueReport
-              ? () => {
-                  openReport(null)
-                  window.AgnesIssueReport?.open()
-                }
-              : undefined
-          }
-        />
-      </SidePanel>
+    <IndexPage<IssueQueueRow> {...list.props} search={list.search}>
+      {list.body}
     </IndexPage>
   )
 }

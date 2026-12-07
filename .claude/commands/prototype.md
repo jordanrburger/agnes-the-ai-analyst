@@ -67,8 +67,8 @@ request is about.
 
 Read the `agnes-ui-flow` skill (`.claude/skills/agnes-ui-flow/SKILL.md`)
 and follow its shared core in prototype mode: the before capture, the fit
-check, the state inventory, the after captures, the reviewer and the handoff
-note. It holds what a prototype is, what it may mock and what you hand over.
+check, the state inventory, the after captures, the reviewer (one full
+review, then one run that only checks its fixes) and the handoff note. It holds what a prototype is, what it may mock and what you hand over.
 
 ## 4. Offer a link, once
 

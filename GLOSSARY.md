@@ -480,6 +480,10 @@ A page within an Artifact, with a stable reader link and its own version history
 Where an Artifact came from, fixed when it is created and never changed: a person, an agent, or an outside system whose content was imported (Confluence, Notion). It travels with the Artifact through an export and import, and the Artifacts list can be narrowed to one Origin. Not a data Source, and not the Artifact's `imported_from` claim about an earlier Agnes export.
 _Avoid_: Source (a Source is a data connection), provenance, creator
 
+**Import Verification**:
+A read-only check of one imported Confluence Space: Agnes reads the Space in Confluence again and compares every page, version, file, comment and link with what the import stored. Its verdict is "Nothing lost" only when Confluence returned everything completely and nothing needs attention; it covers only what the connected account can see. The action is **Verify**; the downloadable list of every checked item is its **check results**. A check shown on a Space belongs to that Space's latest import.
+_Avoid_: audit, validation, reconciliation
+
 **Backlink**:
 A link to a Page of an Artifact from another Page, or the Home Page, of the same Artifact, seen from the Page it points to. It follows the revision readers see now, so a trashed or unpublished Page is not a source for readers.
 _Avoid_: Incoming reference, referrer
@@ -1508,7 +1512,7 @@ What rates a session's sensitivity for Agnes: the built-in provider, which asks 
 _Avoid_: Classifier, scorer, sensitivity engine
 
 **Sensitivity Rating**:
-One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, and the provider and versions it was made with. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet.
+One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, and the provider and versions it was made with. It also holds the `secrets` category, which Agnes adds from its own secret scan. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet.
 _Avoid_: Classification, verdict, backfill (for rating earlier sessions)
 
 ## Agent Wallet
@@ -2491,7 +2495,7 @@ The person who answers for an agent: its owner. Every place an agent appears in 
 _Avoid_: manager (of an agent), sponsor, responsible person, supervisor
 
 **Backup**:
-The one Agent Contact its owner marked to answer for an agent when the owner cannot. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
+The one person its owner named to answer for an agent when the owner cannot: one of its Agent Contacts where those exist, otherwise any active colleague other than the owner. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
 _Avoid_: deputy, stand-in, second owner, co-owner
 
 **Route**:
@@ -2740,6 +2744,10 @@ _Avoid_: Task, node, stage
 One of the horizontal bands a Workflow's diagram is drawn in, grouping its steps by who or what kind of work does them: People (a manual start, person steps, person-only approvals), Agents (agent steps), Checks (switches, dedupe steps and agent or mixed approvals) and Actions (calls and nested workflows). A scheduled or webhook start and End sit between the lanes. It describes the drawing only; it never changes how a Workflow runs.
 _Avoid_: Swimlane (in user-facing text), column, track
 
+**Handoff**:
+One step of a Workflow Run passing what it produced to the next step it leads to: who did each step, what changed hands and when. A run's page lists its Handoffs under the diagram, newest first, one for each time a step ran; it describes a run only and moves no ownership. Not a Handover (an unanswered Agent Question moving up the line) and not a Workflow Handover (the owner giving a Workflow to another person).
+_Avoid_: Pass, transfer, hand-off
+
 **Run Event**:
 A signed message Agnes sends to the one HTTPS address a Workflow's owner has set, when a root run starts, opens a new wait for a person or finishes. It carries ids, states, times and counts, never workflow text, and may arrive more than once or late, so a receiver dedupes on its event id and orders by its sequence.
 _Avoid_: Callback, notification, hook
@@ -2812,8 +2820,12 @@ A decision by a named person, or by an approver agent, on the exact content of o
 _Avoid_: Sign-off, confirmation
 
 **Workflow Task**:
-A question a human step of a Workflow asks one named person. Only that person answers it, in their own signed-in session, in the shape the step declares; the run goes on with the answer. It expires if unanswered and is closed by a cancel or a handover. It is not a Workflow Approval, which decides one outside action, and not a Workflow Message, which asks for nothing.
+A question a human step of a Workflow asks one named person. Only that person answers it, in their own signed-in session, in the shape the step declares; the run goes on with the answer. After a Workflow Task Escalation a second person may answer it too, or instead. It expires if unanswered and is closed by a cancel or a handover. It is not a Workflow Approval, which decides one outside action, and not a Workflow Message, which asks for nothing.
 _Avoid_: To-do, assignment, ticket. The web app calls it a question: "Questions for you".
+
+**Workflow Task Escalation**:
+The passing of an unanswered Workflow Task to a second person after the hours its step sets (`escalate`): the manager of whoever was asked, or a named person or role. It happens once, to one person, and never in a test run. In the mode `add` both people may answer and the first answer counts; in the mode `hand_over` only the second person may. It does not move the task's expiry. With nobody to pass it to, the task stays with the first person and the Workflow's owner is told.
+_Avoid_: Reminder (nothing is repeated to the first person), reassignment, delegation, Workflow Handover (which changes the owner of a Workflow). Not the "agent or person" step of a Workflow Approval.
 
 **Workflow Message**:
 A text a human step of a Workflow sends one named person without asking for an answer (`answer: none`). The person gets it in their Inbox and reads it on a page of its own, which needs no access to the Workflow; the run goes on at once and later steps read nothing from it. It goes to the same person a Workflow Task of that step would go to, and a test run sends it to whoever started the test.
@@ -3127,6 +3139,10 @@ _Avoid_: Bot, auto-reply connector, deflection
 The time between triage choosing a report's responder and the report being routed, while the answer-first connector answers and, after a solved answer, while the report waits on its reporter. A held report gets no Needs you item, is not sent to the support tracker, and its responder change does not reach the connector feed until the hold ends.
 _Avoid_: Parked, deflection, pending (unqualified)
 
+**Parked report**:
+A report whose send to the support tracker failed (`external_error` is set). Staff see the Parked mark on its row, and Admin › Issue reports and Assigned to my teams filter by it (`parked=true`). Not an Answer hold.
+_Avoid_: Failed (unqualified), stuck, held
+
 **Ask for a person**:
 The reporter's or a participant's request to send a held report to its responder at once; `escalate` in the API, the CLI and the MCP tool, the same word as the automated answer's verdict that passes a report on.
 _Avoid_: Escalate (in the web label), hand off, talk to a human
@@ -3180,7 +3196,7 @@ An issue report a responder of it, or an admin, marked as the same problem as an
 _Avoid_: Merge (the two reports stay separate; only people move), close as duplicate, link
 
 **Waiting on Reporter**:
-An open issue report whose next step is the reporter's answer (the API status `awaiting_customer`). The support tracker sets it for a report it holds; for any other report a responder of it, or an admin, marks it and takes it back. The reporter sees **Waiting for your reply**, on the report and in a notification, and staff see **Waiting on reporter**. A reply from the reporter or a participant on a report the support tracker does not hold sets it back to open. Shown in the report's responder history.
+An open issue report whose next step is the reporter's answer (the API status `awaiting_customer`). The support tracker sets it for a report it holds; for any other report a responder of it, or an admin, marks it and takes it back. The reporter sees **Waiting for your reply**, on the report and in a notification, and everyone else (staff, and people the report is shared with) sees **Waiting on reporter**. A reply from the reporter or a participant on a report the support tracker does not hold sets it back to open. Shown in the report's responder history.
 _Avoid_: Pending customer, on hold, snoozed, "Support is waiting for you" (staff inside the instance ask too)
 
 **Triage Health**:

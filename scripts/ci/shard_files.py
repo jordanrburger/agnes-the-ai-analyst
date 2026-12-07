@@ -7,6 +7,9 @@
 - Files are packed whole, largest first, onto the least-loaded shard. A file's
   weight is the sum of its tests' `.test_durations` entries; a file with no
   entries weighs the median of the measured files.
+- `--durations` names another weights file. A run that packs with it hands the
+  same file to pytest as `--shard-durations`, because the root `conftest.py`
+  recomputes which tests a chunk owns from the weights.
 - Discovery mirrors pytest's defaults for this repo (`pytest.ini` sets neither
   `testpaths` nor `python_files`): `test_*.py` and `*_test.py` under the given
   roots, minus `--ignore`d paths and pytest's default `norecursedirs`.

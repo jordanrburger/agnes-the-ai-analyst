@@ -126,6 +126,7 @@ __all__ = [
     "usage_repo",
     # Per-turn token usage (incl. prompt cache) — Postgres-only
     "usage_turns_repo",
+    "usage_days_repo",
     "reports_repo",
     # Store / marketplace
     "marketplace_registry_repo",
@@ -360,6 +361,7 @@ __all__ = [
     "artifact_data_repo",
     "artifact_reads_repo",
     "artifact_visits_repo",
+    "knowledge_imports_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "data_app_alerts_repo",
@@ -1086,6 +1088,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "usage_turns": {
         PG: ("src.repositories.usage_turns_pg", "UsageTurnsPgRepository"),
     },
+    "usage_days": {
+        PG: ("src.repositories.usage_days_pg", "UsageDaysPgRepository"),
+    },
     # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY, A3
     # ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend; the ledger sink
@@ -1449,6 +1454,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_visits": {
         PG: ("src.repositories.artifact_visits_pg", "ArtifactVisitsPgRepository"),
+    },
+    "knowledge_imports": {
+        PG: ("src.repositories.knowledge_imports_pg", "KnowledgeImportsPgRepository"),
     },
     "artifact_webhooks": {
         PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
@@ -2005,6 +2013,10 @@ def usage_turns_repo() -> Any:
     ``app/main.py`` turns into a typed ``501``; callers on a write path that
     must not fail over telemetry guard with ``use_pg()`` or catch it."""
     return _build("usage_turns")
+
+
+def usage_days_repo() -> Any:
+    return _build("usage_days")
 
 
 def reports_repo() -> Any:
@@ -2850,6 +2862,10 @@ def artifact_reads_repo() -> Any:
 def artifact_visits_repo() -> Any:
     """Measured public-link document loads (PG-only)."""
     return _build("artifact_visits")
+
+
+def knowledge_imports_repo() -> Any:
+    return _build("knowledge_imports")
 
 
 def artifact_webhooks_repo() -> Any:

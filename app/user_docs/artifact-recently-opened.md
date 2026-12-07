@@ -1,7 +1,7 @@
 ---
 title: Finding artifacts you opened recently
 summary: See the artifacts you opened in the browser, newest first, remove one or clear the list, and choose how long it is kept.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 37
 requires: artifact_recently_opened
 ---

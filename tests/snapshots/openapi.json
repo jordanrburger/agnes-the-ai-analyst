@@ -3540,6 +3540,39 @@
         "title": "ActionsList",
         "type": "object"
       },
+      "ActivationImpactOut": {
+        "properties": {
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "capped": {
+            "description": "More open runs exist than are listed.",
+            "title": "Capped",
+            "type": "boolean"
+          },
+          "runs": {
+            "description": "Open root runs pinned to the active activation, live and test, including runs of other workflows that wait inside this one. Activating another version ends each of them except those marked unsettled.",
+            "items": {
+              "$ref": "#/components/schemas/ImpactRunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "activation_id",
+          "version_number",
+          "capped",
+          "runs"
+        ],
+        "title": "ActivationImpactOut",
+        "type": "object"
+      },
       "ActivityClaudeAccounts": {
         "properties": {
           "enterprise_org": {
@@ -10899,6 +10932,47 @@
         "title": "AgentRunRecentOut",
         "type": "object"
       },
+      "AgentRunRefOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_run_id": {
+            "title": "Agent Run Id",
+            "type": "string"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null once the agent no longer exists.",
+            "title": "Agent Slug"
+          }
+        },
+        "required": [
+          "agent_run_id",
+          "agent_id"
+        ],
+        "title": "AgentRunRefOut",
+        "type": "object"
+      },
       "AgentRunReviewOut": {
         "description": "The run review of the run's answer (`agents.run_review`), shown while the\n`llm_model_routing` switch is on. Never the reviewer's reasons.",
         "properties": {
@@ -14494,6 +14568,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "decision_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the approval was refused, when it was refused with a reason.",
+            "title": "Decision Reason"
+          },
           "destination_titles": {
             "anyOf": [
               {
@@ -14597,6 +14683,18 @@
               }
             ],
             "title": "Step"
+          },
+          "step_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step's title in the workflow, when it has one.",
+            "title": "Step Title"
           },
           "workflow_title": {
             "anyOf": [
@@ -48833,6 +48931,33 @@
         "title": "ClientIdentityRow",
         "type": "object"
       },
+      "ClientSecretBody": {
+        "properties": {
+          "value": {
+            "maxLength": 4096,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "ClientSecretBody",
+        "type": "object"
+      },
+      "ClientSecretStatus": {
+        "properties": {
+          "is_set": {
+            "title": "Is Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "is_set"
+        ],
+        "title": "ClientSecretStatus",
+        "type": "object"
+      },
       "CloneConnectionBody": {
         "description": "The new sibling connection's own name \u2014 everything else (identity,\ncredential references, site/host discovery bookkeeping) is copied from\nthe source (see :func:`clone_connection`).",
         "properties": {
@@ -52831,6 +52956,19 @@
         "title": "ConflictItemOut",
         "type": "object"
       },
+      "ConnectStart": {
+        "properties": {
+          "authorize_url": {
+            "title": "Authorize Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorize_url"
+        ],
+        "title": "ConnectStart",
+        "type": "object"
+      },
       "ConnectionAccessStatus": {
         "properties": {
           "connection_id": {
@@ -53464,7 +53602,15 @@
       "ConnectionToolsOut": {
         "properties": {
           "source": {
-            "$ref": "#/components/schemas/ConnectionSourceOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionSourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The connection, or null when `probe` is set and the caller has no connection of that name."
           },
           "tools": {
             "items": {
@@ -92317,6 +92463,24 @@
         "title": "IdentityRelinkResponse",
         "type": "object"
       },
+      "ImpactCallingWorkflowOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "ImpactCallingWorkflowOut",
+        "type": "object"
+      },
       "ImpactComparisonOut": {
         "properties": {
           "basis": {
@@ -92511,6 +92675,141 @@
           "themes"
         ],
         "title": "ImpactOut",
+        "type": "object"
+      },
+      "ImpactRunOut": {
+        "properties": {
+          "calling_workflow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImpactCallingWorkflowOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a nested run: the workflow that started it, only when the viewer may open it."
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initiator_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator Name"
+          },
+          "initiator_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator User Id"
+          },
+          "mode": {
+            "enum": [
+              "live",
+              "test"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "nested": {
+            "description": "The run belongs to another workflow and waits inside this one as a nested step.",
+            "title": "Nested",
+            "type": "boolean"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          },
+          "unsettled": {
+            "description": "An action of the run has an unknown outcome: activation does not end it, it stays open until someone settles the send.",
+            "title": "Unsettled",
+            "type": "boolean"
+          },
+          "waits_for": {
+            "description": "What the run waits for now; steps of workflows the viewer may not open are left out.",
+            "items": {
+              "$ref": "#/components/schemas/ImpactWaitOut"
+            },
+            "title": "Waits For",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "state",
+          "trigger_kind",
+          "created_at",
+          "unsettled",
+          "nested",
+          "waits_for"
+        ],
+        "title": "ImpactRunOut",
+        "type": "object"
+      },
+      "ImpactWaitOut": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "question",
+              "approval"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "who": {
+            "enum": [
+              "person",
+              "owner",
+              "agent"
+            ],
+            "title": "Who",
+            "type": "string"
+          },
+          "you": {
+            "title": "You",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "who",
+          "you"
+        ],
+        "title": "ImpactWaitOut",
         "type": "object"
       },
       "ImportApplyRequest": {
@@ -94679,6 +94978,59 @@
         "title": "InventoryPackage",
         "type": "object"
       },
+      "InventoryReport": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "InventoryReport",
+        "type": "object"
+      },
       "InventoryShare": {
         "properties": {
           "grant_id": {
@@ -96017,7 +96369,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; `{\"id\": \"~triage\", \"name\": \"Waiting for triage\", \"kind\": \"waiting\"}` while it waits for triage; null for a report triage never saw or that was resolved while it waited, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -96635,7 +96987,7 @@
         "type": "object"
       },
       "IssueQueueEnvelope": {
-        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out.",
+        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out. ``facets`` is set on the first page when asked for: per\nfilter, how many reports each value would show with every other filter\nkept.",
         "properties": {
           "categorizes": {
             "anyOf": [
@@ -96658,6 +97010,23 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/IssueQueueFacetValue"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
           },
           "mirror_gap": {
             "anyOf": [
@@ -96700,6 +97069,35 @@
           "count"
         ],
         "title": "IssueQueueEnvelope",
+        "type": "object"
+      },
+      "IssueQueueFacetValue": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "IssueQueueFacetValue",
         "type": "object"
       },
       "IssueQueueRow": {
@@ -97326,6 +97724,23 @@
             "title": "Data",
             "type": "array"
           },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/IssueQueueFacetValue"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
+          },
           "mirror_gap": {
             "anyOf": [
               {
@@ -97673,6 +98088,23 @@
             "title": "Data",
             "type": "array"
           },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/IssueQueueFacetValue"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
+          },
           "mirror_gap": {
             "anyOf": [
               {
@@ -97964,7 +98396,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; `{\"id\": \"~triage\", \"name\": \"Waiting for triage\", \"kind\": \"waiting\"}` while it waits for triage; null for a report triage never saw or that was resolved while it waited, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -99345,6 +99777,386 @@
           "id"
         ],
         "title": "KnowledgeDigestRef",
+        "type": "object"
+      },
+      "KnowledgeImport": {
+        "properties": {
+          "auth_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Kind"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "cloud_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloud Id"
+          },
+          "connected_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected Account"
+          },
+          "connected_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected At"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes"
+          },
+          "site_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Url"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "state"
+        ],
+        "title": "KnowledgeImport",
+        "type": "object"
+      },
+      "KnowledgeImportList": {
+        "properties": {
+          "imports": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeImport"
+            },
+            "title": "Imports",
+            "type": "array"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/SetupStatus"
+          }
+        },
+        "required": [
+          "setup",
+          "imports"
+        ],
+        "title": "KnowledgeImportList",
+        "type": "object"
+      },
+      "KnowledgeImportRun": {
+        "properties": {
+          "artifacts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RunArtifact"
+            },
+            "title": "Artifacts",
+            "type": "array"
+          },
+          "bound_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bound Plan Id"
+          },
+          "cancel_requested": {
+            "default": false,
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "import_id": {
+            "title": "Import Id",
+            "type": "string"
+          },
+          "mode": {
+            "default": "import",
+            "title": "Mode",
+            "type": "string"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "space_id": {
+            "title": "Space Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "verified_import_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Import Run Id"
+          }
+        },
+        "required": [
+          "id",
+          "import_id",
+          "space_id",
+          "state",
+          "phase"
+        ],
+        "title": "KnowledgeImportRun",
+        "type": "object"
+      },
+      "KnowledgeImportRunList": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeImportRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "KnowledgeImportRunList",
+        "type": "object"
+      },
+      "KnowledgeImportRunStart": {
+        "properties": {
+          "fresh": {
+            "default": false,
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "space_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Space Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "space_id"
+        ],
+        "title": "KnowledgeImportRunStart",
         "type": "object"
       },
       "KnowledgeMemoryConflictSide": {
@@ -131650,6 +132462,27 @@
         "title": "PipelineOut",
         "type": "object"
       },
+      "PlanStart": {
+        "properties": {
+          "fresh": {
+            "default": false,
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "space_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Space Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "space_id"
+        ],
+        "title": "PlanStart",
+        "type": "object"
+      },
       "PluginDetailResponse": {
         "description": "Unified detail response for a plugin (curated *or* flea).\n\nFrontend-side switching is purely cosmetic \u2014 `source` controls the\nCurated/Flea pill, photo URL fallback path, and owner label.",
         "properties": {
@@ -138083,6 +138916,118 @@
         "title": "RateRequest",
         "type": "object"
       },
+      "RatingHistoryPage": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/RatingHistoryRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "limit",
+          "rows"
+        ],
+        "title": "RatingHistoryPage",
+        "type": "object"
+      },
+      "RatingHistoryRow": {
+        "properties": {
+          "categories": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CategoryScore"
+            },
+            "default": {},
+            "title": "Categories",
+            "type": "object"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "rated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rated At"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "versions": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Versions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "status",
+          "decision",
+          "id"
+        ],
+        "title": "RatingHistoryRow",
+        "type": "object"
+      },
       "RatingOut": {
         "properties": {
           "categories": {
@@ -138156,6 +139101,49 @@
           "decision"
         ],
         "title": "RatingOut",
+        "type": "object"
+      },
+      "RatingReportBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RatingReportBody",
+        "type": "object"
+      },
+      "RatingReported": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "source",
+          "thread_id"
+        ],
+        "title": "RatingReported",
         "type": "object"
       },
       "RatingsPage": {
@@ -138346,6 +139334,18 @@
             ],
             "description": "Connections that run with the owner's login only: the sentence to show about it, whose account it uses, or that it fails on the owner's side.",
             "title": "Acts As Sentence"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Connections only: an admin deleted the connection, so the agent cannot use it until it is removed from the agent.",
+            "title": "Deleted"
           },
           "display_name": {
             "anyOf": [
@@ -147195,6 +148195,104 @@
         "title": "RuleItem",
         "type": "object"
       },
+      "RunArtifact": {
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "artifact_trashed": {
+            "default": false,
+            "title": "Artifact Trashed",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "parent_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Key"
+          },
+          "position": {
+            "default": 0,
+            "title": "Position",
+            "type": "integer"
+          },
+          "role": {
+            "default": "artifact",
+            "title": "Role",
+            "type": "string"
+          },
+          "root_page_id": {
+            "title": "Root Page Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "synthetic": {
+            "default": false,
+            "title": "Synthetic",
+            "type": "boolean"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "root_page_id",
+          "ordinal",
+          "title",
+          "state"
+        ],
+        "title": "RunArtifact",
+        "type": "object"
+      },
       "RunCard": {
         "properties": {
           "background_updates": {
@@ -147752,6 +148850,14 @@
             "title": "Activity Truncated",
             "type": "boolean"
           },
+          "agent_runs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AgentRunRefOut"
+            },
+            "description": "Per step run id: the agent run an agent step started and which agent ran it; its transcript is `/api/v1/agents/{agent_slug}/runs/{agent_run_id}/transcript`.",
+            "title": "Agent Runs",
+            "type": "object"
+          },
           "blocked_checks": {
             "description": "While the run is blocked: the readiness checks that are red now, with what to do about each.",
             "items": {
@@ -147945,7 +149051,7 @@
                 "type": "null"
               }
             ],
-            "description": "For a failed run: why it failed in plain words, never the raw error.",
+            "description": "For a failed run: why it failed in plain words, never the raw error. For a rejected run: the reason the approver gave.",
             "title": "Failure Reason"
           },
           "finished_at": {
@@ -148215,7 +149321,7 @@
             "type": "boolean"
           },
           "run": {
-            "$ref": "#/components/schemas/RunOut"
+            "$ref": "#/components/schemas/RunDetailRunOut"
           },
           "runs": {
             "items": {
@@ -148226,7 +149332,7 @@
             "type": "array"
           },
           "steps": {
-            "description": "The run's steps. A step an approval stopped or decided carries `approval`: `{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data carries `data_reads`, every query, search and read its agent ran in order (`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and `data_limits` `{queries, rows, queries_used, rows_used}`.",
+            "description": "The run's steps. A step an approval stopped or decided carries `approval`: `{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data carries `data_reads`, every query, search and read its agent ran in order (`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and `data_limits` `{queries, rows, queries_used, rows_used}`. Every step carries `person_step`, true when a person answers it (false for a person step that only sends a message), and `answer_schema`, the JSON Schema a person step's answer had to satisfy; it is null for every other step and for a caller who may not read the workflow's design.",
             "items": {
               "additionalProperties": true,
               "type": "object"
@@ -148243,6 +149349,218 @@
           "paths"
         ],
         "title": "RunDetailConsoleOut",
+        "type": "object"
+      },
+      "RunDetailRunOut": {
+        "properties": {
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved version of the workflow this run's activation ran.",
+            "title": "Definition Version"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code of the error that ended the run failed or blocked, for support.",
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initiator_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator User Id"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replay_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Context"
+          },
+          "replayed_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed From Run Id"
+          },
+          "rerun_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run started with Run again from the failed step: the failed run it continues.",
+            "title": "Rerun Of Run Id"
+          },
+          "seeded_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeded From Run Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "started_from": {
+            "anyOf": [
+              {
+                "const": "jira",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run a webhook started: jira when a new Jira issue started it.",
+            "title": "Started From"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "activation_id",
+          "mode",
+          "state",
+          "trigger_kind",
+          "owner_user_id",
+          "created_at"
+        ],
+        "title": "RunDetailRunOut",
         "type": "object"
       },
       "RunEnd": {
@@ -163373,6 +164691,45 @@
         "title": "SetupInstall",
         "type": "object"
       },
+      "SetupStatus": {
+        "properties": {
+          "allowed_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Site"
+          },
+          "allowed_site_set": {
+            "title": "Allowed Site Set",
+            "type": "boolean"
+          },
+          "client_id_set": {
+            "title": "Client Id Set",
+            "type": "boolean"
+          },
+          "client_secret_set": {
+            "title": "Client Secret Set",
+            "type": "boolean"
+          },
+          "public_url_set": {
+            "title": "Public Url Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allowed_site_set",
+          "client_id_set",
+          "client_secret_set",
+          "public_url_set"
+        ],
+        "title": "SetupStatus",
+        "type": "object"
+      },
       "SetupStepFact": {
         "properties": {
           "label": {
@@ -178470,6 +179827,32 @@
         "title": "ToggleRequest",
         "type": "object"
       },
+      "TokenConnect": {
+        "properties": {
+          "api_token": {
+            "maxLength": 4096,
+            "title": "Api Token",
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 300,
+            "title": "Email",
+            "type": "string"
+          },
+          "site": {
+            "maxLength": 300,
+            "title": "Site",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "email",
+          "api_token"
+        ],
+        "title": "TokenConnect",
+        "type": "object"
+      },
       "TokenDay": {
         "properties": {
           "cache_creation": {
@@ -188476,6 +189859,22 @@
         "title": "VerdictEvidence",
         "type": "object"
       },
+      "VerificationStart": {
+        "properties": {
+          "space_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Space Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "space_id"
+        ],
+        "title": "VerificationStart",
+        "type": "object"
+      },
       "VerificationUpdateRequest": {
         "properties": {
           "note": {
@@ -191646,6 +193045,212 @@
         "title": "WatchUpdate",
         "type": "object"
       },
+      "WebEventIn": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "maximum": 3600000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "enum": [
+              "pageview",
+              "action",
+              "error",
+              "timing"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "path": {
+            "maxLength": 300,
+            "pattern": "^/",
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "maximum": 999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "visit": {
+            "maxLength": 40,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Visit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "visit"
+        ],
+        "title": "WebEventIn",
+        "type": "object"
+      },
+      "WebEventsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/WebEventIn"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "WebEventsIn",
+        "type": "object"
+      },
+      "WebEventsResponse": {
+        "properties": {
+          "actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "exits": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Exits",
+            "type": "array"
+          },
+          "load": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Load",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "pages": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "timeline": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Timeline",
+            "type": "array"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "pages",
+          "exits",
+          "errors",
+          "actions",
+          "load",
+          "timeline",
+          "user",
+          "notes"
+        ],
+        "title": "WebEventsResponse",
+        "type": "object"
+      },
       "WebJourneySampleIn": {
         "additionalProperties": false,
         "properties": {
@@ -192693,6 +194298,59 @@
           "activated_at"
         ],
         "title": "WorkflowActivationOut",
+        "type": "object"
+      },
+      "WorkflowAgentChange": {
+        "properties": {
+          "agent_gone": {
+            "default": false,
+            "title": "Agent Gone",
+            "type": "boolean"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a viewer who neither manages the workflow nor may see that agent.",
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "step_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step's Title in the active version, when it has one.",
+            "title": "Step Title"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "title": "WorkflowAgentChange",
         "type": "object"
       },
       "WorkflowAskLendersBody": {
@@ -195293,6 +196951,18 @@
             "title": "Id",
             "type": "string"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a rejected run: the reason the approver gave, if any.",
+            "title": "Reason"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -195330,6 +197000,12 @@
               }
             ],
             "title": "Active Version"
+          },
+          "agent_stopped": {
+            "default": false,
+            "description": "True when an agent the active version pins was edited or deleted since activation, so its runs stop there until it is activated again.",
+            "title": "Agent Stopped",
+            "type": "boolean"
           },
           "artifact_id": {
             "title": "Artifact Id",
@@ -195684,6 +197360,17 @@
       },
       "WorkflowReadinessOut": {
         "properties": {
+          "activation_impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivationImpactOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with impact=true, for an Editor or an active deputy who may open the workflow, and only while a version is active: the open runs activating another version would end."
+          },
           "artifact_id": {
             "title": "Artifact Id",
             "type": "string"
@@ -196111,6 +197798,14 @@
             ],
             "title": "Active Version"
           },
+          "agent_changes": {
+            "description": "Steps of the active version whose pinned agent was edited, replaced or deleted since activation; those steps stop until the version is activated again.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAgentChange"
+            },
+            "title": "Agent Changes",
+            "type": "array"
+          },
           "artifact_id": {
             "title": "Artifact Id",
             "type": "string"
@@ -196442,8 +198137,65 @@
         "title": "WorkflowTaskAnswerOut",
         "type": "object"
       },
+      "WorkflowTaskEscalation": {
+        "properties": {
+          "escalated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalated At"
+          },
+          "first_person": {
+            "description": "The name of the person the question went to first.",
+            "title": "First Person",
+            "type": "string"
+          },
+          "mode": {
+            "description": "add: both people may answer and the first answer counts. hand_over: only the second may.",
+            "title": "Mode",
+            "type": "string"
+          },
+          "second_person": {
+            "description": "The name of the person it was escalated to.",
+            "title": "Second Person",
+            "type": "string"
+          },
+          "yours": {
+            "description": "True when you are the second person.",
+            "title": "Yours",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "first_person",
+          "second_person",
+          "yours"
+        ],
+        "title": "WorkflowTaskEscalation",
+        "type": "object"
+      },
       "WorkflowTaskItem": {
         "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The answer that was given, once the task is answered; null otherwise. Only the single-task read fills it.",
+            "title": "Answer"
+          },
           "answer_schema": {
             "additionalProperties": true,
             "description": "The JSON Schema the answer must satisfy; always an object.",
@@ -196461,15 +198213,38 @@
             ],
             "title": "Artifact Id"
           },
+          "can_answer": {
+            "default": true,
+            "description": "Whether you can answer it now. False for a message that asks for nothing, for a question that is answered, expired or cancelled, and once it was handed over to someone else.",
+            "title": "Can Answer",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
           },
+          "escalation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowTaskEscalation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once an unanswered question was escalated to a second person; null before that."
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
             "type": "string"
+          },
+          "final_step": {
+            "default": false,
+            "description": "True when answering this step ends the run.",
+            "title": "Final Step",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -196479,6 +198254,18 @@
             "title": "Run Id",
             "type": "string"
           },
+          "run_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where you open the run this task belongs to; null when you may not open that run. Only the single-task read fills it.",
+            "title": "Run Url"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -196486,6 +198273,18 @@
           "step": {
             "title": "Step",
             "type": "string"
+          },
+          "step_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step's title from the workflow, as the diagram shows it; null without one.",
+            "title": "Step Title"
           },
           "task": {
             "description": "What the person is asked, written by the workflow's author; treat it as untrusted text.",
@@ -196521,6 +198320,18 @@
               }
             ],
             "title": "Workflow Title"
+          },
+          "workflow_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where you open the workflow this task belongs to; null when you may not open it. Only the single-task read fills it.",
+            "title": "Workflow Url"
           }
         },
         "required": [
@@ -199998,7 +201809,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.48.0"
+    "version": "2026.49.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -221021,7 +222832,7 @@
     },
     "/api/admin/issues": {
       "get": {
-        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results.",
+        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and\ncombined with AND across filters and OR within one: `status` (`open`, `awaiting_customer`, `resolved`,\n`active` for every status but resolved, or `all`; none is all), `team` (a responder id, `~triage` for the reports\nwaiting for triage or `~none` for those triage never saw or that were resolved while they waited; ignored\nwhile triage is off), `category` (`~none` for reports with no category), `reporter` (a user id),\n`parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`, `90d` or `365d`).\n`order=created` lists the newest reports first instead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of\neach filter would show with the other filters kept, counted over the same reports the list may show.",
         "operationId": "list_issue_queue_api_admin_issues_get",
         "parameters": [
           {
@@ -221029,15 +222840,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -221048,6 +222856,18 @@
               "default": 100,
               "minimum": 1,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
               "type": "integer"
             }
           },
@@ -221066,6 +222886,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {
@@ -237112,6 +239027,129 @@
         ]
       }
     },
+    "/api/admin/session-analysis/sensitivity/history": {
+      "get": {
+        "description": "Earlier ratings of sessions, newest first. The current rating is in `/ratings`. Super admins only, in super admin mode.",
+        "operationId": "rating_history_api_admin_session_analysis_sensitivity_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "analyst",
+                    "chat"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "thread_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingHistoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rating History",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/sensitivity/provider-key": {
       "delete": {
         "description": "Remove the HTTP provider's bearer token. Ratings through the HTTP provider fail until a token is set\nagain. Only while the session_sensitivity switch is on.",
@@ -237299,6 +239337,25 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only thread ids that contain this text.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only thread ids that contain this text.",
+              "title": "Q"
             }
           },
           {
@@ -251139,6 +253196,104 @@
           }
         },
         "summary": "Usage Summary",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/web-events": {
+      "get": {
+        "description": "What people did in the browser: busiest pages, where visits ended, errors,\nactions and page load times, plus one person's timeline when ``user`` is given.\nPostgres-backed instances only (typed 501 otherwise).",
+        "operationId": "web_events_api_admin_telemetry_web_events_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Email or user id; adds that person's timeline",
+            "in": "query",
+            "name": "user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Email or user id; adds that person's timeline",
+              "title": "User"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebEventsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Web Events",
         "tags": [
           "admin-telemetry"
         ]
@@ -292316,7 +294471,7 @@
     },
     "/api/issues/assigned": {
       "get": {
-        "description": "The reports assigned to a responder group the caller is in, newest activity first.\n\nA group the rubric names as a responder, or the coordinators group behind the default responder (which also\ntakes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on\n(`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports\nare filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or\nreporter holds every word, ignoring case and accents; `#N` also matches report N.",
+        "description": "The reports assigned to a responder group the caller is in, newest activity first.\n\nA group the rubric names as a responder, or the coordinators group behind the default responder (which also\ntakes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on\n(`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports\nare filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or\nreporter holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order`\nand `facets=true` work as on `GET /api/admin/issues`.",
         "operationId": "list_assigned_issues_api_issues_assigned_get",
         "parameters": [
           {
@@ -292324,15 +294479,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -292343,6 +294495,18 @@
               "default": 100,
               "minimum": 1,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
               "type": "integer"
             }
           },
@@ -292361,6 +294525,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {
@@ -292416,7 +294675,7 @@
     },
     "/api/issues/mine": {
       "get": {
-        "description": "The caller's own reports, newest activity first.\n\n`q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches\nreport N. It searches only the caller's own reports.",
+        "description": "The caller's own reports, newest activity first, or newest first with `order=created`.\n\n`q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches\nreport N. It searches only the caller's own reports. The list filters (`category`, `reporter`, `parked`,\n`created`) and `facets=true` work as on `GET /api/admin/issues`; `team` is ignored here. The facets here are\nstatus, category and created.",
         "operationId": "list_my_issues_api_issues_mine_get",
         "parameters": [
           {
@@ -292424,15 +294683,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -292443,6 +294699,18 @@
               "default": 50,
               "minimum": 1,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
               "type": "integer"
             }
           },
@@ -292461,6 +294729,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {
@@ -292516,7 +294879,7 @@
     },
     "/api/issues/shared": {
       "get": {
-        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter\nemail holds every word, ignoring case and accents; `#N` also matches report N.",
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter\nemail holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order` and\n`facets=true` work as on `GET /api/admin/issues`, except `team`, which is ignored here; the facets here are\nstatus, category, reporter (labelled by email) and created.",
         "operationId": "list_shared_issues_api_issues_shared_get",
         "parameters": [
           {
@@ -292524,15 +294887,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -292543,6 +294903,18 @@
               "default": 50,
               "minimum": 1,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
               "type": "integer"
             }
           },
@@ -292561,6 +294933,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {
@@ -293998,6 +296465,1328 @@
         "summary": "Get Job",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/api/knowledge-imports": {
+      "get": {
+        "operationId": "list_imports_api_knowledge_imports_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImportList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Imports",
+        "tags": [
+          "knowledge-imports"
+        ]
+      },
+      "post": {
+        "operationId": "start_connect_api_knowledge_imports_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectStart"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Connect",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/confluence/callback": {
+      "get": {
+        "operationId": "confluence_callback_api_knowledge_imports_confluence_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confluence Callback",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/confluence/client-secret": {
+      "delete": {
+        "operationId": "clear_client_secret_api_knowledge_imports_confluence_client_secret_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Client Secret",
+        "tags": [
+          "knowledge-imports"
+        ]
+      },
+      "get": {
+        "operationId": "client_secret_status_api_knowledge_imports_confluence_client_secret_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Client Secret Status",
+        "tags": [
+          "knowledge-imports"
+        ]
+      },
+      "put": {
+        "operationId": "set_client_secret_api_knowledge_imports_confluence_client_secret_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Client Secret",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/token": {
+      "post": {
+        "operationId": "connect_with_token_api_knowledge_imports_token_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenConnect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect With Token",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}": {
+      "get": {
+        "operationId": "get_import_api_knowledge_imports__import_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Import",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/cancel": {
+      "post": {
+        "operationId": "cancel_inventory_api_knowledge_imports__import_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Inventory",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/close": {
+      "post": {
+        "operationId": "close_import_api_knowledge_imports__import_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close Import",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/inventory": {
+      "post": {
+        "operationId": "start_inventory_api_knowledge_imports__import_id__inventory_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Inventory",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/plans": {
+      "post": {
+        "operationId": "start_plan_api_knowledge_imports__import_id__plans_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImportRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Plan",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/plans/{plan_id}": {
+      "get": {
+        "operationId": "get_plan_api_knowledge_imports__import_id__plans__plan_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImportRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Plan",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/report": {
+      "get": {
+        "operationId": "get_report_api_knowledge_imports__import_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Report",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/runs": {
+      "get": {
+        "operationId": "list_runs_api_knowledge_imports__import_id__runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImportRunList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "knowledge-imports"
+        ]
+      },
+      "post": {
+        "operationId": "start_run_api_knowledge_imports__import_id__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeImportRunStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImportRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Run",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_api_knowledge_imports__import_id__runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImportRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/runs/{run_id}/cancel": {
+      "post": {
+        "operationId": "cancel_run_api_knowledge_imports__import_id__runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImportRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Run",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/runs/{run_id}/evidence": {
+      "get": {
+        "operationId": "get_evidence_api_knowledge_imports__import_id__runs__run_id__evidence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Evidence",
+        "tags": [
+          "knowledge-imports"
+        ]
+      }
+    },
+    "/api/knowledge-imports/{import_id}/verifications": {
+      "post": {
+        "operationId": "start_verification_api_knowledge_imports__import_id__verifications_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerificationStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeImportRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Verification",
+        "tags": [
+          "knowledge-imports"
         ]
       }
     },
@@ -305891,6 +309680,25 @@
             }
           },
           {
+            "description": "Only thread ids that contain this text.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only thread ids that contain this text.",
+              "title": "Q"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -305936,6 +309744,217 @@
           }
         },
         "summary": "Own Ratings",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/sessions/ratings/history": {
+      "get": {
+        "description": "Earlier ratings of the caller's own sessions, newest first. The current rating is in `/ratings`.",
+        "operationId": "own_rating_history_api_me_sessions_ratings_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "analyst",
+                    "chat"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "thread_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingHistoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Rating History",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/sessions/ratings/{source}/{thread_id}/report": {
+      "post": {
+        "description": "File an issue that says one of the caller's own ratings is wrong. Administrators with transcript access read it.",
+        "operationId": "report_rating_api_me_sessions_ratings__source___thread_id__report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "enum": [
+                "analyst",
+                "chat"
+              ],
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingReportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingReported"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Rating",
         "tags": [
           "me"
         ]
@@ -321247,6 +325266,65 @@
         "summary": "Telegram Verify",
         "tags": [
           "telegram"
+        ]
+      }
+    },
+    "/api/telemetry/web-events": {
+      "post": {
+        "description": "Take the browser's pageviews, actions, errors and timings.\n\nEvery error also becomes an anonymous ``client_error`` log record. The\nevents themselves are stored with the caller's user id only on Postgres\nwith ``features.web_journey_metrics`` on; otherwise the answer carries\n``X-Agnes-Web-Events: errors-only`` so the page stops sending the rest.",
+        "operationId": "ingest_web_events_api_telemetry_web_events_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebEventsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Web Events",
+        "tags": [
+          "telemetry"
         ]
       }
     },
@@ -336565,7 +340643,7 @@
     },
     "/api/v1/chat-connections/{source_id}/agent": {
       "delete": {
-        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT.",
+        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT. Removes only that connection, also one an admin deleted or no longer shares with the\nowner, and leaves the agent's other access as it is. With `?agent=` it is plain agent management, like\n`PUT /api/v1/agents/{agent_id}`, so it works whether or not agent chat setup is available; with `?session=`\nit needs agent chat setup like the rest of this router.",
         "operationId": "detach_chat_connection_api_v1_chat_connections__source_id__agent_delete",
         "parameters": [
           {
@@ -352919,7 +356997,7 @@
     },
     "/api/workflow-tasks": {
       "get": {
-        "description": "Workflow steps waiting for your answer: the tasks given to you by name.",
+        "description": "Workflow steps waiting for your answer: the tasks given to you by name or escalated to you.",
         "operationId": "list_my_tasks_api_workflow_tasks_get",
         "parameters": [
           {
@@ -353025,7 +357103,7 @@
     },
     "/api/workflow-tasks/{task_id}": {
       "get": {
-        "description": "One workflow task, for the person it was given to. It needs no access to the workflow itself.",
+        "description": "One workflow task, for the person it was given to or escalated to. It needs no access to the workflow.",
         "operationId": "show_task_api_workflow_tasks__task_id__get",
         "parameters": [
           {
@@ -353445,6 +357523,18 @@
               "minLength": 1,
               "title": "Connection",
               "type": "string"
+            }
+          },
+          {
+            "description": "Answer a connection the caller cannot see, or that does not exist, with a null source instead of a 404, for the editor's check of which systems the workflow can reach.",
+            "in": "query",
+            "name": "probe",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Answer a connection the caller cannot see, or that does not exist, with a null source instead of a 404, for the editor's check of which systems the workflow can reach.",
+              "title": "Probe",
+              "type": "boolean"
             }
           },
           {
@@ -355608,6 +359698,18 @@
               "default": true,
               "description": "Also check the connections live.",
               "title": "Probe",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Also list the open runs that activating another version would end.",
+            "in": "query",
+            "name": "impact",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also list the open runs that activating another version would end.",
+              "title": "Impact",
               "type": "boolean"
             }
           },

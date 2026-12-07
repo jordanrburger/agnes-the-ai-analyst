@@ -1,7 +1,7 @@
 ---
 title: Your agent
 summary: Every person has one agent of their own, their Default agent, that works for them with their own context, connections and memory, and answers what they ask from the CLI, Claude Code or chat.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 14
 requires: chief_of_staff
 ---

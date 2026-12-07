@@ -1,7 +1,7 @@
 ---
 title: Web pages for workflow agents
 summary: Let a workflow read public web pages from domains you name and hand them to an agent, and see how reads are limited and disclosed.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 42
 requires: agent_workflows
 ---

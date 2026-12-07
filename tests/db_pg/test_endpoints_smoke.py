@@ -5269,6 +5269,7 @@ class TestIssueReportsSmoke:
             "categorizes",
             "mirror_gap",
             "responder_queue",
+            "facets",
         }
         assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
@@ -6997,7 +6998,12 @@ class TestSessionSensitivitySmoke:
 
     def test_ratings_serve_on_pg_and_fail_clean_on_duckdb(self, seeded_app_both, monkeypatch):
         client, headers = self._on(seeded_app_both, monkeypatch)
-        for path in ("/api/me/sessions/ratings", "/api/admin/session-analysis/sensitivity/ratings"):
+        for path in (
+            "/api/me/sessions/ratings",
+            "/api/me/sessions/ratings/history",
+            "/api/admin/session-analysis/sensitivity/ratings",
+            "/api/admin/session-analysis/sensitivity/history",
+        ):
             body = self._pg_or_501(seeded_app_both, client.get(path, headers=headers))
             if body is not None:
                 assert body["rows"] == []

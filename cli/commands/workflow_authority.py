@@ -30,7 +30,7 @@ _MAILBOX_URL = "/api/admin/workflows/reply-mailbox"
 _WORKFLOW = typer.Argument(
     ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
 )
-_STATUS_MARK = {"ok": "ok", "red": "RED", "unknown": "UNKNOWN"}
+_STATUS_MARK = {"ok": "ok", "warning": "WARNING", "red": "RED", "unknown": "UNKNOWN"}
 _NOTED_OK = frozenset({"disclosure_acknowledged", "tool_changed_since_activation"})
 
 

@@ -238,6 +238,10 @@ mcpClients = softwareSystem "MCP client" "An MCP-capable tool such as Claude Des
     tags "Vendor"
 }
 
+confluence = softwareSystem "Atlassian Confluence" "Cloud wiki an admin connects for a knowledge import, with OAuth 2.0 (3LO) or an API token, for one allowed site; Agnes inventories its structure, imports one Space at a time into artifacts and verifies an imported Space." {
+    tags "Vendor" "DataSource"
+}
+
 confluenceCloud = softwareSystem "Confluence Cloud" "Pages and attachments in configured workspaces." {
     tags "Vendor" "DataSource"
 }

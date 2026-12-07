@@ -1,6 +1,6 @@
 # Governance, privacy and cost
 
-**In Agnes:** Admin, Activity center, Notifications
+**In {{ brand }}:** Admin, Activity center, Notifications
 
 Every person and every agent works only with the access they were given, and you can see where data goes, who approved what, and what it cost.
 
@@ -10,7 +10,7 @@ Every person and every agent works only with the access they were given, and you
 
 Putting AI in front of company data raises the same questions: who can
 see what, where the data goes, whether an agent can act without approval,
-and what it costs. In Agnes the same rules apply in the web chat, Slack,
+and what it costs. In {{ brand }} the same rules apply in the web chat, Slack,
 the command line, Claude Code and any connected assistant, and every change
 and AI call leaves a record.
 
@@ -65,7 +65,7 @@ An assistant you connect passes what you may see to its provider (see
 [Connect your own tools](/features/your-tools)).
 
 **Keys stay on the server** · Available — The chat agent holds no real
-key; Agnes adds it and checks access on every call. **Requires:** web chat,
+key; {{ brand }} adds it and checks access on every call. **Requires:** web chat,
 which an admin turns on.
 
 **Anonymize documents** · Admin turns on — SharePoint folders marked
@@ -92,7 +92,7 @@ Telegram (Telegram: Admin turns on; **Requires:** set up by your operator).
 Telegram only notifies; you cannot ask it questions.
 
 **Report a problem** · Admin turns on [issue_reports] — People report a problem from the
-Help menu (Agnes attaches the page and recent errors) and follow replies
+Help menu ({{ brand }} attaches the page and recent errors) and follow replies
 in **My reports**; admins answer in **Issue reports**.
 **Requires:** Postgres app-state.
 
@@ -102,7 +102,7 @@ in **My reports**; admins answer in **Issue reports**.
 (**Exit admin** leaves it) and can pause admin rights in one browser from
 their profile.
 
-**Adoption** · Available — Admins see who uses Agnes, how often, and
+**Adoption** · Available — Admins see who uses {{ brand }}, how often, and
 which skills are used most.
 
 **Session analysis** · Admin turns on [session_analysis] — Sorts conversations by task,
@@ -161,7 +161,7 @@ password), data sources, an AI model provider account and an admin.
 
 **Who operates it:** the operator is whoever runs the host. That is your
 organization when it runs the instance on its own servers, and the company
-that hosts it when it runs on a managed cloud. Admins control what Agnes
+that hosts it when it runs on a managed cloud. Admins control what {{ brand }}
 does inside the instance; the operator controls the host it runs on.
 
 Admins can read chat and uploaded session transcripts, so keep the Admin
@@ -182,11 +182,11 @@ caption: Web chat, Slack, CLI, MCP and the agent API pass through the same layer
 ```
 
 ```diagram
-title: Where Agnes runs and what leaves your network
+title: Where {{ brand }} runs and what leaves your network
 kind: context
-nodes: Agnes (one image: API, gateway, worker); Postgres; People and their AI tools; Identity provider; AI model provider; Data sources and MCP servers you connect; Services of features you turn on (Slack, Telegram, email relay, marketplace git hosts, voice calls, wallet network and merchants)
-edges: People and their AI tools -> Agnes: signed-in requests; Agnes -> Postgres: app state; Agnes -> Identity provider: sign-in, group sync; Agnes -> AI model provider: chat turns via broker; Agnes -> Data sources and MCP servers you connect: extracts and live queries; Agnes -> Services of features you turn on: only while turned on
-caption: Agnes and Postgres run inside your network; every other box is a destination outside it. The same image runs on the managed cloud and on your own servers. The full list of destinations, including image and package downloads, is in docs/on-prem-deployment.md, Appendix A.
+nodes: {{ brand }} (one image: API, gateway, worker); Postgres; People and their AI tools; Identity provider; AI model provider; Data sources and MCP servers you connect; Services of features you turn on (Slack, Telegram, email relay, marketplace git hosts, voice calls, wallet network and merchants)
+edges: People and their AI tools -> {{ brand }}: signed-in requests; {{ brand }} -> Postgres: app state; {{ brand }} -> Identity provider: sign-in, group sync; {{ brand }} -> AI model provider: chat turns via broker; {{ brand }} -> Data sources and MCP servers you connect: extracts and live queries; {{ brand }} -> Services of features you turn on: only while turned on
+caption: {{ brand }} and Postgres run inside your network; every other box is a destination outside it. The same image runs on the managed cloud and on your own servers. The full list of destinations, including image and package downloads, is in docs/on-prem-deployment.md, Appendix A.
 ```
 
 **Identity and access.** Every request resolves to a person, their groups
@@ -203,7 +203,7 @@ request; it never inherits the owner's admin rights. A shared chat runs
 with the intersection of its live participants. A delegated sub-request
 runs as the original person who asked, so row policies still bind to them.
 
-**Access policies** are one SQL statement per table that Agnes substitutes
+**Access policies** are one SQL statement per table that {{ brand }} substitutes
 for the table on every server-side read, with the caller's email, id and
 groups bound as parameters. A policy may be attached only to a table that
 is not distributed (`query_mode='remote'` or `server_only=true`). For a
@@ -212,8 +212,8 @@ caller's own filtered slice once as a snapshot, size-capped; a later policy
 or group change blocks the stale snapshot.
 
 **The broker.** The sandbox gets short-lived tickets, not keys. Calls to
-the AI model, Agnes's API and MCP, data-app control and git go through
-broker routes; calls to Agnes are replayed in-process under a freshly
+the AI model, {{ brand }}'s API and MCP, data-app control and git go through
+broker routes; calls to {{ brand }} are replayed in-process under a freshly
 minted identity, so every permission check runs again. The model route
 refuses a model the agent is not pinned to and stops at its monthly budget.
 
@@ -358,7 +358,7 @@ timeline.
 - Every outbound destination: `docs/on-prem-deployment.md`, *Appendix A —
   What leaves your network*.
 - The instance's privacy statement: `/privacy`.
-- Related pages: [Chat with Agnes](/features/ask-agnes),
+- Related pages: [Chat with {{ brand }}](/features/ask-agnes),
   [Company data and access](/features/company-data),
   [Company knowledge](/features/company-knowledge),
   [Agents that work for you](/features/agents),

@@ -52,6 +52,8 @@ env:
   RC_VERSION_ATTEMPTS: "5"
   RC_VERSION_DELAY_S: "15"
   RC_VERSION_TIMEOUT_S: "20"
+  RC_OPENAPI_WARM_ATTEMPTS: "2"
+  RC_OPENAPI_WARM_TIMEOUT_S: "240"
   RC_GITHUB_TIMEOUT_S: "30"
   RC_SLACK_TIMEOUT_S: "30"
   RC_SLACK_GREEN: "#2EB67D"
@@ -334,7 +336,7 @@ jobs:
     name: S1 align
     needs: [readiness]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     permissions:
       contents: read
     env:
@@ -424,6 +426,22 @@ jobs:
           elif [ "${code}" != "3" ]; then
             exit "${code}"
           fi
+
+      - name: Build the API schema on the target instance before the shards
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          AGNES_RC_URL: ${{ inputs.target == 'daily' && vars.RC_DAILY_URL || inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
+          AGNES_RC_TOKEN: ${{ inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
+        run: python3 scripts/rc/warm_openapi.py --attempts "${RC_OPENAPI_WARM_ATTEMPTS}" --timeout-s "${RC_OPENAPI_WARM_TIMEOUT_S}"
+
+      - name: Build the API schema on qa-baseline before the shards
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          AGNES_RC_URL: ${{ vars.RC_BASELINE_URL }}
+          AGNES_RC_TOKEN: ${{ secrets.RC_BASELINE_ADMIN_PAT }}
+        run: python3 scripts/rc/warm_openapi.py --attempts "${RC_OPENAPI_WARM_ATTEMPTS}" --timeout-s "${RC_OPENAPI_WARM_TIMEOUT_S}"
 
       - name: Compare the two fingerprints
         id: compare
@@ -870,7 +888,7 @@ jobs:
           baseline_report="shard-results/s3/baseline/${SHARD}/junit.xml"
           : > failed-nodes.txt
           : > settled-nodes.txt
-          if [ -f "${report}" ]; then
+          if [ -f "${report}" ] && python3 scripts/rc/semaphore.py shard-finished "$(dirname "${report}")"; then
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
           if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ] \
@@ -1148,7 +1166,7 @@ jobs:
           baseline_report="shard-results/s3/baseline/${SHARD}/junit.xml"
           : > failed-nodes.txt
           : > settled-nodes.txt
-          if [ -f "${report}" ]; then
+          if [ -f "${report}" ] && python3 scripts/rc/semaphore.py shard-finished "$(dirname "${report}")"; then
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
           if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ] \

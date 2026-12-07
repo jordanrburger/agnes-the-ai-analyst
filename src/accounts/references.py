@@ -27,6 +27,7 @@ MERGE_RECORD = "merge record"
 WORKFLOW_BINDINGS = "workflow_versions.definition"
 NOTIFICATION_MERGED = "superseded: the same notice of the account it was merged into"
 REPOSITORY_SHARE_CONFIG = "mirrors a principal of the owner's repository share config, which lives in git"
+USAGE_DAYS_DERIVED = "derived from the usage tables the merge moves; the usage-days-apply job recomputes it"
 PREPARED_FOR_ACCOUNT = "encrypted for this account's id; the survivor's own numbers are prepared again"
 PREPARED_CONSENT = "a reader's own opt-in to keep their numbers; the survivor opts in again"
 READER_VERIFIED = "access verified through this account's own sign-in to the source; the survivor verifies again"
@@ -442,6 +443,7 @@ _ISSUE_REFS: tuple[Ref, ...] = (
     *_moves("notifications", "resolved_by"),
     *_moves("session_annotations", "updated_by"),
     *_moves("session_classification", "override_by", "user_id"),
+    *_moves("session_classification_history", "user_id"),
     *_labels("session_annotations", "updated_by_email"),
     *_moves("session_facets", "user_id"),
     *_moves("session_saved_views", "user_id"),
@@ -475,7 +477,7 @@ _WORKFLOW_REFS: tuple[Ref, ...] = (
     *_moves("workflow_job_grants", "granted_by"),
     *_keeps("workflow_job_grants", "user_id", SERVICE_ACCOUNT_REF, "service_account_id"),
     *_moves("workflow_deputy_events", "deputy_user_id"),
-    *_moves("workflow_human_tasks", "answered_by_user_id", "assignee_user_id"),
+    *_moves("workflow_human_tasks", "answered_by_user_id", "assignee_user_id", "escalated_to_user_id"),
     *_moves("workflow_invocations", "credential_subject_user_id"),
     *_moves("workflow_receipt_events", "actor_user_id"),
     *_moves("workflow_runs", "initiator_user_id", "owner_user_id"),
@@ -505,9 +507,14 @@ _OPERATIONS_REFS: tuple[Ref, ...] = (
     *_moves("telemetry_batches", "owner_user_id"),
     *_moves("ui_preview_feedback", "user_id"),
     *_moves("usage_events", "user_id"),
+    *_moves("web_events", "user_id"),
     *_moves("usage_session_summary", "user_id"),
     *_moves("usage_turn_days", "user_id"),
     *_moves("usage_turns", "user_id"),
+    *_keeps("usage_activity_rows", "user_id", USAGE_DAYS_DERIVED, "user_id"),
+    *_keeps("usage_activity_days", "user_id", USAGE_DAYS_DERIVED, "user_id"),
+    *_keeps("usage_activity_day_sessions", "user_id", USAGE_DAYS_DERIVED, "user_id"),
+    *_keeps("usage_session_days", "user_id", USAGE_DAYS_DERIVED, "user_id"),
     *_not_refs("product_events", "actor_kind", "email_domain", "crm_account_id", "person_id"),
 )
 
@@ -551,6 +558,7 @@ _POLYMORPHIC_REFS: tuple[Ref, ...] = (
     *_not_refs("brain_test_held", "target_id"),
     *_not_refs("issue_responder_moves", "to_responder_id"),
     *_not_refs("issue_triage", "responder_id"),
+    *_not_refs("knowledge_imports", "account_id"),
     *_not_refs("knowledge_repository_leases", "holder_ref"),
     *_not_refs("memory_item_links", "target_ref"),
     *_not_refs("memory_items", "source_ref"),

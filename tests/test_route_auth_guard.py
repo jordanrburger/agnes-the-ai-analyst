@@ -19,6 +19,7 @@ routes this task happened to touch.
 
 from __future__ import annotations
 
+import functools
 import os
 
 # Public-by-design /api/* endpoints. Each entry documents WHY it carries no
@@ -194,6 +195,11 @@ _EXEMPT: dict[str, str] = {
         "Depends(get_optional_user) plus a manual redirect-to-/login with next= "
         "back to this URL, same pattern as /api/mcp/sources/{source_id}/oauth/authorize"
     ),
+    "/api/knowledge-imports/confluence/callback": (
+        "browser landing page Atlassian redirects to after consent — Depends(get_optional_user) plus a "
+        "manual redirect-to-/login; the flow is bound by the signed state, a single-use nonce and the "
+        "admin session that started it, every outcome a 303 to /artifacts (app/api/knowledge_imports.py)"
+    ),
     "/api/source-credentials/callback": (
         "browser landing page Google redirects to after consent — "
         "Depends(get_optional_user); the flow is bound by the signed state and a "
@@ -246,6 +252,7 @@ _EXEMPT: dict[str, str] = {
 }
 
 
+@functools.cache
 def _live_api_routes():
     """Return the live (path, route) pairs for every APIRoute under /api/.
 

@@ -1,5 +1,5 @@
 import { Button, Combobox, FormGroup, Label } from '@keboola/design'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { StateView } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { matchesAllTerms } from '../../patterns/quickFilter'
@@ -21,6 +21,7 @@ export interface PlacePickerProps {
   loading: string
   failed: boolean
   empty: string
+  emptyAction?: ReactNode
   current: string
   saving: boolean
   error: string | undefined
@@ -39,6 +40,7 @@ export function PlacePicker({
   loading,
   failed,
   empty,
+  emptyAction,
   current,
   saving,
   error,
@@ -70,7 +72,8 @@ export function PlacePicker({
       />
     )
   else if (!options) content = <StateView state="loading" message={loading} />
-  else if (items.length <= 1) content = <StateView state="empty" message={empty} />
+  else if (items.length <= 1)
+    content = <StateView state="empty" message={empty} action={emptyAction} />
   else
     content = (
       <FormGroup>

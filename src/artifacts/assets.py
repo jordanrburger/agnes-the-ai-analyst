@@ -66,6 +66,12 @@ def clean_filename(raw: str | None) -> str | None:
         decoded = unquote(raw, errors="strict")
     except UnicodeDecodeError as exc:
         raise InvalidContent("the filename is not valid UTF-8") from exc
+    return stored_filename(decoded)
+
+
+def stored_filename(decoded: str | None) -> str | None:
+    if decoded is None:
+        return None
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in decoded):
         raise InvalidContent("the filename holds control characters")
     try:

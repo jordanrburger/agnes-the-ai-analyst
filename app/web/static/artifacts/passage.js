@@ -3,6 +3,7 @@
 
   var CTX = 32;
   var LINK_EXACT = 300;
+  var LINK_CTX = 20;
   var MAX_ENCODED = 4000;
   var KEY = "agnes-passage=";
   var CARRY_MAX = 3900;
@@ -78,18 +79,22 @@
     if (!exact.replace(/\s+/g, "")) { return null; }
     var prefix = String(spec.prefix || "");
     var suffix = String(spec.suffix || "");
-    var raw = scan(text, exact, prefix, suffix);
-    if (raw.at >= 0) { return { start: raw.at, end: raw.at + exact.length, tied: raw.ties > 1 }; }
+    var raw = null;
+    if (!spec.collapsed) {
+      var hit = scan(text, exact, prefix, suffix);
+      if (hit.at >= 0) { raw = { start: hit.at, end: hit.at + exact.length, tied: hit.ties > 1 }; }
+      if (raw && (!raw.tied || (!prefix && !suffix))) { return raw; }
+    }
     var needle = collapseText(exact).replace(/^ +/, "").replace(/ +$/, "");
     var flat = collapseFlat(text);
     var loose = scan(flat.text, needle, collapseText(prefix), collapseText(suffix));
-    if (loose.at < 0) { return null; }
     var last = loose.at + needle.length - 1;
-    if (last >= flat.ends.length) { return null; }
+    if (loose.at < 0 || last >= flat.ends.length) { return raw; }
+    if (loose.ties > 1 && raw) { return raw; }
     return { start: flat.starts[loose.at], end: flat.ends[last], tied: loose.ties > 1 };
   }
 
-  function selector(text, start, end, max) {
+  function bounds(text, start, end, max) {
     if (start < 0 || end <= start || end > text.length) { return null; }
     while (start < end && WS.test(text.charAt(start))) { start += 1; }
     while (end > start && WS.test(text.charAt(end - 1))) { end -= 1; }
@@ -101,15 +106,64 @@
       while (end > start && WS.test(text.charAt(end - 1))) { end -= 1; }
       if (end <= start) { return null; }
     }
+    return { start: start, end: end };
+  }
+
+  function selector(text, start, end, max) {
+    var at = bounds(text, start, end, max);
+    if (!at) { return null; }
     return {
-      exact: text.slice(start, end),
-      prefix: text.slice(Math.max(0, start - CTX), start),
-      suffix: text.slice(end, end + CTX)
+      exact: text.slice(at.start, at.end),
+      prefix: text.slice(Math.max(0, at.start - CTX), at.start),
+      suffix: text.slice(at.end, at.end + CTX)
     };
   }
 
+  function context(value, fromEnd) {
+    var flat = collapseText(value);
+    if (flat.length <= LINK_CTX) { return flat; }
+    var cut = fromEnd ? flat.slice(-LINK_CTX) : flat.slice(0, LINK_CTX);
+    var edge = fromEnd ? flat.charAt(flat.length - LINK_CTX - 1) : flat.charAt(LINK_CTX);
+    var gap = fromEnd ? cut.indexOf(" ") : cut.lastIndexOf(" ");
+    if (edge !== " " && gap > 0) { cut = fromEnd ? cut.slice(gap) : cut.slice(0, gap + 1); }
+    return cut.replace(/^[\udc00-\udfff]/, "").replace(/[\ud800-\udbff]$/, "");
+  }
+
+  function specAt(text, start, end) {
+    var exact = text.slice(start, end);
+    var alone = locate(text, { exact: exact, prefix: "", suffix: "" });
+    if (alone && !alone.tied && alone.start === start) { return { exact: exact, prefix: "", suffix: "" }; }
+    return {
+      exact: exact,
+      prefix: context(text.slice(Math.max(0, start - CTX * 4), start), true),
+      suffix: context(text.slice(end, end + CTX * 4), false)
+    };
+  }
+
+  function linkSelector(text, start, end, hash) {
+    var at = bounds(text, start, end, LINK_EXACT);
+    if (!at) { return null; }
+    var head = headOf(hash);
+    var stop = at.end;
+    for (;;) {
+      var spec = specAt(text, at.start, stop);
+      if (fits(head, spec)) { return spec; }
+      stop = at.start + Math.floor((stop - at.start) * 0.8);
+      var code = text.charCodeAt(stop - 1);
+      if (code >= 0xd800 && code <= 0xdbff) { stop -= 1; }
+      while (stop > at.start && WS.test(text.charAt(stop - 1))) { stop -= 1; }
+      if (stop <= at.start) { return null; }
+    }
+  }
+
+  function piece(value) {
+    return encodeURIComponent(value).replace(/~/g, "%7E");
+  }
+
   function encoded(spec) {
-    return KEY + encodeURIComponent(JSON.stringify({ exact: spec.exact, prefix: spec.prefix, suffix: spec.suffix }));
+    var exact = piece(spec.exact);
+    if (!spec.prefix && !spec.suffix && !/^%7B/i.test(exact)) { return KEY + exact; }
+    return KEY + piece(spec.prefix) + "~" + exact + "~" + piece(spec.suffix);
   }
 
   function carried(fragment) {
@@ -127,21 +181,38 @@
     return at;
   }
 
-  function parsed(value) {
-    if (value.length > MAX_ENCODED) { return null; }
-    var data;
+  function legacy(value) {
     try {
-      data = JSON.parse(decodeURIComponent(value));
+      var data = JSON.parse(decodeURIComponent(value));
+      return data && typeof data === "object" && !Array.isArray(data) && typeof data.exact === "string" ? data : null;
     } catch (err) {
       return null;
     }
-    if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.exact !== "string") { return null; }
+  }
+
+  function compact(value) {
+    var parts = value.split("~");
+    if (parts.length !== 1 && parts.length !== 3) { return null; }
+    try {
+      parts = parts.map(decodeURIComponent);
+    } catch (err) {
+      return null;
+    }
+    if (parts.length === 1) { return { exact: parts[0], prefix: "", suffix: "" }; }
+    return { exact: parts[1], prefix: parts[0], suffix: parts[2], collapsed: !!(parts[0] || parts[2]) };
+  }
+
+  function parsed(value) {
+    if (value.length > MAX_ENCODED) { return null; }
+    var data = (/^%7B/i.test(value) ? legacy(value) : null) || compact(value);
+    if (!data) { return null; }
     var exact = data.exact.slice(0, LINK_EXACT);
     if (!exact.replace(/\s+/g, "")) { return null; }
     return {
       exact: exact,
       prefix: typeof data.prefix === "string" ? data.prefix.slice(-CTX) : "",
-      suffix: typeof data.suffix === "string" ? data.suffix.slice(0, CTX) : ""
+      suffix: typeof data.suffix === "string" ? data.suffix.slice(0, CTX) : "",
+      collapsed: data.collapsed === true
     };
   }
 
@@ -156,12 +227,16 @@
     };
   }
 
-  function withPassage(hash, spec) {
+  function headOf(hash) {
     var authored = split(hash).authored;
     if (/^present(?:=\d+)?$/.test(authored) || authored.length > AUTHORED_MAX || !AUTHORED_SAFE.test(authored)) {
       authored = "";
     }
-    var head = authored ? authored + "&" : "";
+    return authored ? authored + "&" : "";
+  }
+
+  function withPassage(hash, spec) {
+    var head = headOf(hash);
     var current = { exact: String(spec.exact || ""), prefix: String(spec.prefix || ""), suffix: String(spec.suffix || "") };
     while (!fits(head, current)) {
       if (current.exact.length <= 1) { return null; }
@@ -194,6 +269,7 @@
     LINK_EXACT: LINK_EXACT,
     locate: locate,
     selector: selector,
+    linkSelector: linkSelector,
     split: split,
     withPassage: withPassage,
     linkFor: linkFor

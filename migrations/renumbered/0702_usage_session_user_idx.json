@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0701_app_menu_sections",
+    "0702_chunks_missing_embed_index"
+  ],
+  "stamp": "0704_usage_session_user_idx"
+}

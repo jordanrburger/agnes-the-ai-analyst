@@ -1,7 +1,7 @@
 ---
 title: Page links and backlinks
 summary: See which pages of an artifact link to a page, and which pages it links to.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 31
 requires: artifact_knowledge_spaces
 ---

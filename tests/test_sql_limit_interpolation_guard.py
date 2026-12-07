@@ -69,7 +69,10 @@ def _find_repository_violations() -> list[str]:
                 or path.name.endswith("_test.py")
             ):
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            text = path.read_text(encoding="utf-8")
+            if "LIMIT" not in text and "OFFSET" not in text:
+                continue
+            tree = ast.parse(text, filename=str(path))
             for line in _find_unsafe_interpolations(tree):
                 violations.append(f"{path.relative_to(ROOT)}:{line}: wrap it in int(...)")
     return violations

@@ -587,8 +587,9 @@ rather than read from the source:
   default link colour.
 - **`nested-frame`** — a bordered box at least 240 × 48 px holding text,
   inside another such box (code blocks are not counted as boxes).
-- **`stacked-padding`** — the first line of text in a bordered box, in
-  reading order, sits more than 40 px from its top or left edge, the
+- **`stacked-padding`** — the first line of text or picture (an image, or a
+  box painted with a background image such as a card cover) in a bordered
+  box, in reading order, sits more than 40 px from its top or left edge, the
   signature of two padded layers.
 - **`heading-gap`** — the first line of text, image or control under an
   `h1`, `h2` or `h3` starts less than 0.4 × the heading's font size below

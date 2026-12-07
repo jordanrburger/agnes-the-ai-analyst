@@ -988,7 +988,7 @@
     if (!api || typeof api.capture !== "function" || typeof api.withPassage !== "function") { return ""; }
     var captured = api.capture(window.getSelection());
     if (!captured) { return ""; }
-    var spec = api.selector(captured.text, captured.start, captured.end, api.LINK_EXACT);
+    var spec = api.linkSelector(captured.text, captured.start, captured.end, window.location.hash);
     return spec ? api.withPassage(window.location.hash, spec) || "" : "";
   }
 

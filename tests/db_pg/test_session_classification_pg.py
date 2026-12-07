@@ -274,6 +274,27 @@ def test_a_threshold_change_redecides_stored_scores_without_touching_erased_or_o
     assert result["changed"] == 1
 
 
+def test_a_threshold_redecide_keeps_a_providers_secrets_floor_and_the_rule_marker(pg_engine_at_head, monkeypatch):
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    floor = {"score": 95, "decision": "yes"}
+    marked = {"score": 100.0, "decision": "yes", "by": "rule"}
+    for thread, decision, secrets in (("legacy", "restrict", floor), ("marked", "restrict", marked)):
+        _rate(
+            repo,
+            thread,
+            decision,
+            categories={**SCORED, "secrets": secrets},
+            chunks=SCORED_CHUNKS,
+            content_seen_at=datetime.now(UTC),
+        )
+    _redecide(repo, monkeypatch, SensitivityConfig())
+    rows = repo.rows_for_threads("analyst", ["legacy", "marked"])
+    assert (rows["legacy"]["decision"], rows["legacy"]["categories"]["secrets"]) == ("restrict", floor)
+    assert (rows["marked"]["decision"], rows["marked"]["categories"]["secrets"]) == ("normal", marked)
+
+
 def test_save_rating_keeps_history_and_replaces_chunks(pg_engine_at_head):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     first = [{"idx": 0, "sha256": "a", "chars": 5, "details": {"k": 1}}, {"idx": 1, "sha256": "b", "chars": 6}]
@@ -286,6 +307,120 @@ def test_save_rating_keeps_history_and_replaces_chunks(pg_engine_at_head):
     details = repo.chunk_details("analyst", "t1")
     assert [(row["idx"], row["sha256"]) for row in details] == [(0, "c")]
     assert repo.get("analyst", "t1")["decision"] == "restrict"
+
+
+def test_history_page_lists_earlier_ratings_newest_first_with_the_owner(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t1", "normal")
+    _rate(repo, "t1", "restrict")
+    _rate(repo, "t1", "normal")
+    rows, more = repo.history_page(source=None, thread_id=None, limit=50)
+    assert not more
+    assert [row["decision"] for row in rows] == ["restrict", "normal"]
+    assert rows[0]["id"] > rows[1]["id"]
+    assert {row["user_id"] for row in rows} == {"owner"}
+    assert repo.history_page(source="chat", thread_id="t1", limit=50) == ([], False)
+
+
+def test_history_page_is_empty_for_a_session_rated_once(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "once", "normal")
+    assert repo.history_page(source=None, thread_id=None, limit=50) == ([], False)
+
+
+def test_history_page_orders_by_when_a_rating_was_made_not_when_it_was_replaced(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "a", "normal")
+    _rate(repo, "b", "normal")
+    _rate(repo, "b", "restrict")
+    _rate(repo, "a", "restrict")
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=10)
+    assert [row["thread_id"] for row in rows] == ["b", "a"]
+
+
+def test_history_page_resumes_after_the_last_row_of_the_previous_page(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    for thread in ("a", "b", "c"):
+        _rate(repo, thread, "normal")
+        _rate(repo, thread, "restrict")
+    first, more = repo.history_page(source=None, thread_id=None, limit=2)
+    assert ([row["thread_id"] for row in first], more) == (["c", "b"], True)
+    last = first[-1]
+    rest, more = repo.history_page(source=None, thread_id=None, limit=2, after=(last["rated_at"], last["id"]))
+    assert ([row["thread_id"] for row in rest], more) == (["a"], False)
+
+
+def test_history_page_for_one_user_never_lists_another_users_ratings(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    for thread, user in (("mine", "me"), ("theirs", "you")):
+        _rate(repo, thread, "normal", user_id=user)
+        _rate(repo, thread, "restrict", user_id=user)
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50, user_id="me")
+    assert [row["thread_id"] for row in rows] == ["mine"]
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="nobody") == ([], False)
+
+
+def test_history_page_for_a_new_owner_never_lists_the_previous_owners_ratings(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id="old")
+    _rate(repo, "t", "normal", user_id="new")
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="new") == ([], False)
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50, user_id="old")
+    assert [(row["decision"], row["user_id"]) for row in rows] == [("restrict", "old")]
+
+
+def test_a_rating_replaced_after_an_error_under_a_new_owner_is_kept_from_that_owner(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id="old")
+    repo.record_error("analyst", "t", user_id="new", provider="builtin", error="boom", error_after=3)
+    _rate(repo, "t", "normal", user_id="new")
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="new") == ([], False)
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50)
+    assert [(row["status"], row["user_id"]) for row in rows] == [("error", "old")]
+
+
+def test_a_rating_replaced_after_an_error_stays_in_its_owners_history(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id="owner")
+    repo.record_error("analyst", "t", user_id="owner", provider="builtin", error="boom", error_after=3)
+    _rate(repo, "t", "normal", user_id="owner")
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50, user_id="owner")
+    assert [(row["status"], row["decision"], row["user_id"]) for row in rows] == [("error", "restrict", "owner")]
+
+
+def test_an_error_on_a_rating_without_an_owner_does_not_give_it_one(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id=None)
+    repo.record_error("analyst", "t", user_id="new", provider="builtin", error="boom", error_after=3)
+    assert repo.get("analyst", "t")["user_id"] is None
+    _rate(repo, "t", "normal", user_id="new")
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="new") == ([], False)
+
+
+def test_an_error_under_a_new_owner_never_hands_over_the_previous_owners_rating(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id="old")
+    repo.record_error("analyst", "t", user_id="new", provider="builtin", error="boom", error_after=3)
+    assert repo.ratings_page(user_id="new", limit=50, offset=0) == (0, [])
+    total, rows = repo.ratings_page(user_id="old", limit=50, offset=0)
+    assert (total, rows[0]["status"], rows[0]["decision"]) == (1, "error", "restrict")
+    repo.record_error("analyst", "fresh", user_id="first", provider="builtin", error="boom", error_after=3)
+    assert repo.get("analyst", "fresh")["user_id"] == "first"
+
+
+def test_history_rows_archived_without_an_owner_are_listed_only_unfiltered(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "normal", user_id="owner")
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into session_classification_history (source, thread_id, rated_at, status, decision) "
+                "values ('analyst', 't', now(), 'ok', 'restrict')"
+            )
+        )
+    assert repo.history_page(source=None, thread_id=None, limit=50, user_id="owner") == ([], False)
+    rows, _ = repo.history_page(source=None, thread_id=None, limit=50)
+    assert [(row["decision"], row["user_id"]) for row in rows] == [("restrict", None)]
 
 
 def test_a_stale_save_is_refused_and_keeps_the_newer_rating(pg_engine_at_head):
@@ -366,6 +501,305 @@ def test_redecide_leaves_other_providers_rows_alone(pg_engine_at_head, monkeypat
     session_sensitivity_purge.redecide_stored()
     assert repo.get("analyst", "builtin-row")["decision"] == "restrict"
     assert repo.get("analyst", "http-row")["decision"] == "normal"
+
+
+def _meanwhile(repo, monkeypatch, write):
+    real = repo.update_decision
+
+    def raced(source, thread_id, compute, **kwargs):
+        write()
+        return real(source, thread_id, compute, **kwargs)
+
+    monkeypatch.setattr(repo, "update_decision", raced)
+
+
+def _actions(**changed):
+    from src.session_sensitivity.policy import DEFAULT_ACTIONS, actions_digest
+
+    return actions_digest({**DEFAULT_ACTIONS, **changed})
+
+
+def _set_actions_digest(engine, thread_id, digest):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set versions = versions || jsonb_build_object('actions', "
+                "cast(:d as text)) where thread_id = :t"
+            ),
+            {"d": digest, "t": thread_id},
+        )
+
+
+def test_a_threshold_redecide_that_loses_to_an_actions_change_writes_nothing(pg_engine_at_head, monkeypatch):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "racing", "normal", categories=SCORED, chunks=SCORED_CHUNKS, versions={"actions": _actions()})
+    _meanwhile(repo, monkeypatch, lambda: _set_actions_digest(pg_engine_at_head, "racing", _actions(mnpi="record")))
+    result = _redecide(repo, monkeypatch, _stricter_mnpi())
+    row = repo.get("analyst", "racing")
+    assert (result["changed"], row["decision"], row["categories"]["mnpi"]["decision"]) == (0, "normal", "no")
+    assert row["versions"] == {"actions": _actions(mnpi="record")}
+
+
+def test_a_threshold_redecide_under_a_superseded_action_never_makes_a_session_erasable(pg_engine_at_head, monkeypatch):
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES, SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    ended = datetime.now(UTC) - timedelta(days=9)
+    _rate(
+        repo,
+        "pii",
+        "normal",
+        categories={**SCORED, "pii_high": {"score": 85.0, "decision": "no"}},
+        chunks=_chunks(pii_high=85.0),
+        versions={"actions": _actions()},
+        last_event_at=ended,
+        content_seen_at=ended,
+    )
+    lowered = SensitivityConfig(
+        builtin_categories={
+            **DEFAULT_BUILTIN_CATEGORIES,
+            "pii_high": replace(DEFAULT_BUILTIN_CATEGORIES["pii_high"], threshold=80.0),
+        }
+    )
+    _meanwhile(repo, monkeypatch, lambda: _set_actions_digest(pg_engine_at_head, "pii", _actions(pii_high="record")))
+    _redecide(repo, monkeypatch, lowered)
+    row = repo.get("analyst", "pii")
+    assert (row["decision"], row["erase_due_at"]) == ("normal", None)
+    recorded = replace(lowered, actions={**lowered.actions, "pii_high": "record"})
+    assert _purge_run(repo, monkeypatch, recorded) == []
+
+
+def test_a_threshold_redecide_never_rates_a_row_a_provider_took_over_meanwhile(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    ended = datetime.now(UTC) - timedelta(days=9)
+    _rate(repo, "taken", "erase", categories=SCORED, chunks=_chunks(personal=100.0), versions={"thresholds": "old"})
+    clean = {**SCORED, "personal": {"score": 0.0, "decision": "no"}}
+
+    def provider_rates():
+        _rate(
+            repo,
+            "taken",
+            "normal",
+            categories=clean,
+            chunks=_chunks(personal=100.0, pii_high=100.0),
+            provider="http",
+            last_event_at=ended,
+            content_seen_at=ended,
+        )
+
+    _meanwhile(repo, monkeypatch, provider_rates)
+    _redecide(repo, monkeypatch, SensitivityConfig())
+    row = repo.get("analyst", "taken")
+    assert (row["provider"], row["decision"], row["erase_due_at"], row["categories"]) == ("http", "normal", None, clean)
+
+
+def test_the_purge_defers_a_decision_made_under_a_policy_that_is_no_longer_current(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.session_sensitivity.builtin import thresholds_digest
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    ended = datetime.now(UTC) - timedelta(days=9)
+    current = thresholds_digest(SensitivityConfig().builtin_categories)
+    for thread, versions in (
+        ("old-actions", {"actions": "old", "thresholds": current}),
+        ("old-thresholds", {"actions": _actions(), "thresholds": "old"}),
+        ("current", {"actions": _actions(), "thresholds": current}),
+        ("unstamped", {}),
+    ):
+        _rate(
+            repo,
+            thread,
+            "erase",
+            categories=SCORED,
+            chunks=SCORED_CHUNKS,
+            versions=versions,
+            last_event_at=ended,
+            content_seen_at=ended,
+        )
+    _due_all(repo, ["old-actions", "old-thresholds", "current", "unstamped"])
+    assert sorted(_purge_run(repo, monkeypatch)) == ["current", "unstamped"]
+    _set_actions_digest(pg_engine_at_head, "old-actions", _actions())
+    assert _purge_run(repo, monkeypatch) == ["old-actions"]
+
+
+def test_a_decision_write_waits_for_an_erase_in_progress(pg_engine_at_head):
+    import threading
+    from datetime import timedelta
+
+    from src.session_sensitivity.policy import DecisionChange
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "erasing", "normal")
+    seen = []
+
+    def write():
+        seen.append(
+            repo.update_decision(
+                "analyst", "erasing", lambda row: DecisionChange("restrict"), erase_after=timedelta(days=1)
+            )
+        )
+
+    with repo.erase_lock("analyst", "erasing"):
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(timeout=1.5)
+        assert writer.is_alive()
+        repo.mark_purged("analyst", "erasing")
+    writer.join(timeout=30)
+    assert seen == [None]
+    assert repo.get("analyst", "erasing")["decision"] == "normal"
+
+
+def _with_a_new_category(actions=None):
+    from src.session_sensitivity.policy import (
+        DEFAULT_ACTIONS,
+        DEFAULT_BUILTIN_CATEGORIES,
+        BuiltinCategory,
+        SensitivityConfig,
+    )
+
+    return SensitivityConfig(
+        builtin_categories={**DEFAULT_BUILTIN_CATEGORIES, "legal": BuiltinCategory("legal?", 50.0, "max")},
+        actions={**DEFAULT_ACTIONS, "legal": "off", **(actions or {})},
+    )
+
+
+def _quiet_erase(repo, thread_id):
+    from datetime import timedelta
+
+    ended = datetime.now(UTC) - timedelta(days=30)
+    _rate(
+        repo,
+        thread_id,
+        "erase",
+        categories={**SCORED, "pii_high": {"score": 92.0, "decision": "yes"}},
+        chunks=[
+            {
+                "idx": 0,
+                "sha256": "a",
+                "chars": 10,
+                "details": {"scores": {"mnpi": 60.0, "personal": 0.0, "pii_high": 92.0}},
+            }
+        ],
+        versions={"thresholds": "old"},
+        last_event_at=ended,
+        content_seen_at=ended,
+    )
+
+
+def test_a_rating_the_new_thresholds_cannot_recompute_is_stamped_and_keeps_its_verdicts(pg_engine_at_head, monkeypatch):
+    from src.session_sensitivity.builtin import thresholds_digest
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _quiet_erase(repo, "kept")
+    config = _with_a_new_category()
+    _redecide(repo, monkeypatch, config)
+    row = repo.get("analyst", "kept")
+    assert row["decision"] == "erase"
+    assert row["versions"]["thresholds"] == thresholds_digest(config.builtin_categories)
+
+
+def test_a_rating_the_new_thresholds_cannot_recompute_follows_a_looser_action(pg_engine_at_head, monkeypatch):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _quiet_erase(repo, "released")
+    _redecide(repo, monkeypatch, _with_a_new_category({"pii_high": "record"}))
+    row = repo.get("analyst", "released")
+    assert (row["decision"], row["erase_due_at"]) == ("normal", None)
+
+
+def test_changed_actions_never_release_a_rating_that_waits_for_new_thresholds(pg_engine_at_head, monkeypatch):
+    from datetime import timedelta
+
+    from app.worker import kinds_session_sensitivity as worker
+    from src.session_sensitivity.policy import DEFAULT_ACTIONS, SensitivityConfig, erase_delay
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    ended = datetime.now(UTC) - timedelta(days=2)
+    _rate(
+        repo,
+        "held",
+        "restrict",
+        categories={
+            **SCORED,
+            "mnpi": {"score": 60.0, "decision": "yes"},
+            "secrets": {"score": 0.0, "decision": "no", "by": "rule"},
+        },
+        chunks=SCORED_CHUNKS,
+        versions={"thresholds": "old", "actions": "old"},
+        last_event_at=ended,
+        content_seen_at=ended,
+    )
+    base = _stricter_mnpi()
+    config = SensitivityConfig(
+        builtin_categories=base.builtin_categories, actions={**DEFAULT_ACTIONS, "mnpi": "record"}
+    )
+    run = worker._Run(repo, None, config)
+    run.redecide_row(repo.actions_stale_page(run.digest, 10)[0], datetime.now(UTC), erase_delay(config))
+    row = repo.get("analyst", "held")
+    assert (row["decision"], row["versions"]["actions"]) == ("restrict", run.digest)
+    _redecide(repo, monkeypatch, config)
+    assert repo.get("analyst", "held")["decision"] == "normal"
+
+
+def test_a_new_category_without_scores_still_applies_changed_thresholds_to_the_others(pg_engine_at_head, monkeypatch):
+    from dataclasses import replace
+
+    from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _quiet_erase(repo, "raised")
+    config = _with_a_new_category()
+    config = replace(
+        config,
+        builtin_categories={
+            **config.builtin_categories,
+            "pii_high": replace(DEFAULT_BUILTIN_CATEGORIES["pii_high"], threshold=95.0),
+        },
+    )
+    _redecide(repo, monkeypatch, config)
+    row = repo.get("analyst", "raised")
+    assert (row["decision"], row["erase_due_at"]) == ("normal", None)
+    assert row["categories"]["pii_high"] == {"score": 92.0, "decision": "no"}
+
+
+def test_a_looser_action_on_a_running_session_is_not_stamped_until_it_ends(pg_engine_at_head):
+    from datetime import timedelta
+
+    from app.worker import kinds_session_sensitivity as worker
+    from src.session_sensitivity.policy import DEFAULT_ACTIONS, SensitivityConfig, erase_delay
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    now = datetime.now(UTC)
+    _rate(
+        repo,
+        "live",
+        "erase",
+        categories={
+            **SCORED,
+            "personal": {"score": 90.0, "decision": "yes"},
+            "secrets": {"score": 0.0, "decision": "no", "by": "rule"},
+        },
+        chunks=SCORED_CHUNKS,
+        versions={"thresholds": "old", "actions": "old"},
+        last_event_at=now - timedelta(minutes=2),
+        content_seen_at=now - timedelta(minutes=2),
+    )
+    config = SensitivityConfig(
+        builtin_categories=_stricter_mnpi().builtin_categories, actions={**DEFAULT_ACTIONS, "personal": "record"}
+    )
+    run = worker._Run(repo, None, config)
+    run.redecide_row(repo.actions_stale_page(run.digest, 10)[0], now, erase_delay(config))
+    row = repo.get("analyst", "live")
+    assert (row["decision"], row["versions"]["actions"]) == ("erase", "old")
 
 
 def _redecide(repo, monkeypatch, config):
@@ -600,6 +1034,10 @@ def test_activity_after_the_baseline_but_past_the_hold_is_erased(pg_engine_at_he
 def test_erase_drops_provider_details_keeps_scores(pg_engine_at_head, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
+    from src.session_sensitivity.builtin import thresholds_digest
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    current = thresholds_digest(SensitivityConfig().builtin_categories)
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     ended = datetime.now(UTC) - timedelta(days=9)
     _rate(
@@ -608,7 +1046,7 @@ def test_erase_drops_provider_details_keeps_scores(pg_engine_at_head, monkeypatc
         "erase",
         categories=SCORED,
         chunks=SCORED_CHUNKS,
-        versions={"thresholds": "v"},
+        versions={"thresholds": current},
         last_event_at=ended,
         content_seen_at=ended,
     )
@@ -620,7 +1058,7 @@ def test_erase_drops_provider_details_keeps_scores(pg_engine_at_head, monkeypatc
     assert row["purged_at"] is not None
     assert row["extras"] == {}
     assert row["categories"] == SCORED
-    assert (row["decision"], row["versions"]) == ("erase", {"thresholds": "v"})
+    assert (row["decision"], row["versions"]) == ("erase", {"thresholds": current})
     chunks = repo.chunk_details("analyst", "gone")
     assert chunks and all(chunk["details"] == {} and chunk["sha256"] and chunk["chars"] for chunk in chunks)
 

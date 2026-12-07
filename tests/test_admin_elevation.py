@@ -420,7 +420,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/query.py": 1,
     "app/api/recipes.py": 2,
     "app/api/semantic_model_builder.py": 1,
-    "app/api/semantic_models.py": 3,
+    "app/api/semantic_models.py": 2,
     "app/api/sharing.py": 5,
     "app/api/stack.py": 1,
     "app/api/store.py": 14,
@@ -468,7 +468,10 @@ def _direct_admin_check_calls(repo_root) -> dict[str, int]:
     found: Counter[str] = Counter()
     for root in ("app", "src"):
         for path in sorted((repo_root / root).rglob("*.py")):
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            text = path.read_text(encoding="utf-8")
+            if not any(name in text for name in DIRECT_ADMIN_CHECKS):
+                continue
+            for node in ast.walk(ast.parse(text)):
                 if not isinstance(node, ast.Call):
                     continue
                 func = node.func

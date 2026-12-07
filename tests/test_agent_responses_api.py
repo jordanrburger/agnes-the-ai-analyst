@@ -932,6 +932,61 @@ def test_live_message_limit_lowered_during_sandbox_start_returns_422(env, monkey
         assert not any(message.role == "user" for message in repo.list_messages(session.id))
 
 
+def test_sender_limit_refusal_returns_429_and_sends_no_prompt(env, tmp_path):
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, get_current_chat_manager, set_current_chat_manager
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from src.db import get_system_db
+    from tests.chat_fakes import FakeProvider
+
+    repo = ChatRepository(get_system_db())
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("instructions")
+    workdir = WorkdirManager(
+        data_dir=tmp_path / "workdir",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example.invalid",
+        agnes_version="0.1.0",
+        get_marketplace_sha=lambda: "sha",
+        get_template_status=lambda: None,
+    )
+    manager = ChatManager(
+        provider=FakeProvider(),
+        workdir_mgr=workdir,
+        repo=repo,
+        config=ChatConfig(enabled=True, provider="docker", rate_messages_per_hour=0),
+    )
+    previous = get_current_chat_manager()
+    set_current_chat_manager(manager)
+    try:
+        response = env["client"].post(
+            "/api/v1/agents/support-bot/responses",
+            json={"input": "hello"},
+            headers=_auth(env["owner_token"]),
+        )
+    finally:
+        set_current_chat_manager(previous)
+    assert response.status_code == 429, response.text
+    assert response.json()["detail"]["code"] == "rate_limit_exceeded"
+    for session in repo.list_sessions(user_email="owner@test.com", include_archived=True):
+        assert not any(message.role == "user" for message in repo.list_messages(session.id))
+
+
+def test_sender_limit_error_of_a_background_run_answers_429():
+    from fastapi import Response
+
+    from app.api.agent_runtime import _durable_sync_response
+    from app.chat.agent_outcome import SENDER_LIMIT_MESSAGES, sender_limit_error
+
+    for reason in SENDER_LIMIT_MESSAGES:
+        job = {"status": "failed", "error": sender_limit_error(reason, "chat-1")}
+        status, body = _durable_sync_response(job, {}, "request", None, Response())
+        assert (status, body["code"]) == (429, reason)
+
+
 def test_effective_input_refusal_does_not_reserve_idempotency_key(env, monkeypatch):
     import copy
 

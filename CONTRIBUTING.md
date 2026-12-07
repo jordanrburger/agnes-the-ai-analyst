@@ -969,6 +969,29 @@ fails locally while CI is green. And always pass `connectors/` next to
 `tests/`: every connector keeps its tests beside its code, so `tests/` alone
 silently skips them.
 
+For a focused check of the GoogleSQL lexer’s scaling, run
+`.venv/bin/python scripts/dev/googlesql_benchmark.py` from any worktree.
+Concurrent callers on the same machine share one run of all ten cases. A
+successful result is reusable for 24 hours with matching source, interpreter
+and host inputs. Waiting for the producer and executing the benchmark share a
+five-minute timeout. A timeout fails the local check. Use `--fresh` to measure
+again. Successful calls print JSON with
+the outcome and the benchmark process's user and system CPU time. The local
+`--lane impacted` run shares this measurement when it selects all ten cases.
+A pytest node ID such as
+`tests/test_bq_pushdown_googlesql_reading.py::test_googlesql_reading_check_is_linear`,
+a partial selection and CI all measure the selected cases afresh.
+
+When a CI main shard selects the benchmark, its step summary compares the
+earlier prediction to the fresh pytest cases. The `googlesql-shadow-v1-*`
+artifact records the donor, the number of matching cases and the measured
+CPU and case times. A predicted pass followed by a failure is a false green.
+A prior observation can supply a pass only when its whole workflow succeeded.
+A newer failed workflow with the same inputs can therefore hide an older pass
+even when another test caused the failure. The reported savings estimate applies
+to this reuse policy. Same-repository PR observations are telemetry, and only
+the fresh suite decides the merge check.
+
 **A documentation-only change needs no lane.** Run
 `python3 scripts/verify_syncmap.py` and the always-run doc guards listed in
 `scripts/ci/ci_scope.py` (`ALWAYS_RUN`), and stop there. A lane over prose
@@ -1023,7 +1046,7 @@ Locally, run the smoke lane and the tests that name what you changed, and push.
 
 | Event | Scope |
 |---|---|
-| `pull_request`, ready (`opened`, `synchronize`, `reopened`, `labeled`, `ready_for_review`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build` runs only when the diff touches a path inside the Docker build context (not excluded by `.dockerignore`; `scripts/ci/ci_scope.py` applies its patterns) or `Dockerfile`, `docker-compose.ci.yml`, `scripts/smoke-test.sh` or `ci.yml`, and reads layer cache from `ghcr.io/<repo>:stable`; a skipped `docker-build` is a pass for the required check, and the merge queue always runs it. `cli-wheel-clean-install`, `lock-check`, `ruff`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
+| `pull_request`, ready (`opened`, `synchronize`, `reopened`, `labeled`, `ready_for_review`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/`, `tests/snapshots/openapi.json`, `tests/snapshots/chat_frames.json` or a file outside `web/` that a web source names by a relative path (an imported JSON or stylesheet; `web_reads_outside` in `scripts/ci/ci_scope.py` reads them from the sources) changed; `docker-build` runs only when the diff touches a path inside the Docker build context (not excluded by `.dockerignore`; `scripts/ci/ci_scope.py` applies its patterns) or `Dockerfile`, `docker-compose.ci.yml`, `scripts/smoke-test.sh` or `ci.yml`, and reads layer cache from `ghcr.io/<repo>:stable`; a skipped `docker-build` is a pass for the required check, and the merge queue always runs it. `cli-wheel-clean-install`, `lock-check`, `ruff`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
 | `pull_request`, draft | **the light lane** — `scripts/ci/draft_lane.py` drops every test shard and the `Web` checks, so a draft runs `lint`, `ruff`, `lock-check`, `agent-rules`, `suite-cost`, the `guards` lane and the markdown lane, with no `test-shard`, `test-pg`, `docker-build` or `cli-wheel-clean-install`; `frontend-gates.yml` runs no gate on a draft either. Run the smoke lane and, for `web/`, `pnpm --dir web check` locally while the PR is a draft. Marking the PR ready runs the full pull-request lane and the frontend gates (`ready_for_review` is a trigger of both), and the `full-ci` label opts a draft into the full suite. A draft can never enter the merge queue, so the skipped `docker-build` required check costs nothing; the queue runs everything. |
 | `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane or sample skipped still gates the merge. With the repository variable `MERGE_QUEUE_SCOPE=selected` the entry instead runs the coverage selector's selection of its own diff (the selection a PR gets under `PR_SELECTION=coverage`; a full-suite trigger still runs everything), a failing selected test is re-run on the queue's base commit by `base-recheck` (at most 10 tests, 12 minutes) and ejects the entry unless it fails there too, and about 10% of entries (a hash of the head SHA; `MERGE_QUEUE_CQ_PLUS_PERCENT`) also run the full suite in the non-blocking `cq-plus-shard` / `cq-plus-pg` jobs. Unset, or any other value, keeps the full suite. See `docs/RELEASING.md` → *The merge queue's test set*. |
 | `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested (under `MERGE_QUEUE_SCOPE=selected` that queue run was a selection, so the full suite on `main` is the post-merge run). |
@@ -1038,6 +1061,22 @@ duration is placed by `crc32(nodeid)`, so every test still runs exactly once. Th
 aggregates every job above and treats a job its scope did not need as
 "skipped", not failed) and `docker-build`; shard counts change job names like
 `test-pg (21)`, never a required check.
+
+The weights the shards pack with come from the merge queue's own runs.
+`shard-weights.yml` runs daily on `main`: `scripts/ci/queue_durations.py` reads
+the JUnit reports of the three newest green merge-queue runs that ran the full
+suite and publishes each test's median time as the `shard-weights` artifact.
+`decide` takes the newest artifact that is at most 14 days old (repository
+variable `SHARD_WEIGHTS_MAX_AGE_DAYS`), and every `test-shard` and `test-pg` job
+of the run fetches that same file and checks its SHA-256, because jobs that
+packed with different weights would skip or repeat tests. With no usable
+artifact, or with the repository variable `SHARD_WEIGHTS=committed`, the jobs
+pack with the committed `.test_durations`. That file still feeds the local
+lanes, the shard sizing of a pull request's selection and
+`scripts/ci/suite_cpu_ratchet.py`. To refresh it, download the `shard-weights`
+artifact of the latest `Shard weights` run, copy it over `.test_durations` and
+open a pull request; Devin skips a diff of that size, so it needs a person's
+approval.
 
 **A PR that gets no CI is not reviewable, whatever it targets.** `ci.yml`'s
 `pull_request` trigger runs only for PRs into `main` and `integration` — the

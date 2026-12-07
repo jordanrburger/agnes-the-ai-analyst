@@ -7,7 +7,7 @@ gate is worse than useless:
 1. **It must not silently shrink.** A test with no recorded duration — i.e. the
    one you just wrote — has to survive the fast lane.
 2. **It must actually be fast.** The lane is derived from `.test_durations`,
-   which is regenerated on CI hardware (`.github/workflows/update-test-durations.yml`);
+   which holds times measured on CI runners (`scripts/ci/queue_durations.py`);
    a regeneration that shifts the absolute scale would quietly turn the fast
    lane into the slow one. The budget assertion below is the ratchet that makes
    that fail loudly instead.

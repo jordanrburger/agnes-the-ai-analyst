@@ -2345,6 +2345,7 @@ window, use `GET /export`.
 - /api/admin/telemetry/route-compare/{job_id}
 - /api/admin/telemetry/shadow-runs
 - /api/admin/telemetry/summary
+- /api/admin/telemetry/web-events
 - /api/admin/telemetry/web-journeys
 
   `llm-cost`, `llm-calls` and `feedback` are the LLM observability read
@@ -2445,6 +2446,8 @@ window, use `GET /export`.
   `notes` rather than shown on a handful of points. Admin-only,
   Postgres-backed only (typed `501` on the frozen DuckDB backend), mirrored
   by `agnes admin telemetry web-journeys`.
+
+  `GET /api/admin/telemetry/web-events?window=1d|7d|30d&user=&limit=` (defaults `7d`, `20`; `limit` 1-200) reads the browser activity the pages report (see [`observability.md`](observability.md) → *Browser activity*): `pages`, `exits`, `errors`, `actions`, `load`, and `timeline` (that person's events, newest first, 200 at most) when `user` is an email or user id; an unknown user is `404`. Admin-only, Postgres-backed only (typed `501` otherwise), audited as `usage.web_events`, mirrored by `agnes admin telemetry web-events`.
 ### `/api/admin/conversations/corpus` — Conversation corpus export (evaluation, design 2026-09-08 §3.12)
 
 One COMPLETE record per chat session (every surface), for an evaluation pipeline —
@@ -2858,12 +2861,18 @@ conversation. A dry run, the default, stores nothing; `dry_run=false` stores the
 [`session-analysis.md`](session-analysis.md#correct-refusals).
 
 Session sensitivity ratings and backfill (all `404 session_sensitivity_disabled` while the
-`session_sensitivity` switch is off). `GET /api/admin/session-analysis/sensitivity/ratings?limit=&offset=`
-lists every stored rating, newest first: `{total, offset, limit, rows}` with one `{source, thread_id,
+`session_sensitivity` switch is off). `GET /api/admin/session-analysis/sensitivity/ratings?limit=&offset=&q=`
+lists every stored rating, newest first (`q` keeps thread ids that contain it, any case): `{total, offset, limit, rows}` with one `{source, thread_id,
 user_id, rated_at, provider, status, decision, categories: {name: {score, decision}}, versions}` per
 session, never chunk details or provider extras. It needs a super admin while super admin mode is on
 (an ordinary admin gets `403`) and is audited as `session_analysis.sensitivity_rating.list_view`. CLI:
-`agnes sessions ratings --all`; no MCP tool. `POST .../sensitivity/backfill/estimate` with `{"from", "to"}`
+`agnes sessions ratings --all`; no MCP tool. `GET .../sensitivity/history?source=&thread_id=&limit=&cursor=` lists
+the earlier ratings of sessions, newest rating first, as `{limit, rows, next_cursor}` with each row in the same shape plus the row `id`,
+`user_id` being the owner when rated (empty for ratings archived before this version);
+`next_cursor` (null on the last page) is the `cursor` of the next page, and a malformed one gives `400 invalid_cursor`; `thread_id` needs `source`
+(`422` otherwise). Same access as `/ratings`, audited as `session_analysis.sensitivity_rating.history_view`. CLI:
+`agnes sessions ratings --history --all` (`--csv` for a spreadsheet); no MCP tool. A person reads their own earlier
+ratings at `/api/me/sessions/ratings/history`: the ratings made while they owned the session, never those made for an earlier owner. `POST .../sensitivity/backfill/estimate` with `{"from", "to"}`
 (both required, `from` before `to`, at most 366 days apart, otherwise `422`) returns `{sessions,
 chunks_estimate, estimated_usd, provider}`: the sessions whose conversation ended in the window that a run
 would rate, chunks from the average of stored ratings, and the cost for the built-in provider (`null` for
@@ -2919,6 +2928,7 @@ session-analysis snapshots list|take|show|compare|export`. MCP:
 - /api/admin/session-analysis/status
 - /api/admin/session-analysis/sensitivity
 - /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override
+- /api/admin/session-analysis/sensitivity/history
 - /api/admin/session-analysis/sensitivity/ratings
 - /api/admin/session-analysis/sensitivity/backfill/estimate
 - /api/admin/session-analysis/sensitivity/backfill
@@ -6824,15 +6834,37 @@ mirrors run.
 
 All four issue report lists (`/api/issues/mine`, `/api/issues/shared`,
 `/api/issues/assigned`, and `/api/admin/issues`) return HTTP 422 for a
-`limit` below 1. The server caps larger limits at 500.
+`limit` below 1. The server caps larger limits at 500. `offset` (default 0)
+skips that many reports (at most 1,000,000), so a caller reads past the cap
+page by page; `truncated` is `null` on the page that holds the last report.
+`/api/issues/mine` and `/api/issues/shared` also answer `responder_queue`:
+whether the caller is in a responder group.
 
-`GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=]`
+The four lists also take filters, each repeatable, combined with AND across
+filters and OR within one: `category` (`~none` for reports with no category),
+`reporter` (a user id), `team` (a
+responder id, `~triage` for reports waiting for triage or `~none` for reports
+triage never saw or that were resolved while they waited; staff lists only, ignored while triage is off), `parked=true` (the send to the support tracker
+failed) and `created` (`7d`, `30d`, `90d` or `365d`). At most 50 values per
+filter and 300 characters per value, the longest category a support tracker can
+sync (`400 invalid_filter`). `order=created`
+lists the newest reports first instead of the most recent activity
+(`order=activity`, the default). `facets=true` adds `facets` to the first page
+(`offset` 0): for each filter the list offers, every value with the number of
+reports it would show with the other filters, the search and the withheld
+reports applied the same way as the list (`{"status": [{"value": "open",
+"count": n}, {"value": "awaiting_customer", "count": n}, {"value": "resolved",
+"count": n}], "team": [{"value", "label", "count"}], ...}`); a list leaves out the filters that mean nothing to it.
+`reporter` holds the 100 reporters with the most reports, plus any picked.
+
+`GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=&offset=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is
-no filter, and `active` is everything not `resolved`, which is what the web
-page's Open tab and the CLI default send so a report the support tracker moved
-to `awaiting_customer` cannot drop out of the view its reporter reads. Anything
-else answers `400 invalid_status`. Response: `{"data": [...], "count": n, "truncated":
+no filter, and `active` is everything not `resolved`, which is what the CLI
+default sends so a report the support tracker moved to `awaiting_customer`
+cannot drop out of the view its reporter reads. `status` repeats on all four
+lists, keeping the reports in any of the named statuses. Anything else answers
+`400 invalid_status`. Response: `{"data": [...], "count": n, "truncated":
 {"limit", "total"} | null}`. `GET /api/issues/{issue_id}` returns one report
 plus its comment thread (`{...row, "comments": [...]}`); `issue_id` accepts
 the `iss_…` id or the bare/`#`-prefixed number. Someone else's report answers
@@ -7849,12 +7881,12 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/workflows/{artifact_id}/versions — `POST {definition?, yaml?, base_version, note?}` saves a new version (Editor; `403 insufficient_level` otherwise). `409 base_not_head` when a newer version exists, `422 invalid_definition` for a definition with problems; a trashed artifact is refused. Saving never activates a version. CLI `agnes workflow update`, MCP `workflow_update`.
 - /api/workflows/{artifact_id}/versions/{version}/restore — `POST {base_version}` saves version `version`'s definition as a new version, after validating it again under the current rules (Editor; `403 insufficient_level` otherwise). `404 version_not_found` for a version this workflow does not have, `409 base_not_head` when `base_version` is no longer the head (never retried), `422 invalid_definition` when the old definition no longer passes (nothing is saved); a trashed artifact is refused. Returns `{artifact_id, version_number, digest, warnings, restored_from}`. The active version does not change. `GET /api/workflows/{artifact_id}` returns `undo_target` (the version "back" goes to, or null) and `restored_from` on each version. CLI `agnes workflow restore`, MCP `workflow_restore`.
 - /api/workflow-approvals — `GET` the workflow actions waiting for the caller: `{data: [{id, artifact_id, run_id, step, contract, stage, policy, owner_routed, payload_hash, evidence_digest, policy_digest, reason_required, expires_at, created_at, content, origins, destination_titles, markdown_fields, approver_unavailable}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit). The caller is the named approver, or the owner or an active deputy for an owner-routed approval or for an agent stage whose approving agent could not answer (`approver_unavailable`: `{agent_name, reason}`, otherwise null). `content` (destination, payload, evidence digests) is untrusted text and is null when it cannot be verified against `payload_hash`. `destination_titles` maps each destination in `content.destination` that is an artifact the caller can open to its title (null when none is), and `markdown_fields` names the fields of `content.payload.input` the action's contract declares as Markdown (`artifact.update`'s `markdown`), which the web shows as a rendered preview beside the exact text. Behind the `agent_workflows` switch. CLI `agnes workflow approvals`, MCP `workflow_approvals`.
-- /api/workflow-approvals/{approval_id} — `GET` one approval for the person it was asked of: the same fields as the list plus `state` (`pending`, `approved`, `consumed`, `denied`, `expired`, `cancelled` or `escalated`, an agent stage handed to a person; a pending approval past its deadline reads `expired`), `workflow_title` and `workflow_url` (the workflow's approvals tab, or null when the reader cannot open the workflow). `content` is returned only while the state is `pending`. It needs no access to the workflow itself. Visible to the named approver, or for an owner-routed approval to the owner or an active deputy; anyone else, and a missing id, get the same `404`. The Inbox item links to the web page that uses it, `/workflow-approvals/<id>`. Behind the `agent_workflows` switch. No CLI or MCP equivalent by design (`agnes workflow approvals` and `workflow_approvals` list what is waiting).
+- /api/workflow-approvals/{approval_id} — `GET` one approval for the person it was asked of: the same fields as the list plus `state` (`pending`, `approved`, `consumed`, `denied`, `expired`, `cancelled` or `escalated`, an agent stage handed to a person; a pending approval past its deadline reads `expired`), `workflow_title`, `step_title` (the step's own title, or null), `decision_reason` (why a refused approval was refused, or null) and `workflow_url` (the workflow's approvals tab, or null when the reader cannot open the workflow). `content` is returned only while the state is `pending`. It needs no access to the workflow itself. Visible to the named approver, or for an owner-routed approval to the owner or an active deputy; anyone else, and a missing id, get the same `404`. The Inbox item links to the web page that uses it, `/workflow-approvals/<id>`. Behind the `agent_workflows` switch. No CLI or MCP equivalent by design (`agnes workflow approvals` and `workflow_approvals` list what is waiting).
 - /api/workflow-approvals/{approval_id}/decision — `POST {decision: approve|reject|retry|hand_to_person, payload_hash, reason?}` decides one approval; on an agent stage whose approving agent could not answer, the owner or an active deputy answers `retry` (ask the agent again) or `hand_to_person` (a person decides instead: the next stage when it is a person's, else the escalation person or the owner) (`reason`, up to 2,000 characters, is stored; rejecting an item with `reason_required: true`, one inside a rework block, without a reason is `400 reason_required`). Interactive web session only (a PAT, agent or chat credential gets `403`); `409` when the approval is closed, expired or the `payload_hash` no longer matches what was reviewed; `403 not_eligible` for anyone but the named approver, the owner or an active deputy. An optional `Idempotency-Key` header: the same person resending the same decision with the same key gets the first decision back instead of `409`, and the same key with a different decision is `409 idempotency_key_reused`. A deputy's answer is recorded and the owner notified. No CLI or MCP equivalent by design.
-- /api/workflow-tasks — `GET` the workflow steps waiting for the caller's answer: `{data: [{id, artifact_id, run_id, step, task, answer_schema, test_run, expires_at, created_at}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit; `?q=` keeps the tasks whose step name or question holds every word, any case, also before the limit). A task belongs to the person a `human` step names in its bindings, and to nobody else: not the owner, not a deputy. `answer_schema` is the JSON Schema the answer must fit (always an object); `task` is untrusted text written by the workflow's author. `task_parts` is the same task split into passages (`{text}`) and labelled values (`{label, value}`), in order, when the step's task has lines written `Label: $ref` (a label of at most 40 characters, then a value that uses an earlier step's output); the web page shows each labelled value as a row and shortens long ones. It is null for a task without such lines and for a task opened before it was recorded. A test run gives the task to the person who started the test (`test_run` is true). Needs the `agent_workflows` switch. CLI `agnes workflow tasks`, MCP `workflow_tasks`.
-- /api/workflow-tasks/{task_id} — `GET` one task for the person it was given to, with the workflow's title: the same fields as the list plus `workflow_title` and `state` (`open`, `answered`, `expired`, `cancelled`, or `delivered` for a message a step with `answer: none` sent, which asks for nothing and is not in the list). It needs no access to the workflow itself; anyone else gets `404`. The Inbox item links to the web page that uses it, `/workflow-tasks/<id>`.
-- /api/workflow-tasks/{task_id}/answer — `POST {answer: {...}}` answers one task. Interactive web session only (a PAT, agent or chat credential gets `403`); `403 not_eligible` for anyone but the named person; `409 task_closed` when the task was already answered, expired or cancelled; `422 invalid_answer` when the answer does not fit `answer_schema` (the task stays open). An optional `Idempotency-Key` header: the same person resending the same answer with the same key gets the first answer back instead of `409 task_closed`, and the same key with a different answer is `409 idempotency_key_reused`. The run continues within a moment. Audited as `workflow.task.answer`; the answer itself is not recorded in the audit log. No CLI command or MCP tool answers.
-- /api/workflows/{artifact_id}/readiness — `GET ?version=&probe=&acknowledged=` (owner or an active deputy; anyone else who cannot open the workflow gets `404 artifact_not_found`, the same answer as for an id that does not exist, on every authority route): the readiness check, `{ready, readiness_state (needs_attention, ready_to_activate or active_ok; summarise with it, not ready), version_number, digest, authority_epoch, current_activation_id, changes: {against_version, against_activation_id, steps: [{name, change}], other} (null in a deputy's reduced view), checks: [{code, status, kind, message, path, subject}], disclosure: {acknowledgements_required, blocked, acknowledgements}, reusable_acknowledgements, duration_ms, probed_connections}`. `disclosure.acknowledgements` has one entry per destination: `{acknowledgement_id, destination: {kind, value}, sources: [{kind, value, label}], pair_ids, text}`, where `label` is the source's readable name; for an artifact destination the caller may open it also carries `destination_title` and `destination_sharing` (`{level: private|groups|everyone|public, groups?, people?}`, the artifact's sharing in the words the artifact page uses, `people` only for a caller who manages the artifact), and neither key is present for an artifact the caller cannot open. `reusable_acknowledgements` lists the `acknowledgement_id`s the active activation already recorded with the same sources, destination and wording. `status` is `ok`, `red` or `unknown`; only an all-`ok` report is ready. `tool_changed_since_activation` is an `ok` check with a fix: a connected tool changed since the active version was activated, so that version's runs stop before calling it; it does not block activating, which pins the tool as it is now, and while it shows `readiness_state` is `ready_to_activate`, not `active_ok`. Local checks (definition valid, bindings resolve, agents ready, contracts current, dollar cap present, step profiles enforceable, consents given, disclosures acknowledged, nested workflows active) plus a bounded live check of each connection (a recent healthy observation is reused). Costs no model tokens. CLI `agnes workflow readiness`, MCP `workflow_readiness`.
+- /api/workflow-tasks — `GET` the workflow steps waiting for the caller's answer: `{data: [{id, artifact_id, run_id, step, task, answer_schema, test_run, expires_at, created_at, can_answer, escalation}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit; `?q=` keeps the tasks whose step name or question holds every word, any case, also before the limit). A task belongs to the person a `human` step names in its bindings, and to nobody else: not the owner, not a deputy. The one exception is a step with `escalate`: once its hours pass without an answer the task is also listed for the second person, and with `mode: hand_over` no longer for the first; `escalation` is then `{mode, escalated_at, first_person, second_person, yours}` (null before) and `can_answer` says whether the caller can answer now: false after a hand-over to someone else, for a closed question, and for a `delivered` message. `answer_schema` is the JSON Schema the answer must fit (always an object); `task` is untrusted text written by the workflow's author. `task_parts` is the same task split into passages (`{text}`) and labelled values (`{label, value}`), in order, when the step's task has lines written `Label: $ref` (a label of at most 40 characters, then a value that uses an earlier step's output); the web page shows each labelled value as a row and shortens long ones. It is null for a task without such lines and for a task opened before it was recorded. A test run gives the task to the person who started the test (`test_run` is true). Needs the `agent_workflows` switch. CLI `agnes workflow tasks`, MCP `workflow_tasks`.
+- /api/workflow-tasks/{task_id} — `GET` one task for the person it was given to or escalated to, with the workflow's title: the same fields as the list plus `workflow_title` and `state` (`open`, `answered`, `expired`, `cancelled`, or `delivered` for a message a step with `answer: none` sent, which asks for nothing and is not in the list). It needs no access to the workflow itself; anyone else gets `404`. The Inbox item links to the web page that uses it, `/workflow-tasks/<id>`.
+- /api/workflow-tasks/{task_id}/answer — `POST {answer: {...}}` answers one task. Interactive web session only (a PAT, agent or chat credential gets `403`); `403 not_eligible` for anyone but the named person, or after an escalation the people who may then answer (both with `mode: add`, only the second with `mode: hand_over`); `409 task_closed` when the task was already answered, expired or cancelled; `422 invalid_answer` when the answer does not fit `answer_schema` (the task stays open). An optional `Idempotency-Key` header: the same person resending the same answer with the same key gets the first answer back instead of `409 task_closed`, and the same key with a different answer is `409 idempotency_key_reused`. The run continues within a moment. Audited as `workflow.task.answer`; the answer itself is not recorded in the audit log. No CLI command or MCP tool answers.
+- /api/workflows/{artifact_id}/readiness — `GET ?version=&probe=&impact=&acknowledged=` (`impact=true` adds `activation_impact`, for an Editor of the workflow and only while a version is active: the open root runs pinned to the active activation, live and test, including runs of other workflows that wait inside it, each with what it waits for, `unsettled` for a run with an action of unknown outcome that activation does not end, and `calling_workflow` only when the viewer may open it; steps of workflows the viewer may not open are left out) (owner or an active deputy; anyone else who cannot open the workflow gets `404 artifact_not_found`, the same answer as for an id that does not exist, on every authority route): the readiness check, `{ready, readiness_state (needs_attention, ready_to_activate or active_ok; summarise with it, not ready), version_number, digest, authority_epoch, current_activation_id, changes: {against_version, against_activation_id, steps: [{name, change}], other} (null in a deputy's reduced view), checks: [{code, status, kind, message, path, subject}], disclosure: {acknowledgements_required, blocked, acknowledgements}, reusable_acknowledgements, duration_ms, probed_connections}`. `disclosure.acknowledgements` has one entry per destination: `{acknowledgement_id, destination: {kind, value}, sources: [{kind, value, label}], pair_ids, text}`, where `label` is the source's readable name; for an artifact destination the caller may open it also carries `destination_title` and `destination_sharing` (`{level: private|groups|everyone|public, groups?, people?}`, the artifact's sharing in the words the artifact page uses, `people` only for a caller who manages the artifact), and neither key is present for an artifact the caller cannot open. `reusable_acknowledgements` lists the `acknowledgement_id`s the active activation already recorded with the same sources, destination and wording. `status` is `ok`, `red` or `unknown`; only an all-`ok` report is ready. `tool_changed_since_activation` is an `ok` check with a fix: a connected tool changed since the active version was activated, so that version's runs stop before calling it; it does not block activating, which pins the tool as it is now, and while it shows `readiness_state` is `ready_to_activate`, not `active_ok`. Local checks (definition valid, bindings resolve, agents ready, contracts current, dollar cap present, step profiles enforceable, consents given, disclosures acknowledged, nested workflows active) plus a bounded live check of each connection (a recent healthy observation is reused). Costs no model tokens. CLI `agnes workflow readiness`, MCP `workflow_readiness`.
 - /api/workflows/{artifact_id}/activation — `POST {version?, acknowledged?, note?, expected_active_activation_id?}` (owner only, a person, never an agent): `200` with the activation `{id, version_number, definition_digest, authority_epoch, state, acknowledgements, note}`, or `422 not_ready` carrying the readiness report. `acknowledged` lists the `acknowledgement_id` of every destination the owner accepts (a `pair_id` still acknowledges its one pair); the web dialog sends every destination's id with its one confirmation. `note` is trimmed (blank becomes null), at most 500 characters, no control characters other than newline and tab (`422` otherwise), and is visible to everyone who can open the workflow. `expected_active_activation_id` is the `current_activation_id` the readiness check showed: omitted skips the check, an explicit `null` means nothing was active, and any other mismatch is `409 active_changed`. `409` also when the digest or the authority epoch moved since the check, or the workflow is paused. Returning to an earlier version is activating it. CLI `agnes workflow activate`, MCP `workflow_activate`.
   `DELETE` (owner only) retires the active activation, `204`; a saved version is kept as evidence. CLI `agnes workflow deactivate`, MCP `workflow_deactivate`.
 - /api/workflows/{artifact_id}/pause — `POST` (owner or an active deputy): `{paused, changed, by, paused_reason}`. A deputy's pause is stored under the deputy's identity and the owner is notified. CLI `agnes workflow pause`, MCP `workflow_pause`.
@@ -7948,8 +7980,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/working-copy/publish — `POST {expected_revision, overwrite?, note?, working_copy_id?}` (manage access) publishes the copy's current revision as the next version and deletes the copy, `200 {artifact_id, published_version, from_revision, overwrote, working_copy_discarded, replayed}`. `409 working_copy_revision_mismatch` when the copy is at another revision, `409 working_copy_stale` (with `head_version`, `base_version`) when a newer version was published after the copy started and `overwrite` is not true. Send `working_copy_id` (the copy's `id`) to make a retry safe: a retry after a successful publish of that copy returns the same result with `replayed: true`, while without it a retry answers `404 working_copy_not_found`. Without a `note` the version's note is a plain summary such as `Edited with Agnes: 7% → 8%`. Audited as `artifact.version.submit` with `operation: working_copy_publish`. CLI `agnes artifact working-copy publish`; MCP `artifact_working_copy_publish`.
 - /api/artifacts/{artifact_id}/working-copy/restore — `POST {revision, expected_revision, only?, working_copy_id?}` (manage access) makes the copy equal to a kept earlier revision as a new revision, `200` with the shape of an edit with `to: "working_copy"` (including `working_copy_id`). With `only`, just the change that made that revision is undone and later changes stay (`409 working_copy_undo_overlaps` when a later change edits the same text). With `working_copy_id`, a copy that was discarded and replaced since answers `404 working_copy_not_found`. `409 working_copy_revision_mismatch` when the copy has moved on, `409 working_copy_changed_since` when a Markdown draft was edited by hand after that revision (restoring would erase the typing), `404 working_copy_revision_not_found` for a revision that is not kept. Audited as `artifact.working_copy.restore`. CLI `agnes artifact working-copy restore`; MCP `artifact_working_copy_restore`.
 - /api/artifacts/{artifact_id}/pages/{page_id}/convert-media — `POST {base_version, idempotency_key, note?}` (Editor or an agent with a content grant) moves the inline base64 media of one page into assets and publishes one new revision, `200 {artifact_id, page_id, canonical_id, kind, published_version, converted, uploaded, skipped, inline_bytes_removed, head_version, head_pinned, replayed}`. `converted` counts replaced occurrences, `uploaded` distinct payloads, `skipped` maps a reason to a count, `inline_bytes_removed` is the UTF-8 size removed from the stored Markdown source (Markdown page) or HTML plus Markdown companion (HTML page). Only `data:` base64 payloads that classify as PNG, JPEG, GIF, WebP, MP4, WebM, MP3 or Ogg in a Markdown image destination or the `img/src`, `video/src`, `video/poster`, `audio/src`, `source/src` attributes are converted; script, style, textarea and comment text (`comment`, `raw_text`), code (`code`), `a/href` (`link_target`), reference definitions, duplicate attributes and other types stay inline and are counted by reason in `skipped`. Markup the scanner cannot classify with certainty (a malformed or unclosed tag, attributes without a space between them, `plaintext`, `noscript`, a script that escapes another script, HTML inside svg or math, an unclosed raw-text element in Markdown) refuses the whole conversion before any upload with `422 document_not_convertible` naming the construct. An HTML page keeps its `source_type` and every byte outside the replaced values; companion occurrences convert only when their hash is referenced by the resulting HTML. `base_version` must equal the newest live revision (`409 base_not_head`; `409 publish_in_progress`). The plan is checked before anything is uploaded: `413 too_many_media` past `artifacts.limits.max_media_conversions_per_call` or past 200 distinct assets on the page, `413 asset_quota_exceeded` / `asset_count_exceeded`; an upload or quota failure publishes nothing, and assets already uploaded stay stored. Nothing to convert answers `published_version: null`, publishes nothing and is remembered like a published conversion. A `base_version` ahead of the newest revision is also `409 base_not_head`. The same `idempotency_key` returns the original counts (`replayed: true`), stored with the revision. `429 too_many_media_conversions` past `artifacts.limits.max_concurrent_media_conversions`. CLI `agnes artifact page convert-media`; MCP `artifact_page_convert_media`.
-- /api/artifacts/{artifact_id}/pages/{page_id}/move — `POST {parent_page_id, position?}` (Editor or an agent with a content grant) moves a live page under another page of the same artifact, or to the top level when `parent_page_id` is `null` or `home`; omitting `parent_page_id` is `422`. `position` is the 0-based place among the new siblings, last when omitted; the siblings of the old and the new parent are renumbered. Refused with `422 page_tree_cycle` (under itself or a descendant), `422 page_tree_too_deep` (the tree holds 11 levels) or `422 invalid_content` (the homepage, a trashed or unpublished page, a trashed or unpublished parent); `404` for a parent of another artifact. Returns the page item. Repeating the same call gives the same result. Behind the rollout switch `confluence_import` (and `artifact_knowledge_spaces`): `404 confluence_import_disabled` while it is off. CLI `agnes artifact page move`, MCP `artifact_page_move`. Audited as `artifact.page.move`.
-- /api/artifacts/{artifact_id}/pages/{page_id}/restore — `POST` (Editor) restores a trashed page, `204`; it returns under the parent it had when it was trashed if that page is live and the tree stays within 11 levels, otherwise to the top level. All page routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. MCP: `artifact_page_list`, `artifact_page_get`, `artifact_page_read`, `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`, `artifact_page_restore`, `artifact_page_versions`, `artifact_page_links`, hidden while the switch is off. Pages have no separate sharing or live-data execution.
+- /api/artifacts/{artifact_id}/pages/{page_id}/move — `POST {parent_page_id, position?}` (Editor or an agent with a content grant) moves a live page under another page of the same artifact, or to the top level when `parent_page_id` is `null` or `home`; omitting `parent_page_id` is `422`. `position` is the 0-based place among the new siblings, last when omitted; the siblings of the old and the new parent are renumbered. Refused with `422 page_tree_cycle` (under itself or a descendant), `422 page_tree_too_deep` (the tree holds 30 levels) or `422 invalid_content` (the homepage, a trashed or unpublished page, a trashed or unpublished parent); `404` for a parent of another artifact. Returns the page item. Repeating the same call gives the same result. Behind the rollout switch `confluence_import` (and `artifact_knowledge_spaces`): `404 confluence_import_disabled` while it is off. CLI `agnes artifact page move`, MCP `artifact_page_move`. Audited as `artifact.page.move`.
+- /api/artifacts/{artifact_id}/pages/{page_id}/restore — `POST` (Editor) restores a trashed page, `204`; it returns under the parent it had when it was trashed if that page is live and the tree stays within 30 levels, otherwise to the top level. All page routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. MCP: `artifact_page_list`, `artifact_page_get`, `artifact_page_read`, `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`, `artifact_page_restore`, `artifact_page_versions`, `artifact_page_links`, hidden while the switch is off. Pages have no separate sharing or live-data execution.
 - /api/artifacts/{artifact_id}/assets — `PUT` (Editor or agent content grant) stores the raw request body (`artifacts.limits.max_asset_bytes`, default 200 MiB, streamed to a spool file and hashed on the fly) as an immutable asset named by its SHA-256, `201` for new bytes and `200` for bytes already stored; `X-Filename` (percent-encoded UTF-8; the CLI encodes it) is only a label. The server sniffs the type from the first bytes against a closed allowlist (PNG, JPEG, GIF, WebP, MP4, WebM, MP3, Ogg); everything else, SVG, HTML and PDF included, is an opaque `file`. Quotas are reserved before the upload under the artifact row lock: `artifacts.limits.max_asset_bytes_per_artifact` and `max_assets_per_artifact` (`413 asset_quota_exceeded`, `413 asset_count_exceeded`); `409 upload_in_progress` and `409 asset_deleting` are retried with the same body; `429 too_many_uploads` past `max_concurrent_asset_uploads`. `GET` lists the stored assets with `usage` and `next_after`. CLI `agnes artifact asset upload|list`; MCP `artifact_asset_list` (upload is CLI only: a file is streamed, never a tool argument).
 - GET /_embed/play (reader host, not under `/api`) — the player page for an embed card, behind the rollout switch `artifact_embeds` (off: `404`). Public and credential-free: no session, no share id, no artifact binding. Query: `p` (`youtube`, `vimeo`, `loom` or `figma`; a Google provider is a `404`) and that provider's typed fields (`id`; Vimeo `h`; Figma `k` = `design`/`proto`/`board` and optional `n` = `12-34`), each checked against a bounded pattern; an unknown, duplicate, missing or oversized parameter is a `404`. Answers one Agnes page: the provider name, an "Open on" link and a full-size player frame, with `Content-Security-Policy` naming only that provider's player origin plus `frame-ancestors 'self' <main origin>`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` delegating fullscreen and autoplay to that origin only, `Cache-Control: private, no-store` and `X-Robots-Tag: noindex`. Not an `/api` route, so it has no CLI command or MCP tool.
 - GET|HEAD /p/{share}/assets/{sha256} (reader host, not under `/api`) — serves one stored asset to a reader, behind `artifact_knowledge_spaces`. Authorization is `?t=<token>`, a 12-hour signed address the reader document carries for each asset of the revision it shows (bound to artifact, hash, page, revision, share generation, password epoch and the opening credential, for an invited guest their invitation and sign-in session; a bearer capability), or, without `t`, the reader's own session for a document navigation only (`Sec-Fetch-Dest: document` or no header); a subresource request with only a cookie is refused. Every request rechecks the bin, sharing, account, password epoch, view-as and that a live revision references the hash (an Editor or an agent with a content grant also reads a ready unreferenced asset); every refusal, pending and deleting assets, a missing object and a switch that is off included, is the same empty `404`, answered before `HEAD`, ranges and `416`. One `Range` (`a-b`, `a-`, `-n`) answers `206`; several ranges, an unparsable header or an `If-Range` other than the strong `ETag` `"<sha256>"` answer `200`; an unsatisfiable one `416 Content-Range: bytes */size`; `HEAD` ignores both and returns the full headers. Images, video and audio of an allowlisted type are inline, every other file is `application/octet-stream` with `Content-Disposition: attachment`; a document navigation (`Sec-Fetch-Dest: document`) to video or audio also answers `Content-Disposition: attachment` on `GET` and `HEAD`, because the sandboxed policy cannot show a native media document, and a player subrequest stays inline; all responses carry `nosniff`, `no-referrer`, `private, no-store` and `Content-Security-Policy: sandbox; default-src 'none'`, never a presigned redirect. A full per-process stream limit answers `503` with `Retry-After`.
@@ -12330,12 +12362,28 @@ with a `Retry-After` header. `409` with `feature_disabled` (SharePoint off),
 view-as. Audit `sharepoint.membership_refresh_self`. CLI: `agnes auth
 sharepoint-refresh`.
 
-`GET /api/me/sessions/ratings?limit=&offset=` → the caller's own rated sessions, newest first:
+`GET /api/me/sessions/ratings?limit=&offset=&q=` → the caller's own rated sessions, newest first (`q` keeps thread
+ids that contain it, any case):
 `{total, offset, limit, rows}` with one `{source, thread_id, user_id, rated_at, provider, status,
 decision, categories: {name: {score, decision}}, versions}` per session; never chunk details or provider
 extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switch is off. `GET
 /api/me/stats/sessions` carries the same `scores` and `rated_at` on each of the caller's rated rows. CLI:
 `agnes sessions ratings`. MCP: `session_ratings`.
+
+`GET /api/me/sessions/ratings/history?source=&thread_id=&limit=&cursor=` → the earlier ratings of the caller's
+own sessions only, newest rating first, in the shape of the admin history (`{limit, rows, next_cursor}`, the row `id` too); the current rating is
+in `/ratings`. `thread_id` needs `source` (`422` otherwise); a `thread_id` that is not the caller's own rated
+session, or does not exist, gives `404 rating_not_found`. `404 session_sensitivity_disabled` while the switch
+is off, `403` in view-as. CLI: `agnes sessions ratings --history`. MCP: `session_ratings` with
+`history: true`.
+
+`POST /api/me/sessions/ratings/{source}/{thread_id}/report` with `{reason}` (1 to 8000 characters;
+`source` is `analyst` or `chat`) → `201 {id, number, source, thread_id}`. Files an issue of kind
+`wrong_answer` about one of the caller's own ratings, for administrators with transcript access to read;
+the issue carries the decision and rating date, never scores or conversation text. `404
+session_sensitivity_disabled` while the switch is off, `404 rating_not_found` for a missing, unrated or
+someone else's rating, `403` in view-as. Audit `issue.report`. CLI: `agnes sessions report`. MCP:
+`session_rating_report`.
 
 - /api/me
 - /api/me/connections
@@ -12350,6 +12398,8 @@ extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switc
 - /api/me/profile
 - /api/me/setup-code
 - /api/me/sessions/ratings
+- /api/me/sessions/ratings/history
+- /api/me/sessions/ratings/{source}/{thread_id}/report
 - /api/me/sharepoint-access/membership-refresh
 - /api/me/stats/claude-enterprise
 - /api/me/stats/queries
@@ -14372,7 +14422,11 @@ applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
 A statement whose every path is the location of exactly one registered table
 the caller may read is not refused: each path is replaced with the catalog
 name and the statement runs. Every `passthrough_path_unsupported` detail carries
-`variant`, a code for the rule that fired.
+`variant`, a code for the rule that fired. When a refused path is the location
+of a table that is not in the caller's stack but sits in a Data Package they can
+add, the detail also carries `addable_packages` (`{path: {catalog_name,
+packages: [{id, name}]}}`) and the hint names the `agnes stack add data_package`
+command.
 BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 `/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
 materialized table built from tables that now read as passthrough, or with no
@@ -14500,6 +14554,120 @@ No authentication required; a signed-out caller gets `script: null`.
 - /api/slack/commands
 - /api/slack/events
 - /api/slack/interactivity
+
+### `/api/knowledge-imports` — Connect Confluence for a knowledge import
+
+Admin-only, behind the `confluence_import` switch: with it off every route except
+`POST /api/knowledge-imports/{import_id}/close` answers `404 confluence_import_disabled`,
+and close still works so credentials can always be wiped. Postgres app-state only
+(`501 requires_postgres_backend` on DuckDB). One import is open per instance. Starting
+a connection and the API token path need an interactive admin session: a PAT, an agent
+credential or a Storage API token gets 403. Never MCP-exposed. No response carries a
+token, and an error names a fixed code, never text Atlassian sent.
+
+Settings (`/admin/server-config`): `knowledge_import.confluence.client_id`,
+`knowledge_import.confluence.allowed_site` (a hostname such as `name.atlassian.net`;
+empty refuses every connection), `knowledge_import.credential_max_age_days` (default 14:
+the import is closed and its credentials wiped that long after connecting, whatever its
+activity, by the `knowledge-import-sweep` job) and `knowledge_import.retention_days`
+(default 90). The OAuth client secret is the vault row `confluence_import/client_secret`,
+set write-only through `PUT /api/knowledge-imports/confluence/client-secret`.
+
+- `GET /api/knowledge-imports` — `{"setup": {allowed_site, allowed_site_set,
+  client_id_set, client_secret_set, public_url_set}, "imports": [...]}`, newest first.
+- `GET /api/knowledge-imports/{import_id}` — one import: `state` (`connecting`,
+  `connected`, `inventory_queued`, `inventory_running`, `needs_reconnect`,
+  `inventory_done`, `inventory_failed`, `closed`), `auth_kind` (`oauth`, `token`),
+  `site_url`, `connected_account`, `error` (a fixed code), timestamps.
+- `POST /api/knowledge-imports` — starts OAuth 3LO: `{"authorize_url"}` for Atlassian's
+  consent screen. The state is signed, bound to your session and the import, valid ten
+  minutes and single use. `409` with a code (`allowed_site_missing`,
+  `client_id_missing`, `client_secret_missing`, `public_url_unset`,
+  `inventory_running`, `import_open`) and a message.
+- `GET /api/knowledge-imports/confluence/callback` — Atlassian's redirect target
+  (`<public URL>/api/knowledge-imports/confluence/callback` is the callback URL of the
+  Atlassian app). Validates the state and its single-use flow before reading any error
+  parameter, exchanges the code, requires the allowed site, and answers a 303 to
+  `/artifacts?knowledge_import=connected` or `?knowledge_import=<code>`
+  (`denied`, `state_invalid`, `flow_consumed`, `session_mismatch`, `site_not_allowed`,
+  `forbidden`, ...). Nothing is stored on a refusal.
+- `POST /api/knowledge-imports/token` — the fallback: `{"site", "email", "api_token"}`.
+  The site must be `https://name.atlassian.net` and equal the allowed site; one read call
+  verifies the credentials before they are stored. An unscoped token, Basic auth only.
+- `POST /api/knowledge-imports/{import_id}/close` — wipes both token columns and closes
+  the import for good; idempotent; works with the switch off.
+- `POST /api/knowledge-imports/{import_id}/inventory` — starts or resumes the read-only
+  inventory: one transaction moves the import to `inventory_queued` and enqueues the job
+  `knowledge-import-inventory` (idempotency key `knowledge-import-inventory:<id>:<generation>`).
+  After `inventory_done` it starts fresh. `409` with `inventory_running`, `import_closed`,
+  `reconnect_required` or `not_connected`; `404` for an unknown import.
+- `POST /api/knowledge-imports/{import_id}/cancel` — asks a queued or running inventory to
+  stop before its next request; it ends as `inventory_failed` with `error: "cancelled"` and
+  keeps its checkpoint. `409 not_running` when nothing runs.
+- `GET /api/knowledge-imports/{import_id}/report` — `{"id", "state", "error", "progress",
+  "report"}`. `report` is built from the stored items at the end of each stage and is
+  "visible to the connected account": `complete` (`null` while running), `incomplete_reasons`,
+  `stages` (done, running, pending or not covered, with the reason and the count of refused
+  requests), `totals`, `spaces` (capped at 2,000, with page, attachment and restriction counts
+  and who has read access), `depth`, `age`, `files`, `authors` (counts only), `restrictions`
+  (direct only), `review_groups`, `reconciliation`, `requests` and `notes`. `progress` carries
+  `stage`, `done`, `not_covered`, `forbidden`, `requests`, `wait_until`, `capped` and
+  `counts` (items stored so far, by kind). `GET /api/knowledge-imports/{import_id}` and the
+  list carry the same `progress`.
+- `POST /api/knowledge-imports/{import_id}/plans` — body `{"space_id", "fresh"?}`; reads the Space and returns
+  `202` with a run of `mode` `preview` that writes no artifact. When it is `done`, `result.summary` has `spaces`,
+  `artifacts`, `pages`, `skipped` and `tree` (each Space with `depth`, `pages`, `artifacts`, `spaces`);
+  `result.refused` and the error `too_many_members` or `nothing_to_import` say why a plan was refused. `409
+  already_imported` for a Space that already has rows unless `fresh` is set (then as for `runs`).
+  `GET /api/knowledge-imports/{import_id}/plans/{plan_id}` reads one preview.
+- `POST /api/knowledge-imports/{import_id}/runs` — body `{"space_id", "plan_id"?}` (`plan_id` is a `done` preview of the same Space; the run is bound to that plan and takes `fresh` from it, which needs every previous artifact trashed, else `409 artifacts_not_trashed`; without `plan_id` only a Space that already has rows is continued, else `409 plan_required`; `409 plan_unknown` for a preview that does not qualify, `409 already_imported`); a run that finds the Space changed since the preview ends `failed` with `source_changed`; imports one Space of a finished
+  inventory into owner-only artifacts: one transaction locks the import, checks the Space is in the inventory
+  and not personal, inserts the run and enqueues the job `knowledge-import-run`. `202` with the run.
+  `409` with `inventory_required`, `inventory_running`, `reconnect_required`, `import_closed`, `run_active`,
+  `space_unknown`, `space_personal`, `artifact_knowledge_spaces_disabled` or `artifact_space_reader_disabled`;
+  `404` for an unknown import.
+- `GET /api/knowledge-imports/{import_id}/runs` and `GET /api/knowledge-imports/{import_id}/runs/{run_id}` — the
+  runs (latest first, ten) or one: `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `phase`
+  (`planning`, `importing`), `error`, `progress` (`total`, `completed`, `failed`, `current`, `detail`, `requests` of the
+  current slice, `request_total` of the whole run, and `timings` with totals over the whole run: `build_seconds`,
+  `handover_seconds`, `importer_wait_seconds` summed over parallel builders, `request_seconds`, `download_seconds`,
+  `retry_wait_seconds`, `download_bytes`, `artifacts_built`),
+  `artifacts` (`title`, `state`, `artifact_id`, `error`, `notes`) and `result` (`space`, `summary`, `refused`, `top_space` with the artifact id of the imported top Space, `skipped` with `reason` and
+  `descendants`, `skipped_total`, `strip_macros`, `incomplete`), `mode` (`import`, `preview`) and `bound_plan_id`; `phase` is also `reconcile`
+  while the Spaces are built, and each artifact has `role` (`artifact`, `space`), `parent_key`, `position` and `synthetic`.
+- `POST /api/knowledge-imports/{import_id}/runs/{run_id}/cancel` — asks a queued or running run to stop before its
+  next request; `409 run_not_running` when it is not running.
+- `POST /api/knowledge-imports/{import_id}/verifications` — body `{"space_id"}`; starts a run with `mode` `verify`
+  that checks the imported Space against Confluence and writes no artifact. The run records the latest finished
+  import run of the Space (`verified_import_run_id`), its plan digest and the artifacts and pages it produced, then
+  compares both sides. `202` with the run; `409 verify_needs_import` when the Space has no finished import run,
+  `409 run_active` while another run of the import is queued or running, and the other `409` codes of starting a
+  run. The finished run carries `result`: `verdict` (`ready` only with every source category read completely and
+  no blocking item, else `not_ready`), `coverage`, `complete` per source category, `incomplete_reasons`, `totals`
+  per check category (`space_links` holds links to pages in Spaces not imported yet) and status (`ok`, `missing`, `different`, `unverified`, `excluded`), `blocking`,
+  `changed_since_import`, `differences` (up to 200 per category) with `truncated` counts, `notes`, `baseline`,
+  `importer_counters`, `allowed_transformations` and `evidence` (`sha256`, `bytes`, `items`).
+- `GET /api/knowledge-imports/{import_id}/runs/{run_id}/evidence` — the full check results of a finished
+  verification as a JSON Lines download (`application/x-ndjson`): a `header` line with the coverage and the allowed
+  transformations, one `item` line per checked item with its status, and a `summary` line with the verdict, totals
+  and importer counters. The file is written once, streamed, and checked against its recorded `sha256` before it
+  is sent; `404` when the run has no check results, `409 evidence_unavailable` when the stored file is missing or
+  changed.
+- `GET|PUT|DELETE /api/knowledge-imports/confluence/client-secret` — presence only (`{"is_set"}`),
+  set (write-only, `204`) and clear the OAuth client secret.
+
+- /api/knowledge-imports
+- /api/knowledge-imports/token
+- /api/knowledge-imports/confluence/callback
+- /api/knowledge-imports/confluence/client-secret
+- /api/knowledge-imports/{import_id}
+- /api/knowledge-imports/{import_id}/close
+- /api/knowledge-imports/{import_id}/inventory
+- /api/knowledge-imports/{import_id}/cancel
+- /api/knowledge-imports/{import_id}/runs
+- /api/knowledge-imports/{import_id}/runs/{run_id}
+- /api/knowledge-imports/{import_id}/runs/{run_id}/cancel
+- /api/knowledge-imports/{import_id}/report
 
 ### `/api/teams` — Microsoft Teams bot
 
@@ -14908,6 +15076,9 @@ fanned out into group members' installs and cannot be uninstalled
 
 ### `/api/telemetry` — Client-side telemetry ingest
 
+- /api/telemetry/web-events
+
+  `POST /api/telemetry/web-events` takes 1-50 browser events per call (`kind` `pageview`, `action`, `error` or `timing`, the page `path`, a random per-browser-tab `visit` id (kept in the tab's session storage), an optional client `id` (8-40 characters of `A-Za-z0-9_-`; an event resent with the same `id` is stored once), and optional `name`, `detail`, `status`, `duration_ms`). Any signed-in user may call it (restricted principals are refused), it is rate limited (30/minute per signed-in session or credential, not per IP), `extra="forbid"`, and always answers `204`. Every `error` event is written to the log as an anonymous `client_error` record. On Postgres with `features.web_journey_metrics` on, all events are stored with the caller's user id (table `web_events`, retention `retention.web_journeys_days`); otherwise the response carries `X-Agnes-Web-Events: errors-only` and nothing is stored. See [`observability.md`](observability.md) → *Browser activity*.
 - /api/telemetry/web-journeys
 
   `POST /api/telemetry/web-journeys` is the client-side half of #2951 phase
@@ -14916,7 +15087,7 @@ fanned out into group members' installs and cannot be uninstalled
   `chat_open`, `chat_first_token` — duration, long-task count/time, summed
   layout shift; no content, no user id) and posts 1-20 samples per call.
   Same auth as the chat API (restricted/agent principals refused), rate
-  limited (60/minute), `extra="forbid"` so no extra key can smuggle content,
+  limited (30/minute per signed-in session or credential, not per IP), `extra="forbid"` so no extra key can smuggle content,
   `204` on success. Returns `204` and stores nothing when
   `features.web_journey_metrics` is off, and typed `501` on the frozen
   DuckDB app-state backend (storage is Postgres-only, A3) — resolved before
@@ -15853,7 +16024,7 @@ CLI: `agnes agent schedule list|add|edit|run|remove|enable|disable <slug> ...` (
 
 `GET /api/v1/chat-connections/card?source_id=|service=[&session=]` → `{kind, name, logo, source_id, agent_id, agent_name, session_id, href, attach, redirect, admin}`. The card the chat shows: `connect` (`href` starts the person's own sign-in with `origin=chat`, which returns to the conversation and attaches the source to the agent they own; `redirect` false means a token is pasted in the Library instead), `attach`, `ready`, `not_in_agent` (connected, but someone else's agent that does not use it), `request_access` (`admin` true, only for the person's own credential: an admin who can approve their own request now), `requested`, `setup_needed` (the person is an admin, the source is not shared with them and its member access or tools have to be set up before a card can give access; `admin` true: `href` opens that setup; `admin` false, for an admin who paused Admin mode in this browser: `href` is where they turn it back on; the chat's credential always gets `admin` true), or `not_registered` for a service name no registered source matches (`admin` true: `href` opens MCP sources). `422 source_or_service_required`. Called by the `connection_offer` tool and by the card itself.
 
-`PUT /api/v1/chat-connections/{source_id}/agent?session=` → the card. The chat's agent uses the connection at once; a browser session of the agent's owner only (`403 not_agent_owner`), for a source the person may use (`403 not_granted`). `DELETE` on the same path undoes it. Audited as `agent.update`. No CLI command or MCP tool: the person's click on the card.
+`PUT /api/v1/chat-connections/{source_id}/agent?session=` → the card. The chat's agent uses the connection at once; a browser session of the agent's owner only (`403 not_agent_owner`), for a source the person may use (`403 not_granted`). `DELETE` on the same path undoes it, also with `?agent=<agent id>` instead of `?session=`, which the agent panel's **Remove…** uses; it removes only that connection, also one an admin deleted or no longer shares with the owner, and leaves the agent's other access as it is. With `?agent=` it works whether or not agent chat setup is available (agent management, like `PUT /api/v1/agents/{agent_id}`); with `?session=` it needs it. Audited as `agent.update`. No CLI command or MCP tool: the person's click on the card.
 
 `POST /api/v1/connection-access-requests` — `{source_id, session_id?}` → `201 {id, source_id, status, created: true}`; a repeat while one is open returns `200` with `created: false` and delivers the admins' Inbox items again if one was lost (idempotent per request). Every admin gets a `connection_access_request` Inbox item; `409 already_granted`. A browser session only. Audited as `connection.access_request.create`.
 

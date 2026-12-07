@@ -85,6 +85,8 @@ jobs:
       checks: read
       pull-requests: read
     outputs:
+      googlesql_source: ${{ steps.googlesql.outputs.source }}
+      googlesql_history: ${{ steps.googlesql.outputs.history }}
       ejected: ${{ steps.retest.outputs.ejected }}
       retest_count: ${{ steps.retest.outputs.retest_count }}
       scope: ${{ steps.scope.outputs.scope }}
@@ -97,11 +99,13 @@ jobs:
       cq_plus_pg_groups: ${{ steps.scope.outputs.cq_plus_pg_groups }}
       docker_build: ${{ steps.scope.outputs.docker_build }}
       light: ${{ steps.scope.outputs.light }}
+      shard_weights_run: ${{ steps.shard_weights.outputs.run }}
+      shard_weights_sha256: ${{ steps.shard_weights.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: ${{ github.event_name == 'merge_group' && 2 || 0 }}
+          filter: ${{ github.event_name != 'merge_group' && 'blob:none' || '' }}
 
       - name: Plan the re-run of what the merge queue left failed or unfinished
         id: retest
@@ -161,6 +165,25 @@ jobs:
             fi
           done
           echo "::warning title=Markdown reads::no markdown-reads artifact is available; a markdown-only diff runs the tests that name the changed paths"
+
+      - name: Fetch the commits the scope decision reads and the shallow checkout lacks
+        if: github.event_name == 'merge_group'
+        env:
+          MARKDOWN_READS: ${{ steps.markdown_reads.outputs.path }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          if ! git merge-base --is-ancestor "$MQ_BASE" "$MQ_HEAD" 2>/dev/null; then
+            echo "::warning title=Shallow checkout::$MQ_BASE is not within two commits of $MQ_HEAD; fetching the full history"
+            git fetch --no-tags --filter=blob:none --unshallow origin "$MQ_HEAD" "$MQ_BASE"
+          fi
+          if [ -n "$MARKDOWN_READS" ] && python3 -c 'import sys; from pathlib import Path; from scripts.ci.ci_scope import changed_paths, is_markdown_only_path; paths = changed_paths(Path.cwd(), *sys.argv[1:]); sys.exit(0 if paths and all(map(is_markdown_only_path, paths)) else 1)' "$MQ_BASE" "$MQ_HEAD"; then
+            measured="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$MARKDOWN_READS" 2>/dev/null || true)"
+            if printf '%s' "$measured" | grep -Eq '^[0-9a-f]{40}$' && ! git cat-file -e "$measured^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 --filter=blob:none origin "$measured" ||
+                echo "::warning title=Markdown reads::could not fetch the measured commit $measured; a markdown-only diff runs the tests that name the changed paths"
+            fi
+          fi
 
       - name: Decide between the full suite, the impacted lane, the stratified sample and the markdown lane
         id: scope
@@ -230,6 +253,43 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Look up previous GoogleSQL observations
+        id: googlesql
+        if: steps.scope.outputs.main_groups != '[]' && (steps.scope.outputs.scope == 'full' || contains(steps.scope.outputs.tests, 'tests/test_bq_pushdown_googlesql_reading.py'))
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 -m scripts.ci.googlesql_shadow lookup
+
+      - name: Fetch the latest shard weights
+        id: shard_weights
+        if: vars.SHARD_WEIGHTS != 'committed' && (steps.scope.outputs.main_groups != '[]' || steps.scope.outputs.pg_groups != '[]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARD_WEIGHTS_MAX_AGE_DAYS: ${{ vars.SHARD_WEIGHTS_MAX_AGE_DAYS || '14' }}
+        run: |
+          weightsdir="$RUNNER_TEMP/shard-weights"
+          for row in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow shard-weights.yml --branch main --status success --limit 5 --json databaseId,createdAt --jq '.[] | "\(.databaseId),\(.createdAt)"' 2>/dev/null); do
+            run_id=${row%%,*}
+            created=${row#*,}
+            age_seconds=$(( $(date -u +%s) - $(date -u -d "$created" +%s) ))
+            if [ "$age_seconds" -gt $(( SHARD_WEIGHTS_MAX_AGE_DAYS * 86400 )) ]; then
+              break
+            fi
+            rm -rf "$weightsdir"
+            mkdir -p "$weightsdir"
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name shard-weights --dir "$weightsdir" 2>/dev/null && python3 -m scripts.ci.queue_durations check "$weightsdir/shard-weights.json"; then
+              echo "shard weights from run $run_id, started $created"
+              echo "run=$run_id" >> "$GITHUB_OUTPUT"
+              echo "sha256=$(sha256sum "$weightsdir/shard-weights.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          message="no usable shard-weights artifact from the last $SHARD_WEIGHTS_MAX_AGE_DAYS days; the shards pack with the committed .test_durations. Check the shard-weights workflow on main"
+          echo "::warning title=Shard weights::$message"
+          echo "- Shard weights: $message" >> "$GITHUB_STEP_SUMMARY"
+
   docs-tests:
     needs: decide
     if: needs.decide.outputs.scope == 'docs'
@@ -245,10 +305,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Sync-map check
@@ -285,10 +348,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Sync-map check
@@ -343,10 +409,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Guards lane
@@ -384,11 +453,34 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Fetch the shard weights this run packs with
+        if: needs.decide.outputs.shard_weights_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEIGHTS_RUN: ${{ needs.decide.outputs.shard_weights_run }}
+          WEIGHTS_SHA256: ${{ needs.decide.outputs.shard_weights_sha256 }}
+        run: |
+          weightsdir="$RUNNER_TEMP/shard-weights"
+          for attempt in 1 2 3; do
+            rm -rf "$weightsdir"
+            mkdir -p "$weightsdir"
+            if gh run download "$WEIGHTS_RUN" --repo "$GITHUB_REPOSITORY" --name shard-weights --dir "$weightsdir" &&
+               [ "$(sha256sum "$weightsdir/shard-weights.json" | cut -d' ' -f1)" = "$WEIGHTS_SHA256" ]; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error title=Shard weights::could not fetch the weights of run $WEIGHTS_RUN that the decide job checked; every shard has to pack with the same file, so this job stops. Re-run it, or set the repository variable SHARD_WEIGHTS=committed"
+          exit 1
 
       - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         id: tests
@@ -403,11 +495,6 @@ jobs:
         # within each shard across the runner's cores. tests/db_pg/ is
         # excluded here and runs in the dedicated test-pg job below so that
         # the pgserver session fixture doesn't inflate shard 1's wall-clock.
-        # Durations are regenerated by `update-test-durations.yml`, which
-        # measures with the SAME `-n logical` and the same extras this step
-        # installs — a mismatch there does not read as staleness, it reads as
-        # one shard running twice as long as its neighbour (see that file).
-        # Dispatch it when shards drift; don't hand-run `--store-durations`.
         #
         # `connectors/` is included because the connector packages keep their tests
         # beside the code (`connectors/jira/tests/`, ...) rather than under `tests/`,
@@ -424,7 +511,13 @@ jobs:
             printf '%s\n' "${tests[@]}" > "$RUNNER_TEMP/impacted-files.txt"
             only=(--only "$RUNNER_TEMP/impacted-files.txt")
           fi
-          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" --ignore tests/db_pg tests connectors > "$shard_list"
+          weights=()
+          chunk_weights=()
+          if [ -n "$SHARD_WEIGHTS_FILE" ]; then
+            weights=(--durations "$SHARD_WEIGHTS_FILE")
+            chunk_weights=(--shard-durations "$SHARD_WEIGHTS_FILE")
+          fi
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${weights[@]}" "${only[@]}" --ignore tests/db_pg tests connectors > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
           if grep -qE '^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
             python -m playwright install ${{ vars.AGNES_CI_SELF_HOSTED != 'true' && '--with-deps' || '' }} chromium
@@ -444,13 +537,37 @@ jobs:
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
-          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
+          if grep -Eq '^tests/test_bq_pushdown_googlesql_reading\.py($|#|::)' "$shard_list"; then
+            python3 -m scripts.ci.googlesql_shadow predict || echo "::warning::GoogleSQL shadow prediction unavailable"
+          fi
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" "${chunk_weights[@]}" -v --tb=short -n logical --dist worksteal "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
+          GOOGLESQL_HISTORY: ${{ needs.decide.outputs.googlesql_history }}
+          GOOGLESQL_SHADOW_IMAGE_DIGEST: ${{ vars.AGNES_CI_RUNNER_IMAGE_DIGEST }}
           TESTING: "1"
+          SHARD_WEIGHTS_FILE: ${{ needs.decide.outputs.shard_weights_run != '' && format('{0}/shard-weights/shard-weights.json', runner.temp) || '' }}
           SCOPE: ${{ needs.decide.outputs.scope }}
           TESTS: ${{ needs.decide.outputs.tests }}
           EVENT: ${{ github.event_name }}
           AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
+
+      - name: Compare GoogleSQL prediction with fresh cases
+        id: googlesql_observe
+        if: always() && steps.tests.outputs.googlesql_selected == 'true'
+        continue-on-error: true
+        env:
+          GOOGLESQL_SHARD: ${{ matrix.group }}
+        run: python3 -m scripts.ci.googlesql_shadow observe
+
+      - name: Keep GoogleSQL shadow observation
+        if: always() && steps.googlesql_observe.outputs.observed == 'true' && needs.decide.outputs.googlesql_source != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: googlesql-shadow-v1-${{ needs.decide.outputs.googlesql_source }}${{ steps.googlesql_observe.outputs.suffix }}
+          path: ${{ runner.temp }}/googlesql-shadow.json
+          retention-days: 3
+          overwrite: true
 
       - name: Keep the JUnit report of the nightly
         if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
@@ -551,11 +668,34 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Fetch the shard weights this run packs with
+        if: needs.decide.outputs.shard_weights_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEIGHTS_RUN: ${{ needs.decide.outputs.shard_weights_run }}
+          WEIGHTS_SHA256: ${{ needs.decide.outputs.shard_weights_sha256 }}
+        run: |
+          weightsdir="$RUNNER_TEMP/shard-weights"
+          for attempt in 1 2 3; do
+            rm -rf "$weightsdir"
+            mkdir -p "$weightsdir"
+            if gh run download "$WEIGHTS_RUN" --repo "$GITHUB_REPOSITORY" --name shard-weights --dir "$weightsdir" &&
+               [ "$(sha256sum "$weightsdir/shard-weights.json" | cut -d' ' -f1)" = "$WEIGHTS_SHA256" ]; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error title=Shard weights::could not fetch the weights of run $WEIGHTS_RUN that the decide job checked; every shard has to pack with the same file, so this job stops. Re-run it, or set the repository variable SHARD_WEIGHTS=committed"
+          exit 1
 
       - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         id: tests
@@ -569,7 +709,13 @@ jobs:
             printf '%s\n' "${tests[@]}" > "$RUNNER_TEMP/impacted-files.txt"
             only=(--only "$RUNNER_TEMP/impacted-files.txt")
           fi
-          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" tests/db_pg > "$shard_list"
+          weights=()
+          chunk_weights=()
+          if [ -n "$SHARD_WEIGHTS_FILE" ]; then
+            weights=(--durations "$SHARD_WEIGHTS_FILE")
+            chunk_weights=(--shard-durations "$SHARD_WEIGHTS_FILE")
+          fi
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${weights[@]}" "${only[@]}" tests/db_pg > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
@@ -583,9 +729,10 @@ jobs:
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
-          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
+          pytest tests/db_pg/ --shard-files "$shard_list" "${chunk_weights[@]}" -v --tb=short -n logical --dist worksteal "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
           TESTING: "1"
+          SHARD_WEIGHTS_FILE: ${{ needs.decide.outputs.shard_weights_run != '' && format('{0}/shard-weights/shard-weights.json', runner.temp) || '' }}
           SCOPE: ${{ needs.decide.outputs.scope }}
           TESTS: ${{ needs.decide.outputs.tests }}
           EVENT: ${{ github.event_name }}
@@ -869,6 +1016,39 @@ jobs:
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
+  lock-install-cache:
+    if: vars.CI_LOCK_INSTALL_CACHE == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')
+    strategy:
+      max-parallel: 1
+      matrix:
+        runner: ${{ fromJSON(vars.AGNES_CI_SELF_HOSTED == 'true' && '["agnes-ci-4gb-1p5cpu"]' || '["ubuntu-latest", "ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        id: uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+          cache-suffix: lock-install
+          save-cache: true
+
+      - name: Fill the package cache with the set uv.lock pins
+        if: steps.uv.outputs.cache-hit != 'true'
+        env:
+          INSTALL_UV_CACHE: "1"
+        run: scripts/ci/install-from-lock.sh dev server extraction session-analysis
+
   feature-coverage:
     needs: [decide, test-shard, test-pg]
     if: needs.decide.outputs.scope == 'full' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
@@ -1137,10 +1317,13 @@ jobs:
 
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install the dependencies uv.lock pins
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction session-analysis
 
       - name: mypy over the clean packages
@@ -1402,8 +1585,17 @@ jobs:
           compose_files=(-f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml)
           touch .env
           { awk 'toupper($1)=="FROM"{print $2}' Dockerfile; docker compose "${compose_files[@]}" config --images; } \
-            | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
-            | while read -r image; do pull "$image"; done
+            | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u > "$RUNNER_TEMP/docker-hub-images.txt"
+          pulls=()
+          while read -r image; do
+            pull "$image" &
+            pulls+=("$!")
+          done < "$RUNNER_TEMP/docker-hub-images.txt"
+          failed=0
+          for pid in "${pulls[@]}"; do
+            wait "$pid" || failed=1
+          done
+          exit "$failed"
 
       - name: Log in to GHCR for the layer cache
         continue-on-error: true
@@ -1541,10 +1733,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' }}
+          cache-suffix: lock-install
+          save-cache: false
 
       - name: Install dependencies
+        env:
+          INSTALL_UV_CACHE: ${{ vars.CI_LOCK_INSTALL_CACHE == 'true' && '1' || '' }}
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Pull the chat-sandbox stand-in image
