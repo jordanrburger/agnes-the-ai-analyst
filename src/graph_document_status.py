@@ -17,7 +17,7 @@ OPENING_LINES = 15
 _WORD = re.compile(r"^[^\W_][\w -]{0,39}$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _EDGE = r"[\s!-/:-@\[-`{-~]"
-_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.+)$")
 _TOKEN = re.compile(r"[\W_]+")
 Found = tuple[str, str]
 
@@ -86,7 +86,7 @@ def status_from_text(text: str | None, filename: str | None) -> Found | None:
             status = clean(found.group(1).strip(" *_|")) if found else None
             if status:
                 return status, "status_line"
-    heading = next((m.group(1) for m in map(_HEADING.match, lines) if m), None)
+    heading = next((m.group(1).rstrip().rstrip("#").rstrip() for m in map(_HEADING.match, lines) if m), None)
     word = _provisional_word(heading, values) if "heading" in allowed else None
     if word:
         return word, "heading"
