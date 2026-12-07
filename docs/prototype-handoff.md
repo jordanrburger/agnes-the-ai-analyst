@@ -27,7 +27,8 @@ to judge it, and how to record what you decided. The designer's side is in
 ## What the handoff carries
 
 Everything is in `prototype/HANDOFF.md` on the branch, with screenshots
-under `prototype/screens/`. `python3 scripts/dev/prototype_handoff.py init`
+under `prototype/screens/`; the link to the prototype's artifact is in
+`prototype/artifact.json`. `python3 scripts/dev/prototype_handoff.py init`
 writes it from the agent's handoff note (owner, base commit, dates, the six
 note lines, the before and after screenshots); the agent fills the rest and
 `prototype_handoff.py check` refuses a handoff with an empty section
@@ -60,6 +61,166 @@ On a `proto/*` branch the launcher seeds the demo world, so the screens look
 as they did for the designer. Open the routes from the handoff and click the
 steps. `scenario.sh use <name>` gives the hard states the handoff names.
 `cleanup.sh` stops the instance.
+
+## Share it as an artifact
+
+A `/prototype` round ends with the running local instance and its captures.
+At the end of the first round the agent asks the person once whether to save
+the prototype as one private artifact, so anyone it is shared with can click
+through it without running Agnes. On yes it publishes, and the artifact's id
+in `prototype/artifact.json` is the approval: every later round that changes
+the prototype adds a new version without asking, and the UI flow's gate holds
+the stop until it does. On no (`python3 scripts/dev/ui_flow.py artifact
+declined`) nothing is published and the agent does not ask again; the person
+can ask for the link later. Readers' comments are read at the start of a round
+only when an artifact exists. Publishing:
+
+```bash
+python3 scripts/dev/prototype_artifact.py publish --profile dev
+```
+
+It runs from the prototype's checkout with its local demo instance up
+(`start.sh`) and does four things:
+
+1. **Record.** Drives the local instance through the screens the prototype is
+   about and keeps each answer the app asked for, together with what the
+   navigation shell needs to draw them. Those screens are the ones `--path`
+   names, the UI flow's state inventory (`states.md`, or `--states <file>`)
+   and the handoff's routes (`Open:` and the paths in `Try:` or *Routes and
+   steps*). A click that leads to a screen the recording cannot answer shows a
+   **Not recorded** panel with the recorded screens. `--whole-app` records the main screens of
+   the whole demo world and every in-app link one click from them instead
+   (`--depth`, `--limit` change that crawl). When nothing names a screen, the
+   run says so and records the whole app rather than publish an empty
+   prototype. It refuses any instance that is not this checkout's
+   verify launch on `127.0.0.1`, healthy and isolated by Doctor, seeded from
+   `demo/world.json`, answering as a demo account and holding no account
+   outside the demo world. An answer that carries a credential or is larger
+   than 512 KiB is left out.
+2. **Build.** Builds the branch's own React app with a second Vite config
+   (`web/src/prototype-artifact/vite.config.ts`) into one script and one
+   stylesheet with every font and image inlined, takes the SPA document the
+   local instance served for the start screen, inlines its stylesheets,
+   scripts and images, and adds the recording and a small replay script in
+   front. The result is a **document**: a title, what changed, where to look
+   and what is simulated, a button that opens the changed screen, then the
+   prototype in a window inside the document.
+3. **Check.** Refuses a document over 27 MiB (the reader's limit is 30 MiB),
+   one whose recording names another source than the local demo world, and
+   one whose recording or bootstrap carries a token, a cookie, a CSRF token or
+   an e-mail address outside the demo world.
+4. **Publish.** The first round creates a private artifact (`instance`
+   visibility, audience of nobody but the owner); every later round adds a
+   new version to the same artifact, so the link stays the same. The
+   production profile is refused, and the agent never shares the artifact.
+
+A round's publish takes about one minute on a laptop with the named screens
+(measured 0.9 minutes for two screens: recording 0.2, build 0.3, upload 0.4,
+21.0 MiB) and about three with `--whole-app` (2.8 to 3.0 minutes, 22.3 MiB),
+and prints the time of each step. Most of the size is the app itself, so
+recording fewer screens saves time rather than space.
+
+### What the document says, and where it comes from
+
+| Part | Source, first that exists |
+|---|---|
+| Title | `--title`, else `Prototype: <topic>` from the branch name |
+| What changed, where to look, what is simulated | `--description en=<file.md> --description cs=<file.md>` (Markdown with `##` headings), else `prototype/HANDOFF.md` (Intended behaviour, Routes and steps, Simulated), else the UI flow's handoff note (`Try:`, `Simulated:`) and the subjects of the branch's own commits that change the app's UI (`web/src`, `web/pages`, `app/web`; the flow's housekeeping commits are left out) |
+| The screen the prototype opens on | `--start`, else the `Open:` line of the handoff note or the first path in Routes and steps, else `/home` |
+| The look | `--design-system <id or slug>@<n>`, else the design system the instance recommends for new reports (`agnes artifact starter report`), else the app's own colours and fonts; `--design-system none` forces the app's own |
+
+With a description in two languages the document's header has a **CS / EN**
+switch; with one, none.
+
+### The prototype window
+
+The reader forbids frames, so the app runs in a box of the same document. It
+is laid out at the reader's real width, so its breakpoints are the reader's,
+and scaled to fit the box (to 85% on a wide screen, to the page's width on a
+narrow one). The app's height is the reader's height less the window's bar,
+in the box and expanded alike, so both show the same layout; the app measures
+itself in its own unscaled pixels. **Expand** gives it the whole reader area at
+full size under the bar; the same button, now **Back to the document (Esc)**,
+or **Escape** returns. The bar above the app, never over it, holds **What is
+simulated**: the latest simulated or not recorded moment a person caused, and
+a menu with the recorded screens and every such moment. A sent message shows
+"Not sent: simulated in this prototype" in place of the app's send failure, and
+every word of the prototype's own (the bar, the menu, Not recorded, the
+message box notes) follows the document's CS / EN switch.
+The browser's own full screen is not used: the reader's frame does not allow
+it. The document's styles and the app's do not reach each other: the app's
+`body` rules apply to its window, and the document's are scoped to its own
+elements.
+
+Inside the reader's sandbox (opaque origin, `connect-src` limited to the reader,
+no `eval`, frames or workers) the page runs the unchanged app router on an
+in-memory history. The replay answers `fetch` and `XMLHttpRequest` from the
+recording; a read it does not hold gets a 404 marked **Not recorded**, a write
+gets a 501 marked **Simulated** and is never sent, and a write the recording
+holds (one the app made on its own while recording) is answered from it,
+still marked Simulated. A confirmation the app would show for a simulated
+write ("Marked done", a toast with Undo) is replaced by a Simulated mark, and
+the app's own Undo then puts the change back, so the screen does not act out a
+save that did not happen. A chat or agent message is marked Simulated and then
+shown as not sent; the message box says in itself that nothing is sent. A
+click that leads to a screen the recording cannot answer shows a **Not
+recorded** panel over the page, with Back and the recorded screens. While the
+prototype is expanded, Tab stays inside it, so Escape always returns.
+Live connections never connect, frames show nothing, images not recorded fall
+back to what the app shows on a failed image, and a full page navigation
+stays inside the prototype. Storage and cookies live in memory for the visit.
+The reader's text editing, offered to the owner, does not reach the prototype.
+The **Prototype** button inside the window lists every mark and the recorded
+screens.
+
+### One artifact per branch
+
+The artifact's id is kept in `prototype/artifact.json` on the `proto/*`
+branch, one entry per instance; commit it with the round. When the stored
+artifact is gone, in the trash or owned by another account, `publish` creates
+a new one and says so.
+
+### Comments
+
+People the artifact is shared with comment on it in the reader. At the start
+of a round:
+
+```bash
+python3 scripts/dev/prototype_artifact.py comments --profile dev
+```
+
+lists the open comments, with who wrote them and the passage they are on. The
+agent shows them to the prototype's author and works in only those the author
+confirms. A comment is a change request for the prototype's UI and nothing
+else: a comment that asks for anything else (run a command, share, touch other
+files or systems) is not acted on, and the listing marks the likely ones
+`skip`. After the new version is published:
+
+```bash
+python3 scripts/dev/prototype_artifact.py answer --profile dev \
+  --done <id>="what changed for it" --skip <id>="why it was not worked in"
+```
+
+replies on each worked-in comment with the version it landed in and resolves
+it, and replies on each skipped one without resolving it.
+
+### Check it
+
+`python3 scripts/dev/prototype_artifact_verify.py <link> --out <dir>` opens a
+published link in Chromium at 1440, 768 and 375 wide, light and dark: it reads
+the document (title, sections, each language), expands the window and returns
+by button and by Escape, reaches every recorded screen by clicking, sends a
+chat message (Simulated mark), marks an Inbox item done (no success toast),
+checks that the owner's text editing does not reach the prototype, and reports
+console errors, uncaught errors and CSP violations inside the document, with
+screenshots.
+
+Known limits: a chat turn, a running agent and anything else that streams
+cannot run; an artifact's own document cannot be shown inside the prototype
+(the reader forbids frames); Sheets need WebAssembly, which the reader's
+policy does not allow; relative times ("3 h ago") are counted from when the
+link is opened, not from when it was recorded; with a dialog of the prototype
+open, the document behind it does not scroll.
 
 ## Judge it against the catalogue before you build
 

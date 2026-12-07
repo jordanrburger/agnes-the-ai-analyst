@@ -295,6 +295,7 @@ def test_a_prototype_gets_one_full_review_then_one_check_of_its_fixes_and_a_late
     sandbox.ready_to_build()
     sandbox.change_ui()
     flow.reset_review_rounds(sandbox.root)
+    flow.record(sandbox.root, flow.ARTIFACT_CONFIG_KEY, "declined")
     later = time.time() + 5
     sandbox.evidence("states.md", STATES)
     sandbox.capture_state("page", later)
@@ -405,6 +406,7 @@ def test_screenshots_are_enough_waives_the_running_app_of_a_prototype(sandbox: S
     sandbox.capture_state("popover", later)
     sandbox.evidence("handoff.md", "Screenshots are enough: yes\n" + NOTE, later)
     sandbox.review()
+    flow.record(sandbox.root, flow.ARTIFACT_CONFIG_KEY, "declined")
     (sandbox.run_dir / "uvicorn.pid").unlink()
     (sandbox.run_dir / "owner").unlink()
     assert sandbox.codes() == []
@@ -435,6 +437,38 @@ def test_the_hooks_hold_a_ui_session_loudly_and_fail_closed(
         hooks.handle("pre-edit", edit)
     assert hooks.failure("pre-edit", edit, broken.value)["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert hooks.failure("stop", stop, broken.value)["decision"] == "block"
+
+
+def test_a_prototype_asks_once_to_share_and_then_follows_the_answer(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(sandbox.root)
+    sandbox.prototype()
+    sandbox.ready_to_build()
+    sandbox.change_ui()
+    later = time.time() + 5
+    sandbox.evidence("states.md", STATES)
+    sandbox.capture_state("page", later)
+    sandbox.capture_state("popover", later)
+    sandbox.evidence("handoff.md", NOTE, later)
+    sandbox.review()
+    assert sandbox.codes() == ["artifact-ask"]
+    assert flow.main(["ui_flow.py", "artifact", "asked"]) == 0
+    assert sandbox.codes() == []
+    assert flow.main(["ui_flow.py", "artifact", "declined"]) == 0
+    assert sandbox.codes() == []
+    assert flow.artifact_state(sandbox.root) == "declined"
+    store = sandbox.root / flow.ARTIFACT_STORE
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text('{"https://dev.example": {"artifact_id": "a1", "url": "https://dev.example/a/x"}}\n')
+    assert sandbox.codes() == ["artifact-publish"]
+    flow.record(sandbox.root, flow.PUBLISHED_CONFIG_KEY, flow.publish_stamp(sandbox.root))
+    assert sandbox.codes() == []
+    sandbox.evidence("handoff.md", NOTE + "Try: open the popover first\n", later)
+    assert "artifact-publish" in sandbox.codes()
+    flow.record(sandbox.root, flow.PUBLISHED_CONFIG_KEY, flow.publish_stamp(sandbox.root))
+    sandbox.change_ui("export const Inbox = () => <Popover onOpenChange={close} />\n")
+    assert "artifact-publish" in sandbox.codes()
 
 
 def test_the_gate_finds_the_instance_where_the_launcher_put_it_and_never_another_checkouts(
