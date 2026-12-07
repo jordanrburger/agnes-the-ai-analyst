@@ -119,7 +119,8 @@ def test_an_off_list_value_is_kept_and_counted_per_attribute(monkeypatch):
     assert [n["attrs"]["priority"] for n in result.nodes] == ["Critical", '["high", "blocker"]']
 
 
-def test_switch_off_counts_nothing_and_reports_no_new_key():
+def test_switch_off_counts_nothing_and_reports_no_new_key(monkeypatch):
+    monkeypatch.setattr(facts_ontology, "attribute_detail_on", lambda: False)
     report = _Report(_models())
     gate_report.fold(
         report,
