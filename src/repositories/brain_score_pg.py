@@ -580,7 +580,9 @@ class BrainScoreRepository:
             conn.execute(
                 sa.text(
                     "INSERT INTO brain_score_story_recordings (set_id, digest, run_id, code_version, calls) "
-                    "SELECT s.set_id, :d, :r, :v, CAST(:c AS jsonb) FROM brain_score_stories s WHERE s.set_id = :s "
+                    "SELECT s.set_id, :d, :r, :v, CAST(:c AS jsonb) FROM brain_score_stories s "
+                    "JOIN brain_score_runs r ON r.id = :r AND r.status = 'running' AND r.stop_reason IS NULL "
+                    "WHERE s.set_id = :s "
                     "ON CONFLICT (set_id) DO UPDATE SET digest = EXCLUDED.digest, run_id = EXCLUDED.run_id, "
                     "code_version = EXCLUDED.code_version, calls = EXCLUDED.calls, recorded_at = now()"
                 ),

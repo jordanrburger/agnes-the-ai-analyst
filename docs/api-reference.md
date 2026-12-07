@@ -1798,9 +1798,13 @@ holds it, and nothing is saved.
   the model and keeps every model answer of its Brain steps as the set's
   recording, `live` plays it with the model without recording. Without it, a
   run replays the recording when one matches the story (`mode: replay`,
-  priced at 0) and plays live otherwise. A replay calls no model; a call the
-  recording has no answer for fails that chat's Brain step with
-  `RecordingMismatch`. `story_mode` on a set without a story answers 409
+  priced at 0) and plays live otherwise, also when sensitivity rating uses
+  the HTTP provider or the decision model, which a recording does not cover.
+  A replay calls no model. A call the recording has no answer for, or one that
+  names a different real fact than the recording, marks that chat's Brain step
+  `RecordingMismatch` and fails its checks with `step_failed:
+  recording_mismatch`. Only a record run that is still running when its story
+  ends replaces the set's recording. `story_mode` on a set without a story answers 409
   `no_story`. The run detail adds `story: {mode, checks_ok, checks_total, not_checked,
   first_failed_step, steps}`, where each step has its `outcome` and its checks
   with `ok`, `found` and, for a failed check, `step_failed` (the first loop

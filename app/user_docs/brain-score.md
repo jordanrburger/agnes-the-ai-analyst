@@ -154,7 +154,7 @@ A story's model calls can be recorded once and replayed after that, so runs of t
 agnes brain-score story record SET --yes
 ```
 
-`story record` runs the set with its story played live and keeps every answer the Brain's model gave in it. Later runs of the set replay that recording instead of calling the model, until the story changes. When a replayed step asks the model something the recording does not have, because the Brain's prompts or the company's knowledge changed, that step fails with `RecordingMismatch`: record the story again. `agnes brain-score run SET --story live` plays the story with the model without touching the recording.
+`story record` runs the set with its story played live and keeps every answer the Brain's model gave in it. Later runs of the set replay that recording instead of calling the model, until the story changes. When a replayed step asks the model something the recording does not have, because the Brain's prompts or the company's knowledge changed, that step fails with `RecordingMismatch` and so do its checks: record the story again. A story plays live instead of replaying when the instance rates conversation sensitivity with an HTTP provider or the decision model, which a recording does not cover. `agnes brain-score run SET --story live` plays the story with the model without touching the recording.
 
 ## Tips
 

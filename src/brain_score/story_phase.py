@@ -10,13 +10,15 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from connectors.llm.tape import Tape, using_tape
-from src.brain_score.recording import MODE_LIVE, MODE_RECORD, MODE_REPLAY, Player, Recorder
+from connectors.llm.tape import Tape, current_tape, using_tape
+from src.brain_score.recording import MODE_LIVE, MODE_RECORD, MODE_REPLAY, Player, Recorder, RecordingMismatch
 from src.brain_testing.context import bind_test_run
 from src.observability.llm_context import llm_context
 from src.repositories import brain_score_repo, brain_test_data_repo, chat_message_repo, chat_session_repo, users_repo
 
 logger = logging.getLogger(__name__)
+
+MISMATCH = RecordingMismatch.__name__
 
 STORY_CHAT_USD = Decimal("0.07")
 STEP_SECONDS = 300
@@ -37,11 +39,19 @@ class _Chat:
     checks: list[dict[str, Any]] = field(default_factory=list)
 
 
+def _rating_taped() -> bool:
+    from app.instance_config import get_session_sensitivity_config
+
+    config = get_session_sensitivity_config()
+    return config is None or (config.provider == "builtin" and config.builtin_scorer == "llm")
+
+
 def _mode(set_id: str, digest: str, wanted: str | None) -> str:
     if wanted in (MODE_LIVE, MODE_RECORD):
         return wanted
     recording = brain_score_repo().story_recording(set_id)
-    return MODE_REPLAY if recording is not None and recording["digest"] == digest else MODE_LIVE
+    matches = recording is not None and recording["digest"] == digest
+    return MODE_REPLAY if matches and _rating_taped() else MODE_LIVE
 
 
 def story_snapshot(set_id: str, *, mode: str | None = None) -> dict[str, Any] | None:
@@ -142,10 +152,15 @@ def _propose(thread_id: str) -> dict[str, Any]:
     return {"propose": "done", "proposal_ids": [str(i) for i in stats.get("proposal_ids") or []]}
 
 
+def _misses() -> int:
+    return int(getattr(current_tape(), "missed", 0))
+
+
 def _run_brain(chats: list[_Chat], stretch: str) -> list[dict[str, Any]]:
     entries = []
     for chat in chats:
         entry: dict[str, Any] = {"thread_id": chat.thread_id}
+        missed = _misses()
         try:
             entry["analyse"] = _analyse(chat)
             if entry["analyse"] == "analysed" and stretch in PROPOSE_STRETCH:
@@ -153,6 +168,8 @@ def _run_brain(chats: list[_Chat], stretch: str) -> list[dict[str, Any]]:
         except Exception as exc:
             logger.exception("brain score story: the Brain failed on chat %s", chat.thread_id)
             entry["error"] = type(exc).__name__
+        if _misses() > missed:
+            entry["error"] = MISMATCH
         entries.append(entry)
     return entries
 
@@ -243,6 +260,8 @@ def _first_failed_step(run_id: str, entries: list[dict[str, Any]], stretch: str)
 
 
 def _evaluate(check: dict[str, Any], run_id: str, entries: list[dict[str, Any]], stretch: str) -> dict[str, Any]:
+    if any(e.get("error") == MISMATCH for e in entries):
+        return {"check": check, "ok": False, "found": [], "step_failed": "recording_mismatch"}
     ((kind, expected),) = check.items()
     threads = [e["thread_id"] for e in entries]
     ok: bool | None
@@ -318,7 +337,7 @@ def play(
         return None
     tape = _tape(set_id, story)
     stop = _play(run_id, story, tape=tape, job_id=job_id, guard=guard)
-    if stop is None and isinstance(tape, Recorder):
+    if stop is None and isinstance(tape, Recorder) and guard(None, Decimal(0)) is None:
         repo.save_story_recording(
             set_id, digest=str(story["digest"]), run_id=run_id, code_version=_code_version(), calls=tape.calls
         )

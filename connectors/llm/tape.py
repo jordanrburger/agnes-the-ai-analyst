@@ -39,6 +39,10 @@ def taped(fn: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
+def current_tape() -> Tape | None:
+    return _TAPE.get()
+
+
 @contextmanager
 def using_tape(tape: Tape | None) -> Iterator[None]:
     token = _TAPE.set(tape)

@@ -712,6 +712,7 @@ def test_a_run_plays_its_story_first_and_answers_inside_the_run(scored_set, monk
 def test_a_recorded_story_replays_its_model_answers_with_the_runs_own_ids(scored_set, monkeypatch):
     from connectors.llm.tape import taped
     from src.brain_score import story_phase
+    from src.brain_score.recording import RecordingMismatch
     from src.observability.llm_context import llm_context
     from src.repositories import memory_domains_repo, memory_items_repo
     from src.repositories.memory_items_pg import new_item_id
@@ -735,8 +736,11 @@ def test_a_recorded_story_replays_its_model_answers_with_the_runs_own_ids(scored
             return {"statement": "Revenue is 1,300 CZK.", "source": prompt.split()[-1]}
 
     def analyse(chat):
-        with llm_context(purpose="session_facets"):
-            answer = Model().extract_json(f"{asked['prompt']} {chat.thread_id}", 100, {}, "facets")
+        try:
+            with llm_context(purpose="session_facets"):
+                answer = Model().extract_json(f"{asked['prompt']} {chat.thread_id}", 100, {}, "facets")
+        except RecordingMismatch:
+            return "analysed"
         learned.append((chat.thread_id, answer["source"]))
         memory_items_repo().create_item(
             item_id=new_item_id(),
@@ -770,7 +774,12 @@ def test_a_recorded_story_replays_its_model_answers_with_the_runs_own_ids(scored
     assert (replayed["mode"], replayed["checks_ok"]) == ("replay", 1)
     assert learned[1][0] == learned[1][1] != learned[0][1]
     (entry,) = mismatched["steps"][1]["outcome"]["chats"]
-    assert (mismatched["checks_ok"], entry["error"]) == (0, "RecordingMismatch")
+    (check,) = mismatched["steps"][1]["checks"]
+    assert (mismatched["checks_ok"], entry["error"], check["step_failed"]) == (
+        0,
+        "RecordingMismatch",
+        "recording_mismatch",
+    )
 
 
 def test_a_story_stops_at_the_budget_before_its_brain_step(scored_set, monkeypatch):
