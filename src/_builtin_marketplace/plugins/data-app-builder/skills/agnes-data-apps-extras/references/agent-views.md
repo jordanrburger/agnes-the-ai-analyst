@@ -152,6 +152,67 @@ Add only when an agent must write through the app or drive its screen:
   `id` and a boolean `ok` (a reply without both is ignored), or the
   command is reported as failed.
 
+## Optional: say when a month's numbers can't be trusted yet
+
+Add only for an app that shows monthly figures people act on (a close, a
+statement). The server asks one read-only action of the app about the month before it
+shows the pages you list. Old data gets an **Old data** bar that says which tables
+were imported when; a company whose data for the month has not arrived, or a failed
+data check, covers the page with a **Not ready** stop that offers *See what failed*
+and *Show the numbers anyway*. The page checks again when it opens and every 5
+minutes, and the bar goes once the check says ok.
+
+```json
+{
+  "actions": [
+    {
+      "name": "get-data-trust",
+      "description": "Whether one month's data can be trusted.",
+      "method": "POST",
+      "path": "/api/agent/data-trust",
+      "read_only": true,
+      "parameters": [{"name": "period", "type": "string", "required": true}]
+    }
+  ],
+  "trust": {
+    "action": "get-data-trust",
+    "period_parameter": "period",
+    "period_format": "YYYYMM",
+    "tabs": ["income-statement", "balance-sheet"],
+    "details_tab": "closing",
+    "sources_tab": "data-sources"
+  }
+}
+```
+
+- `action` must be declared in `actions` with `read_only: true`. Its
+  `period_parameter` is a `string`, or a `number` with `period_format: "YYYYMM"`;
+  a `date` parameter fails the sync.
+- `tabs` are the pages that show the month's numbers; leave out the pages people
+  use to fix the data. `details_tab` (where *See what failed* goes) and
+  `sources_tab` (where an old table is explained) are tab ids and cannot be in
+  `tabs`.
+- Optional: `month_parameter`, the plain parameter the app reports in its location
+  for the month on screen (`YYYY-MM` or `YYYYMM`, up to 32 characters, not `tab`,
+  `chat`, `settings`, `ops`, `ask` or `flag`); without it the server checks last
+  month, the month being closed. `labels` turn company codes into names,
+  `currency` formats amounts.
+- The action answers `{"verdict": "ok" | "stale" | "blocked", "tables": [{"key":
+  "journal", "last_import": "2026-12-01T04:00:00Z", "stale": true}],
+  "data_version": {"present": true, "missing_subunits": ["ACME_DE_01"]},
+  "failed_checks": [{"source": "completeness", "check": "ACME_CZ_01", "detail":
+  "..."}]}`. The server writes its own sentences from these fields and never shows
+  the action's `reason`; an answer in another shape, or an app that does not
+  answer, shows nothing.
+- Measure the age of a table where the import time is real: the Storage table the
+  pipeline writes, not a copy that carries no import time. When the app cannot
+  measure it, answer `last_import: null` and say so in `reason`; never answer
+  `ok` from a threshold it did not check. Keep the threshold in a setting the
+  owner can change, not in the code.
+- The check runs only while agent access is on and synced for the app. After the
+  sync, read the action once with a real `period` to see the verdict before telling
+  the person it works.
+
 ## Turning it on and syncing: chat, MCP, CLI
 
 Do every step yourself; never send the person to click **Sync description**.
