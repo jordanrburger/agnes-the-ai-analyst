@@ -11,7 +11,7 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-from app.instance_config import get_instance_brand_short
+from src.initial_workspace import sentinel_brand
 
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
@@ -66,7 +66,7 @@ def test_marketplace_sha_debounced(tmp_path):
     )
     sentinel = mgr.user_workspace("u@x") / ".claude" / "init-complete"
     sentinel.parent.mkdir(parents=True)
-    sentinel.write_text(f"server_url: https://example\nbrand: {get_instance_brand_short()}\n")
+    sentinel.write_text(f"server_url: https://example\nbrand: {sentinel_brand()}\n")
 
     # First call → reads SHA.
     assert mgr.needs_reinit("u@x") is False

@@ -1070,8 +1070,6 @@ def write_sentinel(
     override: bool,
 ) -> None:
     """Write ``.claude/init-complete`` marking the workspace as initialized."""
-    from app.instance_config import get_instance_brand_short
-
     sentinel = workspace / ".claude" / "init-complete"
     sentinel.parent.mkdir(parents=True, exist_ok=True)
     sentinel.write_text(
@@ -1081,7 +1079,7 @@ def write_sentinel(
         f"override: {'true' if override else 'false'}\n"
         f"template_source: {template_source or ''}\n"
         f"template_sha: {template_sha or ''}\n"
-        f"brand: {get_instance_brand_short()}\n",
+        f"brand: {sentinel_brand()}\n",
         encoding="utf-8",
     )
 
@@ -1123,6 +1121,12 @@ def read_sentinel_server_url(workspace: Path) -> str | None:
     Same whitespace-tolerant line parsing as :func:`is_override_workspace`.
     """
     return read_sentinel_value(workspace, "server_url")
+
+
+def sentinel_brand() -> str:
+    from app.instance_config import get_instance_brand_short
+
+    return " ".join(get_instance_brand_short().split())
 
 
 def read_sentinel_brand(workspace: Path) -> str | None:
