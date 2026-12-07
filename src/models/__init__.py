@@ -142,6 +142,7 @@ from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, 
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.agent_flags import AgentFlag
 from src.models.data_app_collaborators import DataAppCollaborator
+from src.models.data_app_ownership_offers import DataAppOwnershipOffer
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.access_policy_writers import AccessPolicyWriter
@@ -674,6 +675,7 @@ __all__ = [
     "DataApp",
     "AgentFlag",
     "DataAppCollaborator",
+    "DataAppOwnershipOffer",
     "KnowledgeRepository",
     "KnowledgeRepositoryChunk",
     "KnowledgeRepositoryFile",

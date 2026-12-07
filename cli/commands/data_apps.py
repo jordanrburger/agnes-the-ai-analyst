@@ -124,6 +124,7 @@ import typer
 from typer.core import TyperGroup
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
+from cli.commands.data_app_transfer import transfer_app as _transfer_app
 from cli.config import get_token
 from cli.error_render import plain_sentence
 from cli.lib.numbers import FiniteFloat, NonFiniteJSONNumber, loads_finite_json, require_finite
@@ -2419,6 +2420,7 @@ def share_app(
 
 collaborators_app = typer.Typer(help="Manage who can change an app besides its owner.")
 data_apps_app.add_typer(collaborators_app, name="collaborators", rich_help_panel=_SECTION_ACCESS)
+data_apps_app.add_typer(_transfer_app, name="transfer", rich_help_panel=_SECTION_ACCESS)
 
 
 def _collaborator_fail(resp) -> None:

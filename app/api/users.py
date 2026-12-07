@@ -722,8 +722,9 @@ def _drop_reader_drafts(user_id: str) -> None:
 def _pending_offer_ids(user_id: str) -> list[str]:
     try:
         from src.artifacts.ownership_offers import pending_ids_for_user
+        from src.data_apps.ownership_offers import pending_ids_for_user as pending_app_offer_ids
 
-        return pending_ids_for_user(user_id)
+        return pending_ids_for_user(user_id) + pending_app_offer_ids(user_id)
     except Exception:
         logger.warning("users: could not list ownership offers of %s", user_id, exc_info=True)
         return []
@@ -732,8 +733,10 @@ def _pending_offer_ids(user_id: str) -> list[str]:
 def _resolve_deleted_offer_notices(offer_ids: list[str]) -> None:
     try:
         from src.artifacts.ownership_offers import resolve_notices_of_deleted
+        from src.data_apps.ownership_offers import resolve_notices_of_deleted as resolve_app_offer_notices
 
         resolve_notices_of_deleted(offer_ids)
+        resolve_app_offer_notices(offer_ids)
     except Exception:
         logger.warning("users: could not resolve ownership offer notices", exc_info=True)
 
@@ -741,8 +744,10 @@ def _resolve_deleted_offer_notices(offer_ids: list[str]) -> None:
 def _cancel_ownership_offers(user_id: str) -> None:
     try:
         from src.artifacts.ownership_offers import cancel_for_user
+        from src.data_apps.ownership_offers import cancel_for_user as cancel_app_offers_for_user
 
         cancel_for_user(user_id, "deactivated")
+        cancel_app_offers_for_user(user_id, "deactivated")
     except Exception:
         logger.warning("users: could not cancel ownership offers for %s", user_id, exc_info=True)
 

@@ -267,6 +267,39 @@ collaborator to such an app, and to an app that runs as a service account,
 whose collaborators' code acts with that account's access. Switch the app to viewer identity first if you
 do not want that. Removing a collaborator takes effect immediately.
 
+## Handing an app to someone else
+
+When you no longer want to own an app, offer it to the person who should. You do not need an admin. Nothing
+changes until they accept: until then you stay the owner, the app keeps running and you can cancel the offer.
+
+You can offer a hosted app you own to one active person, one offer at a time. Open the app's settings, choose
+**Hand over this app…**, pick the person, add a note if you like and choose **Send offer**. The box **Stay on as
+a collaborator** is ticked by default; untick it if you do not want to keep access. From a terminal, or an MCP
+client signed in with your personal token:
+
+```bash
+agnes app transfer offer my-app --to colleague@example.com --message "Yours from now on"
+agnes app transfer list --outgoing
+agnes app transfer cancel <offer-id>
+```
+
+The person is told in their Inbox and sees a banner on the Apps page with **Accept** and **Decline**
+(`agnes app transfer accept <offer-id>` and `decline` do the same). When they accept:
+
+- the app and its drafts become theirs, and the app's old credentials stop working;
+- {{ brand }} redeploys the app for them when they may deploy apps, so it keeps running. Otherwise the result says a
+  redeploy is needed and someone who may deploy it has to do it. If the redeploy fails the hand-over still stands;
+- you become a collaborator unless you unticked the box;
+- the app's alerts are reset, as they are for any change of owner, and the new owner sets them again.
+
+An app that reads data as its owner (see *Sharing an app*) is read with the new owner's access afterwards, and
+everyone who can open it sees that. You confirm this when you send the offer and they confirm it again when they
+accept. An app bound to a service account needs no redeploy. An external app, a draft and an app in the trash
+cannot be offered; an offer closes by itself when the app is moved to the trash or deleted, when it changes owner
+another way, or when either person is deactivated. You can send up to 50 offers a day.
+
+Admins hand an app over without an offer with `agnes admin apps transfer`.
+
 ## Your labels on apps
 
 **My labels** work on apps the way they do on [artifacts](/documentation/artifacts): a

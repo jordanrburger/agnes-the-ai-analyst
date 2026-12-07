@@ -2187,6 +2187,44 @@ class TestArtifactOwnershipTransferSmoke:
             assert method(f"/api/artifact-ownership-transfers/x{path}", headers=owner).status_code == 404, path
 
 
+class TestDataAppOwnershipOfferSmoke:
+    @pytest.fixture(autouse=True)
+    def _apps_on(self, seeded_app_both):
+        import yaml
+
+        from app import instance_config
+
+        state_dir = seeded_app_both["data_dir"] / "state"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
+        instance_config._instance_config = None
+
+    def test_duckdb_answers_typed_501_and_pg_round_trips(self, seeded_app_both):
+        c, owner = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        listing = ("get", "/api/data-app-ownership-offers")
+        answers = (
+            ("post", "/api/data-app-ownership-offers/x/accept"),
+            ("post", "/api/data-app-ownership-offers/x/decline"),
+            ("post", "/api/data-app-ownership-offers/x/cancel"),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for method, path in (listing, *answers):
+                r = getattr(c, method)(path, headers=owner)
+                assert r.status_code == 501, (path, r.text)
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert c.get("/api/data-app-ownership-offers", headers=owner).json() == {
+            "data": [],
+            "has_more": False,
+            "next_cursor": None,
+        }
+        for method, path in answers:
+            assert getattr(c, method)(path, headers=owner).status_code == 404, path
+        assert c.get("/api/data-apps/nope/ownership-offers", headers=owner).status_code == 404
+        refused = c.post("/api/data-apps/nope/ownership-offers", json={"to_email": "a@test.com"}, headers=owner)
+        assert refused.status_code == 404
+
+
 class TestArtifactPageContextSmoke:
     @pytest.fixture(autouse=True)
     def _artifacts_on(self, monkeypatch):

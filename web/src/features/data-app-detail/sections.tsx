@@ -73,6 +73,7 @@ import {
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
 import { AlertsSection } from './AlertsSection'
 import { LabelsSection } from './LabelsSection'
+import { AppTransferControl } from '../ownership-transfer/AppTransferControl'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
@@ -1504,7 +1505,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'labels',
       title: 'My labels',
       meta: pluralize(app.my_labels.length, 'label'),
-      collapsible: 'open',
+      collapsible: 'closed',
       body: <LabelsSection api={ctx.api} app={app} />,
     })
   }
@@ -1521,6 +1522,23 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           app={app}
           canManage={ctx.canManage}
           openShare={ctx.openShare}
+        />
+      ),
+    })
+  }
+  if (app.kind === 'hosted' && app.my_role === 'owner' && !app.is_draft) {
+    sections.push({
+      id: 'handover',
+      icon: <Users aria-hidden size={16} />,
+      title: 'Hand over',
+      meta: 'Offer this app to another person',
+      collapsible: 'closed',
+      body: (
+        <AppTransferControl
+          api={ctx.api}
+          slug={app.slug}
+          ownerId={app.owner_user_id}
+          ownerIdentity={app.data_identity === 'owner'}
         />
       ),
     })
@@ -1573,8 +1591,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     })
   }
   if (app.kind === 'hosted') {
-    const codeAtFirst =
-      !app.deployed_sha || Boolean(ctx.codeSearch?.file) || window.location.hash === '#code'
+    const codeAtFirst = Boolean(ctx.codeSearch?.file) || window.location.hash === '#code'
     const codeOpen = ctx.codeOpen ?? codeAtFirst
     sections.push({
       id: 'code',

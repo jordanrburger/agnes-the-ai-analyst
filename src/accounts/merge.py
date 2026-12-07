@@ -70,6 +70,9 @@ GRANT_LABELS: dict[tuple[str, str], str] = {
     ("artifact_ownership_transfers", "to_user_id"): "SELECT 'artifact ownership offer ' || id || ' (cancelled)' "
     "FROM artifact_ownership_transfers WHERE status = 'pending' AND (to_user_id = :id OR from_user_id = :id) "
     "ORDER BY id",
+    ("data_app_ownership_offers", "to_user_id"): "SELECT 'data app ownership offer ' || id || ' (cancelled)' "
+    "FROM data_app_ownership_offers WHERE status = 'pending' AND (to_user_id = :id OR from_user_id = :id) "
+    "ORDER BY id",
     ("workflow_approvals", "assignee_user_id"): "SELECT 'workflow approval ' || id FROM workflow_approvals "
     "WHERE assignee_user_id = :id AND state = 'pending' ORDER BY id",
     ("workflow_human_tasks", "assignee_user_id"): "SELECT 'workflow task ' || id FROM workflow_human_tasks "
@@ -101,7 +104,11 @@ CREDENTIAL_LABELS: dict[tuple[str, str], str] = {
     ("computers", "owner_user_id"): "SELECT 'computer ' || name || ' (' || id || ')' "
     "FROM computers WHERE owner_user_id = :id ORDER BY name, id",
 }
-UNLISTED_GRANTS = (("artifact_access_ends", "target_id"), ("artifact_ownership_transfers", "from_user_id"))
+UNLISTED_GRANTS = (
+    ("artifact_access_ends", "target_id"),
+    ("artifact_ownership_transfers", "from_user_id"),
+    ("data_app_ownership_offers", "from_user_id"),
+)
 ACCESS_GRANTS = frozenset({GROUP_MEMBERSHIP, *GRANT_LABELS, *UNLISTED_GRANTS})
 KNOWLEDGE_REPOSITORY_TABLES = "knowledge_repositor"
 KNOWLEDGE_REPOSITORY_KEPT = "the merged account's own knowledge repository; the survivor has one of its own"
@@ -576,10 +583,14 @@ def _rebind_own_workflows(conn: Connection, tombstone: str, final: str, artifact
     return ColumnResult(before=moved, moved=moved, kept_conflict=0)
 
 
-def _cancel_transfer_offers(conn: Connection, merged_id: str) -> list[str]:
-    from src.repositories import artifact_ownership_transfers_repo
+def _cancel_transfer_offers(conn: Connection, merged_id: str) -> tuple[list[str], list[str]]:
+    from src.repositories import artifact_ownership_transfers_repo, data_app_ownership_offers_repo
 
-    return artifact_ownership_transfers_repo().cancel_pending_for_user_in(conn, merged_id, TRANSFER_CLOSE_REASON)
+    artifact_ids = artifact_ownership_transfers_repo().cancel_pending_for_user_in(
+        conn, merged_id, TRANSFER_CLOSE_REASON
+    )
+    app_ids = data_app_ownership_offers_repo().cancel_pending_for_user_in(conn, merged_id, TRANSFER_CLOSE_REASON)
+    return artifact_ids, app_ids
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -769,7 +780,7 @@ def _merge_rows(
     unhandled: dict[str, int],
     dry_run: bool,
     started: float,
-) -> tuple[MergeReport, list[str]]:
+) -> tuple[MergeReport, tuple[list[str], list[str]]]:
     survivor_id, merged_id = survivor["id"], merged["id"]
     survivor_email, merged_email = survivor["email"], merged["email"]
     final = survivor_email if keep_email == "survivor" else merged_email
@@ -801,7 +812,7 @@ def _merge_rows(
     owned_groups = {} if inactive else _owned_groups(conn, merged_id)
     access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
     own_workflows = _own_workflows(conn, merged_id) if inactive else []
-    offers_cancelled = _cancel_transfer_offers(conn, merged_id) if inactive else []
+    offers_cancelled = _cancel_transfer_offers(conn, merged_id) if inactive else ([], [])
     merged_repository = _has_knowledge_repository(conn, merged_id)
     repository_kept = merged_repository and _has_knowledge_repository(conn, survivor_id)
     if merged_repository and not repository_kept:
@@ -895,13 +906,20 @@ def _merge_rows(
     return report, offers_cancelled
 
 
-def _settle_cancelled_offers(transfer_ids: list[str]) -> None:
+def _settle_cancelled_offers(cancelled: tuple[list[str], list[str]]) -> None:
+    transfer_ids, app_offer_ids = cancelled
     try:
         from src.artifacts.ownership_offers import settle_closed
 
         settle_closed(transfer_ids, TRANSFER_CLOSE_REASON)
     except Exception:
         logger.exception("account merge: could not settle the cancelled ownership offers %s", transfer_ids)
+    try:
+        from src.data_apps.ownership_offers import settle_closed as settle_closed_app_offers
+
+        settle_closed_app_offers(app_offer_ids, TRANSFER_CLOSE_REASON)
+    except Exception:
+        logger.exception("account merge: could not settle the cancelled app ownership offers %s", app_offer_ids)
 
 
 def _drop_membership_snapshots(user_ids: list[str]) -> None:
