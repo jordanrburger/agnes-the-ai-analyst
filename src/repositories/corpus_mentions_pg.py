@@ -9,8 +9,8 @@ from src.search.words import words
 from src.sharepoint_access.scope import ReadScope, raise_search_work_mem
 
 TIMEOUT_MS = 10_000
+MAX_WORKERS = 4
 _PARALLEL = (
-    "max_parallel_workers_per_gather = 4",
     "parallel_setup_cost = 0",
     "parallel_tuple_cost = 0",
     "min_parallel_table_scan_size = 0",
@@ -83,6 +83,13 @@ class CorpusMentionsPgRepository:
         with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             raise_search_work_mem(conn)
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {TIMEOUT_MS}"))
+            conn.execute(
+                sa.text(
+                    "SELECT set_config('max_parallel_workers_per_gather', "
+                    "least(current_setting('max_parallel_workers_per_gather')::int, :cap)::text, true)"
+                ),
+                {"cap": MAX_WORKERS},
+            )
             for setting in _PARALLEL:
                 conn.execute(sa.text(f"SET LOCAL {setting}"))
             rows = (
