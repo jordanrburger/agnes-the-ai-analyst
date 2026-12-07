@@ -421,6 +421,7 @@ class ReadScope:
     def prepare_source_anchors(self) -> None:
         if self._anchor_reads.exist:
             _ = self._audience_context
+            _ = self._readable_managed_collections
 
     def anchor_evidence_readable(self, corpus_id: str, corpus_file_id: str) -> bool:
         reads = self._anchor_reads
