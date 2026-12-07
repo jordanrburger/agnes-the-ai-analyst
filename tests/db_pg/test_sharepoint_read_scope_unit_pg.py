@@ -189,7 +189,7 @@ def test_ontology_draft_evidence_and_counts_follow_the_callers_text_restriction(
         _resolve_document_text(COL_A, "f_up", user, scope)
     assert refused.value.status_code == 404
     with pytest.raises(HTTPException) as empty:
-        _suggested_sample(COL_A, 4, scope)
+        _suggested_sample(COL_A, 4, scope, user)
     assert empty.value.status_code == 422
 
     with world["engine"].begin() as conn:

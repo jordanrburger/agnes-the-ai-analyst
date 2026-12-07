@@ -404,7 +404,30 @@ def get_draft(
     return visible
 
 
-def _suggested_sample(collection_id: str, size: int, scope: ReadScope) -> List[Dict[str, str]]:
+def _no_sample_reason(collection_id: str, user: dict, scope: ReadScope, indexed: int) -> Dict[str, str]:
+    from app.auth.super_admin import admin_blocked_from_collection
+
+    if (
+        not scope.can_read_corpus(collection_id)
+        or collection_id in scope.text_withheld_collections
+        or admin_blocked_from_collection(user, collection_id)
+    ):
+        return {
+            "error": "collection_not_readable",
+            "message": "You cannot read the text of this collection's documents. Ask its owner to share it with you.",
+        }
+    if not indexed:
+        return {
+            "error": "no_indexed_documents",
+            "message": "This collection has no indexed documents you can use. Files still being processed, rejected or waiting for review do not count.",
+        }
+    return {
+        "error": "documents_without_text",
+        "message": f"None of the {indexed} newest indexed documents you can read has text. Older documents were not checked.",
+    }
+
+
+def _suggested_sample(collection_id: str, size: int, scope: ReadScope, user: dict) -> List[Dict[str, str]]:
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
     if reserved_connection_id(collection_id) or not file_corpora_repo().get(collection_id):
@@ -419,13 +442,7 @@ def _suggested_sample(collection_id: str, size: int, scope: ReadScope) -> List[D
         for row in pick_sample(candidates, size)
     ]
     if not picked:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error": "no_readable_documents",
-                "message": "This collection has no indexed document with text you can read.",
-            },
-        )
+        raise HTTPException(status_code=422, detail=_no_sample_reason(collection_id, user, scope, len(indexed)))
     return picked
 
 
@@ -468,7 +485,7 @@ def update_draft(
             for entry in (sample if sample is not None else current.get("document_sample") or [])
             if not (isinstance(entry, dict) and entry.get("collection_id") == chosen)
         ]
-        sample = kept + _suggested_sample(chosen, body.suggest_sample.size, scope)
+        sample = kept + _suggested_sample(chosen, body.suggest_sample.size, scope, user)
     reserved = reserved_collection_ids()
     if sample is not None:
         sample = sample + [
@@ -688,7 +705,7 @@ def propose_ontology(
     if body.use_draft_sample:
         picked = [entry for entry in row.get("document_sample") or [] if isinstance(entry, dict)][:SAMPLE_MAX]
     else:
-        picked = _suggested_sample(str(body.collection_id), body.sample_size, scope)
+        picked = _suggested_sample(str(body.collection_id), body.sample_size, scope, user)
     sources: List[Tuple[Dict[str, str], str]] = []
     for entry in picked:
         document = _readable_sample_document(entry, user, scope)
