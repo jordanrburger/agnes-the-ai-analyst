@@ -4,71 +4,65 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from src.repositories.graph_pg import SubjectNotFound
+from src.sharepoint_access import graph_aggregate, read_model
 from src.sharepoint_access.scope import read_scope_for_user
-from tests.db_pg.test_exhaustive_snapshot_pg import _add, _collection
+from tests.db_pg.test_exhaustive_snapshot_pg import _add, _collection, factory  # noqa: F401
 
 pytestmark = pytest.mark.pg_only
 
-ALICE = {"id": "alice", "email": "alice@example.org"}
-BOB = {"id": "bob", "email": "bob@example.org"}
-CAROL = {"id": "carol", "email": "carol@example.org"}
+READERS = [{"id": name, "email": f"{name}@example.org"} for name in ("alice", "bob", "carol")]
 
 
 @pytest.fixture
-def world(pg_engine_at_head, monkeypatch, tmp_path):
-    from src import db_pg, repositories
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    db_pg.dispose()
-    db_pg.get_engine()
-    users = repositories.users_repo()
-    users.create("owner", "owner@example.org", "Owner")
-    users.create("alice", "alice@example.org", "Alice")
-    users.create("bob", "bob@example.org", "Bob")
-    users.create("carol", "carol@example.org", "Carol")
-    managed = _collection(repositories, "managed-wiki", owner="owner")
-    repositories.source_connections_repo().create(id="wiki", name="wiki", source_type="test", config={})
-    access = repositories.document_reader_access_repo()
+def world(factory):  # noqa: F811
+    for reader in READERS:
+        factory.users_repo().create(reader["id"], reader["email"], reader["id"].title())
+    managed = _collection(factory, "managed-wiki", owner="other")
+    factory.source_connections_repo().create(id="wiki", name="wiki", source_type="test", config={})
+    access = factory.document_reader_access_repo()
     assert access.reserve_collection("wiki", managed)
-    alice_file, alice_blob = _add(repositories, managed, "alice-doc")
-    bob_file, bob_blob = _add(repositories, managed, "bob-doc")
-    group = repositories.user_groups_repo().create("Wiki readers")
-    for member in ("alice", "bob", "carol"):
-        repositories.user_group_members_repo().add_member(member, group["id"], "admin", "owner")
-    repositories.resource_grants_repo().create(group["id"], "collection", managed)
+    files = {user: _add(factory, managed, f"{user}-doc") for user in ("alice", "bob")}
+    group = factory.user_groups_repo().create("Wiki readers")
+    for reader in READERS:
+        factory.user_group_members_repo().add_member(reader["id"], group["id"], "admin", "other")
+    factory.resource_grants_repo().create(group["id"], "collection", managed)
     now = datetime.now(UTC)
-    for user, file_id, blob in (("alice", alice_file, alice_blob), ("bob", bob_file, bob_blob)):
+    for user, (file_id, blob) in files.items():
         assert access.bind("wiki", user, managed, f"{user}-subject")
         refresh = access.begin_refresh("wiki", user, f"{user}-subject")
         assert access.publish(refresh, {file_id: blob.sha256}, None, verified_at=now, lifetime=timedelta(hours=1))
 
-    graph = repositories.graph_repo()
-    nodes = {}
-    for key in ("alpha", "beta", "gamma"):
-        nodes[key] = graph.create_node(type="client", natural_key=f"client:{key}", corpus_id=managed)
+    graph = factory.graph_repo()
+    nodes = {
+        key: graph.create_node(type="client", natural_key=f"client:{key}", corpus_id=managed)
+        for key in ("alpha", "beta", "gamma")
+    }
 
-    def claim(subject, file_id, blob, quote, names, attrs=None, edge=False):
-        target = {"edge_id" if edge else "fact_id": subject}
+    def claim(subject, user, quote, names, attrs=None, edge=False):
+        file_id, blob = files[user]
         graph.add_claim(
-            **target, corpus_file_id=file_id, corpus_id=managed, file_sha256=blob.sha256, quote=quote, attrs=attrs
+            **{"edge_id" if edge else "fact_id": subject},
+            corpus_file_id=file_id,
+            corpus_id=managed,
+            file_sha256=blob.sha256,
+            quote=quote,
+            attrs=attrs,
         )
         for name in names:
             graph.add_alias_source(
                 type="client", natural_key=f"client:{name}", corpus_id=managed, corpus_file_id=file_id
             )
 
-    claim(nodes["alpha"], alice_file, alice_blob, "alpha quote", ["alpha"], {"industry": "aerospace"})
-    claim(nodes["beta"], bob_file, bob_blob, "beta quote", ["beta"], {"industry": "banking"})
-    claim(nodes["gamma"], alice_file, alice_blob, "gamma from alice", ["gamma"])
-    claim(nodes["gamma"], bob_file, bob_blob, "gamma from bob", ["gamma"])
+    claim(nodes["alpha"], "alice", "alpha quote", ["alpha"], {"industry": "aerospace"})
+    claim(nodes["beta"], "bob", "beta quote", ["beta"], {"industry": "banking"})
+    claim(nodes["gamma"], "alice", "gamma from alice", ["gamma"])
+    claim(nodes["gamma"], "bob", "gamma from bob", ["gamma"])
     graph.add_alias(fact_id=nodes["gamma"], type="client", natural_key="client:gamma-codename")
-    graph.add_alias_source(
-        type="client", natural_key="client:gamma-codename", corpus_id=managed, corpus_file_id=alice_file
-    )
+    claim(nodes["gamma"], "alice", "also called gamma-codename", ["gamma-codename"])
     edge = graph.create_edge(src=nodes["alpha"], type="works_with", dst=nodes["gamma"])
-    claim(edge, alice_file, alice_blob, "alpha works with gamma", ["alpha", "gamma"], edge=True)
-    return {"graph": graph, "nodes": nodes, "edge": edge, "managed": managed, "alice_file": alice_file}
+    claim(edge, "alice", "alpha works with gamma", ["alpha", "gamma"], edge=True)
+    return {"graph": graph, "gamma": nodes["gamma"], "managed": managed, "alice_file": files["alice"][0]}
 
 
 def _labels(subjects):
@@ -76,25 +70,16 @@ def _labels(subjects):
 
 
 def _view(world, user):
-    from src.sharepoint_access import graph_aggregate
-
-    graph, nodes = world["graph"], world["nodes"]
+    graph, gamma, managed = world["graph"], world["gamma"], world["managed"]
     scope = read_scope_for_user(user)
-    from src.repositories.graph_pg import SubjectNotFound
-
     try:
-        neighbors = graph.neighbors(scope, nodes["gamma"])
+        neighbors = graph.neighbors(scope, gamma)
+        gamma_quotes = sorted(c["quote"] for c in graph.claims(scope, gamma)["claims"])
     except SubjectNotFound:
-        neighbors = {"nodes": [], "edges": []}
-    try:
-        gamma_quotes = sorted(c["quote"] for c in graph.claims(scope, nodes["gamma"])["claims"])
-    except SubjectNotFound:
-        gamma_quotes = "not_found"
-    edges = graph.edges(scope, edge_type="works_with")
+        neighbors, gamma_quotes = {"nodes": [], "edges": []}, "not_found"
     grouped = graph.aggregate(
         scope, graph_aggregate.parse_spec({"metric": "count", "type": "client", "group_by": {"attribute": "industry"}})
     )
-    managed = world["managed"]
     summary = graph.collection_graph_summary(scope, managed)
     file_summary = graph.file_graph_summary(scope, world["alice_file"], corpus_id=managed)
     return {
@@ -107,8 +92,8 @@ def _view(world, user):
         "gamma_quotes": gamma_quotes,
         "gamma_neighbors": _labels(neighbors["nodes"]),
         "gamma_edges": len(neighbors["edges"]),
-        "works_with": len(edges["edges"]),
-        "collection_count": graph.count_visible_nodes_for_collections(scope, [world["managed"]])[world["managed"]],
+        "works_with": len(graph.edges(scope, edge_type="works_with")["edges"]),
+        "collection_count": graph.count_visible_nodes_for_collections(scope, [managed])[managed],
         "industries": sorted((g["group"] or "", g["value"]) for g in grouped["groups"]),
         "collection_summary": sorted(fact["display_name"] for fact in summary["facts"]),
         "alice_file_summary": (file_summary["total_nodes"], file_summary["total_edges"]),
@@ -121,7 +106,7 @@ EXPECTED = {
         "facets": [("client:alpha", 1), ("client:gamma", 1)],
         "nodes_by_type": {"client": 2},
         "edges_by_type": {"works_with": 1},
-        "gamma_quotes": ["gamma from alice"],
+        "gamma_quotes": ["also called gamma-codename", "gamma from alice"],
         "gamma_neighbors": ["client:alpha", "client:gamma", "client:gamma-codename"],
         "gamma_edges": 1,
         "works_with": 1,
@@ -161,14 +146,15 @@ EXPECTED = {
 }
 
 
-@pytest.mark.parametrize("mode", ["collection", "document"])
-@pytest.mark.parametrize("user", [ALICE, BOB, CAROL], ids=lambda user: user["id"])
-def test_a_managed_reader_sees_only_the_graph_of_documents_they_can_open(world, user, mode, monkeypatch):
-    from src.sharepoint_access import read_model
+@pytest.mark.parametrize("user", READERS, ids=lambda user: user["id"])
+def test_a_managed_reader_sees_only_the_graph_of_documents_they_can_open(world, user):
+    assert _view(world, user) == EXPECTED[user["id"]]
 
-    monkeypatch.setattr(read_model, "current", lambda: mode)
-    if mode == "collection":
-        assert _view(world, user) == EXPECTED[user["id"]]
-    else:
-        found = world["graph"].search(read_scope_for_user(user), type="client")["subjects"]
-        assert _labels(found) == EXPECTED[user["id"]]["search"]
+
+@pytest.mark.parametrize("user", READERS, ids=lambda user: user["id"])
+def test_per_document_sharepoint_mode_names_a_managed_entity_only_from_documents_the_reader_can_open(
+    world, user, monkeypatch
+):
+    monkeypatch.setattr(read_model, "current", lambda: "document")
+    found = world["graph"].search(read_scope_for_user(user), type="client")["subjects"]
+    assert _labels(found) == EXPECTED[user["id"]]["search"]
