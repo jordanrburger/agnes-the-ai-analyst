@@ -289,7 +289,8 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
       },
     }
   const unit = asText(current.unit)
-  const previous = series ? valueOf(rows[rows.length - 2]!) : asNumber(current.previous)
+  const before = series ? valueOf(rows[rows.length - 2]!) : null
+  const previous = !series || 'previous' in current ? asNumber(current.previous) : before
   const change = changeOf(value, {
     previous,
     target: series ? null : asNumber(current.target),
@@ -309,7 +310,10 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
     const period = series ? rows[index]?.period : undefined
     return period === undefined || period === null ? undefined : periodLabel(String(period))
   }
-  const vs = series && change?.short && !change.against ? periodOf(rows.length - 2) : undefined
+  const vs =
+    series && change?.short && !change.against && previous === before
+      ? periodOf(rows.length - 2)
+      : undefined
   const figure: TileFigureData | undefined = shape
     ? {
         shape,

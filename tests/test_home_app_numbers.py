@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
+from decimal import Decimal
+
 import pytest
 
 from app.services import home_app_numbers as apps
@@ -52,7 +54,21 @@ def test_rows_by_period_are_a_series_and_the_change_comes_from_it():
         [["202611", 30, "CZK"], ["2026-09", 10, "CZK"], ["2026-10", None, "CZK"]],
     )
     assert answer["series"] == [["2026-09", 10.0], ["202611", 30.0]]
-    assert (answer["value"], answer["previous"], answer["period"], answer["unit"]) == (30.0, 10.0, "202611", "CZK")
+    assert (answer["value"], answer["previous"], answer["period"], answer["unit"]) == (30.0, None, "202611", "CZK")
+
+
+def test_the_change_is_against_the_period_right_before_the_newest():
+    answer = apps.parse_answer(["period", "value"], [["2026-09", 10], ["2026-10", 20], ["2026-11", 30]])
+    assert answer["previous"] == 20.0
+
+
+def test_the_same_period_twice_is_not_a_series():
+    assert apps.parse_answer(["entity", "period", "value"], [["A", "2026-11", 1], ["B", "2026-11", 2]]) is None
+
+
+def test_a_whole_number_period_from_a_decimal_or_float_column_is_read():
+    answer = apps.parse_answer(["period", "value"], [[202610.0, 1], [Decimal("202611"), 2]])
+    assert answer["series"] == [["202610", 1.0], ["202611", 2.0]]
 
 
 def test_a_series_keeps_the_latest_twelve_and_honours_the_apps_own_previous():
@@ -67,6 +83,7 @@ def test_a_series_renders_as_period_rows_the_tile_charts():
     result = apps.result(_resolved(), apps.Reading(value=30.0, previous=10.0, series=series))
     assert result["columns"] == apps.SERIES_COLUMNS
     assert [r[:2] for r in result["rows"]] == series
+    assert result["rows"][-1][apps.SERIES_COLUMNS.index("previous")] == 10.0
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@ import re
 import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
@@ -19,7 +20,7 @@ logger = logging.getLogger(__name__)
 SOURCE = "App"
 MODE = "app"
 COLUMNS = ["value", "previous", "target", "period", "unit", "good"]
-SERIES_COLUMNS = ["period", "value", "target", "unit", "good"]
+SERIES_COLUMNS = ["period", "value", "previous", "target", "unit", "good"]
 _GOOD = {"higher_is_worse": "down", "lower_is_worse": "up"}
 DEFAULT_WINDOW_MINUTES = 30
 MIN_WINDOW_MINUTES = 5
@@ -214,6 +215,12 @@ def _month_start(cell: Any) -> Any:
     return f"{match.group(1)}-{match.group(2)}-01" if match else cell
 
 
+def _whole(cell: Any) -> Any:
+    if isinstance(cell, (float, Decimal)) and not isinstance(cell, bool) and math.isfinite(cell) and cell == int(cell):
+        return int(cell)
+    return cell
+
+
 def _series(names: list[str], rows: list[Any]) -> dict[str, Any] | None:
     period_at, value_at = _column(names, "period"), _column(names, "value")
     if period_at is None or value_at is None:
@@ -224,7 +231,7 @@ def _series(names: list[str], rows: list[Any]) -> dict[str, Any] | None:
         cells = list(row)
         if len(cells) < width:
             return None
-        period = _period(cells[period_at])
+        period = _period(_whole(cells[period_at]))
         if period is None:
             return None
         raw = cells[value_at]
@@ -232,7 +239,9 @@ def _series(names: list[str], rows: list[Any]) -> dict[str, Any] | None:
         if raw is not None and value is None:
             return None
         points.append((period[:PERIOD_MAX_CHARS], value))
-    order = _chronological([_month_start(list(row)[period_at]) for row in rows])
+    if len({period for period, _ in points}) != len(points):
+        return None
+    order = _chronological([_month_start(_whole(list(row)[period_at])) for row in rows])
     ordered = [points[i] for i in order] if order is not None else points
     last = list(rows[order[-1] if order is not None else -1])
     if ordered[-1][1] is None:
@@ -240,7 +249,7 @@ def _series(names: list[str], rows: list[Any]) -> dict[str, Any] | None:
     kept = [[p, v] for p, v in ordered if v is not None][-SERIES_POINTS:]
     out: dict[str, Any] = {
         "value": kept[-1][1],
-        "previous": kept[-2][1] if len(kept) > 1 else None,
+        "previous": ordered[-2][1] if len(ordered) > 1 else None,
         "target": None,
         "period": kept[-1][0],
         "unit": None,
@@ -461,7 +470,11 @@ def result(resolved: Resolved, reading: Reading, *, now: datetime | None = None)
     unit = reading.unit or unit_of(resolved)
     good = _GOOD.get(metric.direction)
     if reading.series and len(reading.series) > 1:
-        rows = [[p, v, reading.target, unit, good] for p, v in reading.series]
+        last = len(reading.series) - 1
+        rows = [
+            [p, v, reading.previous if i == last else None, reading.target, unit, good]
+            for i, (p, v) in enumerate(reading.series)
+        ]
         columns = SERIES_COLUMNS
     else:
         rows = [[reading.value, reading.previous, reading.target, reading.period, unit, good]]

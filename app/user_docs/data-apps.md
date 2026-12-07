@@ -1068,11 +1068,14 @@ figure.
 To give the number a history, answer several rows instead, each with a `period`
 and a `value`, for example one row per month. Home orders them by period, charts
 the latest 12, shows the newest as the number and takes the change from the
-period before it, unless the newest row has a `previous` of its own. `target` and
-`unit` are read from the newest row. A row without a `value` is left out of the
-chart, but the newest row must have one. Declare `"shape": "series"` on the
+period right before it, unless the newest row has a `previous` of its own. Each
+period may appear once. `target` and `unit` are read from the newest row. A row
+without a `value` is left out of the chart, and the change is left out when the
+period before the newest has none, but the newest row must have a value. Declare `"shape": "series"` on the
 metric so that **Add numbers to Home** says the number has history; the answer
-is read the same way whether or not you declare it. A metric with both a `view` and an `action` is refused when you sync, as
+is read the same way whether or not you declare it.
+
+A metric with both a `view` and an `action` is refused when you sync, as
 is an `action` that does not exist or is not read-only.
 
 Say where things are. Give each tab a `description`, and give each metric,
