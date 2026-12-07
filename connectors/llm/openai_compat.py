@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 import httpx
 
 from connectors.llm.deadline import call_with_deadline
+from connectors.llm.tape import taped
 
 from .exceptions import (
     LLMAuthError,
@@ -180,6 +181,7 @@ class OpenAICompatExtractor:
         for noisy_logger in ("openai", "httpx", "httpcore"):
             logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 
+    @taped
     def extract_json(
         self,
         prompt: str,

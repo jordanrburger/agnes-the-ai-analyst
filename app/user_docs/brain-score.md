@@ -148,6 +148,14 @@ steps:
 
 A run plays the story first, then asks the questions as usual, so the answers see what the story taught. `agnes brain-score runs show RUN` adds a line with how many checks came out right and, for a check that failed, the first step of the Brain that did not do its part. While the run plays a story it cannot change a real fact, and nobody is told about it. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
 
+A story's model calls can be recorded once and replayed after that, so runs of the story cost nothing and come out the same:
+
+```bash
+agnes brain-score story record SET --yes
+```
+
+`story record` runs the set with its story played live and keeps every answer the Brain's model gave in it. Later runs of the set replay that recording instead of calling the model, until the story changes. When a replayed step asks the model something the recording does not have, because the Brain's prompts or the company's knowledge changed, that step fails with `RecordingMismatch`: record the story again. `agnes brain-score run SET --story live` plays the story with the model without touching the recording.
+
 ## Tips
 
 - Start with a handful of questions you already know the answer to, and add one person who must be refused.

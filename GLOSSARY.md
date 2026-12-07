@@ -1169,6 +1169,10 @@ _Avoid_: eval set, test set, dataset, question file
 An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data, and each step's checks are graded in the run.
 _Avoid_: scenario, fixture, test case
 
+**Story recording**:
+The model answers a Story's Brain steps got when an admin recorded it, kept with its Brain Score set. Later runs replay them instead of calling the model, so the story costs nothing and comes out the same, until the story changes or a step asks something the recording does not have.
+_Avoid_: cassette, fixture, cache
+
 **Persona** (scoring):
 A real person's account a Brain Score set answers as, with their groups, data packages and row rules and with admin powers off, the rule of View as them. Only an admin who may view as that person adds, runs or reads it; a run never shows in that person's history, memory or budget.
 _Avoid_: test user, impersonation

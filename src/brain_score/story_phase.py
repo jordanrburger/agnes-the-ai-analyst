@@ -10,6 +10,8 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from connectors.llm.tape import Tape, using_tape
+from src.brain_score.recording import MODE_LIVE, MODE_RECORD, MODE_REPLAY, Player, Recorder
 from src.brain_testing.context import bind_test_run
 from src.observability.llm_context import llm_context
 from src.repositories import brain_score_repo, brain_test_data_repo, chat_message_repo, chat_session_repo, users_repo
@@ -36,7 +38,14 @@ class _Chat:
     checks: list[dict[str, Any]] = field(default_factory=list)
 
 
-def story_snapshot(set_id: str) -> dict[str, Any] | None:
+def _mode(set_id: str, digest: str, wanted: str | None) -> str:
+    if wanted in (MODE_LIVE, MODE_RECORD):
+        return wanted
+    recording = brain_score_repo().story_recording(set_id)
+    return MODE_REPLAY if recording is not None and recording["digest"] == digest else MODE_LIVE
+
+
+def story_snapshot(set_id: str, *, mode: str | None = None) -> dict[str, Any] | None:
     story = brain_score_repo().get_story(set_id)
     if story is None:
         return None
@@ -48,7 +57,7 @@ def story_snapshot(set_id: str) -> dict[str, Any] | None:
         else:
             step["stretch_to"] = row["stretch_to"]
         steps.append(step)
-    return {"digest": story["digest"], "steps": steps}
+    return {"digest": story["digest"], "steps": steps, "mode": _mode(set_id, str(story["digest"]), mode)}
 
 
 def story_chats(story: dict[str, Any] | None) -> int:
@@ -56,6 +65,8 @@ def story_chats(story: dict[str, Any] | None) -> int:
 
 
 def story_estimate_usd(story: dict[str, Any] | None) -> Decimal:
+    if (story or {}).get("mode") == MODE_REPLAY:
+        return Decimal(0)
     return STORY_CHAT_USD * story_chats(story)
 
 
@@ -298,11 +309,44 @@ def _record_spend(run_id: str, job_id: str | None, story_started: datetime) -> N
     brain_score_repo().raise_cost_to(run_id, _cost(job_id, story_started))
 
 
-def play(run_id: str, story: dict[str, Any], *, job_id: str | None, guard: Guard) -> tuple[str, str] | None:
+def _tape(set_id: str, story: dict[str, Any]) -> Tape | None:
+    mode = story.get("mode") or MODE_LIVE
+    if mode == MODE_RECORD:
+        return Recorder()
+    if mode != MODE_REPLAY:
+        return None
+    recording = brain_score_repo().story_recording(set_id)
+    same = recording is not None and recording["digest"] == story["digest"]
+    return Player(list(recording["calls"] or []) if same and recording is not None else [])
+
+
+def _code_version() -> str:
+    from app.version import build_tag
+
+    return build_tag()
+
+
+def play(
+    run_id: str, story: dict[str, Any], *, set_id: str, job_id: str | None, guard: Guard
+) -> tuple[str, str] | None:
     repo = brain_score_repo()
     if repo.story_results(run_id):
         return None
-    with bind_test_run(run_id), llm_context(job_id=job_id):
+    tape = _tape(set_id, story)
+    stop = _play(run_id, story, tape=tape, job_id=job_id, guard=guard)
+    if stop is None and isinstance(tape, Recorder):
+        repo.save_story_recording(
+            set_id, digest=str(story["digest"]), run_id=run_id, code_version=_code_version(), calls=tape.calls
+        )
+    return stop
+
+
+def _play(
+    run_id: str, story: dict[str, Any], *, tape: Tape | None, job_id: str | None, guard: Guard
+) -> tuple[str, str] | None:
+    repo = brain_score_repo()
+    replayed = isinstance(tape, Player)
+    with bind_test_run(run_id), llm_context(job_id=job_id), using_tape(tape):
         data = brain_test_data_repo().record(run_id, now=datetime.now(UTC))
         story_started = data.get("created_at") or datetime.now(UTC)
         _record_spend(run_id, job_id, story_started)
@@ -314,7 +358,7 @@ def play(run_id: str, story: dict[str, Any], *, job_id: str | None, guard: Guard
                     return stop
                 pending.append(_write_chat(position, step))
                 continue
-            stop = guard(None, STORY_CHAT_USD * len(pending))
+            stop = guard(None, Decimal(0) if replayed else STORY_CHAT_USD * len(pending))
             if stop is not None:
                 return stop
             stretch = str(step["stretch_to"])
@@ -342,7 +386,7 @@ def play(run_id: str, story: dict[str, Any], *, job_id: str | None, guard: Guard
     return None
 
 
-def summary(run_id: str) -> dict[str, Any] | None:
+def summary(run_id: str, mode: str | None = None) -> dict[str, Any] | None:
     results = brain_score_repo().story_results(run_id)
     if not results:
         return None
@@ -350,6 +394,7 @@ def summary(run_id: str) -> dict[str, Any] | None:
     judged = [c for c in checks if c.get("ok") is not None]
     failed = next((c.get("step_failed") for c in judged if c.get("ok") is False), None)
     return {
+        "mode": mode or MODE_LIVE,
         "checks_ok": sum(1 for c in judged if c["ok"]),
         "checks_total": len(judged),
         "not_checked": len(checks) - len(judged),

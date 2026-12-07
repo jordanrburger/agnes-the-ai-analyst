@@ -35308,11 +35308,13 @@ export interface components {
         BrainScoreStoryPlanOut: {
             chats: number;
             estimate_usd: number;
+            mode: "live" | "record" | "replay";
         };
         BrainScoreStoryResultOut: {
             checks_ok: number;
             checks_total: number;
             first_failed_step?: string | null;
+            mode: "live" | "record" | "replay";
             not_checked: number;
             steps: components["schemas"]["BrainScoreStoryStepResultOut"][];
         };
@@ -51878,6 +51880,7 @@ export interface components {
             confirm: boolean;
             idempotency_key?: string | null;
             persona_ids?: string[] | null;
+            story_mode?: ("live" | "record") | null;
         };
         RunTranscriptMessageOut: {
             created_at?: string | null;

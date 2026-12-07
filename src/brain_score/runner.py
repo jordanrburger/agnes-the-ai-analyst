@@ -660,7 +660,9 @@ def _play_story(ctx: _Run) -> None:
 
     if not ctx.plan.story:
         return
-    stop = story_phase.play(ctx.run_id, ctx.plan.story, job_id=ctx.job_id, guard=_story_guard(ctx))
+    stop = story_phase.play(
+        ctx.run_id, ctx.plan.story, set_id=str(ctx.run["set_id"]), job_id=ctx.job_id, guard=_story_guard(ctx)
+    )
     if stop is not None:
         ctx.stop.set(*stop)
     elif _over_budget(ctx):

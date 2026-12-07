@@ -39317,11 +39317,21 @@
           "estimate_usd": {
             "title": "Estimate Usd",
             "type": "number"
+          },
+          "mode": {
+            "enum": [
+              "live",
+              "record",
+              "replay"
+            ],
+            "title": "Mode",
+            "type": "string"
           }
         },
         "required": [
           "chats",
-          "estimate_usd"
+          "estimate_usd",
+          "mode"
         ],
         "title": "BrainScoreStoryPlanOut",
         "type": "object"
@@ -39347,6 +39357,15 @@
             ],
             "title": "First Failed Step"
           },
+          "mode": {
+            "enum": [
+              "live",
+              "record",
+              "replay"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "not_checked": {
             "title": "Not Checked",
             "type": "integer"
@@ -39360,6 +39379,7 @@
           }
         },
         "required": [
+          "mode",
           "checks_ok",
           "checks_total",
           "not_checked",
@@ -150678,6 +150698,21 @@
               }
             ],
             "title": "Persona Ids"
+          },
+          "story_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "record"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story Mode"
           }
         },
         "title": "RunStartBody",
@@ -201809,7 +201844,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.9"
+    "version": "2026.49.8"
   },
   "openapi": "3.1.0",
   "paths": {

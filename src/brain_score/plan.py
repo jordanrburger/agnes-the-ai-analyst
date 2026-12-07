@@ -199,12 +199,14 @@ def _story_blocked(story: dict | None, caller_user_id: str) -> list[dict]:
     return blocked
 
 
-def build_plan(set_id: str, *, caller_user_id: str, persona_ids: list[str] | None) -> Plan:
+def build_plan(
+    set_id: str, *, caller_user_id: str, persona_ids: list[str] | None, story_mode: str | None = None
+) -> Plan:
     from src.brain_score.story_phase import story_estimate_usd, story_snapshot
 
     chosen = select_pairs(set_id, caller_user_id=caller_user_id, persona_ids=persona_ids)
     per_answer, estimate = estimate_plan(set_id, len(chosen.slots))
-    story = story_snapshot(set_id)
+    story = story_snapshot(set_id, mode=story_mode)
     estimate = (estimate + story_estimate_usd(story)).quantize(_CENT, rounding=ROUND_CEILING)
     return Plan(
         pairs=chosen.pairs,

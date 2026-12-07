@@ -34,6 +34,7 @@ class RunStartBody(BaseModel):
     budget_usd: float | None = Field(None, gt=0, le=10000)
     idempotency_key: str | None = Field(None, max_length=200)
     persona_ids: list[PersonaId] | None = Field(None, max_length=MAX_PERSONAS)
+    story_mode: Literal["live", "record"] | None = None
 
 
 class BrainScoreBlockedPersonaOut(BaseModel):
@@ -46,6 +47,7 @@ class BrainScoreBlockedPersonaOut(BaseModel):
 class BrainScoreStoryPlanOut(BaseModel):
     chats: int
     estimate_usd: float
+    mode: Literal["live", "record", "replay"]
 
 
 class BrainScoreRunPlanOut(BaseModel):
@@ -125,6 +127,7 @@ class BrainScoreStoryStepResultOut(BaseModel):
 
 
 class BrainScoreStoryResultOut(BaseModel):
+    mode: Literal["live", "record", "replay"]
     checks_ok: int
     checks_total: int
     not_checked: int
@@ -249,6 +252,7 @@ def start_run(
             budget_usd=budget,
             idempotency_key=body.idempotency_key,
             persona_ids=body.persona_ids,
+            story_mode=body.story_mode,
         )
     )
     response.status_code = status

@@ -623,10 +623,17 @@ def _echo_run(detail: dict, as_json: bool) -> int:
     return code
 
 
+_STORY_MODES = {
+    "live": "live",
+    "record": "live, recorded for later runs",
+    "replay": "replayed from its recording, no model calls",
+}
+
+
 def _story_result_lines(story: dict | None) -> list[str]:
     if not story:
         return []
-    line = f"Story: {story['checks_ok']} of {story['checks_total']} checks right"
+    line = f"Story ({_STORY_MODES.get(str(story.get('mode') or 'live'), 'live')}): {story['checks_ok']} of {story['checks_total']} checks right"
     if story.get("first_failed_step"):
         line += f", first failed step: {_plain(story['first_failed_step'])}"
     if story.get("not_checked"):
@@ -692,6 +699,14 @@ def run_set(
         help="Stop the run at this cost in USD, 0.01 to 10000 (default: the server's default budget)",
     ),
     yes: bool = typer.Option(False, "--yes", help="Start the run; without it only the estimate is shown"),
+    story: str | None = typer.Option(
+        None,
+        "--story",
+        metavar="live|record",
+        help="live: play the set's story with the model even when it has a recording; "
+        "record: play it live and keep its model answers for later runs (default: replay a recording if one "
+        "matches the story, else live)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Price a run of a set, or with --yes start it and wait for its result.
@@ -706,6 +721,8 @@ def run_set(
     (incomplete, stopped or cancelled) or a request was refused or failed. Exit 2 is also the code of a usage
     error.
     """
+    if story not in (None, "live", "record"):
+        raise typer.BadParameter("Choose live or record.", param_hint="--story")
     set_id = _resolve_set(set_ref)
     body: dict[str, Any] = {}
     if persona:
@@ -713,6 +730,8 @@ def run_set(
         body["persona_ids"] = [_match_persona(ref, personas) for ref in persona]
     if budget is not None:
         body["budget_usd"] = budget
+    if story is not None:
+        body["story_mode"] = story
     url = f"{_BASE}/sets/{encode_segment(set_id)}/runs"
     if not yes:
         plan = _ok(api_post(url, json=body))
@@ -727,8 +746,8 @@ def run_set(
             typer.echo(line)
         if plan.get("story"):
             typer.echo(
-                f"It first plays the set's story: {plan['story']['chats']} chats, "
-                f"estimated {_usd(plan['story']['estimate_usd'])} of the total."
+                f"It first plays the set's story ({_STORY_MODES[plan['story']['mode']]}): "
+                f"{plan['story']['chats']} chats, estimated {_usd(plan['story']['estimate_usd'])} of the total."
             )
         typer.echo("Run it with --yes")
         typer.echo("source: server")
@@ -1030,6 +1049,29 @@ def set_story(
     for line in _story_lines(story):
         typer.echo(line)
     typer.echo("source: server")
+
+
+@story_app.command("record")
+@_refusals_exit_two
+def record_story(
+    set_ref: str = typer.Argument(..., metavar="SET", help="Set id or exact title"),
+    budget: float | None = typer.Option(
+        None,
+        "--budget",
+        parser=FiniteFloat(minimum=0.01, maximum=10000),
+        metavar="USD",
+        help="Stop the run at this cost in USD, 0.01 to 10000 (default: the server's default budget)",
+    ),
+    yes: bool = typer.Option(False, "--yes", help="Start the run; without it only the estimate is shown"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Run a set with its story played live and keep the model's answers.
+
+    Later runs replay the recording instead of calling the model, so the story costs nothing and comes out the
+    same, until the story changes or a call asks something the recording does not have. Record again after the
+    Brain's prompts or models change. Same output and exit codes as `agnes brain-score run`.
+    """
+    run_set(set_ref, persona=[], budget=budget, yes=yes, story="record", as_json=as_json)
 
 
 @story_app.command("remove")
