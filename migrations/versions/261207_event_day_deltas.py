@@ -22,6 +22,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _EVENT_DAY = "CAST((occurred_at AT TIME ZONE 'UTC') AS DATE)"
+_USAGE_DAYS_LOCK = 0x75646179
 
 
 def _signed(source: str, sign: str) -> str:
@@ -109,7 +110,12 @@ def _skills_table(name: str) -> None:
     )
 
 
+def _wait_for_usage_days_writers() -> None:
+    op.execute(f"SELECT pg_advisory_xact_lock(CAST({_USAGE_DAYS_LOCK} AS bigint))")
+
+
 def upgrade() -> None:
+    _wait_for_usage_days_writers()
     _people_table("usage_event_counts")
     _skills_table("usage_skill_event_counts")
     op.create_table(
@@ -132,6 +138,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    _wait_for_usage_days_writers()
     _people_table("usage_event_days")
     _skills_table("usage_event_skill_days")
     for name, body in _MARK_FUNCTIONS.items():
