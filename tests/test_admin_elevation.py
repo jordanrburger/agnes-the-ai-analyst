@@ -420,7 +420,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/query.py": 1,
     "app/api/recipes.py": 2,
     "app/api/semantic_model_builder.py": 1,
-    "app/api/semantic_models.py": 3,
+    "app/api/semantic_models.py": 2,
     "app/api/sharing.py": 5,
     "app/api/stack.py": 1,
     "app/api/store.py": 14,
