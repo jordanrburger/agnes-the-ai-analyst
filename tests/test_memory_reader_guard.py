@@ -29,6 +29,8 @@ WRITES = {
     "add_cosign",
     "add_evidence",
     "add_revision",
+    "retarget",
+    "shadows_for_run",
     "adopt_for_item",
     "agent_routing_lock",
     "approve",

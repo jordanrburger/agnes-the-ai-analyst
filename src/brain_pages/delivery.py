@@ -106,12 +106,23 @@ def _page_from(
     )
 
 
+def _replaced_in_run() -> frozenset[str]:
+    from src.brain_testing.context import current_test_run
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_items_repo
+
+    if current_test_run() is None:
+        return frozenset()
+    return memory_items_repo().shadowed_ids(reader=MemoryReader.organisation())
+
+
 def _dismissed_for(subject: Any) -> frozenset[str]:
     from src.corporate_memory.delivery import audience_for, autopilot_on
 
+    replaced = _replaced_in_run()
     if not autopilot_on():
-        return frozenset()
-    return audience_for(subject).dismissed
+        return replaced
+    return audience_for(subject).dismissed | replaced
 
 
 def readable_pages(subject: Any) -> list[Page]:
