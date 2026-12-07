@@ -133,18 +133,23 @@ jobs:
           run_id="${url##*/}"
           [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::could not read which CI run the dispatch started (${url:-no output})"; exit 1; }
           echo "CI on the cut commit: $url" >> "$GITHUB_STEP_SUMMARY"
-          status=""
-          for _ in $(seq 24); do
-            status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .status 2>/dev/null)" && [ -n "$status" ] && break
-            status=""
+          deadline=$((SECONDS + 120))
+          until state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.status) \(.conclusion) \(.head_sha)"' 2>"$RUNNER_TEMP/run-poll.err")"; do
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible two minutes after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
             sleep 5
           done
-          [ -n "$status" ] || { echo "::error::run $run_id did not become visible within two minutes: $url"; exit 1; }
+          read -r status conclusion head <<<"$state"
+          failures=0
           while [ "$status" != completed ]; do
             sleep 30
-            status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .status 2>/dev/null)" || status=unreadable
+            if state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.status) \(.conclusion) \(.head_sha)"' 2>"$RUNNER_TEMP/run-poll.err")"; then
+              failures=0
+              read -r status conclusion head <<<"$state"
+            else
+              failures=$((failures + 1))
+              [ "$failures" -lt 20 ] || { echo "::error::could not read run $run_id for ten minutes ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
+            fi
           done
-          read -r conclusion head < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.conclusion) \(.head_sha)"')
           [ "$head" = "$CUT" ] || { echo "::error::CI run $run_id tested $head, not the cut commit $CUT"; exit 1; }
           [ "$conclusion" = success ] || { echo "::error::CI on the cut commit ended $conclusion: $url; nothing is tagged"; exit 1; }
 
@@ -170,18 +175,23 @@ jobs:
           run_id="${url##*/}"
           [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::could not read which tag-release run the dispatch started (${url:-no output}); the release branch exists, so dispatch tag-release.yml with tag=v${VERSION} target=$CUT by hand"; exit 1; }
           echo "tag-release: $url" >> "$GITHUB_STEP_SUMMARY"
-          status=""
-          for _ in $(seq 24); do
-            status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .status 2>/dev/null)" && [ -n "$status" ] && break
-            status=""
+          deadline=$((SECONDS + 120))
+          until state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.status) \(.conclusion)"' 2>"$RUNNER_TEMP/run-poll.err")"; do
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible two minutes after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
             sleep 5
           done
-          [ -n "$status" ] || { echo "::error::run $run_id did not become visible within two minutes: $url"; exit 1; }
+          read -r status conclusion <<<"$state"
+          failures=0
           while [ "$status" != completed ]; do
             sleep 30
-            status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .status 2>/dev/null)" || status=unreadable
+            if state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.status) \(.conclusion)"' 2>"$RUNNER_TEMP/run-poll.err")"; then
+              failures=0
+              read -r status conclusion <<<"$state"
+            else
+              failures=$((failures + 1))
+              [ "$failures" -lt 20 ] || { echo "::error::could not read run $run_id for ten minutes ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
+            fi
           done
-          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .conclusion)"
           [ "$conclusion" = success ] || { echo "::error::tag-release ended $conclusion: $url; repair it as docs/RELEASING.md describes, then open the back-merge by hand"; exit 1; }
 
       - name: Open the back-merge to main
