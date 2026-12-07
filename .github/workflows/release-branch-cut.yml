@@ -139,15 +139,14 @@ jobs:
             sleep 5
           done
           read -r status conclusion head <<<"$state"
-          failures=0
+          last_read=$SECONDS
           while [ "$status" != completed ]; do
             sleep 30
             if state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.status) \(.conclusion) \(.head_sha)"' 2>"$RUNNER_TEMP/run-poll.err")"; then
-              failures=0
+              last_read=$SECONDS
               read -r status conclusion head <<<"$state"
             else
-              failures=$((failures + 1))
-              [ "$failures" -lt 20 ] || { echo "::error::could not read run $run_id for ten minutes ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
+              [ $((SECONDS - last_read)) -lt 600 ] || { echo "::error::could not read run $run_id for ten minutes ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
             fi
           done
           [ "$head" = "$CUT" ] || { echo "::error::CI run $run_id tested $head, not the cut commit $CUT"; exit 1; }
@@ -181,15 +180,14 @@ jobs:
             sleep 5
           done
           read -r status conclusion <<<"$state"
-          failures=0
+          last_read=$SECONDS
           while [ "$status" != completed ]; do
             sleep 30
             if state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.status) \(.conclusion)"' 2>"$RUNNER_TEMP/run-poll.err")"; then
-              failures=0
+              last_read=$SECONDS
               read -r status conclusion <<<"$state"
             else
-              failures=$((failures + 1))
-              [ "$failures" -lt 20 ] || { echo "::error::could not read run $run_id for ten minutes ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
+              [ $((SECONDS - last_read)) -lt 600 ] || { echo "::error::could not read run $run_id for ten minutes ($(cat "$RUNNER_TEMP/run-poll.err")): $url; check that run before dispatching again"; exit 1; }
             fi
           done
           [ "$conclusion" = success ] || { echo "::error::tag-release ended $conclusion: $url; repair it as docs/RELEASING.md describes, then open the back-merge by hand"; exit 1; }
