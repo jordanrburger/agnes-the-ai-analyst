@@ -629,13 +629,17 @@ class WorkdirManager:
             return True
         if self._template_override_active() or self._render_workspace_prompt is None:
             return False
-        return self._read_roster_stamp(user_email) != self._roster_fingerprint(user_email)
+        return self._read_roster_stamp(user_email) != self._prompt_fingerprint(user_email)
 
     @staticmethod
-    def _roster_fingerprint(user_email: str) -> str:
-        from app.chat.agent_profile import agent_roster_fingerprint
+    def _prompt_fingerprint(user_email: str) -> str:
+        import hashlib
 
-        return agent_roster_fingerprint(user_email)
+        from app.chat.agent_profile import agent_roster_fingerprint
+        from app.instance_config import get_instance_brand_short
+
+        stamp = f"{get_instance_brand_short()}\n{agent_roster_fingerprint(user_email)}"
+        return hashlib.sha256(stamp.encode("utf-8")).hexdigest()
 
     def _roster_stamp_path(self, user_email: str) -> Path:
         return self.user_workspace(user_email) / ".claude" / "agent-roster"
@@ -811,7 +815,7 @@ class WorkdirManager:
     def _record_workdir_init(self, user_email: str, template_sha: str | None) -> None:
         stamp = self._roster_stamp_path(user_email)
         stamp.parent.mkdir(parents=True, exist_ok=True)
-        stamp.write_text(self._roster_fingerprint(user_email), encoding="utf-8")
+        stamp.write_text(self._prompt_fingerprint(user_email), encoding="utf-8")
         self._repo.upsert_workdir(
             user_email=user_email,
             marketplace_sha=self._current_marketplace_sha(),
