@@ -137,3 +137,61 @@ def test_a_copied_passage_link_carries_context_only_when_the_text_repeats():
     built = run_passage("P.withPassage('', P.linkSelector(text, 0, 7, ''))", text=spaced)
     spec = run_passage("P.split(hash).spec", hash=built)
     assert run_passage("P.locate(text, spec)", text=spaced, spec=spec) == {"start": 0, "end": 7, "tied": False}
+
+
+def test_a_long_passage_link_carries_its_first_and_last_words_and_lands_on_the_whole_selection():
+    para = (
+        "Our plans start at ten dollars a month, and every plan is billed each month. They include unlimited "
+        "readers, comments and version history for every artifact you publish, billed each month."
+    )
+    text = "Intro\n  PRICING\n   " + para.replace(" and every", "\n      and every") + "\n  Other text. End."
+    start = text.index("Our plans")
+    end = text.index("publish, billed each month.") + len("publish, billed each month.")
+    built = run_passage("P.withPassage('#cenik', P.linkSelector(text, start, end))", text=text, start=start, end=end)
+    assert built.startswith("#cenik&agnes-passage=~Our%20plans%20start") and len(built) < 110, built
+    assert "~publish%2C%20billed%20each%20month.~~" in built, built
+    spec = run_passage("P.split(hash).spec", hash=built)
+    assert run_passage("P.locate(text, spec)", text=text, spec=spec) == {"start": start, "end": end, "tied": False}
+    changed = text.replace("ten dollars", "nine dollars")
+    assert run_passage("P.locate(text, spec)", text=changed, spec=spec) is None
+
+    twice = text + " Again: " + para + " Done."
+    second = twice.rindex("Our plans")
+    built = run_passage(
+        "P.withPassage('', P.linkSelector(text, start, end))", text=twice, start=second, end=second + len(para)
+    )
+    spec = run_passage("P.split(hash).spec", hash=built)
+    assert run_passage("P.locate(text, spec)", text=twice, spec=spec) == {
+        "start": second,
+        "end": second + len(para),
+        "tied": False,
+    }
+
+    huge = "Start " + "word " * 3000 + "finish here."
+    built = run_passage("P.withPassage('', P.linkSelector(text, 0, text.length))", text=huge)
+    assert len(built) < 80, built
+    spec = run_passage("P.split(hash).spec", hash=built)
+    assert run_passage("P.locate(text, spec)", text=huge, spec=spec)["end"] == len(huge)
+
+    brace = '{"exact":"x"} ' + "lead words " * 12 + "closing line."
+    built = run_passage("P.withPassage('', P.linkSelector(text, 0, text.length))", text=brace)
+    assert not built.startswith("#agnes-passage=%7B"), built
+    spec = run_passage("P.split(hash).spec", hash=built)
+    assert run_passage("P.locate(text, spec)", text=brace, spec=spec)["end"] == len(brace)
+
+    words = " ".join(f"identifier_number_{i:04d}" for i in range(16))
+    shared = "Head. " + words + " first ending here now. " + words + " second ending there now."
+    second = shared.rindex("identifier_number_0000")
+    built = run_passage("P.withPassage('', P.linkSelector(text, start, text.length))", text=shared, start=second)
+    spec = run_passage("P.split(hash).spec", hash=built)
+    assert run_passage("P.locate(text, spec)", text=shared, spec=spec) == {
+        "start": second,
+        "end": len(shared),
+        "tied": False,
+    }
+
+    lone = "Start. " + "plain words go here and there " * 15 + "bad \ud800 tail end."
+    assert run_passage("P.linkSelector(text, 7, text.length, '') !== null", text=lone)
+
+    for broken in ("a~b", "a~b~c~d", "~a~b~~1", "~a~b~~ZZ.1", "~%20~b~~1.1", "~a~b~~1.12345678"):
+        assert run_passage("P.split(hash).spec", hash="#agnes-passage=" + broken) is None, broken
