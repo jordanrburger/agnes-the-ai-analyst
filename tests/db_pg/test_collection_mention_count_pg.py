@@ -70,10 +70,11 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
         assert response.status_code == 200, response.text
         return response.json()["mentions"]
 
-    (state / "instance.yaml").write_text("features:\n  collections_mention_count: false\n", encoding="utf-8")
     assert search("analyst_token", "outage") == {"status": "unavailable", "reason": "switched_off"}
 
-    (state / "instance.yaml").write_text("features:\n  ontology_query_map: true\n", encoding="utf-8")
+    (state / "instance.yaml").write_text(
+        "features:\n  collections_mention_count: true\n  ontology_query_map: true\n", encoding="utf-8"
+    )
     ontology = {
         "semantic_model": [
             {
