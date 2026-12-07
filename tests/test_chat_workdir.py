@@ -1242,7 +1242,7 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
         lambda: SimpleNamespace(subscribed_set=lambda uid: {("fixture", "allowed"), ("fixture", "excluded")}),
     )
     monkeypatch.setattr(marketplace_filter, "required_plugin_keys", lambda *args: set())
-    monkeypatch.setattr(marketplace_filter, "served_store_installs", lambda *args: [])
+    monkeypatch.setattr(marketplace_filter, "served_store_installs", lambda *args, materialize_required=True: [])
     monkeypatch.setattr(marketplace_filter, "get_store_dir", lambda: tmp_path / "store")
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: users.get_by_id("scope-owner"))
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
