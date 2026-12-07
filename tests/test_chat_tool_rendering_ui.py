@@ -137,7 +137,7 @@ def test_the_sandbox_system_prompt_carries_the_next_actions_contract():
         "the contract and the restored transcript must COMPOSE — an earlier shape "
         "had the restore branch own the append slot, so one silently replaced the other"
     )
-    assert "append_parts = [_NEXT_ACTIONS_CONTRACT, _DENIAL_PROMPT]" in src
+    assert "append_parts = [_NEXT_ACTIONS_CONTRACT, branded(_DENIAL_PROMPT)]" in src
     # A sandbox image older than the wheel's SDK pin has no `system_prompt`
     # field; passing it is a TypeError that kills every turn. Before this
     # change the append slot was reached only by the rare restore path, so

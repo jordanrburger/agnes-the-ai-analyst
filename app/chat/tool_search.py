@@ -192,7 +192,7 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
     ToolGroup(
         id="documentation",
         sentence=(
-            "For the Agnes product documentation and its REST API reference there are dedicated tools: "
+            "For the {brand} product documentation and its REST API reference there are dedicated tools: "
             "find them with tool search."
         ),
         prefixes=("documentation_",),
@@ -263,6 +263,7 @@ def always_loaded_base_names() -> frozenset[str]:
 
 def tool_lookup_rails(*, admin_visible: bool = False) -> str:
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
+    from app.instance_config import with_brand
 
     try:
         hidden = set(feature_hidden_tool_names())
@@ -276,7 +277,7 @@ def tool_lookup_rails(*, admin_visible: bool = False) -> str:
         group = tool_group_of(name)
         if group is not None and name not in hidden:
             seen.add(group)
-    sentences = [group.sentence for group in TOOL_GROUPS if group.id in seen and group.sentence]
+    sentences = [with_brand(group.sentence) for group in TOOL_GROUPS if group.id in seen and group.sentence]
     if not sentences:
         return ""
     return "\n\n## Tools you can look up\n\n" + "\n".join(f"- {sentence}" for sentence in sentences) + "\n"

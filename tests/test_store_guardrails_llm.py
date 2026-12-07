@@ -8,6 +8,8 @@ time, not here.
 
 from __future__ import annotations
 
+from app.instance_config import with_brand
+
 import shutil
 import tempfile
 from pathlib import Path
@@ -648,7 +650,7 @@ class TestReviewBundleErrorTransport:
                 model="claude-haiku-4-5-20251001",
             )
             call = inst.extract_json.call_args
-            assert call.kwargs.get("system") == SYSTEM_PROMPT, (
+            assert call.kwargs.get("system") == with_brand(SYSTEM_PROMPT), (
                 "SYSTEM_PROMPT must be passed via system= so it lands in the SDK's system role — not in user content"
             )
             user_payload = call.kwargs.get("prompt") or ""

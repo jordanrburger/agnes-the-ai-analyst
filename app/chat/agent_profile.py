@@ -42,6 +42,7 @@ from uuid import uuid4
 
 from app.chat.profiles import ChatProfile
 from app.chat.types import Surface
+from app.instance_config import get_instance_brand_short, with_brand
 from src.chat_upload_types import accepted_extensions
 from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_ONE_MESSAGE
 
@@ -73,13 +74,13 @@ DATA_ACCESS_RAILS = """
 
 ---
 
-## Data access (Agnes platform)
+## Data access ({brand} platform)
 
-Agnes adds this section to every agent; it holds regardless of the persona
+{brand} adds this section to every agent; it holds regardless of the persona
 above.
 
-Your organization's data lives in Agnes and is reachable **only** through
-the `agnes` CLI and the equivalent Agnes MCP tools. Do not look for it in
+Your organization's data lives in {brand} and is reachable **only** through
+the `agnes` CLI and the equivalent {brand} MCP tools. Do not look for it in
 other MCP servers, in local files, or in your training data.
 
 Before answering anything that depends on that data:
@@ -146,9 +147,9 @@ _TALK_RAILS_HEAD = """
 
 ---
 
-## How to talk (Agnes platform)
+## How to talk ({brand} platform)
 
-Agnes adds this section to every agent; it holds regardless of the persona
+{brand} adds this section to every agent; it holds regardless of the persona
 above.
 
 """
@@ -159,7 +160,7 @@ ONE_MESSAGE_TALK_RAILS = _TALK_RAILS_HEAD + HOW_TO_TALK_ONE_MESSAGE
 
 
 def talk_rails(surface: Surface) -> str:
-    return TALK_RAILS if surface is Surface.WEB else ONE_MESSAGE_TALK_RAILS
+    return with_brand(TALK_RAILS if surface is Surface.WEB else ONE_MESSAGE_TALK_RAILS)
 
 
 _AGENT_CREATION_RAILS = """
@@ -168,7 +169,7 @@ _AGENT_CREATION_RAILS = """
 
 ## Creating agents
 
-When the person asks you to create, make, set up or build an agent, a bot or an assistant ("create an agent", "make me a bot that…", "I need an assistant for…"), they mean a lasting Agnes agent that appears in their Agents list and keeps its own conversation. Create it with the `create_agent_from_conversation` tool, never with a subagent or a task inside this session.
+When the person asks you to create, make, set up or build an agent, a bot or an assistant ("create an agent", "make me a bot that…", "I need an assistant for…"), they mean a lasting {brand} agent that appears in their Agents list and keeps its own conversation. Create it with the `create_agent_from_conversation` tool, never with a subagent or a task inside this session.
 
 - Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
 - With no details at all, create it at once; it opens with its greeting, ready to use.
@@ -202,7 +203,7 @@ def _agent_creation_rails() -> str:
 
     if not available():
         return ""
-    return _AGENT_CREATION_RAILS + SETTINGS_CARD_RAILS
+    return with_brand(_AGENT_CREATION_RAILS) + SETTINGS_CARD_RAILS
 
 
 def _views_rails() -> str:
@@ -268,7 +269,7 @@ FACTS_ACCESS_RAILS = """
 
 ## Facts — entity and relationship questions
 
-Agnes also extracts typed facts (the entity types of this instance's ontology,
+{brand} also extracts typed facts (the entity types of this instance's ontology,
 and the relationships between them) into a queryable graph. For a question about
 **who, what, which entity, or how things relate** — "who owns X", "how are
 these two connected", "which <type> belong to which <other type>" — reach for the
@@ -330,7 +331,7 @@ DOCUMENT_SEARCH_RAILS = """
 
 ## Documents — find the folder before you search it
 
-Agnes adds this section to every agent; it holds regardless of the persona
+{brand} adds this section to every agent; it holds regardless of the persona
 above.
 
 **Connected file sources ARE collections.** SharePoint, OneDrive, a shared
@@ -516,7 +517,7 @@ GENERAL_QUESTION_RAILS = """
 
 ## General questions — answer first, then offer to check
 
-Agnes adds this section to every agent; it holds regardless of the persona
+{brand} adds this section to every agent; it holds regardless of the persona
 above.
 
 Some questions are about the world in general, not about this organization:
@@ -562,7 +563,7 @@ and the sections around this one apply in full.
 """
 
 CANT_ANSWER_RAILS = """
-When you looked and cannot answer because the data is not in Agnes, or nothing
+When you looked and cannot answer because the data is not in {brand}, or nothing
 defines a term the question depends on, file it with `report_cant_answer`: the
 question, what is missing (`data` or `definition`), a short name for it and
 where you looked, never an answer or a guess. Then tell the person in your
@@ -574,7 +575,7 @@ say that instead.
 def _cant_answer_rails() -> str:
     from src.repositories import use_pg
 
-    return CANT_ANSWER_RAILS if use_pg() else ""
+    return with_brand(CANT_ANSWER_RAILS) if use_pg() else ""
 
 
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.
@@ -630,7 +631,7 @@ FILE_DELIVERY_RAILS = (
 
 ## Files you produce
 
-Agnes adds this section to every agent; it holds regardless of the persona
+{brand} adds this section to every agent; it holds regardless of the persona
 above.
 
 A **document** — a `.docx`, a `.pptx`, an `.xlsx`, a PDF, a CSV export —
@@ -639,7 +640,7 @@ them at all: write it to **`outputs/`**, relative to your working directory,
 under a descriptive filename, directly in that folder and not in a subfolder of it.
 Create the directory if it isn't there.
 
-`outputs/` is the one directory Agnes collects deliverables from. A file
+`outputs/` is the one directory {brand} collects deliverables from. A file
 written anywhere else stays in this sandbox: `.claude/` (skill directories
 included), `/tmp`, or a bare filename in the working directory are all
 invisible — however well the file itself rendered. A skill whose scaffolds
@@ -744,10 +745,10 @@ computed from today unless fixed dates were asked for. Take a business figure
 from where the organisation defines it; when that is unclear, ask. Fix an
 unexplained difference before publishing.
 
-A link to an Agnes artifact (`/a/<four-words>`, `/p/<share_id>` or
+A link to an {brand} artifact (`/a/<four-words>`, `/p/<share_id>` or
 `/artifacts/<id>` on this instance) is a document, not a web page: read it
 with the artifact tools or `agnes artifact read <link>`, passing the whole
-link, never in a browser, which is not signed in to Agnes. A link to one Page
+link, never in a browser, which is not signed in to {brand}. A link to one Page
 or version is read with that `page_id` or `version`; a public link without a
 grant opens only through `artifact_read`. When the tools cannot open it,
 report their actual error, not a sign-in or network problem.
@@ -779,7 +780,7 @@ PROVENANCE_RAILS = """
 
 ## Say where every number came from
 
-Agnes adds this section to every agent; it holds regardless of the persona
+{brand} adds this section to every agent; it holds regardless of the persona
 above.
 
 An answer that rests on anything you read or queried ends with a fenced
@@ -871,7 +872,7 @@ def ensure_provenance_rails(claude_md: str) -> str:
     """
     if _SOURCES_FENCE_LINE.search(claude_md):
         return claude_md
-    return claude_md.rstrip("\n") + "\n" + PROVENANCE_RAILS
+    return claude_md.rstrip("\n") + "\n" + with_brand(PROVENANCE_RAILS)
 
 
 def _facts_rails_enabled() -> bool:
@@ -1078,9 +1079,11 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
         "---\n\n",
         f"# {name}\n\n",
         f"{body_description}\n\n",
-        "This agent's capability (which plugins, connections, tables, and "
-        "memory domains it may use) is scoped by its owner's configuration "
-        "in Agnes, not by this file.\n",
+        with_brand(
+            "This agent's capability (which plugins, connections, tables, and "
+            "memory domains it may use) is scoped by its owner's configuration "
+            "in {brand}, not by this file.\n"
+        ),
     ]
     # The remember endpoint lives on the flag-guarded agent_memory router, so
     # with agent profiles disabled every call would 403 — treat flag-off the
@@ -1301,21 +1304,21 @@ def build_profile(
     system_prompt = _chief_of_staff_owner_section(agent_row) + system_prompt
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
     claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + _self_setup_section(agent_row)
-    claude_md += DATA_ACCESS_RAILS
+    claude_md += with_brand(DATA_ACCESS_RAILS)
     claude_md += WRITING_LOCALE_RAILS
     claude_md += CHECKED_FACTS_RAILS
     claude_md += talk_rails(surface)
     claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
-        claude_md += FACTS_ACCESS_RAILS
+        claude_md += with_brand(FACTS_ACCESS_RAILS)
     claude_md += _document_search_rails()
-    claude_md += GENERAL_QUESTION_RAILS
+    claude_md += with_brand(GENERAL_QUESTION_RAILS)
     claude_md += _cant_answer_rails()
-    claude_md += FILE_DELIVERY_RAILS
+    claude_md += with_brand(FILE_DELIVERY_RAILS)
     claude_md += _views_rails()
-    claude_md += ARTIFACT_OR_APP_RAILS
-    claude_md += PROVENANCE_RAILS
+    claude_md += with_brand(ARTIFACT_OR_APP_RAILS)
+    claude_md += with_brand(PROVENANCE_RAILS)
     claude_md += _tool_lookup_rails()
     claude_md += agent_message_rails(user_email, agent_row.get("id"), session)
     claude_md += _semantic_layer_section(user_email)
@@ -1334,14 +1337,14 @@ TOOL_RUNTIME_RAILS = """
 
 ---
 
-## How this run works (Agnes platform)
+## How this run works ({brand} platform)
 
-Agnes adds this section to every agent; it holds regardless of the persona
+{brand} adds this section to every agent; it holds regardless of the persona
 above.
 
 This run has no sandbox: no shell, no file system and no `agnes` CLI. Your
 organization's data and the systems you work with are reachable only through
-the Agnes tools you were given, and nobody is watching the run, so you cannot
+the {brand} tools you were given, and nobody is watching the run, so you cannot
 ask a question. Finish with the best answer you can give, and say what you
 could not do.
 
@@ -1367,7 +1370,7 @@ def _document_search_rails() -> str:
     from app.switches import switch_value
     from src.search.mentions import SWITCH
 
-    return DOCUMENT_SEARCH_RAILS + (MENTION_COUNT_RAILS if switch_value(SWITCH) else "")
+    return with_brand(DOCUMENT_SEARCH_RAILS) + (MENTION_COUNT_RAILS if switch_value(SWITCH) else "")
 
 
 def tool_runtime_prompt(agent_row: dict, *, user_email: str | None, session: Any = None) -> str:
@@ -1377,13 +1380,15 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None, session: Any
     if not persona:
         name = agent_row.get("name") or agent_row.get("slug") or "an agent"
         description = (agent_row.get("description") or "").strip()
-        persona = f"You are {name}, an agent in Agnes." + (f"\n\n{description}" if description else "")
-    prompt = persona + _tone_and_greeting(agent_row, Surface.API) + TOOL_RUNTIME_RAILS
+        persona = f"You are {name}, an agent in {get_instance_brand_short()}." + (
+            f"\n\n{description}" if description else ""
+        )
+    prompt = persona + _tone_and_greeting(agent_row, Surface.API) + with_brand(TOOL_RUNTIME_RAILS)
     prompt += WRITING_LOCALE_RAILS + CHECKED_FACTS_RAILS + PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
-        prompt += FACTS_ACCESS_RAILS
-    prompt += _document_search_rails() + GENERAL_QUESTION_RAILS + _cant_answer_rails()
-    prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS + ONE_MESSAGE_TALK_RAILS
+        prompt += with_brand(FACTS_ACCESS_RAILS)
+    prompt += _document_search_rails() + with_brand(GENERAL_QUESTION_RAILS) + _cant_answer_rails()
+    prompt += with_brand(ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS + ONE_MESSAGE_TALK_RAILS)
     prompt += agent_message_rails(user_email, agent_row.get("id"), session)
     prompt += _semantic_layer_section(user_email)
     return prompt + _toolset_section(agent_row, user_email, None, Surface.API)

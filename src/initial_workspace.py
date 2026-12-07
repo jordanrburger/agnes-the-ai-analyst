@@ -1078,7 +1078,8 @@ def write_sentinel(
         f"server_url: {server_url}\n"
         f"override: {'true' if override else 'false'}\n"
         f"template_source: {template_source or ''}\n"
-        f"template_sha: {template_sha or ''}\n",
+        f"template_sha: {template_sha or ''}\n"
+        f"brand: {sentinel_brand()}\n",
         encoding="utf-8",
     )
 
@@ -1119,6 +1120,20 @@ def read_sentinel_server_url(workspace: Path) -> str | None:
     carries no ``server_url`` line (sentinels written before the key existed).
     Same whitespace-tolerant line parsing as :func:`is_override_workspace`.
     """
+    return read_sentinel_value(workspace, "server_url")
+
+
+def sentinel_brand() -> str:
+    from app.instance_config import get_instance_brand_short
+
+    return " ".join(get_instance_brand_short().split())
+
+
+def read_sentinel_brand(workspace: Path) -> str | None:
+    return read_sentinel_value(workspace, "brand")
+
+
+def read_sentinel_value(workspace: Path, name: str) -> str | None:
     sentinel = workspace / ".claude" / "init-complete"
     if not sentinel.exists():
         return None
@@ -1131,7 +1146,7 @@ def read_sentinel_server_url(workspace: Path) -> str | None:
         if not stripped or stripped.startswith("#") or ":" not in stripped:
             continue
         key, _, value = stripped.partition(":")
-        if key.strip().lower() == "server_url":
+        if key.strip().lower() == name:
             return value.strip()
     return None
 
@@ -1408,6 +1423,27 @@ def _brand_frontmatter(text: str, brand: str) -> str:
         return _fill_brand(text, brand)
     lines = "\n".join(_brand_frontmatter_line(line, brand) for line in header[1].split("\n"))
     return f"---\n{lines}---\n{_fill_brand(text[header.end() :], brand)}"
+
+
+def _with_brand_frontmatter_line(line: str) -> str:
+    from app.instance_config import BRAND_PLACEHOLDER, with_brand
+
+    field = FRONTMATTER_FIELD.match(line)
+    if field is None or BRAND_PLACEHOLDER not in line:
+        return with_brand(line)
+    value = with_brand(field["value"])
+    shown = value if _reads_back_as(value) else json.dumps(value, ensure_ascii=False)
+    return f"{field['key']}: {shown}"
+
+
+def with_brand_skill(text: str) -> str:
+    from app.instance_config import with_brand
+
+    header = FRONTMATTER.match(text)
+    if header is None:
+        return with_brand(text)
+    lines = "\n".join(_with_brand_frontmatter_line(line) for line in header[1].split("\n"))
+    return f"---\n{lines}---\n{with_brand(text[header.end() :])}"
 
 
 def brand_template_text(text: str, brand: str) -> str:

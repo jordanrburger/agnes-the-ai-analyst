@@ -24,7 +24,9 @@ from src.initial_workspace import (
     copy_branded_file,
     initialize_default_workspace,
     initialize_workspace_from_template,
+    read_sentinel_brand,
     read_sentinel_server_url,
+    sentinel_brand,
 )
 from src.memory_rules import AGENT_NOTES_FILENAME
 
@@ -626,6 +628,8 @@ class WorkdirManager:
         # destructive (the init path only overwrites template-owned files), but
         # a malformed env var should not cost a full template copy per session.
         if read_sentinel_server_url(self.user_workspace(user_email)) != self._server_url.strip():
+            return True
+        if read_sentinel_brand(self.user_workspace(user_email)) != sentinel_brand():
             return True
         if self._template_override_active() or self._render_workspace_prompt is None:
             return False

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.instance_config import get_instance_brand_short
 import asyncio
 import heapq
 import logging
@@ -40,7 +41,6 @@ DURABLE_TTL_S = 30 * 24 * 60 * 60
 TOMBSTONE_TTL_S = FALLBACK_TTL_S
 CLOSED_CAP = 65536
 HEAP_SLACK = 64
-DEFAULT_NAME = "Agnes"
 _ASKS = {APPROVAL: "Needs your approval", QUESTION: "Needs your answer"}
 _RESOLUTIONS = {
     APPROVAL: {
@@ -114,16 +114,16 @@ def _agent_name(user_id: str, chat_id: str) -> tuple[str, str | None]:
         session = chat_session_repo().get_session(chat_id)
     except Exception:
         logger.warning("chat card inbox: session lookup failed for %s", chat_id, exc_info=True)
-        return DEFAULT_NAME, None
+        return get_instance_brand_short(), None
     if session is None:
-        return DEFAULT_NAME, None
+        return get_instance_brand_short(), None
     title = getattr(session, "title", None) or None
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
-        return DEFAULT_NAME, title
+        return get_instance_brand_short(), title
     display = resolve_agent_display(user_id, [agent_id]).get(agent_id)
     if display is None or display.is_default or not display.name:
-        return DEFAULT_NAME, title
+        return get_instance_brand_short(), title
     return display.name, title
 
 

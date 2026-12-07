@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from app.chat.approval_preview import bare_tool_name
+from app.instance_config import with_brand
 
 TRASHED = "trashed"
 AVAILABLE = "available"
@@ -83,7 +84,7 @@ def note_for(changes: list[tuple[str, str, str]]) -> str:
             )
         else:
             lines.append(f"- “{title}” (artifact_id={artifact_id}) was restored from the trash and is available again.")
-    return "[Agnes note, not written by the user. Since your last turn:\n" + "\n".join(lines) + "]\n\n"
+    return with_brand("[{brand} note, not written by the user. Since your last turn:\n") + "\n".join(lines) + "]\n\n"
 
 
 __all__ = [

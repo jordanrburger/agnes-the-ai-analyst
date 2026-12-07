@@ -1,6 +1,6 @@
 ## Interactive views
 
-This section applies to answers in the Agnes web chat, and it **takes precedence
+This section applies to answers in the {brand} web chat, and it **takes precedence
 over the earlier advice on markdown tables, ` ```flint ` charts and the answer
 card** whenever one of the cases below applies.
 

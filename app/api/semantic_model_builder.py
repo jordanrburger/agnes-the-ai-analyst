@@ -63,7 +63,7 @@ from app.api.builder_core import (
 )
 from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
-from app.instance_config import get_studio_enabled
+from app.instance_config import get_studio_enabled, with_brand
 from connectors.bigquery.access import BqAccess, get_bq_access
 
 logger = logging.getLogger(__name__)
@@ -142,7 +142,7 @@ class SemanticModelTurnResponse(BaseModel):
     slots: List[BuilderSlotOut]
 
 
-SYSTEM = """You are the builder inside Agnes, a governed data platform, helping
+SYSTEM = """You are the builder inside {brand}, a governed data platform, helping
 someone author a SEMANTIC MODEL — a document describing which datasets exist,
 what their columns mean, and which metrics are computed from them, so agents
 answer data questions consistently instead of guessing.
@@ -652,7 +652,7 @@ def _llm_turn(
             max_tokens=3000,
             json_schema=schema,
             schema_name="semantic_model_builder_turn",
-            system=SYSTEM,
+            system=with_brand(SYSTEM),
         )
 
 

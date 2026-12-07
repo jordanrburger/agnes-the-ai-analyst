@@ -11,6 +11,7 @@ persona override, generic rails intact.
 """
 
 from __future__ import annotations
+from app.instance_config import with_brand
 
 import json
 import uuid
@@ -51,7 +52,7 @@ def test_build_profile_appends_data_access_rails():
     row = _agent_row(system_prompt="You write poems.")
     profile = agent_profile.build_profile(row, surface=Surface.WEB)
     md = profile.claude_md
-    assert agent_profile.DATA_ACCESS_RAILS in md
+    assert with_brand(agent_profile.DATA_ACCESS_RAILS) in md
     # The discovery chain an agent needs to answer any data question.
     for cmd in ("agnes catalog", "agnes schema", "agnes describe", "agnes query"):
         assert cmd in md
@@ -74,8 +75,8 @@ def test_build_profile_appends_writing_locale_rails(monkeypatch):
     assert "American English" in agent_profile.WRITING_LOCALE_RAILS
     # Additive, never a replacement, and immediately after the data floor —
     # nothing between the persona and the convention it must write in.
-    assert agent_profile.DATA_ACCESS_RAILS in md
-    assert md.index(agent_profile.DATA_ACCESS_RAILS) < md.index(agent_profile.WRITING_LOCALE_RAILS)
+    assert with_brand(agent_profile.DATA_ACCESS_RAILS) in md
+    assert md.index(with_brand(agent_profile.DATA_ACCESS_RAILS)) < md.index(agent_profile.WRITING_LOCALE_RAILS)
 
 
 def test_build_profile_appends_period_bound_rails(monkeypatch):
@@ -262,10 +263,10 @@ def test_build_profile_appends_facts_rails_when_the_switch_is_on(monkeypatch):
     assert "graph_claims" in md
     assert "agnes graph search" in md
     # Additive, not a replacement — the agent still needs the table rails.
-    assert agent_profile.DATA_ACCESS_RAILS in md
+    assert with_brand(agent_profile.DATA_ACCESS_RAILS) in md
     # The facts guidance follows the catalog guidance, so a who/what/
     # relationship question is steered to the more specific tool.
-    assert md.index(agent_profile.DATA_ACCESS_RAILS) < md.index("graph_search")
+    assert md.index(with_brand(agent_profile.DATA_ACCESS_RAILS)) < md.index("graph_search")
 
 
 def test_build_profile_appends_file_delivery_rails(monkeypatch):
@@ -293,7 +294,7 @@ def test_build_profile_appends_file_delivery_rails(monkeypatch):
     assert "do not promise a download button" in md
     assert "do not claim it is already in front of them" in md
     # Additive, never a replacement — the data rails still have to be there.
-    assert agent_profile.DATA_ACCESS_RAILS in md
+    assert with_brand(agent_profile.DATA_ACCESS_RAILS) in md
 
 
 def test_build_profile_file_delivery_rails_name_uploadable_document_types(monkeypatch):
@@ -330,18 +331,18 @@ def test_build_profile_appends_provenance_rails(monkeypatch):
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
     md = agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-    assert agent_profile.PROVENANCE_RAILS in md
+    assert with_brand(agent_profile.PROVENANCE_RAILS) in md
     assert "```sources" in md
     assert "table:" in md and "assumption:" in md
     # The assumption contract, exactly as the parser reads it.
     assert "| origin:" in md and "| why:" in md
     for origin in ASSUMPTION_ORIGINS:
-        assert f"`{origin}`" in agent_profile.PROVENANCE_RAILS, f"the rail does not offer {origin!r}"
+        assert f"`{origin}`" in with_brand(agent_profile.PROVENANCE_RAILS), f"the rail does not offer {origin!r}"
     assert "origin not stated" in md
     # Additive, never a replacement — the data rails still have to be there,
     # and the persona itself comes first.
-    assert agent_profile.DATA_ACCESS_RAILS in md
-    assert md.index("You write poems.") < md.index(agent_profile.PROVENANCE_RAILS)
+    assert with_brand(agent_profile.DATA_ACCESS_RAILS) in md
+    assert md.index("You write poems.") < md.index(with_brand(agent_profile.PROVENANCE_RAILS))
 
 
 def test_build_profile_omits_facts_rails_when_the_switch_is_off(monkeypatch):
@@ -354,7 +355,7 @@ def test_build_profile_omits_facts_rails_when_the_switch_is_off(monkeypatch):
     assert "graph_search" not in md
     assert "Facts —" not in md
     # The catalog guidance is unaffected by the switch.
-    assert agent_profile.DATA_ACCESS_RAILS in md
+    assert with_brand(agent_profile.DATA_ACCESS_RAILS) in md
 
 
 # ---------------------------------------------------------------------------
@@ -777,12 +778,12 @@ def test_build_profile_appends_document_search_rails(monkeypatch):
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
     md = agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-    assert agent_profile.DOCUMENT_SEARCH_RAILS in md
+    assert with_brand(agent_profile.DOCUMENT_SEARCH_RAILS) in md
     # The two behaviours the section exists for.
     assert "path_prefix" in md
     assert "Never offer scope you have not verified" in md
     # Additive, never a replacement.
-    assert agent_profile.DATA_ACCESS_RAILS in md
+    assert with_brand(agent_profile.DATA_ACCESS_RAILS) in md
 
 
 def test_document_search_rails_say_connected_sources_are_collections():
@@ -790,7 +791,7 @@ def test_document_search_rails_say_connected_sources_are_collections():
     not go looking for a mount or a connector CLI — the rails state, before
     the folder recipe, that a connected file source is reachable only
     through its collection and name the tool that says which one."""
-    rails = agent_profile.DOCUMENT_SEARCH_RAILS
+    rails = with_brand(agent_profile.DOCUMENT_SEARCH_RAILS)
     assert "Connected file sources ARE collections" in rails
     assert "SharePoint" in rails
     assert "`collections_list`" in rails
@@ -814,7 +815,7 @@ def test_every_document_guidance_carrier_teaches_the_research_flow():
     from pathlib import Path
 
     carriers = {
-        "rails": agent_profile.DOCUMENT_SEARCH_RAILS,
+        "rails": with_brand(agent_profile.DOCUMENT_SEARCH_RAILS),
         "template": Path("config/claude_md_template.txt").read_text(encoding="utf-8"),
         "workspace": Path("app/initial_workspace_default/CLAUDE.md").read_text(encoding="utf-8"),
     }

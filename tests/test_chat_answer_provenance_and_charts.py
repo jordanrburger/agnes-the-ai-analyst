@@ -32,6 +32,7 @@ Layers, in the house style:
 """
 
 from __future__ import annotations
+from app.instance_config import with_brand
 
 import json
 import re
@@ -375,7 +376,7 @@ def test_the_persona_rail_teaches_the_documentary_case_too():
     from app.chat.agent_profile import PROVENANCE_RAILS
     from app.chat.sources import parse_claims
 
-    rail = _collapse_ws(PROVENANCE_RAILS)
+    rail = _collapse_ws(with_brand(PROVENANCE_RAILS))
     assert "reports a figure ends with" not in rail, (
         "the rail's trigger must not scope the block to answers carrying a figure — "
         "a documentary answer has none, and that is the case #2590 is about"

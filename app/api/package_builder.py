@@ -24,6 +24,7 @@ client's — and the sanitizer checks proposed ids against it.
 
 from __future__ import annotations
 
+from app.instance_config import with_brand
 import asyncio
 import logging
 from typing import Any, Dict, List, Optional
@@ -125,7 +126,7 @@ class PackageTurnRequest(BaseModel):
     draft: Optional[PackageDraft] = None
 
 
-SYSTEM = """You are helping an administrator of Agnes, a governed data platform,
+SYSTEM = """You are helping an administrator of {brand}, a governed data platform,
 put together a DATA PACKAGE.
 
 A data package is the unit governed data reaches analysts through: it bundles
@@ -448,7 +449,7 @@ def _llm_turn(
             max_tokens=2000,
             json_schema=schema,
             schema_name="package_builder_turn",
-            system=SYSTEM,
+            system=with_brand(SYSTEM),
         )
 
 

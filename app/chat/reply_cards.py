@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.instance_config import get_instance_brand_short
 import json
 import math
 import re
@@ -550,7 +551,7 @@ def with_answer_card(
     card: ReplyCard,
     sources: Mapping[str, Any] | None,
     *,
-    chooser: str = "Agnes",
+    chooser: str | None = None,
     web_base: str = "",
     with_metric: bool = True,
 ) -> ReplyCard:
@@ -573,4 +574,4 @@ def with_answer_card(
         head = [Text(markdown=headline)]
         elements = ([Text(markdown=rest)] if rest else []) + elements[1:]
     shown = (metric,) if with_metric else ()
-    return replace(card, elements=(*head, *shown, *elements, Note(text=based_on(answer, chooser))))
+    return replace(card, elements=(*head, *shown, *elements, Note(text=based_on(answer, chooser or get_instance_brand_short()))))
