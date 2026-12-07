@@ -1843,6 +1843,47 @@ def test_restore_context_appended_to_system_prompt(monkeypatch, tmp_path):
     assert "older question" not in sp2.get("append", "")
 
 
+@pytest.mark.parametrize(
+    ("public_url", "expected"),
+    [("https://agnes.example.com", "https://agnes.example.com/settings"), ("", "`/settings`")],
+)
+def test_claude_code_tells_the_agent_to_build_person_links_on_the_public_url_not_the_relay(
+    monkeypatch, public_url, expected
+):
+    import dataclasses
+
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    fields = [
+        (f, object, dataclasses.field(default=None))
+        for f in (
+            "permission_mode",
+            "cwd",
+            "setting_sources",
+            "mcp_servers",
+            "env",
+            "settings",
+            "hooks",
+            "system_prompt",
+        )
+    ]
+    fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
+    mod.ClaudeAgentOptions = dataclasses.make_dataclass("ClaudeAgentOptions", fields)
+    monkeypatch.setattr(runner, "_CONTEXT_RESTORE_PATH", "/nonexistent/agnes-context.md")
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("AGNES_SERVER_BASE", "http://127.0.0.1:8765")
+    monkeypatch.setenv("AGNES_PUBLIC_URL", public_url)
+
+    script = [mod.AssistantMessage(content=[mod.TextBlock(text="ok")]), mod.ResultMessage()]
+    _emitted, client = _run_real_agent_turn(monkeypatch, mod, script, [{"type": "user_msg", "text": "hi"}])
+
+    append = client.options.system_prompt["append"]
+    assert expected in append
+    assert "$AGNES_SERVER_BASE" in append
+    assert "127.0.0.1:8765" not in append
+
+
 def test_mcp_server_startup_warnings_name_every_server_that_did_not_connect():
     """Claude Code reports each configured MCP server's status in the `init`
     system message and otherwise drops a failed server silently — the agent

@@ -289,7 +289,8 @@ _TOOL_OUTPUT_SIGNATURES: dict[str, re.Pattern[str]] = {
     "egress_denied": re.compile(r"is not in the (?:Agnes )?egress allowlist|\Aegress denied: "),
 }
 _MISSING_FILE_RE = re.compile(r"\A(?:<tool_use_error>)?(?:Error calling tool \(Read\): )?File does not exist\b")
-_LINK_HOST_RE = re.compile(r"\bhttps?://([A-Za-z0-9.:\[\]-]+)", re.IGNORECASE)
+_LINK_HOST_RE = re.compile(r"\bhttps?://([A-Za-z0-9.:\[\]-]+)(/[^\s?#)\]>\"'`]*)?", re.IGNORECASE)
+_LOCAL_OAUTH_CALLBACK_RE = re.compile(r"/(?:[\w-]+/)?(?:o?auth2?[_-]?)?(?:callback|redirect)/?", re.IGNORECASE)
 _NO_TOOL_RE = re.compile(
     r"\b(?:"
     r"I (?:don't|do not|don’t) (?:have|see) (?:a|an|any|the) (?:[\w-]+ ){0,3}tools?\b"
@@ -335,9 +336,19 @@ def _link_hosts(text: str) -> set[str]:
             host = urlsplit(f"http://{match.group(1)}").hostname
         except ValueError:
             continue
-        if host:
+        if host and not _local_oauth_callback(host.lower(), match.group(2) or ""):
             hosts.add(host.lower())
     return hosts
+
+
+def _local_oauth_callback(host: str, path: str) -> bool:
+    if host != "localhost":
+        try:
+            if not ipaddress.ip_address(host).is_loopback:
+                return False
+        except ValueError:
+            return False
+    return bool(_LOCAL_OAUTH_CALLBACK_RE.fullmatch(path))
 
 
 def _has_foreign_link(record: ConversationRecord) -> bool:

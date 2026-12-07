@@ -206,6 +206,16 @@ def test_links_on_the_public_host_or_the_internet_are_not_foreign_and_analyst_ru
     assert failure_signatures(_record(messages=messages, public_host="agnes.example.com")) == {}
     local = (Message("user", "where"), Message("assistant", "It runs on http://localhost:3000"))
     assert failure_signatures(_record(source="analyst", messages=local)) == {}
+    callbacks = (
+        Message("user", "how do I log in"),
+        Message(
+            "assistant",
+            "The CLI opens http://localhost:1717/OauthRedirect and http://127.0.0.1:8085/callback?code=x on your machine.",
+        ),
+    )
+    assert failure_signatures(_record(messages=callbacks, public_host="agnes.example.com")) == {}
+    relay = (Message("user", "settings?"), Message("assistant", "Open http://127.0.0.1:41234/agnes-api/settings"))
+    assert failure_signatures(_record(messages=relay, public_host="agnes.example.com")) == {"foreign_link_host": ()}
 
 
 def test_a_no_tool_claim_counts_only_in_a_turn_that_neither_searched_nor_hit_another_code():

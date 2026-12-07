@@ -210,6 +210,23 @@ def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tm
     ]
 
 
+def test_copilot_tells_the_agent_to_build_person_links_on_the_public_url_not_the_relay(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("AGNES_SERVER_BASE", "http://127.0.0.1:8765")
+    monkeypatch.setenv("AGNES_PUBLIC_URL", "https://agnes.example.com")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+
+    system = options["system_message"]["content"]
+    assert "https://agnes.example.com/settings" in system
+    assert "$AGNES_SERVER_BASE" in system
+
+
 @pytest.mark.parametrize("mode", ["normal", "action"])
 def test_copilot_offers_plugin_agents_as_subagents_that_only_narrow_tools(tmp_path, monkeypatch, mode):
     from app.chat.copilot_runtime import _session_options

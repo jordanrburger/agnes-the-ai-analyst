@@ -792,6 +792,32 @@ def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_pa
     assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
 
 
+def test_spawn_runner_env_carries_the_public_url_apart_from_the_rails_address(
+    manager: ChatManager, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("SERVER_URL", "http://app:8000")
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com/")
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    assert captured["env"]["AGNES_SERVER"] == "http://app:8000"
+    assert captured["env"]["AGNES_PUBLIC_URL"] == "https://agnes.example.com"
+
+
 def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
     """Same forwarding for the resume env dict — a rebuilt handle must not
     lose the configured brand either."""

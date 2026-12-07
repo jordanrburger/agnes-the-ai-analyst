@@ -1746,6 +1746,30 @@ _DENIAL_PROMPT = (
     "if it is unclear."
 )
 
+_RELAY_LINKS_PROMPT = (
+    "## Links for the person\n\n"
+    "`$AGNES_SERVER` and `$AGNES_SERVER_BASE` point at a relay inside this sandbox: only commands you run "
+    "yourself can reach them, and the person cannot open them. Never put them, or the 127.0.0.1 address they "
+    "hold, in a link or URL you give the person, whether it is a page of {brand}, a file, a git URL to clone or "
+    "an API URL. "
+)
+
+
+def _person_links_prompt() -> str:
+    public = os.environ.get("AGNES_PUBLIC_URL", "").strip().rstrip("/")
+    if public:
+        where = (
+            f"{{brand}}'s address for people is {public} (also in `$AGNES_PUBLIC_URL`): build every such link on "
+            f"it, for example {public}/settings for the settings page."
+        )
+    else:
+        where = (
+            "{brand} has no public address configured here: give the person the path, for example `/settings` "
+            "for the settings page, and say it opens on the address they use for {brand}."
+        )
+    return branded(_RELAY_LINKS_PROMPT + where)
+
+
 _COMMAND_COPY = _action_copy("Ask the user to confirm and run the command themselves.")
 _MCP_COPY = _action_copy("Ask the user to perform this action themselves, or to confirm it in a chat session.")
 _UNKNOWN_COPY = _action_copy("Ask the user to perform this action themselves, or to confirm it in a chat session.")
@@ -4938,6 +4962,7 @@ async def _real_agent_loop(
     # shape had the restore branch OWN `system_prompt`, so any second thing
     # that needed the append slot would have silently replaced the first.
     append_parts = [_NEXT_ACTIONS_CONTRACT, branded(_DENIAL_PROMPT)]
+    append_parts.append(_person_links_prompt())
     if restore_ctx:
         append_parts.append(restore_ctx)
     # Field-guarded like `hooks`/`can_use_tool` above: a sandbox image older

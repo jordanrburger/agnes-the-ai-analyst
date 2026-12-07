@@ -7960,6 +7960,7 @@ class ChatManager:
 
     async def _spawn_runner_unnoted(self, session: ChatSession, session_dir: Path, *, refresh_standing: bool = True):
         from app.auth.access import mint_session_jwt
+        from app.auth.public_url import shareable_origin
         from app.instance_config import get_instance_brand_short
 
         if session.relay_protocol_version in _RETIRED_EXECUTOR_PROTOCOLS:
@@ -8023,6 +8024,7 @@ class ChatManager:
             # instead of silently resolving "Agnes" for a white-labeled
             # instance's Docker-backed chats.
             "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
+            "AGNES_PUBLIC_URL": shareable_origin() or "",
             # Which agent engine drives the session (app/chat/harness.py
             # seam; boot-validated against APPROVED_HARNESSES).
             "AGNES_HARNESS": getattr(self._config, "harness", "claude-code"),
@@ -8436,6 +8438,7 @@ class ChatManager:
 
         The sandbox providers ignore env on resume.
         """
+        from app.auth.public_url import shareable_origin
         from app.instance_config import get_instance_brand_short
 
         return {
@@ -8447,6 +8450,7 @@ class ChatManager:
             # runner has no host-side access to instance.yaml, so the brand
             # is resolved here and forwarded.
             "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
+            "AGNES_PUBLIC_URL": shareable_origin() or "",
             "AGNES_APPROVALS": self._approvals_env(session),
             runner.TIMEOUT_REPLY_ENV: approval_timeout_reply(session.surface),
         }
