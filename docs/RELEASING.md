@@ -1762,7 +1762,7 @@ candidate and "Daily regression" for the daily build.
   The report runs after the semaphore artifact and telemetry are kept, with
   its own 10-minute limit. The repository variable `RC_LINEAR_REPORT_MODE` picks the
   mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
-  writes nothing, shows the plan) or `on`; an empty or other value fails the
+  writes nothing to Linear, only its local plan and summary) or `on`; an empty or other value fails the
   step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the `rc-regression-linear-plan` artifact, the
   summary is appended to the step summary once the secret scanner passes it,
   and a failed report fails the semaphore job.

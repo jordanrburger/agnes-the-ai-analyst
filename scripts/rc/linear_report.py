@@ -603,7 +603,7 @@ def _parser() -> argparse.ArgumentParser:
             "issue per new finding, a comment on an open issue with the same fingerprint, a new related issue "
             "when the earlier one was closed. Above --max-new new findings, one summary issue per domain "
             "instead, which names a closed predecessor in its text without a relation. dry-run reads Linear "
-            "and writes nothing. Exit 1 on a Linear error, 2 on a usage error."
+            "and writes only the local plan and summary. Exit 1 on a Linear error, 2 on a usage error."
         ),
     )
     parser.add_argument("--result", required=True, type=Path)
