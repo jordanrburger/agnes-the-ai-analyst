@@ -1734,8 +1734,8 @@ candidate and "Daily regression" for the daily build.
   node id, variant and message, titled after the most severe class (upgrade,
   regression, pre-existing, new coverage). Each issue
   carries an `rc-fingerprint` of the finding key, so a later run comments on
-  the open issue with the same fingerprint instead of filing it again, and
-  files a new related issue when the earlier one was closed (the fingerprint
+  the newest open issue with the same fingerprint instead of filing it again, and
+  files a new issue related to the newest one when all of them are closed (the fingerprint
   lookup covers the whole team, so an issue moved to another project still
   counts). Once the new issues of a run would exceed `RC_LINEAR_MAX_NEW`,
   every new finding of that run goes instead into one summary issue per

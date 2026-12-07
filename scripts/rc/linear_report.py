@@ -474,7 +474,7 @@ def execute(
 ) -> Outcome:
     outcome = Outcome()
     creating = [action for action in actions if action.kind in (CREATE, CREATE_OVER_CAP)]
-    names = list(dict.fromkeys(label for action in creating for label in action.labels))
+    names = list(dict.fromkeys([*run.issue_labels, *(label for action in creating for label in action.labels)]))
     labels = label_ids(client, target.team_key, names)
     team = team_id(client, target.team_key)
     for action in actions:
