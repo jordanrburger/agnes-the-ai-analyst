@@ -35414,6 +35414,7 @@ export interface components {
             first_failed_step?: string | null;
             mode: "live" | "record" | "replay";
             not_checked: number;
+            recording_mismatches: number;
             steps: components["schemas"]["BrainScoreStoryStepResultOut"][];
         };
         BrainScoreStoryStepOut: {

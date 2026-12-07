@@ -7,7 +7,6 @@ import re
 import threading
 from collections import defaultdict
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 MODE_LIVE = "live"
@@ -29,14 +28,11 @@ def _ids(text: str) -> list[str]:
     return list(dict.fromkeys(_ID.findall(text)))
 
 
-def _run_days() -> re.Pattern[str]:
-    today = datetime.now(UTC).date()
-    days = (today, today - timedelta(days=1))
-    return re.compile(r"\b(?:" + "|".join(day.isoformat() for day in days) + r")\b")
+_RUN_DAY = re.compile(r"(Conversation date: )\d{4}-\d{2}-\d{2}")
 
 
 def _masked(text: str | None) -> str:
-    return _run_days().sub("<run day>", _TIME.sub("<time>", _ID.sub("<id>", text or "")))
+    return _RUN_DAY.sub(r"\1<run day>", _TIME.sub("<time>", _ID.sub("<id>", text or "")))
 
 
 def _text(request: dict[str, Any]) -> str:

@@ -39386,6 +39386,11 @@
             "title": "Not Checked",
             "type": "integer"
           },
+          "recording_mismatches": {
+            "default": 0,
+            "title": "Recording Mismatches",
+            "type": "integer"
+          },
           "steps": {
             "items": {
               "$ref": "#/components/schemas/BrainScoreStoryStepResultOut"

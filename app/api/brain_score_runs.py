@@ -128,6 +128,7 @@ class BrainScoreStoryStepResultOut(BaseModel):
 
 class BrainScoreStoryResultOut(BaseModel):
     mode: Literal["live", "record", "replay"]
+    recording_mismatches: int = 0
     checks_ok: int
     checks_total: int
     not_checked: int

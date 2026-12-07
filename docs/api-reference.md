@@ -1805,8 +1805,9 @@ holds it, and nothing is saved.
   `RecordingMismatch` and fails its checks with `step_failed:
   recording_mismatch`. Only a record run that is still running when its story
   ends replaces the set's recording. `story_mode` on a set without a story answers 409
-  `no_story`. The run detail adds `story: {mode, checks_ok, checks_total, not_checked,
-  first_failed_step, steps}`, where each step has its `outcome` and its checks
+  `no_story`. The run detail adds `story: {mode, recording_mismatches, checks_ok, checks_total, not_checked,
+  first_failed_step, steps}` (`recording_mismatches` counts the chats whose Brain step missed the recording,
+  and makes `first_failed_step` `recording_mismatch` when no check failed), where each step has its `outcome` and its checks
   with `ok`, `found` and, for a failed check, `step_failed` (the first loop
   step that did not produce what the check needed). A correction the run
   approves to a real fact changes the run's own copy of it, never the fact.

@@ -638,6 +638,8 @@ def _story_result_lines(story: dict | None) -> list[str]:
         line += f", first failed step: {_plain(story['first_failed_step'])}"
     if story.get("not_checked"):
         line += f", {story['not_checked']} not checked yet"
+    if story.get("recording_mismatches"):
+        line += f", {story['recording_mismatches']} chats did not match the recording (record the story again)"
     lines = [line]
     for step in story.get("steps") or []:
         for check in step.get("checks") or []:

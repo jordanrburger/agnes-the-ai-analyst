@@ -399,12 +399,20 @@ def summary(run_id: str, mode: str | None = None) -> dict[str, Any] | None:
     checks = [c for row in results for c in row["checks"] or []]
     judged = [c for c in checks if c.get("ok") is not None]
     failed = next((c.get("step_failed") for c in judged if c.get("ok") is False), None)
+    mismatched = sum(
+        1
+        for row in results
+        if row["kind"] == "brain"
+        for chat in (row["outcome"] or {}).get("chats") or []
+        if chat.get("error") == MISMATCH
+    )
     return {
         "mode": mode or MODE_LIVE,
+        "recording_mismatches": mismatched,
         "checks_ok": sum(1 for c in judged if c["ok"]),
         "checks_total": len(judged),
         "not_checked": len(checks) - len(judged),
-        "first_failed_step": failed,
+        "first_failed_step": failed or ("recording_mismatch" if mismatched else None),
         "steps": [
             {"position": r["position"], "kind": r["kind"], "outcome": r["outcome"], "checks": r["checks"]}
             for r in results
