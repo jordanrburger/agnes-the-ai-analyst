@@ -7072,7 +7072,14 @@ reader unless the author hid `copy_link`, never in view-as or while presenting. 
 Space index has no selection bar. **Copy link** copies a passage link: the reader URL of the version being read, always
 pinned (`/p/{s}/v/{n}`, `/p/{s}/pages/{p}/v/{n}`, keeping the validated space context), with
 the fragment `#agnes-passage=<exact>`, or `#agnes-passage=<prefix>~<exact>~<suffix>` when the
-exact text occurs more than once in the document, each part percent-encoded with `~` written as
+exact text occurs more than once in the document. A selection of at least 80 characters
+(whitespace-collapsed) is linked by its first and last words instead, `#agnes-passage=<start>~<end>`
+or `#agnes-passage=<prefix>~<start>~<end>~<suffix>`: opening it highlights from the first `<start>`
+to the nearest `<end>` after it, matched on whitespace-collapsed text. When copying, `passage.js`
+runs that same match on the version being read and adds words (3 to 24 on each side, or 10 to 60
+characters in text without spaces), then context, until the match is exactly the selection; it
+copies this form when it covers a selection longer than 300 characters or is shorter than the
+exact form, and the exact form otherwise. Each part is percent-encoded with `~` written as
 `%7E` (exact at most 300 characters; prefix and suffix whitespace-collapsed and cut at a word
 boundary to at most 20 characters; a link carrying context is matched on whitespace-collapsed
 text; the older encoded-JSON `{exact, prefix, suffix}` form, prefix and suffix up to 32, still

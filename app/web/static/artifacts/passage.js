@@ -4,6 +4,13 @@
   var CTX = 32;
   var LINK_EXACT = 300;
   var LINK_CTX = 20;
+  var RANGE_MIN = 80;
+  var RANGE_MAX = 200000;
+  var WORDS_FIRST = 3;
+  var WORDS_LAST = 24;
+  var CHARS_FIRST = 10;
+  var CHARS_STEP = 4;
+  var CHARS_LAST = 60;
   var MAX_ENCODED = 4000;
   var KEY = "agnes-passage=";
   var CARRY_MAX = 3900;
@@ -74,7 +81,37 @@
     return { at: best, ties: ties };
   }
 
+  function trimmed(value) {
+    return value.replace(/^ +/, "").replace(/ +$/, "");
+  }
+
+  function spanIn(flat, spec) {
+    var from = trimmed(collapseText(spec.from));
+    var to = trimmed(collapseText(spec.to));
+    if (!from || !to) { return null; }
+    var hay = flat.text;
+    var prefix = collapseText(spec.prefix || "");
+    var suffix = collapseText(spec.suffix || "");
+    var best = -1;
+    var bestStop = -1;
+    var bestScore = -1;
+    var ties = 0;
+    var at = hay.indexOf(from);
+    while (at >= 0) {
+      var tail = hay.indexOf(to, at + from.length);
+      if (tail < 0) { break; }
+      var stop = tail + to.length;
+      var score = overlap(hay.slice(Math.max(0, at - CTX), at), prefix, true) +
+        overlap(hay.slice(stop, stop + CTX), suffix, false);
+      if (score > bestScore) { bestScore = score; best = at; bestStop = stop; ties = 1; } else if (score === bestScore) { ties += 1; }
+      at = hay.indexOf(from, at + 1);
+    }
+    if (best < 0) { return null; }
+    return { start: flat.starts[best], end: flat.ends[bestStop - 1], tied: ties > 1 };
+  }
+
   function locate(text, spec) {
+    if (spec && typeof spec.from === "string") { return spanIn(collapseFlat(text), spec); }
     var exact = String(spec && spec.exact || "");
     if (!exact.replace(/\s+/g, "")) { return null; }
     var prefix = String(spec.prefix || "");
@@ -85,7 +122,7 @@
       if (hit.at >= 0) { raw = { start: hit.at, end: hit.at + exact.length, tied: hit.ties > 1 }; }
       if (raw && (!raw.tied || (!prefix && !suffix))) { return raw; }
     }
-    var needle = collapseText(exact).replace(/^ +/, "").replace(/ +$/, "");
+    var needle = trimmed(collapseText(exact));
     var flat = collapseFlat(text);
     var loose = scan(flat.text, needle, collapseText(prefix), collapseText(suffix));
     var last = loose.at + needle.length - 1;
@@ -140,10 +177,56 @@
     };
   }
 
+  function units(body) {
+    var words = body.split(" ");
+    if (words.length >= WORDS_FIRST * 2 + 2) {
+      return { list: words, glue: " ", first: WORDS_FIRST, step: 1, last: WORDS_LAST };
+    }
+    return { list: Array.from(body), glue: "", first: CHARS_FIRST, step: CHARS_STEP, last: CHARS_LAST };
+  }
+
+  function rangeAt(text, start, end) {
+    var body = trimmed(collapseText(text.slice(start, end)));
+    if (body.length < RANGE_MIN) { return null; }
+    var flat = collapseFlat(text);
+    var prefix = context(text.slice(Math.max(0, start - CTX * 4), start), true);
+    var suffix = context(text.slice(end, end + CTX * 4), false);
+    var parts = units(body);
+    for (var n = parts.first; n <= parts.last && n * 2 < parts.list.length; n += parts.step) {
+      var spec = {
+        from: parts.list.slice(0, n).join(parts.glue),
+        to: parts.list.slice(-n).join(parts.glue),
+        prefix: "",
+        suffix: ""
+      };
+      for (var round = 0; round < 2; round++) {
+        if (round === 1) {
+          if (!prefix && !suffix) { break; }
+          spec = { from: spec.from, to: spec.to, prefix: prefix, suffix: suffix };
+        }
+        var hit = spanIn(flat, spec);
+        if (hit && !hit.tied && hit.start === start && hit.end === end) { return spec; }
+      }
+    }
+    return null;
+  }
+
   function linkSelector(text, start, end, hash) {
-    var at = bounds(text, start, end, LINK_EXACT);
-    if (!at) { return null; }
+    var whole = bounds(text, start, end, RANGE_MAX);
+    if (!whole) { return null; }
     var head = headOf(hash);
+    var plain = plainSelector(text, whole, head);
+    var ranged = rangeAt(text, whole.start, whole.end);
+    if (ranged && fits(head, ranged) &&
+        (!plain || whole.end - whole.start > LINK_EXACT || encoded(ranged).length < encoded(plain).length)) {
+      return ranged;
+    }
+    return plain;
+  }
+
+  function plainSelector(text, whole, head) {
+    var at = bounds(text, whole.start, whole.end, LINK_EXACT);
+    if (!at) { return null; }
     var stop = at.end;
     for (;;) {
       var spec = specAt(text, at.start, stop);
@@ -161,6 +244,12 @@
   }
 
   function encoded(spec) {
+    if (typeof spec.from === "string") {
+      var from = piece(spec.from);
+      var to = piece(spec.to);
+      if (!spec.prefix && !spec.suffix && !/^%7B/i.test(from)) { return KEY + from + "~" + to; }
+      return KEY + piece(spec.prefix || "") + "~" + from + "~" + to + "~" + piece(spec.suffix || "");
+    }
     var exact = piece(spec.exact);
     if (!spec.prefix && !spec.suffix && !/^%7B/i.test(exact)) { return KEY + exact; }
     return KEY + piece(spec.prefix) + "~" + exact + "~" + piece(spec.suffix);
@@ -192,13 +281,15 @@
 
   function compact(value) {
     var parts = value.split("~");
-    if (parts.length !== 1 && parts.length !== 3) { return null; }
+    if (parts.length < 1 || parts.length > 4) { return null; }
     try {
       parts = parts.map(decodeURIComponent);
     } catch (err) {
       return null;
     }
     if (parts.length === 1) { return { exact: parts[0], prefix: "", suffix: "" }; }
+    if (parts.length === 2) { return { from: parts[0], to: parts[1], prefix: "", suffix: "" }; }
+    if (parts.length === 4) { return { from: parts[1], to: parts[2], prefix: parts[0], suffix: parts[3] }; }
     return { exact: parts[1], prefix: parts[0], suffix: parts[2], collapsed: !!(parts[0] || parts[2]) };
   }
 
@@ -206,12 +297,21 @@
     if (value.length > MAX_ENCODED) { return null; }
     var data = (/^%7B/i.test(value) ? legacy(value) : null) || compact(value);
     if (!data) { return null; }
+    var prefix = typeof data.prefix === "string" ? data.prefix.slice(-CTX) : "";
+    var suffix = typeof data.suffix === "string" ? data.suffix.slice(0, CTX) : "";
+    if (typeof data.from === "string" && typeof data.to === "string") {
+      var from = data.from.slice(0, LINK_EXACT);
+      var to = data.to.slice(-LINK_EXACT);
+      if (!from.replace(/\s+/g, "") || !to.replace(/\s+/g, "")) { return null; }
+      return { from: from, to: to, prefix: prefix, suffix: suffix };
+    }
+    if (typeof data.exact !== "string") { return null; }
     var exact = data.exact.slice(0, LINK_EXACT);
     if (!exact.replace(/\s+/g, "")) { return null; }
     return {
       exact: exact,
-      prefix: typeof data.prefix === "string" ? data.prefix.slice(-CTX) : "",
-      suffix: typeof data.suffix === "string" ? data.suffix.slice(0, CTX) : "",
+      prefix: prefix,
+      suffix: suffix,
       collapsed: data.collapsed === true
     };
   }
@@ -237,6 +337,10 @@
 
   function withPassage(hash, spec) {
     var head = headOf(hash);
+    if (typeof spec.from === "string") {
+      var span = { from: spec.from, to: String(spec.to || ""), prefix: String(spec.prefix || ""), suffix: String(spec.suffix || "") };
+      return fits(head, span) ? "#" + head + encoded(span) : null;
+    }
     var current = { exact: String(spec.exact || ""), prefix: String(spec.prefix || ""), suffix: String(spec.suffix || "") };
     while (!fits(head, current)) {
       if (current.exact.length <= 1) { return null; }

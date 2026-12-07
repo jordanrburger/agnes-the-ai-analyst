@@ -1641,7 +1641,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
 
         similarChip.addEventListener("click", function () {
           if (!picked) { return; }
-          var exact = picked.link.exact;
+          var exact = picked.review.exact.slice(0, passageApi.LINK_EXACT).replace(/[\ud800-\udbff]$/, "");
           var rect = bar.getBoundingClientRect();
           similarAsk += 1;
           var ask = similarAsk;
