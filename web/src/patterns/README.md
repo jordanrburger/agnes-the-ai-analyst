@@ -27,6 +27,9 @@ every pattern has a story in the published Storybook
 5. Page-specific parts (columns, API calls, small composites) live in
    `web/src/features/<page>/` and are built from these patterns and
    `@keboola/design` components, not from native elements or page CSS.
+   Look a design-system component up in the documentation the package ships,
+   not in its `dist/` files: `web/node_modules/@keboola/design/AGENTS.md` says
+   which component fits a job, `COMPONENT-API.md` beside it lists the props.
 
 ## Recipes
 
