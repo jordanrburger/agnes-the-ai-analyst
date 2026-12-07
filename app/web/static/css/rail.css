@@ -4941,3 +4941,44 @@ html[data-ui-layout="rail"] .rail .rail-pinned-hd {
 html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-pinned-hd {
     display: none;
 }
+
+html[data-ui-layout="rail"] .rail-pin-row {
+    position: relative;
+}
+html[data-ui-layout="rail"] .rail-pin-row > .rail-i {
+    padding-right: 32px;
+}
+html[data-ui-layout="rail"] .rail-pin-unpin {
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--ds-text-muted);
+    cursor: pointer;
+    opacity: 0;
+}
+html[data-ui-layout="rail"] .rail-pin-row:is(:hover, :focus-within) > .rail-pin-unpin,
+html[data-ui-layout="rail"] .rail-pin-unpin:focus-visible {
+    opacity: 1;
+}
+html[data-ui-layout="rail"] .rail-pin-unpin:hover {
+    background: var(--ds-state-pressed);
+    color: var(--ds-text-primary);
+}
+@media (hover: none) {
+    html[data-ui-layout="rail"] .rail-pin-unpin {
+        opacity: 1;
+    }
+}
+html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-pin-unpin {
+    display: none;
+}

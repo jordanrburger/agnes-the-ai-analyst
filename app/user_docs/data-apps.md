@@ -517,7 +517,10 @@ on that page. Pinned apps
 and tabs appear under **Pinned** in the left menu, and the one you are on is
 highlighted. Pins are yours alone. You can have up to 12; at the limit the pin
 choices are greyed out and say so. **Unpin app** and **Unpin "<tab name>"** take a pin back, and
-the message that follows has **Undo**. If you lose access to a pinned app, or it
+the message that follows has **Undo**. You can also unpin straight from the left
+menu: the **x** beside a pinned entry (shown on hover or keyboard focus, always
+on a touch screen) asks you to confirm with **Unpin**. A pin of a page the app no
+longer has shows as **Remove old pin "<tab name>"** in the same menu. If you lose access to a pinned app, or it
 goes to trash, its entry disappears from your menu, and it is back once you can
 open the app again.
 
