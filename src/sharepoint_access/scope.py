@@ -1124,8 +1124,25 @@ class ReadScope:
         query = sa.text(
             "SELECT c.id FROM unnest(CAST(:rs_candidates AS text[])) AS c(id) "
             "WHERE NOT EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin = 'sharepoint')"
+            f" AND {self._unmanaged_collection('c.id')}"
         )
         return sorted(row[0] for row in self._execute(query, {"rs_candidates": sorted(readable)}))
+
+    def _unmanaged_collection(self, column: str) -> str:
+        if not self.managed_documents:
+            return "TRUE"
+        return f"NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = {column})"
+
+    def _managed_alias_files(self, alias: str, readable: frozenset[str]) -> Sql | None:
+        if not self.managed_documents:
+            return None
+        rule = self._managed_file_rule("sf.corpus_id", "sf.id")
+        return Sql(
+            "EXISTS (SELECT 1 FROM node_alias_file_sources s JOIN corpus_files sf ON sf.id = s.corpus_file_id "
+            f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key AND sf.corpus_id = ANY(:rs_readable)"
+            f" AND NOT {self._unmanaged_collection('sf.corpus_id')} AND {rule.text})",
+            {"rs_readable": sorted(readable), **rule.params},
+        )
 
     def _anchor_alias_arm(self, alias: str) -> Sql | None:
         reads = self._anchor_reads
@@ -1228,12 +1245,14 @@ class ReadScope:
                     return _TRUE
                 return self._admin_alias_visible(alias, revealed_expr)
             admitted = f" OR {arm.text}" if arm else ""
+            files = self._managed_alias_files(alias, readable)
+            managed = f" OR {files.text}" if files else ""
             return Sql(
                 f"({self._alias_revealed(alias, revealed_expr)} OR EXISTS ("
                 "SELECT 1 FROM node_alias_sources s "
                 f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key AND s.corpus_id = ANY(:rs_readable)"
-                f"){admitted})",
-                {"rs_readable": sorted(readable), **(arm.params if arm else {})},
+                f" AND {self._unmanaged_collection('s.corpus_id')}){managed}{admitted})",
+                {"rs_readable": sorted(readable), **(files.params if files else {}), **(arm.params if arm else {})},
             )
         collection = self._collection_clause("sf.corpus_id")
         file_rule = self.file_visible("sf")
