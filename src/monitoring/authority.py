@@ -10,7 +10,9 @@ from app.instance_config import BRAND_PLACEHOLDER, with_brand
 from src.artifacts.data_reads import read_once_per_request
 from src.monitoring.schemas import MonitoringRefused
 
-DEFAULT_PROMPT = "You are {brand}, evaluating monitored business indicators using only the context admitted for this run."
+DEFAULT_PROMPT = (
+    "You are {brand}, evaluating monitored business indicators using only the context admitted for this run."
+)
 DEFAULT_SLUG = "agnes-monitoring"
 SHIPPED_BRAND = "Agnes"
 
@@ -170,14 +172,17 @@ def _profile(row: dict, members: list[str]) -> dict:
         raise MonitoringRefused(
             "monitoring_instructions_unavailable", "The evaluator's instructions are unavailable.", status=409
         ) from None
-    if not row.get("agent_id") and not is_default_prompt(instructions.text):
-        raise MonitoringRefused("monitoring_default_modified", status=409)
+    text = instructions.text
+    if not row.get("agent_id"):
+        if not is_default_prompt(text):
+            raise MonitoringRefused("monitoring_default_modified", status=409)
+        text = with_brand(DEFAULT_PROMPT)
     return {
         **agent,
-        "_monitoring_instructions": instructions.text,
+        "_monitoring_instructions": text,
         "_monitoring_instruction_artifact_id": instructions.artifact_id,
         "_monitoring_instruction_hash": digest(
-            [instructions.text, instructions.artifact_id, instructions.version, instructions.sha256]
+            [text, instructions.artifact_id, instructions.version, instructions.sha256]
         ),
     }
 

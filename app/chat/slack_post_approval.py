@@ -17,7 +17,7 @@ _ARGUMENTS_WITHOUT_SCHEMA = {
     "slack_schedule_message": _MESSAGE_FIELDS | {"file_ids", "post_at"},
 }
 SLACK_POST_TOOLS = frozenset(_ARGUMENTS_WITHOUT_SCHEMA)
-REFUSAL = "Sending a Slack message needs a fresh approval in {brand} chat for its exact destination and text."
+_REFUSAL = "Sending a Slack message needs a fresh approval in {brand} chat for its exact destination and text."
 PREVIEW_REFUSAL = "Shorten the Slack message so the whole destination and text can fit on the approval card."
 LOOKUP_REFUSAL = "The Slack approval could not be checked. Try the request again."
 PERMIT_TTL_SECONDS = 60
@@ -174,3 +174,9 @@ def take(
     except CoordinationUnavailable:
         logger.warning("Slack post approval could not be checked for session %s", session_id)
         return False
+
+
+def refusal() -> str:
+    from app.instance_config import with_brand
+
+    return with_brand(_REFUSAL)

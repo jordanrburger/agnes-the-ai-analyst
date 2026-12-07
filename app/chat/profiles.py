@@ -1285,6 +1285,10 @@ def get_profile(slug: str) -> ChatProfile | None:
     return None if profile is None else branded(profile)
 
 
+def has_profile(slug: str) -> bool:
+    return slug in _PROFILES
+
+
 def branded(profile: ChatProfile) -> ChatProfile:
     from app.instance_config import with_brand
     from src.initial_workspace import with_brand_skill

@@ -1242,7 +1242,9 @@ class CopilotBridge:
         if not actions:
             return ""
         listed = "; ".join(action for action in actions if action) or "the action you asked about"
-        brand = runner.branded("{brand}")
+        from app.instance_config import get_instance_brand_short
+
+        brand = get_instance_brand_short()
         return (
             f"[{brand}: You asked the person to approve: {listed}. They did not answer that request and sent the "
             "message below instead, so it was not done. Handle their message first. If the action is still needed "
