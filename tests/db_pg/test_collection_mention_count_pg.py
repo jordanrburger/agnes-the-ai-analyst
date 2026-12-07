@@ -104,6 +104,7 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
         validation_errors=None,
         validated_at=datetime.now(UTC),
     )
+    ontology_map.clear_cache()
 
     admin = search("admin_token", "outage")
     assert admin["documents"] == 4 and admin["status"] == "complete"

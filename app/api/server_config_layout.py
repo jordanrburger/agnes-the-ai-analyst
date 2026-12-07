@@ -7489,7 +7489,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Knowledge Graph",
         "tier": "advanced",
-        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
+        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes. On by default.",
         "control": "toggle",
     },
     "features.ontology_auto_proposal": {

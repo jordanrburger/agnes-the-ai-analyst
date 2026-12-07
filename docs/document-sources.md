@@ -655,7 +655,7 @@ procedure and rerun the refresh.
 
 ### Comparing with the graph reference
 
-With the existing `features.ontology_query_map` setting enabled, semantic
+With `features.ontology_query_map` on (the default), semantic
 search narrowed to managed pilot Collections embeds the question with any
 matching ontology aliases the reader can access. The initial lexical lookup
 and the final reranker use the original question. This works with semantic
