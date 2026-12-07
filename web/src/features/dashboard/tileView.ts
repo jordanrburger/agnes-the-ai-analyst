@@ -290,7 +290,8 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
     }
   const unit = asText(current.unit)
   const before = series ? valueOf(rows[rows.length - 2]!) : null
-  const previous = !series || 'previous' in current ? asNumber(current.previous) : before
+  const own = asNumber(current.previous)
+  const previous = series ? (own ?? before) : own
   const change = changeOf(value, {
     previous,
     target: series ? null : asNumber(current.target),

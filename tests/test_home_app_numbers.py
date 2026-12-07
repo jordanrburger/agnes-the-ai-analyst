@@ -54,12 +54,19 @@ def test_rows_by_period_are_a_series_and_the_change_comes_from_it():
         [["202611", 30, "CZK"], ["2026-09", 10, "CZK"], ["2026-10", None, "CZK"]],
     )
     assert answer["series"] == [["2026-09", 10.0], ["202611", 30.0]]
-    assert (answer["value"], answer["previous"], answer["period"], answer["unit"]) == (30.0, None, "202611", "CZK")
+    assert (answer["value"], answer["previous"], answer["period"], answer["unit"]) == (30.0, 10.0, "202611", "CZK")
 
 
-def test_the_change_is_against_the_period_right_before_the_newest():
+def test_the_change_is_against_the_latest_earlier_period_that_has_a_value():
     answer = apps.parse_answer(["period", "value"], [["2026-09", 10], ["2026-10", 20], ["2026-11", 30]])
     assert answer["previous"] == 20.0
+    gap = apps.parse_answer(["period", "value"], [["2026-09", 10], ["2026-10", None], ["2026-11", 30]])
+    assert gap["previous"] == 10.0
+
+
+def test_decimal_month_keys_serialised_as_text_still_order_by_month():
+    answer = apps.parse_answer(["period", "value"], [["202611.00", 200], ["202610.00", 100]])
+    assert (answer["value"], answer["period"], answer["previous"]) == (200.0, "202611", 100.0)
 
 
 def test_text_years_are_ordered_by_year_whatever_order_the_app_returns():

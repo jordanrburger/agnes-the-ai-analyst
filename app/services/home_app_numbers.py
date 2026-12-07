@@ -218,6 +218,9 @@ def _month_start(cell: Any) -> Any:
 
 
 def _whole(cell: Any) -> Any:
+    if isinstance(cell, str):
+        match = re.fullmatch(r"\s*(\d+)\.0+\s*", cell)
+        return int(match.group(1)) if match else cell
     if isinstance(cell, (float, Decimal)) and not isinstance(cell, bool) and math.isfinite(cell) and cell == int(cell):
         return int(cell)
     return cell
@@ -251,7 +254,7 @@ def _series(names: list[str], rows: list[Any]) -> dict[str, Any] | None:
     kept = [[p, v] for p, v in ordered if v is not None][-SERIES_POINTS:]
     out: dict[str, Any] = {
         "value": kept[-1][1],
-        "previous": ordered[-2][1] if len(ordered) > 1 else None,
+        "previous": kept[-2][1] if len(kept) > 1 else None,
         "target": None,
         "period": kept[-1][0],
         "unit": None,
