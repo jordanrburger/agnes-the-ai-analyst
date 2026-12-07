@@ -599,8 +599,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="linear_report.py",
         description=(
-            "File the findings of a release regression result.json in Linear: an issue per new finding, a "
-            "comment on an open issue with the same fingerprint, a new related issue when the earlier one was "
+            "File the findings of a release regression result.json in Linear: an issue per new finding (one per "
+            "domain above --max-new), a comment on an open issue with the same fingerprint, a new related issue when the earlier one was "
             "closed. dry-run reads Linear and writes nothing. Exit 1 on a Linear error, 2 on a usage error."
         ),
     )

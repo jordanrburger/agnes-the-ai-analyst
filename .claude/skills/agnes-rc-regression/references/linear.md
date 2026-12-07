@@ -14,9 +14,9 @@ reach the filing script only as findings: write each confirmed one to
 `$RUN/triage/plain/findings_plain.json` like every other finding, before filing. The format follows
 the earlier QA epics (label `QA`: TEAG-590, TEAG-687, TEAG-762, TEAG-894);
 list them with `linear issue list --team TEAG --all-states --all-assignees --limit all --label QA` (children
-carry `QA` too, and so do the parentless issues `scripts/rc/linear_report.py` files: take the
-ones titled `Regression tests findings …`) and
-read the most recently created one before filing, and match it where it has moved on.
+carry `QA` too, and so do the parentless issues `scripts/rc/linear_report.py` files and the
+day parents it created before it stopped making them: take the top-level ones with a `Prompt`
+document) and read the most recently created one before filing, and match it where it has moved on.
 
 ## The parent
 

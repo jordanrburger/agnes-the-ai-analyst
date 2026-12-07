@@ -1724,7 +1724,8 @@ candidate and "Daily regression" for the daily build.
   ("Daily regression run …" or "Release regression run …", from `run_kind` in
   `result.json`), with the run link, the candidate and the run date (the
   Europe/Prague date the first attempt of the GitHub run started, so a re-run
-  keeps the date); issues have no parent issue. A finding of a filed class (`regression`, `pre_existing`,
+  keeps the date). New issues have no parent; a repeat finding can still get a
+  comment on an existing child of an older day parent. A finding of a filed class (`regression`, `pre_existing`,
   `new_coverage`, `upgrade`) becomes an issue labelled QA, Bug and the
   `domain:*` label `scripts/rc/domains.py` maps its test to (an upgrade
   check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Findings of
