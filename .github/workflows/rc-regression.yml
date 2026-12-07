@@ -66,8 +66,7 @@ env:
   RC_LAST_GREEN_RETENTION_DAYS: "90"
   RC_PYYAML_VERSION: "6.0.3"
   RC_LINEAR_TEAM_KEY: TEAG
-  RC_LINEAR_PARENT_LABELS: "QA,Bug"
-  RC_LINEAR_CHILD_LABELS: "QA,Bug"
+  RC_LINEAR_ISSUE_LABELS: "QA,Bug"
   RC_LINEAR_CLASSES: "regression,pre_existing,new_coverage,upgrade"
   RC_LINEAR_MAX_NEW: "15"
   RC_LINEAR_UPGRADE_DOMAIN: "domain:operation"
@@ -1560,7 +1559,7 @@ jobs:
           python3 scripts/rc/linear_report.py --result semaphore/result.json \
             --run-date "${run_date}" --run-url "${RUN_URL}" --candidate-tag "${CANDIDATE_TAG}" \
             --team-key "${RC_LINEAR_TEAM_KEY}" --project-id "${RC_LINEAR_PROJECT_ID}" \
-            --parent-labels "${RC_LINEAR_PARENT_LABELS}" --child-labels "${RC_LINEAR_CHILD_LABELS}" \
+            --issue-labels "${RC_LINEAR_ISSUE_LABELS}" \
             --classes "${RC_LINEAR_CLASSES}" --max-new "${RC_LINEAR_MAX_NEW}" --upgrade-domain "${RC_LINEAR_UPGRADE_DOMAIN}" --mode "${MODE}" \
             --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --token-env RC_LINEAR_API_KEY --timeout-s "${RC_LINEAR_TIMEOUT_S}" \

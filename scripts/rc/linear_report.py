@@ -67,7 +67,7 @@ class Run:
     url: str
     candidate_tag: str
     classes: tuple[str, ...]
-    child_labels: tuple[str, ...]
+    issue_labels: tuple[str, ...]
     max_new: int
     kind: str
     repo_url: str = ""
@@ -116,10 +116,6 @@ def _most_severe(classes: Sequence[str]) -> str:
 
 def fingerprint(key: str) -> str:
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:FINGERPRINT_LENGTH]
-
-
-def parent_title(run_date: str) -> str:
-    return f"Regression tests findings {run_date}"
 
 
 def _fence(text: str) -> str:
@@ -233,7 +229,7 @@ def _over_cap(creates: Sequence[Action], run: Run, groups: Mapping[str, Sequence
                 fingerprints=[fp for action in group for fp in action.fingerprints],
                 title=f"{len(group)} {domain} regression findings over the cap on {run.date}"[:TITLE_LIMIT],
                 body="\n".join(lines),
-                labels=[*run.child_labels, domain],
+                labels=[*run.issue_labels, domain],
                 unmapped=[key for action in group for key in action.unmapped],
             )
         )
@@ -307,7 +303,7 @@ def plan(
                 fingerprints=[fp],
                 title=_title(cls, key),
                 body=_new_issue_body(group, fp, run, related_to),
-                labels=[*run.child_labels, domain],
+                labels=[*run.issue_labels, domain],
                 related_to=related_to,
                 unmapped=unmapped,
             )
@@ -378,15 +374,6 @@ query($key: String!, $first: Int!, $after: String) {
 }
 """
 
-PARENT_QUERY = """
-query($key: String!, $project: ID!, $title: String!) {
-  issues(
-    first: 1
-    filter: {team: {key: {eq: $key}}, project: {id: {eq: $project}}, title: {eq: $title}}
-  ) { nodes { id identifier url } }
-}
-"""
-
 MATCHES_QUERY = """
 query($key: String!, $text: String!, $first: Int!, $comments: Int!) {
   issues(first: $first, includeArchived: true, filter: {team: {key: {eq: $key}}, description: {contains: $text}}) {
@@ -439,14 +426,6 @@ def label_ids(client: Linear, team_key: str, names: Sequence[str]) -> dict[str, 
     return {name: known[name] for name in names}
 
 
-def find_parent(client: Linear, team_key: str, project_id: str, title: str) -> Issue | None:
-    variables = {"key": team_key, "project": project_id, "title": title}
-    nodes = client.call(PARENT_QUERY, variables, "parentLookup").get("issues", {}).get("nodes", [])
-    if not nodes:
-        return None
-    return _issue(nodes[0])
-
-
 def find_matches(client: Linear, team_key: str, fp: str) -> list[Issue]:
     variables = {"key": team_key, "text": FINGERPRINT_PREFIX + fp, "first": PAGE_SIZE, "comments": COMMENT_PAGE_SIZE}
     nodes = client.call(MATCHES_QUERY, variables, "fingerprintLookup").get("issues", {}).get("nodes", [])
@@ -473,13 +452,10 @@ def issues_marked_with(nodes: Sequence[Mapping[str, Any]], fp: str) -> list[Issu
 class Target:
     team_key: str
     project_id: str
-    parent_labels: tuple[str, ...]
 
 
 @dataclass
 class Outcome:
-    parent: Issue | None = None
-    parent_created: bool = False
     created: list[tuple[Action, Issue | None]] = field(default_factory=list)
     commented: list[Action] = field(default_factory=list)
 
@@ -498,25 +474,9 @@ def execute(
 ) -> Outcome:
     outcome = Outcome()
     creating = [action for action in actions if action.kind in (CREATE, CREATE_OVER_CAP)]
-    names = list(dict.fromkeys([*target.parent_labels, *(label for action in creating for label in action.labels)]))
+    names = list(dict.fromkeys([*run.issue_labels, *(label for action in creating for label in action.labels)]))
     labels = label_ids(client, target.team_key, names)
     team = team_id(client, target.team_key)
-    if creating:
-        outcome.parent = find_parent(client, target.team_key, target.project_id, parent_title(run.date))
-        if outcome.parent is None and apply:
-            outcome.parent = _create_issue(
-                client,
-                {
-                    "teamId": team,
-                    "projectId": target.project_id,
-                    "title": parent_title(run.date),
-                    "description": f"Findings of the {_run_line(run)}\n\n{_run_marker(run)}",
-                    "labelIds": [labels[name] for name in target.parent_labels],
-                },
-            )
-            outcome.parent_created = True
-        elif outcome.parent is None:
-            outcome.parent_created = True
     for action in actions:
         if action.kind == COMMENT and action.target is not None:
             if apply:
@@ -526,13 +486,12 @@ def execute(
             outcome.commented.append(action)
         elif action.kind in (CREATE, CREATE_OVER_CAP):
             created: Issue | None = None
-            if apply and outcome.parent is not None:
+            if apply:
                 created = _create_issue(
                     client,
                     {
                         "teamId": team,
                         "projectId": target.project_id,
-                        "parentId": outcome.parent.id,
                         "title": action.title,
                         "description": action.body,
                         "labelIds": [labels[name] for name in dict.fromkeys(action.labels)],
@@ -562,13 +521,6 @@ def render_summary(actions: Sequence[Action], outcome: Outcome, run: Run, mode: 
     would = "" if mode == "on" else "would be "
     created_verb, commented_verb = ("created", "commented") if mode == "on" else ("would create", "would comment")
     lines = [f"## Linear report ({mode})", "", f"Run {run.url}, candidate `{run.candidate_tag}`, {run.date}.", ""]
-    if outcome.parent is not None or outcome.parent_created:
-        state = (
-            "created"
-            if outcome.parent_created and mode == "on"
-            else ("would be created" if outcome.parent_created else "reused")
-        )
-        lines += [f"Daily parent `{parent_title(run.date)}`: {_md_link(outcome.parent, '')} {state}".rstrip(), ""]
     new = [(a, i) for a, i in outcome.created if a.related_to is None]
     reopened = [(a, i) for a, i in outcome.created if a.related_to is not None]
     already = [a for a in actions if a.kind == ALREADY_REPORTED]
@@ -647,10 +599,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="linear_report.py",
         description=(
-            "File the findings of a release regression result.json in Linear: one daily parent issue, a child "
-            "issue per new finding, a comment on an open issue with the same fingerprint, a new related issue "
-            "when the earlier one was closed. dry-run reads Linear and writes nothing. Exit 1 on a Linear "
-            "error, 2 on a usage error."
+            "File the findings of a release regression result.json in Linear as issues without a parent, "
+            "deduplicated across runs by fingerprint (rules: docs/RELEASING.md, Linear report). dry-run reads "
+            "Linear and writes only the local plan and summary. Exit 1 on a Linear error, 2 on a usage error."
         ),
     )
     parser.add_argument("--result", required=True, type=Path)
@@ -659,8 +610,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--candidate-tag", required=True)
     parser.add_argument("--team-key", required=True)
     parser.add_argument("--project-id", required=True)
-    parser.add_argument("--parent-labels", required=True, type=_comma_list)
-    parser.add_argument("--child-labels", required=True, type=_comma_list)
+    parser.add_argument("--issue-labels", required=True, type=_comma_list)
     parser.add_argument("--classes", required=True, type=_comma_list, help="finding classes to file")
     parser.add_argument("--max-new", required=True, type=int)
     parser.add_argument("--upgrade-domain", required=True)
@@ -701,7 +651,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         url=args.run_url,
         candidate_tag=args.candidate_tag,
         classes=args.classes,
-        child_labels=args.child_labels,
+        issue_labels=args.issue_labels,
         max_new=args.max_new,
         kind=run_kind,
         repo_url=args.repo_url.rstrip("/"),
@@ -717,7 +667,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             client,
             actions,
             run,
-            Target(team_key=args.team_key, project_id=args.project_id, parent_labels=args.parent_labels),
+            Target(team_key=args.team_key, project_id=args.project_id),
             apply=args.mode == "on",
         )
         args.summary_out.write_text(render_summary(actions, outcome, run, args.mode), encoding="utf-8")

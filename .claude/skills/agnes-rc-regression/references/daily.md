@@ -268,9 +268,12 @@ Log the `verdict` point when the report is written. A verdict later than
 ## 7. Findings in Linear
 
 Confirmed findings are filed as sub-issues of the day's
-`Regression tests findings <YYYY-MM-DD>` parent, which the deterministic daily
-run may already have created; otherwise create it (a day with no confirmed finding needs none). Use the title, labels,
-project and state of [`linear.md`](linear.md). First make its duplicate check,
+`Regression tests findings <YYYY-MM-DD>` parent; create it when it does not exist yet (a day with no confirmed finding needs none).
+The deterministic daily run files its new findings as standalone issues without a parent; how it
+handles repeat findings (which may sit on children of older day parents) is in `docs/RELEASING.md`
+(Linear report). Use the title, labels,
+project and state of [`linear.md`](linear.md), and attach its `Prompt` before filing the first child
+(also on a parent that lacks one). First make its duplicate check,
 and give each child the labels it names, the `domain:*` label included. A duplicate gets a comment with the new
 evidence instead. Priority follows step 7b of the skill. Unconfirmed findings
 stay in the report.

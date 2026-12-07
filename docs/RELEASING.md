@@ -1722,13 +1722,11 @@ candidate and "Daily regression" for the daily build.
   files the findings of `result.json` in Linear team TEAG, project
   `RC_LINEAR_PROJECT_ID`, for both kinds; every text it writes names the kind
   ("Daily regression run …" or "Release regression run …", from `run_kind` in
-  `result.json`). Each day has one parent issue in that project,
-  "Regression tests findings YYYY-MM-DD" (the Europe/Prague date the first
-  attempt of the GitHub run started, so a re-run files under the same day),
-  labelled QA and Bug; it is created only when the run files a
-  new issue, so a day with only repeat findings creates no parent and its
-  comments go to the existing issues. A finding of a filed class (`regression`, `pre_existing`,
-  `new_coverage`, `upgrade`) becomes a child issue labelled QA, Bug and the
+  `result.json`), with the run link, the candidate and the run date (the
+  Europe/Prague date the first attempt of the GitHub run started, so a re-run
+  keeps the date). New issues have no parent; a repeat finding can still get a
+  comment on an existing child of an older day parent. A finding of a filed class (`regression`, `pre_existing`,
+  `new_coverage`, `upgrade`) becomes an issue labelled QA, Bug and the
   `domain:*` label `scripts/rc/domains.py` maps its test to (an upgrade
   check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Findings of
   filed classes with the same key (the same test failing in several
@@ -1736,14 +1734,14 @@ candidate and "Daily regression" for the daily build.
   node id, variant and message, titled after the most severe class (upgrade,
   regression, pre-existing, new coverage). Each issue
   carries an `rc-fingerprint` of the finding key, so a later run comments on
-  the open issue with the same fingerprint instead of filing it again, and
-  files a new related issue when the earlier one was closed (the fingerprint
+  the newest open issue with the same fingerprint instead of filing it again, and
+  files a new issue related to the newest one when all of them are closed (the fingerprint
   lookup covers the whole team, so an issue moved to another project still
   counts). Once the new issues of a run would exceed `RC_LINEAR_MAX_NEW`,
   every new finding of that run goes instead into one summary issue per
   `domain:*` label, which lists each finding with its fingerprint. Every
   issue and comment it writes carries a line `rc-run: <run url> <fingerprint>`
-  for each finding it covers (the parent carries `rc-run: <run url>`); a
+  for each finding it covers; a
   finding whose matched issue (open or closed) already has its exact line in
   its description or a comment is counted as already reported, so re-running
   the same GitHub run neither comments twice nor re-creates an issue it
@@ -1764,7 +1762,7 @@ candidate and "Daily regression" for the daily build.
   The report runs after the semaphore artifact and telemetry are kept, with
   its own 10-minute limit. The repository variable `RC_LINEAR_REPORT_MODE` picks the
   mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
-  writes nothing, shows the plan) or `on`; an empty or other value fails the
+  writes nothing to Linear, only its local plan and summary) or `on`; an empty or other value fails the
   step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the `rc-regression-linear-plan` artifact, the
   summary is appended to the step summary once the secret scanner passes it,
   and a failed report fails the semaphore job.
