@@ -236,7 +236,7 @@ def _tool_option_labels() -> dict[str, list[str]]:
             admin = tool.name in ADMIN_TOOL_NAMES
             labels[tool.name] = [
                 tool.name,
-                _tool_summary(tool.description, changes),
+                _tool_summary(with_brand(tool.description or ""), changes),
                 TOOL_GROUP_ADMIN if admin else "",
                 "admin" if admin else "agnes",
             ]

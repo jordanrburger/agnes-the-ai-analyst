@@ -338,15 +338,12 @@ def test_runner_registers_access_tools():
 
     pinned = [tool for adapter in ADAPTERS.values() for tool in adapter.tools]
     mirrored = [(tool.exposed_name, tool.description, tool.input_schema, tool.mutating) for tool in pinned]
-    rendered = [
-        (name, with_brand(text), schema, mutating) for name, text, schema, mutating in runner._ACCESS_ADAPTER_TOOLS
-    ]
-    assert rendered == mirrored
+    assert list(runner._ACCESS_ADAPTER_TOOLS) == mirrored
     specs = {name: (description, schema) for name, description, schema, _ in runner._access_tool_specs()}
     assert set(specs) == set(ACCESS_NATIVE) | {tool.exposed_name for tool in pinned}
     for tool in pinned:
         description, schema = specs[tool.exposed_name]
-        assert description == tool.description
+        assert description == with_brand(tool.description)
         assert set(schema["properties"]) == set(tool.input_schema["properties"]) | {"access_id"}
     server = runner._wallet_mcp_server()
     if server is not None:

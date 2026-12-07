@@ -2203,7 +2203,12 @@ _ARTICLE_BEFORE_BRAND = re.compile(r"\b([Aa])n? \{brand\}")
 def with_brand(text: str, *, html: bool = False) -> str:
     if BRAND_PLACEHOLDER not in text:
         return text
-    brand = html_escape(get_instance_brand_short()) if html else get_instance_brand_short()
+    return fill_brand(text, html_escape(get_instance_brand_short()) if html else get_instance_brand_short())
+
+
+def fill_brand(text: str, brand: str) -> str:
+    if BRAND_PLACEHOLDER not in text:
+        return text
     article = "n" if brand[:1].lower() in "aeiou" else ""
     text = _ARTICLE_BEFORE_BRAND.sub(lambda m: f"{m.group(1)}{article} {BRAND_PLACEHOLDER}", text)
     return text.replace(BRAND_PLACEHOLDER, brand)
