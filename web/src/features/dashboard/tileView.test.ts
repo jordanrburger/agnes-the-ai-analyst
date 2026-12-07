@@ -67,6 +67,32 @@ describe('tileView', () => {
     })
   })
 
+  it('takes the change from the previous the app gives a series, not from the row before', () => {
+    const view = tileView({
+      columns: ['period', 'value', 'previous'],
+      rows: [
+        { period: '2026-10', value: 20, previous: null },
+        { period: '2026-11', value: 30, previous: 15 },
+      ],
+      row_count: 2,
+      error: null,
+    } as never)
+    expect(view.state).toMatchObject({ change: { movement: 'up', short: '+15' } })
+  })
+
+  it('falls back to the row before when a series has a null previous column', () => {
+    const view = tileView({
+      columns: ['period', 'value', 'previous'],
+      rows: [
+        { period: '2026-10', value: 20, previous: null },
+        { period: '2026-11', value: 30, previous: null },
+      ],
+      row_count: 2,
+      error: null,
+    } as never)
+    expect(view.state).toMatchObject({ change: { movement: 'up', short: '+50%' } })
+  })
+
   it('turns a series into the latest value, the change since the period before and a sparkline', () => {
     const view = tileView(
       result({

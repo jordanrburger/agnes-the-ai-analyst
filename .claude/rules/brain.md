@@ -208,7 +208,13 @@ person starts with the same `holding()` check. The database backs this up: while
 a run is bound every transaction carries `agnes.test_run`
 (`src/brain_testing/guard.py`), and trigger `brain_test_guard` on each tagged
 table tags an untagged insert and refuses to update or delete a row the run
-did not write (migration `0731`). Each loop step's decision is an
+did not write (migration `0731`). Copy-on-write: inside a run, `review.decide`
+first points a proposal's target and conflict items at the run's shadows
+(`memory_items_repo().shadows_for_run`: a tagged copy with `shadow_of` = the
+real id, its current revision and domains), so the decision changes the copy.
+`visible(table)` and `visible_sql(alias, "memory_items")` return the run's
+shadow in place of the real item; a read of a table in `SHADOWED_TABLES` that
+can return real rows must use them (both guards check it). Each loop step's decision is an
 `agnes.brain.step` span (`@brain_step(step, describe)`,
 `src/observability/brain_step.py`); a new step gets the decorator and a
 describer that reads its own return value. A story's

@@ -11,7 +11,7 @@ import sqlglot
 from sqlglot import exp
 
 from src.brain_testing.context import sees_every_run
-from src.brain_testing.tagged_tables import GATED_TABLES
+from src.brain_testing.tagged_tables import GATED_TABLES, SHADOWED_TABLES
 
 _GATED = frozenset(GATED_TABLES)
 _MENTIONS = re.compile(r"\b(" + "|".join(sorted(_GATED, key=len, reverse=True)) + r")\b")
@@ -32,6 +32,24 @@ def _direct_tables(select: exp.Select) -> list[exp.Table]:
 def _gated(select: exp.Select, alias: str, only_source: bool) -> bool:
     for column in select.find_all(exp.Column):
         if column.name != "test_run_id":
+            continue
+        if column.table == alias or (not column.table and only_source):
+            return True
+    return False
+
+
+def _sees_shadows(select: exp.Select) -> bool:
+    return any(column.name == "shadow_of" for column in select.find_all(exp.Column))
+
+
+def _reads_real_rows(select: exp.Select, alias: str, only_source: bool) -> bool:
+    for check in select.find_all(exp.Is):
+        column = check.this
+        if (
+            not isinstance(column, exp.Column)
+            or column.name != "test_run_id"
+            or not isinstance(check.expression, exp.Null)
+        ):
             continue
         if column.table == alias or (not column.table and only_source):
             return True
@@ -66,6 +84,12 @@ def ungated_tables(sql: str) -> tuple[str, ...]:
             for table in tables:
                 if table.name in _GATED and not _gated(select, table.alias_or_name, len(tables) == 1):
                     missing.add(table.name)
+                elif (
+                    table.name in SHADOWED_TABLES
+                    and _reads_real_rows(select, table.alias_or_name, len(tables) == 1)
+                    and not _sees_shadows(select)
+                ):
+                    missing.add(f"{table.name} (shadows)")
     return tuple(sorted(missing))
 
 

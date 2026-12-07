@@ -18,13 +18,12 @@ from src.repositories import brain_score_repo, brain_test_data_repo, chat_messag
 
 logger = logging.getLogger(__name__)
 
-STORY_CHAT_USD = Decimal("0.30")
+STORY_CHAT_USD = Decimal("0.07")
 STEP_SECONDS = 300
 PROPOSE_STRETCH = frozenset({"propose", "judge", "store", "page"})
 LOOP = ("analyse", "capture", "propose", "judge", "store")
 _MICRO = Decimal("0.000001")
 _NOT_CHECKED = "This check is not run yet: it comes with Brain pages for a test run."
-REAL_FACT = "real_fact"
 Guard = Callable[[str | None, Decimal], "tuple[str, str] | None"]
 
 
@@ -176,7 +175,7 @@ def _proposals(run_id: str, threads: list[str]) -> list[dict[str, Any]]:
 
 def _stored(run_id: str) -> list[dict[str, Any]]:
     return _rows(
-        "SELECT mi.id, r.statement FROM memory_items mi JOIN memory_item_revisions r "
+        "SELECT mi.id, mi.shadow_of, r.statement FROM memory_items mi JOIN memory_item_revisions r "
         "ON r.item_id = mi.id AND r.revision = mi.current_revision AND r.test_run_id = :run "
         "WHERE mi.test_run_id = :run AND mi.status = 'active'",
         {"run": run_id},
@@ -237,25 +236,10 @@ def _first_failed_step(run_id: str, entries: list[dict[str, Any]], stretch: str)
     limit = LOOP.index(stretch) if stretch in LOOP else len(LOOP) - 1
     for step in LOOP[: limit + 1]:
         if not reached[step]:
-            undecided = [p for p in proposals if p["status"] in OPEN_STATUSES]
-            if step in ("judge", "store") and _targets_real_fact(run_id, undecided):
-                return REAL_FACT
             if step == "store" and proposals and all(p["status"] == "rejected" for p in proposals):
                 return "judge"
             return step
     return None
-
-
-def _targets_real_fact(run_id: str, proposals: list[dict[str, Any]]) -> bool:
-    ids = [str(p["id"]) for p in proposals if p["action"] in ("update", "resolve_conflict", "retire")]
-    if not ids:
-        return False
-    rows = _rows(
-        "SELECT p.id FROM improvement_proposals p JOIN memory_items mi ON mi.id = p.target_id "
-        "AND mi.test_run_id IS NULL WHERE p.test_run_id = :run AND p.id = ANY(:ids)",
-        {"run": run_id, "ids": ids},
-    )
-    return bool(rows)
 
 
 def _evaluate(check: dict[str, Any], run_id: str, entries: list[dict[str, Any]], stretch: str) -> dict[str, Any]:

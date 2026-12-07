@@ -146,7 +146,7 @@ steps:
       - stored: {contains: "24 months"}
 ```
 
-A run plays the story first, then asks the questions as usual, so the answers see what the story taught. `agnes brain-score runs show RUN` adds a line with how many checks came out right and, for a check that failed, the first step of the Brain that did not do its part. While the run plays a story it cannot change a real fact, and nobody is told about it. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
+A run plays the story first, then asks the questions as usual, so the answers see what the story taught. `agnes brain-score runs show RUN` adds a line with how many checks came out right and, for a check that failed, the first step of the Brain that did not do its part. When the story corrects or retires a fact the company already has, the run changes its own hidden copy of that fact: the run's questions see the corrected version, and everyone else keeps the real one. Nobody is told about it. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
 
 A story's model calls can be recorded once and replayed after that, so runs of the story cost nothing and come out the same:
 

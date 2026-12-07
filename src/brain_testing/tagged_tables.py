@@ -32,3 +32,5 @@ TAGGED_TABLES: tuple[str, ...] = (
 OWNER_SCOPED_TABLES: frozenset[str] = frozenset({"chat_sessions", "chat_messages"})
 
 GATED_TABLES: tuple[str, ...] = tuple(table for table in TAGGED_TABLES if table not in OWNER_SCOPED_TABLES)
+
+SHADOWED_TABLES: frozenset[str] = frozenset({"memory_items"})
