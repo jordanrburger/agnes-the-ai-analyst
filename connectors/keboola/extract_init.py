@@ -111,7 +111,8 @@ def _rebuild_from_registry_locked(output_dir: str | None) -> dict[str, Any]:
 
     rows = [r for r in table_registry_repo().list_by_source("keboola") if (r.get("query_mode") or "local") == "remote"]
     if not rows:
-        disarm_remote_attach(target_dir, source="keboola")
+        with extractor._extract_write_lock(Path(target_dir)):
+            disarm_remote_attach(target_dir, source="keboola")
         return {
             "skipped": True,
             "reason": "no_remote_rows",

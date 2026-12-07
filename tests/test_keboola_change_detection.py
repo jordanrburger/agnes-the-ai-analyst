@@ -138,13 +138,18 @@ class TestSelectUnchanged:
         upstream = {"in.c-sales.orders": _times(last_import=None, last_change=None)}
         assert cd.select_unchanged([_row()], upstream, {"orders": T0}) == []
 
-    def test_alias_in_a_linked_bucket_is_judged_by_its_own_dates(self):
-        """A linked bucket's tables are aliases that carry their source's
-        `lastImportDate`; excluding them re-exported an unchanged table on
-        every `on_change` tick."""
-        listing = [{"id": "in.c-sales.orders", "isAlias": True, "lastImportDate": EARLIER.isoformat()}]
+    @pytest.mark.parametrize(
+        ("alias_fields", "skipped"),
+        [
+            ({"lastImportDate": EARLIER.isoformat()}, ["orders"]),
+            ({"lastImportDate": EARLIER.isoformat(), "aliasFilter": {"column": "c", "values": ["x"]}}, []),
+            ({"lastChangeDate": EARLIER.isoformat()}, []),
+        ],
+    )
+    def test_only_an_unfiltered_alias_with_an_import_date_can_be_skipped(self, alias_fields, skipped):
+        listing = [{"id": "in.c-sales.orders", "isAlias": True, **alias_fields}]
         upstream = cd.fetch_upstream_change_times(lambda _bucket: listing, ["in.c-sales"])
-        assert [s["table"] for s in cd.select_unchanged([_row()], upstream, {"orders": T0})] == ["orders"]
+        assert [s["table"] for s in cd.select_unchanged([_row()], upstream, {"orders": T0})] == skipped
 
     def test_no_extract_on_disk_is_extracted(self):
         assert cd.select_unchanged([_row()], {"in.c-sales.orders": _times(EARLIER)}, {}) == []

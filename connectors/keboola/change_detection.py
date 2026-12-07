@@ -54,7 +54,9 @@ What the decision compares:
   missed one.
 
 Every uncertainty resolves towards extracting: no ``_meta`` row, no
-``extracted_at``, no bucket in the registry row, a listing that failed or
+``extracted_at``, no bucket in the registry row, a filtered alias or an alias
+with no import date (an unfiltered alias, such as every table of a linked
+bucket, carries its source table's import date), a listing that failed or
 omitted the table, a table whose last sync errored, no or a mismatched fingerprint, or
 an unparsable timestamp all keep the row in the pass. The only way to be
 skipped is positive evidence that nothing upstream is newer than what is on
@@ -121,6 +123,7 @@ class UpstreamChangeTimes:
 
     last_import: datetime | None
     last_change: datetime | None
+    opaque_alias: bool = False
 
     @property
     def newest(self) -> datetime | None:
@@ -235,8 +238,15 @@ def fetch_upstream_change_times(
             out[str(table_id)] = UpstreamChangeTimes(
                 last_import=parse_storage_timestamp(table.get("lastImportDate")),
                 last_change=parse_storage_timestamp(table.get("lastChangeDate")),
+                opaque_alias=_is_opaque_alias(table),
             )
     return out
+
+
+def _is_opaque_alias(table: dict) -> bool:
+    if not table.get("isAlias"):
+        return False
+    return bool(table.get("aliasFilter")) or not table.get("lastImportDate")
 
 
 def has_relative_where_filter(row: dict) -> bool:
@@ -528,7 +538,8 @@ def select_unchanged(
     ``{"table", "row_id", "reason", "table_id", "upstream_changed_at",
     "extracted_at"}``.
 
-    A row is skipped only when its Storage table is known, carries at least one timestamp, has an ``extracted_at`` on disk, its data
+    A row is skipped only when its Storage table is known, is not a filtered
+    alias or an alias without an import date, carries at least one timestamp, has an ``extracted_at`` on disk, its data
     is still present (``data_present(name)``, when given), its recorded
     extraction fingerprint equals the row's current one (when
     ``fingerprints`` is given — a missing record never matches), its
@@ -554,7 +565,7 @@ def select_unchanged(
         if table_id is None:
             continue
         times = upstream.get(table_id)
-        if times is None:
+        if times is None or times.opaque_alias:
             continue
         newest = times.newest
         if newest is None or newest > on_disk - SKIP_SAFETY_MARGIN:
