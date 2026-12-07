@@ -19,6 +19,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DOMAINS = REPO_ROOT / "tests" / "remote" / "domains.yaml"
 SHARDS_SCRIPT = Path(__file__).resolve().with_name("shards.py")
+GROUPING_SCRIPT = Path(__file__).resolve().with_name("summarize_junit.py")
 SUITE_PREFIX = "tests/remote/"
 NODE_SEPARATOR = "::"
 SUPPORTED_VERSION = 1
@@ -28,8 +29,6 @@ TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*(?:\[[^\[\]\s\\]+\])?$")
 LABEL_PATTERN = re.compile(r"^domain:[a-z0-9]+(?:-[a-z0-9]+)*$")
 PARAMETER_OPEN = "["
 PARAMETER_CLOSE = "]"
-UI_PAGES_FILE = SUITE_PREFIX + "ui/test_pages.py"
-UI_VARIANT = re.compile(r"^(?:chromium|firefox|webkit)-[0-9]+-(?P<page>.+)$")
 SHOWN_VALUE_CHARS = 80
 
 EXIT_OK = 0
@@ -93,20 +92,12 @@ def parameter(rest: str) -> str | None:
     return tail[: -len(PARAMETER_CLOSE)]
 
 
-def node_parameter(path: str, rest: str) -> str | None:
-    actual = parameter(rest)
-    if actual is None or path != UI_PAGES_FILE:
-        return actual
-    variant = UI_VARIANT.match(actual)
-    return variant["page"] if variant else actual
-
-
-def _parameter_matches(wanted: str | None, path: str, rest: str) -> bool:
-    return wanted is None or node_parameter(path, rest) == wanted
+def _parameter_matches(wanted: str | None, rest: str) -> bool:
+    return wanted is None or parameter(rest) == wanted
 
 
 def prefix_matches(prefix: str, node: str) -> bool:
-    path, rest = _split(node)
+    path, rest = _split(_grouping().group_key(node)[0])
     prefix_path, prefix_name = _split(prefix)
     if prefix_name is not None:
         name_prefix, _, wanted = prefix_name.partition(PARAMETER_OPEN)
@@ -115,7 +106,7 @@ def prefix_matches(prefix: str, node: str) -> bool:
             path == prefix_path
             and rest is not None
             and test_name(rest).startswith(name_prefix)
-            and _parameter_matches(wanted_parameter, path, rest)
+            and _parameter_matches(wanted_parameter, rest)
         )
     if prefix_path.endswith("/"):
         return path.startswith(prefix_path)
@@ -245,6 +236,11 @@ def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
 
 
 @cache
+def _grouping() -> ModuleType:
+    return _load_script("rc_domains_grouping", GROUPING_SCRIPT)
+
+
+@cache
 def _default_map() -> DomainMap:
     return load_domains()
 
@@ -254,10 +250,10 @@ def domain_for(test_id: str, domains: DomainMap | None = None) -> tuple[str, boo
     return domain.label, domain.mapped
 
 
-def _load_shards() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("rc_shards_for_domains", SHARDS_SCRIPT)
+def _load_script(name: str, script: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, script)
     if spec is None or spec.loader is None:
-        raise DomainError(f"cannot load {SHARDS_SCRIPT}")
+        raise DomainError(f"cannot load {script}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -265,11 +261,15 @@ def _load_shards() -> ModuleType:
 
 
 def collect_node_ids() -> list[str]:
-    shards = _load_shards()
+    shards = _load_script("rc_shards_for_domains", SHARDS_SCRIPT)
     try:
         return shards.collect_node_ids()
     except shards.ShardError as exc:
         raise DomainError(str(exc)) from exc
+
+
+def _printable(text: str) -> str:
+    return text.encode("ascii", "backslashreplace").decode("ascii")
 
 
 def check(domains: DomainMap, node_ids: Iterable[str]) -> list[str]:
@@ -283,7 +283,7 @@ def check(domains: DomainMap, node_ids: Iterable[str]) -> list[str]:
         if not any(prefix_matches(prefix, file_path) for prefix in whole_file)
     ]
     problems += [
-        f"matches no collected test: {prefix}"
+        f"matches no collected test: {_printable(prefix)}"
         for prefix in domains.prefixes
         if not any(prefix_matches(prefix, node) for node in nodes)
     ]

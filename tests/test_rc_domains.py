@@ -134,7 +134,7 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         "ui/test_pages.py::test_no_failed_requests[chat]": ("domain:agents", True),
         "ui/test_pages.py::test_no_failed_requests[chromium-768-chat_admin]": ("domain:shared", True),
         "ui/test_pages.py::test_no_failed_requests[chromium-768-team-chat]": ("domain:shared", True),
-        "ui/test_pages.py::test_no_failed_requests[batch-42-chat]": ("domain:shared", True),
+        "ui/test_pages.py::test_no_failed_requests[batch-42-chat]": ("domain:agents", True),
         "tests/remote/test_mix.py::test_head[/login?x=1]": ("domain:agents", True),
     }
 
