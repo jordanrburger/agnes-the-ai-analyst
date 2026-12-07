@@ -512,6 +512,52 @@ describe('FacetFilter — on/off row', () => {
     expect(onChange).toHaveBeenCalledWith({ parked: ['parked'] })
   })
 
+  function Menu({ order }: { order: Facet<Row>[] }) {
+    const [sel, setSel] = useState<FacetSelection>({})
+    return (
+      <FacetFilter
+        label="Filter reports"
+        facets={order}
+        rows={rows}
+        selection={sel}
+        onChange={setSel}
+      />
+    )
+  }
+
+  it('is a stop for the arrow keys in its place, and ArrowRight opens nothing on it', async () => {
+    const user = userEvent.setup()
+    render(<Menu order={[facets[0]!, parked, facets[1]!]} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    const sharing = screen.getByRole('button', { name: /^Sharing/ })
+    const box = screen.getByRole('checkbox', { name: parked.label })
+    const category = screen.getByRole('button', { name: /^Category/ })
+    await user.keyboard('{ArrowDown}')
+    expect(box).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    expect(box).toHaveFocus()
+    expect(sharing).toHaveAttribute('aria-expanded', 'false')
+    expect(category).toHaveAttribute('aria-expanded', 'false')
+    await user.keyboard('{ArrowDown}')
+    expect(category).toHaveFocus()
+    await user.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}')
+    expect(category).toHaveFocus()
+  })
+
+  it('takes focus first when it is the first row, and Space and Enter both switch it', async () => {
+    const user = userEvent.setup()
+    render(<Menu order={[parked, ...facets]} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    const box = screen.getByRole('checkbox', { name: parked.label })
+    expect(box).toHaveFocus()
+    await user.keyboard(' ')
+    expect(box).toBeChecked()
+    await user.keyboard('{Enter}')
+    expect(box).not.toBeChecked()
+    expect(box).toHaveFocus()
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+  })
+
   it('takes focus when its chip reopens it, so Space clears it', () => {
     const onChange = vi.fn()
     function Reopen() {
