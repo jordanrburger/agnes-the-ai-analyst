@@ -28,7 +28,8 @@ TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*(?:\[[A-Za-z0-9_.-]+\])?$")
 LABEL_PATTERN = re.compile(r"^domain:[a-z0-9]+(?:-[a-z0-9]+)*$")
 PARAMETER_OPEN = "["
 PARAMETER_CLOSE = "]"
-VARIANT_PREFIX = r"(?:[a-z]+-[0-9]+-)?"
+UI_PAGES_FILE = SUITE_PREFIX + "ui/test_pages.py"
+UI_VARIANT = re.compile(r"^[a-z]+-[0-9]+-(?P<page>.+)$")
 SHOWN_VALUE_CHARS = 80
 
 EXIT_OK = 0
@@ -92,11 +93,16 @@ def parameter(rest: str) -> str | None:
     return tail[: -len(PARAMETER_CLOSE)]
 
 
-def _parameter_matches(wanted: str | None, rest: str) -> bool:
-    if wanted is None:
-        return True
+def node_parameter(path: str, rest: str) -> str | None:
     actual = parameter(rest)
-    return actual is not None and re.fullmatch(VARIANT_PREFIX + re.escape(wanted), actual) is not None
+    if actual is None or path != UI_PAGES_FILE:
+        return actual
+    variant = UI_VARIANT.match(actual)
+    return variant["page"] if variant else actual
+
+
+def _parameter_matches(wanted: str | None, path: str, rest: str) -> bool:
+    return wanted is None or node_parameter(path, rest) == wanted
 
 
 def prefix_matches(prefix: str, node: str) -> bool:
@@ -109,7 +115,7 @@ def prefix_matches(prefix: str, node: str) -> bool:
             path == prefix_path
             and rest is not None
             and test_name(rest).startswith(name_prefix)
-            and _parameter_matches(wanted_parameter, rest)
+            and _parameter_matches(wanted_parameter, path, rest)
         )
     if prefix_path.endswith("/"):
         return path.startswith(prefix_path)

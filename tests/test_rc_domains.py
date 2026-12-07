@@ -27,6 +27,8 @@ prefixes:
   "tests/remote/test_mix.py": "domain:shared"
   "tests/remote/test_mix.py::test_agent_": "domain:agents"
   "tests/remote/test_mix.py::test_[chat]": "domain:brain"
+  "tests/remote/ui/": "domain:shared"
+  "tests/remote/ui/test_pages.py::test_[chat]": "domain:agents"
 """
 
 
@@ -43,7 +45,8 @@ def test_unmapped_files_and_unreachable_entries_are_reported(tmp_path: Path):
         [
             "codex/test_00_smoke.py::test_x",
             "test_mix.py::test_other",
-            "test_mix.py::test_pages[chromium-768-chat]",
+            "test_mix.py::test_pages[chat]",
+            "ui/test_pages.py::test_pages[chromium-768-chat]",
             "test_new.py::test_x",
         ],
     )
@@ -83,12 +86,14 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
             ".//tests/remote/test_mix.py::test_other",
             "C:/tests/remote/test_mix.py::test_other",
             "tests/remote/test_new.py::test_x",
-            "tests/remote/test_mix.py::test_pages[chromium-768-chat]",
             "ui/../test_mix.py::test_pages[chat]",
-            "tests/remote/test_mix.py::test_pages[chromium-768-chat_admin]",
+            "tests/remote/test_mix.py::test_pages[batch-42-chat]",
             "tests/remote/test_mix.py::test_pages",
-            "tests/remote/test_mix.py::test_pages[chromium-768-team-chat]",
             "tests/remote/test_mix.py::test_agent_run[chat]",
+            "ui/test_pages.py::test_no_failed_requests[chromium-768-chat]",
+            "ui/test_pages.py::test_no_failed_requests[chat]",
+            "ui/test_pages.py::test_no_failed_requests[chromium-768-chat_admin]",
+            "ui/test_pages.py::test_no_failed_requests[chromium-768-team-chat]",
         )
     }
     assert resolved == {
@@ -117,12 +122,14 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         ".//tests/remote/test_mix.py::test_other": ("domain:shared", True),
         "C:/tests/remote/test_mix.py::test_other": ("domain:shared", True),
         "tests/remote/test_new.py::test_x": ("domain:shared", False),
-        "tests/remote/test_mix.py::test_pages[chromium-768-chat]": ("domain:brain", True),
         "ui/../test_mix.py::test_pages[chat]": ("domain:brain", True),
-        "tests/remote/test_mix.py::test_pages[chromium-768-chat_admin]": ("domain:shared", True),
+        "tests/remote/test_mix.py::test_pages[batch-42-chat]": ("domain:shared", True),
         "tests/remote/test_mix.py::test_pages": ("domain:shared", True),
-        "tests/remote/test_mix.py::test_pages[chromium-768-team-chat]": ("domain:shared", True),
         "tests/remote/test_mix.py::test_agent_run[chat]": ("domain:brain", True),
+        "ui/test_pages.py::test_no_failed_requests[chromium-768-chat]": ("domain:agents", True),
+        "ui/test_pages.py::test_no_failed_requests[chat]": ("domain:agents", True),
+        "ui/test_pages.py::test_no_failed_requests[chromium-768-chat_admin]": ("domain:shared", True),
+        "ui/test_pages.py::test_no_failed_requests[chromium-768-team-chat]": ("domain:shared", True),
     }
 
 
