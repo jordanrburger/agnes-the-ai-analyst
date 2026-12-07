@@ -1,5 +1,6 @@
 """Instance configuration — loads instance.yaml and exposes to FastAPI."""
 
+import asyncio
 import base64
 import binascii
 import functools
@@ -2218,6 +2219,10 @@ def fix_brand_articles(text: str, brand: str) -> str:
     article = "n" if brand[:1].lower() in "aeiou" else ""
     pattern = re.compile(rf"\b([Aa])n? (?={re.escape(brand)}\b)")
     return pattern.sub(lambda m: f"{m.group(1)}{article} ", text)
+
+
+async def with_brand_async(text: str) -> str:
+    return await asyncio.to_thread(with_brand, text)
 
 
 def with_brand_deep(value: Any) -> Any:

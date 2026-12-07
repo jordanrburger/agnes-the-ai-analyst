@@ -494,8 +494,12 @@ async def _call_passthrough(
         return PassthroughOutcome(
             kind,
             reason,
-            upstream_failure_text(
-                exc, source, is_admin=authority.is_admin, owner_view=not authority.driven_by_non_owner
+            await asyncio.to_thread(
+                upstream_failure_text,
+                exc,
+                source,
+                is_admin=authority.is_admin,
+                owner_view=not authority.driven_by_non_owner,
             ),
             retry_after=retry_after,
             source_id=source_id,

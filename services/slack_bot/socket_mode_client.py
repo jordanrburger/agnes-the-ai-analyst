@@ -169,7 +169,7 @@ class SocketModeDispatcher:
             slash_is_help = command == "/agnes" and text in ("", "help")
             ack_payload = {
                 "response_type": "ephemeral",
-                "text": _help_body() if slash_is_help else "_Working on it…_",
+                "text": await asyncio.to_thread(_help_body) if slash_is_help else "_Working on it…_",
             }
 
         await client.send_socket_mode_response(SocketModeResponse(envelope_id=req.envelope_id, payload=ack_payload))

@@ -16862,7 +16862,7 @@ def register_foundation_tools(
             slug: The app's slug.
             channel: The Slack channel ID (it starts with C or G) or a link to the channel. A channel name cannot be used.
 
-        Nothing is posted when you add a channel. Invite the {brand} bot to the channel, then run ``data_app_alerts_test``
+        Nothing is posted when you add a channel. Invite the Agnes bot to the channel, then run ``data_app_alerts_test``
         to check it. Returns ``{"channel_id", "created"}``. Mirrors ``POST /api/data-apps/{slug}/alerts/slack-channels``
         and ``agnes app alerts slack add``."""
         payload: dict[str, Any] = {"channel": channel}
@@ -16942,7 +16942,7 @@ def register_foundation_tools(
     async def data_app_alerts_test(slug: str) -> dict:
         """Send one test alert to every place a data app's alerts go — app owner or Admin only.
 
-        Returns ``{"slug", "results": [{"channel", "target", "status", "error"}]}``. A Slack channel the {brand} bot is not
+        Returns ``{"slug", "results": [{"channel", "target", "status", "error"}]}``. A Slack channel the Agnes bot is not
         in fails with the reason Slack gave and a reminder to invite the bot. Limited per app per hour. Mirrors
         ``POST /api/data-apps/{slug}/alerts/test`` and ``agnes app alerts test``."""
         async with _self_call_client() as c:

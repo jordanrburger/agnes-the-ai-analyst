@@ -9,7 +9,6 @@ never a Slack retry).
 
 from __future__ import annotations
 
-from app.instance_config import with_brand
 import asyncio
 import logging
 import secrets
@@ -132,7 +131,7 @@ async def _on_stop(app, it: Interaction) -> None:
     chat_id = it.value.get("chat_id", "")
     owner = it.value.get("owner", "")
     if not clicker_email:
-        await _notify(it, with_brand("Bind your Slack identity first (DM {brand} to start)."))
+        await _notify(it, "Bind your Slack identity first (DM Agnes to start).")
         return
     if clicker_email != owner:
         await _notify(it, "Only the session owner can stop it.")
@@ -160,7 +159,7 @@ async def _on_share(app, it: Interaction) -> None:
     conn = repo._conn
     clicker_email = lookup_user_email(repo, it.slack_user_id)
     if not clicker_email:
-        await _notify(it, with_brand("Bind your Slack identity first (DM {brand} to start)."))
+        await _notify(it, "Bind your Slack identity first (DM Agnes to start).")
         return
     channel_id = it.value.get("channel_id", "")
     # SECURITY: re-check the allowlist at click time against the
@@ -168,7 +167,7 @@ async def _on_share(app, it: Interaction) -> None:
     # display channel. is_channel_allowlisted does a direct Everyone-scoped
     # grant lookup (no admin short-circuit).
     if not is_channel_allowlisted(conn, channel_id):
-        await _notify(it, with_brand("{brand} can't post in this channel."))
+        await _notify(it, "Agnes can't post in this channel.")
         return
     body = get_share_answer(it.value.get("token", ""))
     if body is None:
@@ -217,14 +216,11 @@ async def _on_prompt(app, it: Interaction) -> None:
     owner = str(it.value.get("owner") or "")
     text = str(it.value.get("text") or "").strip()
     if not clicker_email:
-        await _notify(it, with_brand("Bind your Slack identity first (DM {brand} to start)."))
+        await _notify(it, "Bind your Slack identity first (DM Agnes to start).")
         return
     if clicker_email != owner:
         await _notify(
-            it,
-            with_brand(
-                "These suggestions continue someone else's conversation. Mention {brand} to ask your own question."
-            ),
+            it, "These suggestions continue someone else's conversation. Mention Agnes to ask your own question."
         )
         return
     if not text or not it.channel_id:
