@@ -708,8 +708,9 @@ def test_keboola_materialize_uses_tmp_path_during_copy(tmp_path, fake_storage_cl
     real_replace = os.replace
 
     def trace_replace(src, dst):
-        captured["src"] = str(src)
-        captured["dst"] = str(dst)
+        if not str(dst).endswith("extract.duckdb"):
+            captured["src"] = str(src)
+            captured["dst"] = str(dst)
         real_replace(src, dst)
 
     with patch.object(kbe.os, "replace", side_effect=trace_replace):
@@ -1740,3 +1741,22 @@ def test_materialize_query_lost_slices_still_fails(tmp_path):
             output_dir=output_dir,
         )
     assert not (output_dir / "form_answers.parquet").exists()
+
+
+def test_materialized_registration_replaces_the_extract_beside_an_open_reader(tmp_path):
+    db = tmp_path / "extract.duckdb"
+    parquet = tmp_path / "data" / "t.parquet"
+    parquet.parent.mkdir()
+    duckdb.connect().execute(f"COPY (SELECT range AS id FROM range(3)) TO '{parquet}' (FORMAT PARQUET)")
+    kbe._persist_materialized_inner_view(db, "t", parquet, 3, parquet.stat().st_size)
+
+    reader = duckdb.connect(str(db), read_only=True)
+    try:
+        kbe._persist_materialized_inner_view(db, "t", parquet, 5, parquet.stat().st_size)
+        assert reader.execute("SELECT rows FROM _meta WHERE table_name = 't'").fetchone()[0] == 3
+    finally:
+        reader.close()
+
+    with duckdb.connect(str(db), read_only=True) as conn:
+        assert conn.execute("SELECT rows FROM _meta WHERE table_name = 't'").fetchall() == [(5,)]
+        assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 3
