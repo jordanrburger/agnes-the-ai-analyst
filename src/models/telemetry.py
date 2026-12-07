@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Index,
@@ -371,6 +372,23 @@ class UsageDaysPending(Base):
     __table_args__ = (
         PrimaryKeyConstraint("id", name="pk_usage_days_pending"),
         Index("ix_usage_days_pending_key", "kind", "session_key", "day"),
+    )
+
+
+class UsageEventDayDelta(Base):
+    __tablename__ = "usage_event_day_deltas"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    day: Mapped[_date] = mapped_column(Date, nullable=False)
+    who: Mapped[str | None] = mapped_column(Text, nullable=True)
+    skill_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    skill_events: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_usage_event_day_deltas"),
+        CheckConstraint("(who IS NULL) <> (skill_name IS NULL)", name="ck_usage_event_day_deltas_one_key"),
     )
 
 

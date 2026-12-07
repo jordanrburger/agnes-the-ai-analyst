@@ -7,12 +7,14 @@ import sqlalchemy as sa
 
 from src.accounts.moves import move_ref
 from src.accounts.references import REFS
+from src.repositories.usage_days_pg import UsageDaysPgRepository
 from src.repositories.usage_pg import UsagePgRepository
 from src.repositories.usage_turns_pg import UsageTurnsPgRepository
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _REVISION = "261204_usage_days"
+_DELTAS_REVISION = "261207_event_day_deltas"
 _TABLES = {
     "usage_activity_rows",
     "usage_activity_days",
@@ -21,6 +23,7 @@ _TABLES = {
     "usage_event_days",
     "usage_event_skill_days",
     "usage_days_pending",
+    "usage_event_day_deltas",
 }
 
 
@@ -47,16 +50,54 @@ def _clear(engine) -> None:
         conn.execute(sa.text("DELETE FROM usage_days_pending"))
 
 
-def _insert_events(conn, session_file: str, stamps: list[datetime], user_id: str = "u1") -> None:
+def _insert_events(
+    conn, session_file: str, stamps: list[datetime], user_id: str | None = "u1", skill: str | None = None
+) -> None:
     for i, stamp in enumerate(stamps):
         conn.execute(
             sa.text(
                 "INSERT INTO usage_events (id, session_id, session_file, username, event_type, source, "
-                "occurred_at, processor_version, user_id) "
-                "VALUES (:id, :sf, :sf, 'alice', 'tool_use', 'claude_code', :at, 1, :uid)"
+                "occurred_at, processor_version, user_id, skill_name) "
+                "VALUES (:id, :sf, :sf, 'alice', 'tool_use', 'claude_code', :at, 1, :uid, :skill)"
             ),
-            {"id": f"{session_file}-{i}", "sf": session_file, "at": stamp, "uid": user_id},
+            {"id": f"{session_file}-{i}", "sf": session_file, "at": stamp, "uid": user_id, "skill": skill},
         )
+
+
+def _deltas(engine, after: int = 0) -> tuple[int, set[tuple]]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT id, day, who, skill_name, events, skill_events FROM usage_event_day_deltas WHERE id > :a"),
+            {"a": after},
+        ).all()
+    return max([after, *(r[0] for r in rows)]), {tuple(r[1:]) for r in rows}
+
+
+def _module(revision: str):
+    import importlib.util
+
+    path = REPO_ROOT / "migrations" / "versions" / f"{revision}.py"
+    spec = importlib.util.spec_from_file_location(f"revision_{revision}", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run(engine, step) -> None:
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    with engine.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            step()
+
+
+def _reads_equal_today(engine) -> None:
+    since = datetime(2026, 11, 1, tzinfo=UTC)
+    days, today_path = UsageDaysPgRepository(engine), UsagePgRepository(engine)
+    assert days.adoption_events_series(since.date()) == today_path.adoption_events_series(since.date())
+    assert days.adoption_kpis(since)["distinct_skills"] == today_path.adoption_kpis(since)["distinct_skills"]
 
 
 def test_summary_upsert_marks_session_and_day(pg_engine_with_schema):
@@ -130,7 +171,7 @@ def test_turn_days_refresh_marks_session(pg_engine_with_schema):
     assert _marks(pg_engine_with_schema) == {("session", "u1/t.jsonl", None)}
 
 
-def test_events_mark_each_day_once_per_statement(pg_engine_with_schema):
+def test_events_write_one_delta_per_day_and_person_per_statement(pg_engine_with_schema):
     with pg_engine_with_schema.begin() as conn:
         conn.execute(
             sa.text(
@@ -142,9 +183,97 @@ def test_events_mark_each_day_once_per_statement(pg_engine_with_schema):
             ),
             {"one": datetime(2026, 12, 1, 10, tzinfo=UTC), "two": datetime(2026, 12, 2, 10, tzinfo=UTC)},
         )
-    with pg_engine_with_schema.connect() as conn:
-        rows = conn.execute(sa.text("SELECT kind, day FROM usage_days_pending ORDER BY day")).all()
-    assert [tuple(r) for r in rows] == [("event_day", date(2026, 12, 1)), ("event_day", date(2026, 12, 2))]
+    assert _deltas(pg_engine_with_schema)[1] == {
+        (date(2026, 12, 1), "u1", None, 250, 0),
+        (date(2026, 12, 2), "u1", None, 250, 0),
+    }
+    assert _marks(pg_engine_with_schema) == set()
+
+
+def test_event_writes_become_deltas_and_reads_stay_exact(pg_engine_with_schema):
+    engine = pg_engine_with_schema
+    one, two = date(2026, 12, 1), date(2026, 12, 2)
+    with engine.begin() as conn:
+        _insert_events(conn, "a", [datetime(2026, 12, 1, 10, tzinfo=UTC)] * 2, skill="alpha")
+        _insert_events(conn, "b", [datetime(2026, 12, 2, 10, tzinfo=UTC)])
+    seen, rows = _deltas(engine)
+    assert rows == {(one, "u1", None, 1, 1), (one, None, "alpha", 1, 0), (two, "u1", None, 1, 0)}
+    _reads_equal_today(engine)
+    steps = (
+        (
+            "UPDATE usage_events SET user_id = 'u2' WHERE id = 'a-0'",
+            {(one, "u1", None, -1, -1), (one, "u2", None, 1, 1)},
+        ),
+        (
+            "UPDATE usage_events SET skill_name = 'beta' WHERE id = 'a-1'",
+            {(one, None, "alpha", -1, 0), (one, None, "beta", 1, 0)},
+        ),
+        ("UPDATE usage_events SET friction_tags = '{\"x\": 1}'", set()),
+        (
+            "UPDATE usage_events SET skill_name = 'gamma' WHERE id = 'b-0'",
+            {(two, "u1", None, 0, 1), (two, None, "gamma", 1, 0)},
+        ),
+        ("DELETE FROM usage_events WHERE id = 'a-0'", {(one, "u2", None, -1, -1), (one, None, "alpha", -1, 0)}),
+    )
+    for statement, expected in steps:
+        with engine.begin() as conn:
+            conn.execute(sa.text(statement))
+        seen, rows = _deltas(engine, seen)
+        assert rows == expected, statement
+        _reads_equal_today(engine)
+    result = UsageDaysPgRepository(engine).apply_pending()
+    assert result["left"] == 0 and result["event_deltas"] == 13
+    assert _deltas(engine)[1] == set()
+    _reads_equal_today(engine)
+    with engine.connect() as conn:
+        people = {
+            tuple(r) for r in conn.execute(sa.text("SELECT day, who, events, skill_events FROM usage_event_days"))
+        }
+        skills = {tuple(r) for r in conn.execute(sa.text("SELECT day, skill_name, events FROM usage_event_skill_days"))}
+    assert people == {(one, "u1", 1, 1), (two, "u1", 1, 1)}
+    assert skills == {(one, "beta", 1), (two, "gamma", 1)}
+
+
+def test_deleting_a_persons_events_on_a_day_drops_them_from_the_series(pg_engine_with_schema):
+    engine = pg_engine_with_schema
+    one = date(2026, 12, 1)
+    with engine.begin() as conn:
+        _insert_events(conn, "a", [datetime(2026, 12, 1, 10, tzinfo=UTC)] * 2, skill="alpha")
+        _insert_events(conn, "b", [datetime(2026, 12, 1, 11, tzinfo=UTC)], user_id="u2")
+    days = UsageDaysPgRepository(engine)
+    days.apply_pending()
+    assert days.adoption_events_series(one)[one]["active_users"] == 2
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_events WHERE user_id = 'u1'"))
+    assert days.adoption_events_series(one) == {one: {"active_users": 1, "skill_events": 0}}
+    _reads_equal_today(engine)
+    days.apply_pending()
+    assert days.adoption_events_series(one) == {one: {"active_users": 1, "skill_events": 0}}
+    _reads_equal_today(engine)
+    with engine.connect() as conn:
+        assert {tuple(r) for r in conn.execute(sa.text("SELECT who, events FROM usage_event_days"))} == {("u2", 1)}
+        assert conn.execute(sa.text("SELECT count(*) FROM usage_event_skill_days")).scalar() == 0
+
+
+def test_the_deltas_migration_drops_event_marks_and_resets_the_events_fill(pg_engine_with_schema):
+    engine = pg_engine_with_schema
+    module = _module(_DELTAS_REVISION)
+    _run(engine, module.downgrade)
+    try:
+        with engine.begin() as conn:
+            _insert_events(conn, "a", [datetime(2026, 12, 1, 10, tzinfo=UTC)])
+            UsageDaysPgRepository._set_state(conn, "events", True, None)
+            UsageDaysPgRepository._set_state(conn, "sessions", True, None)
+        assert _marks(engine) == {("event_day", None, date(2026, 12, 1))}
+    finally:
+        _run(engine, module.upgrade)
+    assert _marks(engine) == set()
+    with engine.connect() as conn:
+        assert UsageDaysPgRepository._state(conn, "events") == (False, None)
+        assert UsageDaysPgRepository._state(conn, "sessions") == (True, None)
+    with engine.begin() as conn:
+        _insert_events(conn, "b", [datetime(2026, 12, 2, 10, tzinfo=UTC)])
+    assert _deltas(engine)[1] == {(date(2026, 12, 2), "u1", None, 1, 0)}
 
 
 def test_account_merge_marks_both_people(pg_engine_with_schema):
@@ -162,6 +291,7 @@ def test_account_merge_marks_both_people(pg_engine_with_schema):
             )
         )
     _clear(pg_engine_with_schema)
+    seen = _deltas(pg_engine_with_schema)[0]
     tables = {"usage_session_summary", "usage_turn_days", "usage_events"}
     refs = [r for r in REFS if r.table in tables and r.column == "user_id" and r.policy == "move"]
     assert {r.table for r in refs} == tables
@@ -171,7 +301,10 @@ def test_account_merge_marks_both_people(pg_engine_with_schema):
     assert _marks(pg_engine_with_schema) == {
         ("session", "old/a.jsonl", None),
         ("summary_day", None, date(2026, 12, 1)),
-        ("event_day", None, date(2026, 12, 2)),
+    }
+    assert _deltas(pg_engine_with_schema, seen)[1] == {
+        (date(2026, 12, 2), "old", None, -1, 0),
+        (date(2026, 12, 2), "new", None, 1, 0),
     }
 
 
@@ -181,24 +314,18 @@ def test_delete_by_user_marks(pg_engine_with_schema):
     with pg_engine_with_schema.begin() as conn:
         _insert_events(conn, "u1/a.jsonl", [datetime(2026, 12, 2, 10, tzinfo=UTC)])
     _clear(pg_engine_with_schema)
+    seen = _deltas(pg_engine_with_schema)[0]
     repo.purge_for_user("u1")
     assert _marks(pg_engine_with_schema) == {
         ("session", "u1/a.jsonl", None),
         ("summary_day", None, date(2026, 12, 1)),
-        ("event_day", None, date(2026, 12, 2)),
     }
+    assert _deltas(pg_engine_with_schema, seen)[1] == {(date(2026, 12, 2), "u1", None, -1, 0)}
 
 
 def test_downgrade_removes_triggers_and_tables(pg_engine_with_schema):
-    import importlib.util
-
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-
-    path = REPO_ROOT / "migrations" / "versions" / f"{_REVISION}.py"
-    spec = importlib.util.spec_from_file_location("usage_days_revision", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = _module(_REVISION)
+    deltas = _module(_DELTAS_REVISION)
 
     def present() -> tuple[set[str], int, int]:
         with pg_engine_with_schema.connect() as conn:
@@ -217,15 +344,12 @@ def test_downgrade_removes_triggers_and_tables(pg_engine_with_schema):
             ).scalar()
         return tables, int(triggers or 0), int(functions or 0)
 
-    def run(step) -> None:
-        with pg_engine_with_schema.begin() as conn:
-            with Operations.context(MigrationContext.configure(conn)):
-                step()
-
     assert present() == (_TABLES, 9, 9)
-    run(module.downgrade)
+    _run(pg_engine_with_schema, deltas.downgrade)
+    _run(pg_engine_with_schema, module.downgrade)
     try:
         assert present() == (set(), 0, 0)
     finally:
-        run(module.upgrade)
+        _run(pg_engine_with_schema, module.upgrade)
+        _run(pg_engine_with_schema, deltas.upgrade)
     assert present() == (_TABLES, 9, 9)

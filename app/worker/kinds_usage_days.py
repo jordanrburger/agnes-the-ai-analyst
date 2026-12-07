@@ -17,13 +17,13 @@ def run_usage_days_apply(payload: dict) -> dict:
         return {"skipped": "not_postgres"}
     repo = usage_days_repo()
     deadline = time.monotonic() + BUDGET_SECONDS
-    totals = {"sessions": 0, "summary_days": 0, "event_days": 0, "runs": 0}
+    totals = {"sessions": 0, "summary_days": 0, "event_deltas": 0, "runs": 0}
     while True:
         result = repo.apply_pending()
         if result.get("busy"):
             return {**totals, "busy": 1}
         totals["runs"] += 1
-        for key in ("sessions", "summary_days", "event_days"):
+        for key in ("sessions", "summary_days", "event_deltas"):
             totals[key] += result[key]
         if result["left"] == 0 or time.monotonic() >= deadline:
             return {**totals, "left": result["left"]}
@@ -39,6 +39,7 @@ def run_usage_days_check(payload: dict) -> dict:
     if not use_pg():
         return {"skipped": "not_postgres"}
     repo = usage_days_repo()
+    repo.drain_pending()
     checked: dict = {}
     for family in FAMILIES:
         if not repo.ready(family):
