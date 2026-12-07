@@ -9,7 +9,6 @@ import {
   Note,
   StateView,
   type ActivityItem,
-  activityText,
 } from '../../patterns'
 import type { PolicyClient, PolicyRevision } from './policyApi'
 import { policyAuditEntry, policyAuditRows, revisionSummary } from './policyModel'
@@ -66,7 +65,9 @@ export function PolicyHistory({
   return (
     <>
       <ActivityList
-        search={{ text: activityText, noun: { one: 'version', other: 'versions' } }}
+        search={{
+          debt: 'Loads only the ten newest policy versions; the revisions endpoint has no search over older ones.',
+        }}
         label="Saved versions of this policy"
         layout="table"
         columns={['Change', 'By', 'Saved']}

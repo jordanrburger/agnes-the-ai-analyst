@@ -57,7 +57,14 @@ export function CollapsibleList<I extends CollapsibleListItem>({
   const itemRefs = useRef<(HTMLLIElement | null)[]>([])
   const shownCount = Math.max(Math.trunc(initialCount) || 0, 0)
   const hidden = filter.searching ? 0 : Math.max(items.length - shownCount, 0)
-  const visible = showAll || filter.searching ? items : items.slice(0, shownCount)
+  const matched = new Set<CollapsibleListItem>(items)
+  const visible = filter.searching
+    ? [...items, ...all.filter((item) => !matched.has(item))]
+    : showAll
+      ? items
+      : items.slice(0, shownCount)
+  const shown = visible.filter((item) => matched.has(item))
+  const groupStarts = new Set(shown.filter((_, index) => startsGroup(shown, index)))
   const expandable = items.some(hasDetail)
 
   useEffect(() => {
@@ -72,7 +79,7 @@ export function CollapsibleList<I extends CollapsibleListItem>({
   }
 
   return (
-    <QuickFiltered filter={filter}>
+    <QuickFiltered filter={filter} keepMounted>
       <div
         className={[
           'collapsible-list',
@@ -87,14 +94,13 @@ export function CollapsibleList<I extends CollapsibleListItem>({
             <li
               key={item.id}
               className="collapsible-list__item"
+              hidden={!matched.has(item) || undefined}
               tabIndex={-1}
               ref={(node) => {
                 itemRefs.current[index] = node
               }}
             >
-              {startsGroup(visible, index) && (
-                <h3 className="collapsible-list__group">{item.group}</h3>
-              )}
+              {groupStarts.has(item) && <h3 className="collapsible-list__group">{item.group}</h3>}
               {hasDetail(item) ? (
                 <Collapsible defaultOpen={item.defaultOpen}>
                   <Collapsible.Trigger className="collapsible-list__summary collapsible-list__toggle">

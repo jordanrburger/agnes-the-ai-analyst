@@ -511,7 +511,9 @@ export function useLearnedPage(
             {improvementCards(data.improvements)}
             {data.questions.length ? (
               <ActivityList
-                search={{ text: activityText, noun: { one: 'question', other: 'questions' } }}
+                search={{
+                  debt: 'Shows the ten most asked questions; the Brain page has no search over the rest.',
+                }}
                 label="Questions asked by several people"
                 items={questionRows(data.questions, now, open)}
               />

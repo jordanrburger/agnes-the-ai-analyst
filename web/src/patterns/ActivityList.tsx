@@ -105,6 +105,7 @@ export function activityText(item: ActivityItem): string[] {
     item.title,
     item.tag,
     item.context,
+    item.when,
     typeof item.outcome === 'string' ? item.outcome : undefined,
     item.outcomeDetail,
     item.parties?.from.name,

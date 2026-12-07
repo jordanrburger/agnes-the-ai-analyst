@@ -64,12 +64,15 @@ export function QuickFilterBar({ total, noun, value, onChange, count }: QuickFil
 
 export function QuickFiltered<I>({
   filter,
+  keepMounted = false,
   children,
 }: {
   filter: QuickFilterState<I>
+  keepMounted?: boolean
   children: ReactNode
 }) {
   if (!filter.offered) return children
+  const nothingFound = filter.searching && filter.found.length === 0
   const count =
     filter.searching && !filter.server
       ? `${formatNumber(filter.found.length)} of ${formatNumber(filter.total)}`
@@ -83,11 +86,10 @@ export function QuickFiltered<I>({
         onChange={filter.onChange}
         count={count}
       />
-      {filter.searching && filter.found.length === 0 ? (
+      {nothingFound && (
         <NothingFound term={filter.term} filtered={false} onClear={() => filter.onChange('')} />
-      ) : (
-        children
       )}
+      {(keepMounted || !nothingFound) && children}
     </>
   )
 }

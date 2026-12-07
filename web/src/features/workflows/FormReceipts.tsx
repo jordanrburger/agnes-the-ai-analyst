@@ -1,4 +1,4 @@
-import { ActivityList, Note, relativeAgo, StateView, activityText } from '../../patterns'
+import { ActivityList, Note, relativeAgo, StateView } from '../../patterns'
 import { runMark } from './runs'
 import type { FormReceipt } from './types'
 
@@ -23,7 +23,9 @@ export function FormReceipts({
   }
   return (
     <ActivityList
-      search={{ text: activityText, noun: { one: 'submission', other: 'submissions' } }}
+      search={{
+        debt: 'Loads the newest 50 submissions; the receipts endpoint has no search over older ones.',
+      }}
       label="Your submissions"
       items={receipts.map((receipt) => {
         const mark = receipt.state

@@ -217,4 +217,19 @@ describe('CollapsibleList quick filter', () => {
     await user.click(screen.getAllByRole('button', { name: 'Clear search' }).at(-1)!)
     expect(within(list()).getAllByRole('listitem')).toHaveLength(3)
   })
+
+  it('keeps what a person typed in a row the filter hides', async () => {
+    const user = userEvent.setup()
+    const items = ITEMS.map((item, index) =>
+      index === 0 ? { ...item, detail: <input aria-label="Answer" />, defaultOpen: true } : item,
+    )
+    render(<CollapsibleList label="Releases" items={items} search={search} />)
+    await user.type(screen.getByRole('textbox', { name: 'Answer' }), 'draft')
+    const field = screen.getByRole('searchbox', { name: 'Search releases' })
+    await user.type(field, 'item 7')
+    await user.clear(field)
+    await user.type(field, 'nothing')
+    await user.click(screen.getAllByRole('button', { name: 'Clear search' }).at(-1)!)
+    expect(screen.getByRole('textbox', { name: 'Answer' })).toHaveValue('draft')
+  })
 })

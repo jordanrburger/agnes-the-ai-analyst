@@ -79,8 +79,7 @@ export const HarnessUsesPanel = ({
           {selected && <UseDetail use={selected} />}
           <ActivityList
             search={{
-              text: (use) => [use.request, use.tool, use.asker?.name ?? ''],
-              noun: { one: 'use', other: 'uses' },
+              debt: 'Loads the newest 100 uses of a chat; the endpoint has no search over older ones.',
             }}
             label="Uses of what you lend"
             layout="feed"

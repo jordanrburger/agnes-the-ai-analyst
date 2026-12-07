@@ -14,7 +14,7 @@ const SRC = join(__dirname, '..')
 
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 
-const DEBT_CEILING = 9
+const DEBT_CEILING = 15
 
 interface Exemption {
   kind: string

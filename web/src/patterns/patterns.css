@@ -4085,7 +4085,8 @@ p.connection__result {
   border-bottom: 1px solid var(--ds-border-light);
 }
 
-.collapsible-list__item:last-child {
+.collapsible-list__item:last-child,
+.collapsible-list__item:not(:has(~ .collapsible-list__item:not([hidden]))) {
   border-bottom: 0;
 }
 

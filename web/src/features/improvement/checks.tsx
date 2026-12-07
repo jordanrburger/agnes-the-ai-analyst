@@ -11,7 +11,6 @@ import {
   Timestamp,
   formatTimestamp,
   type Fact,
-  activityText,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import type { ImprovementApi } from './api'
@@ -80,7 +79,9 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
       <FactList layout="columns" facts={checkFacts(detail.data)} />
       {earlier.length > 0 && (
         <ActivityList
-          search={{ text: activityText, noun: { one: 'run', other: 'runs' } }}
+          search={{
+            debt: 'Loads the latest 20 runs of a check; the runs endpoint has no search over older ones.',
+          }}
           label="Earlier runs"
           layout="table"
           columns={['Run', 'Result', 'When']}

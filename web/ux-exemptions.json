@@ -12,21 +12,37 @@
       "kind": "debt",
       "reason": "The preview returns a sample of at most 20 people per change and has no search over the rest."
     },
+    "features/admin-session-analysis/taxonomy.tsx": {
+      "kind": "debt",
+      "reason": "Loads at most 200 changes of a node; the history endpoint has no search over older ones."
+    },
+    "features/admin-tables/PolicyHistory.tsx": {
+      "kind": "debt",
+      "reason": "Loads only the ten newest policy versions; the revisions endpoint has no search over older ones."
+    },
     "features/agents-list/RunDrawer.tsx": {
       "kind": "debt",
       "reason": "Run history loads by page and its endpoint has no text search; the Filter menu narrows it on the server."
     },
     "features/brain-learned/useLearnedPage.tsx": {
       "kind": "debt",
-      "reason": "The activity feed is paged in the browser and the contradictions list hides all but the first behind Show all; a search has to filter before both, which this page does not do yet."
+      "reason": "The activity feed is paged in the browser, the contradictions list hides all but the first behind Show all, and the questions list shows only the ten most asked; a search has to cover what is not loaded or shown."
     },
     "features/brain-score/RunsPanel.tsx": {
       "kind": "debt",
       "reason": "Lists the newest runs of a set; the runs endpoint has no search, and older runs are only in the CLI."
     },
+    "features/chat/collab/HarnessUsesPanel.tsx": {
+      "kind": "debt",
+      "reason": "Loads the newest 100 uses of a chat; the endpoint has no search over older ones."
+    },
     "features/improvement/HelpingSections.tsx": {
       "kind": "bounded",
       "reason": "Is it helping holds the one row of impact facts; the themes, categories and topics table in the same file has its own search."
+    },
+    "features/improvement/checks.tsx": {
+      "kind": "debt",
+      "reason": "Loads the latest 20 runs of a check; the runs endpoint has no search over older ones."
     },
     "features/library-classic/DraftsGroup.tsx": {
       "kind": "bounded",
@@ -39,6 +55,10 @@
     "features/me-profile/phone.tsx": {
       "kind": "debt",
       "reason": "The endpoint returns only the 20 most recent calls and has no search over older ones."
+    },
+    "features/workflows/FormReceipts.tsx": {
+      "kind": "debt",
+      "reason": "Loads the newest 50 submissions; the receipts endpoint has no search over older ones."
     },
     "features/workflows/RunConsole.tsx": {
       "kind": "debt",
