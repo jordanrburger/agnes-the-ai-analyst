@@ -679,7 +679,7 @@ def batch_for_ingest(edges: Iterable[Mapping[str, Any]] = ()) -> ResolutionBatch
     batch = ResolutionBatch(identity=identity_config(), attach=attach, word_order=word_order_enabled())
     for edge in edges:
         src, dst = edge.get("src"), edge.get("dst")
-        if src and dst and src != dst:
+        if isinstance(src, str) and isinstance(dst, str) and src and dst and src != dst:
             batch.related[src].add(dst)
             batch.related[dst].add(src)
     return batch

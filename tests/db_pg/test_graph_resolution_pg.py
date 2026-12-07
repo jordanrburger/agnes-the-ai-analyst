@@ -754,7 +754,8 @@ def test_reconcile_keeps_related_rotations_apart_and_joins_a_code_to_its_own_pro
                     "dst": "product:lake-tent-alpine",
                     "type": "replaces",
                     "evidence": [{"doc_id": doc, "quote": "Alpine Lake Tent replaces Lake Tent Alpine."}],
-                }
+                },
+                {"src": ["product:lta-100"], "dst": "product:lake-tent-alpine"},
             ],
         )
     owners = _owners(pg_env)
