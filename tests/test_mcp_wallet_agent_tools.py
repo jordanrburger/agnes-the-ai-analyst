@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from app.chat import runner
+from app.instance_config import with_brand
 
 
 def _tool_map():
@@ -338,7 +339,7 @@ def test_adapter_tools_never_use_upstream_descriptions():
     tools = _tool_map()
     for adapter_tool in _adapter_tools():
         listed = tools[adapter_tool.exposed_name]
-        assert listed.description == adapter_tool.description
+        assert listed.description == with_brand(adapter_tool.description)
         assert len(listed.description) <= 500
         assert listed.annotations.read_only_hint is (not adapter_tool.mutating)
         assert listed.annotations.open_world_hint is True
