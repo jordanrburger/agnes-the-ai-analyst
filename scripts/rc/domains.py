@@ -24,9 +24,11 @@ NODE_SEPARATOR = "::"
 SUPPORTED_VERSION = 1
 TOP_KEYS = frozenset({"version", "fallback", "labels", "prefixes"})
 PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*$")
+TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*(?:\[[A-Za-z0-9_.]+\])?$")
 LABEL_PATTERN = re.compile(r"^domain:[a-z0-9]+(?:-[a-z0-9]+)*$")
 PARAMETER_OPEN = "["
+PARAMETER_CLOSE = "]"
+PARAMETER_JOIN = "-"
 SHOWN_VALUE_CHARS = 80
 
 EXIT_OK = 0
@@ -83,11 +85,32 @@ def test_name(rest: str) -> str:
     return qualified.rsplit(NODE_SEPARATOR, 1)[-1]
 
 
+def parameter(rest: str) -> str | None:
+    _, separator, tail = rest.partition(PARAMETER_OPEN)
+    if not separator or not tail.endswith(PARAMETER_CLOSE):
+        return None
+    return tail[: -len(PARAMETER_CLOSE)]
+
+
+def _parameter_matches(wanted: str | None, rest: str) -> bool:
+    if wanted is None:
+        return True
+    actual = parameter(rest)
+    return actual is not None and (actual == wanted or actual.endswith(PARAMETER_JOIN + wanted))
+
+
 def prefix_matches(prefix: str, node: str) -> bool:
     path, rest = _split(node)
     prefix_path, prefix_name = _split(prefix)
     if prefix_name is not None:
-        return path == prefix_path and rest is not None and test_name(rest).startswith(prefix_name)
+        name_prefix, _, wanted = prefix_name.partition(PARAMETER_OPEN)
+        wanted_parameter = wanted.removesuffix(PARAMETER_CLOSE) if wanted else None
+        return (
+            path == prefix_path
+            and rest is not None
+            and test_name(rest).startswith(name_prefix)
+            and _parameter_matches(wanted_parameter, rest)
+        )
     if prefix_path.endswith("/"):
         return path.startswith(prefix_path)
     return path == prefix_path
@@ -162,7 +185,7 @@ def _prefix_problem(prefix: str) -> str | None:
         return "path segments must be plain names (no '', '.', '..' or backslash)"
     if name is not None:
         if is_directory or not path.endswith(".py") or not TEST_NAME_PREFIX.fullmatch(name):
-            return f"a test prefix must be <file>.py{NODE_SEPARATOR}test_<name>"
+            return f"a test prefix must be <file>.py{NODE_SEPARATOR}test_<name>, optionally followed by [<parameter>]"
         return None
     if not (is_directory or path.endswith(".py")):
         return "a directory ends with '/', a file with '.py'"

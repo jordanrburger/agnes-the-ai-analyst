@@ -26,6 +26,7 @@ prefixes:
   "tests/remote/codex/test_llm_tasks.py": "domain:brain"
   "tests/remote/test_mix.py": "domain:shared"
   "tests/remote/test_mix.py::test_agent_": "domain:agents"
+  "tests/remote/test_mix.py::test_[chat]": "domain:brain"
 """
 
 
@@ -42,6 +43,7 @@ def test_unmapped_files_and_unreachable_entries_are_reported(tmp_path: Path):
         [
             "codex/test_00_smoke.py::test_x",
             "test_mix.py::test_other",
+            "test_mix.py::test_pages[chromium-768-chat]",
             "test_new.py::test_x",
         ],
     )
@@ -81,6 +83,10 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
             ".//tests/remote/test_mix.py::test_other",
             "C:/tests/remote/test_mix.py::test_other",
             "tests/remote/test_new.py::test_x",
+            "tests/remote/test_mix.py::test_pages[chromium-768-chat]",
+            "ui/../test_mix.py::test_pages[chat]",
+            "tests/remote/test_mix.py::test_pages[chromium-768-chat_admin]",
+            "tests/remote/test_mix.py::test_pages",
         )
     }
     assert resolved == {
@@ -109,6 +115,10 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         ".//tests/remote/test_mix.py::test_other": ("domain:shared", True),
         "C:/tests/remote/test_mix.py::test_other": ("domain:shared", True),
         "tests/remote/test_new.py::test_x": ("domain:shared", False),
+        "tests/remote/test_mix.py::test_pages[chromium-768-chat]": ("domain:brain", True),
+        "ui/../test_mix.py::test_pages[chat]": ("domain:brain", True),
+        "tests/remote/test_mix.py::test_pages[chromium-768-chat_admin]": ("domain:shared", True),
+        "tests/remote/test_mix.py::test_pages": ("domain:shared", True),
     }
 
 
@@ -122,6 +132,9 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         '"tests/remote/ui": "domain:shared"',
         '"tests/remote/../other/": "domain:shared"',
         '"tests/remote/test_mix.py::test_agent_::extra": "domain:shared"',
+        '"tests/remote/test_mix.py::test_[chat": "domain:shared"',
+        '"tests/remote/test_mix.py::test_[]": "domain:shared"',
+        '"tests/remote/test_mix.py::test_[a/b]": "domain:shared"',
         '? [a, b]\n  : "domain:shared"',
     ],
 )
