@@ -149,7 +149,8 @@ function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
 
 const BOX = '[role=checkbox], [role=radio]'
 const POP_FOCUS = `input, ${BOX}`
-const ROW = '.fbar-cat__btn, .fbar-cat__toggle [role=checkbox]'
+const CAT_BTN = '.fbar-cat__btn'
+const ROW = `${CAT_BTN}, .fbar-cat__toggle [role=checkbox]`
 
 function focusQuietly(el: HTMLElement | null | undefined) {
   if (!el) return
@@ -428,7 +429,9 @@ export function FacetFilter<T>({
     const menuNode = menuEl.current
     const target = event.target as HTMLElement
     if (!menuNode) return
-    const cats = Array.from(menuNode.querySelectorAll<HTMLButtonElement>(ROW))
+    const cats = Array.from(menuNode.querySelectorAll<HTMLButtonElement>(ROW)).filter(
+      (el) => !single || el.closest('.fbar-cat')?.classList.contains('is-single'),
+    )
     const catIndex = cats.indexOf(target as HTMLButtonElement)
     const inPop = popEl.current?.contains(target) ?? false
     const move = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
@@ -436,7 +439,7 @@ export function FacetFilter<T>({
       if (move !== 0) {
         event.preventDefault()
         cats[(catIndex + move + cats.length) % cats.length]?.focus()
-      } else if (event.key === 'ArrowRight' && target.matches('.fbar-cat__btn')) {
+      } else if (event.key === 'ArrowRight' && target.matches(CAT_BTN)) {
         event.preventDefault()
         const key = target.closest<HTMLElement>('.fbar-cat')?.dataset.cat
         if (!key) return
@@ -464,8 +467,7 @@ export function FacetFilter<T>({
     }
     if (event.key === 'ArrowLeft') {
       event.preventDefault()
-      const catButton =
-        popEl.current.parentElement?.querySelector<HTMLButtonElement>('.fbar-cat__btn')
+      const catButton = popEl.current.parentElement?.querySelector<HTMLButtonElement>(CAT_BTN)
       setOpenCat(null)
       catButton?.focus()
     } else if (move !== 0) {
@@ -726,7 +728,7 @@ function ToggleRow({
           onKeyDown={(event) => {
             if (event.key !== 'Enter') return
             event.preventDefault()
-            onCheckedChange()
+            if (!event.repeat) onCheckedChange()
           }}
         />
       </span>
