@@ -63,7 +63,7 @@ class DataAppOwnershipOffer(BaseModel):
         default=None, description="Set on the accepting call only: the new owner has to deploy the app."
     )
     redeployed: bool | None = Field(
-        default=None, description="Set on the accepting call only: Agnes redeployed the app for the new owner."
+        default=None, description="Set on the accepting call only: The app was redeployed for the new owner."
     )
     new_owner_can_deploy: bool | None = Field(
         default=None, description="Set on the accepting call only: the new owner may deploy apps."
@@ -187,9 +187,9 @@ async def accept_data_app_ownership_offer(
 ) -> dict:
     """Accept the offer and become the app's owner. Only the person it is offered to.
 
-    The previous owner's credentials are revoked first, then the app (and its drafts) moves to you. Agnes
-    redeploys it when you may deploy apps; otherwise `redeploy_required` is true and a person who may deploy has
-    to do it. A failed redeploy does not undo the hand-over. While the app reads data with its owner's access you
+    The previous owner's credentials are revoked first, then the app (and its drafts) moves to you. It is
+    redeployed when you may deploy apps; otherwise `redeploy_required` is true and a person who may deploy has
+    to do it. A failed redeploy does not undo the transfer. While the app reads data with its owner's access you
     must send `confirm_owner_data_access: true`: from then on it reads what you can reach. Answering again after
     accepting returns the accepted offer. `404 not_found` for anyone else, `409 transfer_closed`.
     """

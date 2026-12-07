@@ -288,7 +288,7 @@ The person is told in their Inbox and sees a banner on the Apps page with **Acce
 
 - the app and its drafts become theirs, and the app's old credentials stop working;
 - {{ brand }} redeploys the app for them when they may deploy apps, so it keeps running. Otherwise the result says a
-  redeploy is needed and someone who may deploy it has to do it. If the redeploy fails the hand-over still stands;
+  redeploy is needed and someone who may deploy it has to do it. If the redeploy fails the transfer still stands;
 - you become a collaborator unless you unticked the box;
 - the app's alerts are reset, as they are for any change of owner, and the new owner sets them again.
 

@@ -294,7 +294,7 @@ PHRASES: dict[str, str] = {
     "data_app_transfer_cancel": "Withdraw an offer to hand over an app",
     "data_app_transfer_decline": "Decline the app that was offered to you",
     "data_app_transfer_offer": "Offer the app {slug} to {to|another person}",
-    "data_app_transfers": "List the apps pending a hand-over to or from you",
+    "data_app_transfers": "List the app ownership offers to or from you",
     "data_app_trash": "Move the app {slug} to the trash",
     "data_app_ui_command": "Do a step in your open view of the app {slug}",
     "data_app_ui_step": "Do a step in your open view of the app {slug}",

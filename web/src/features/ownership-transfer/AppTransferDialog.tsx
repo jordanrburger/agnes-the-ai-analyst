@@ -133,7 +133,7 @@ export function AppTransferDialog({
             onCheckedChange={(checked) => setConfirmed(checked === true)}
           />
           <Label htmlFor={confirmId}>
-            This app reads data with its owner’s access. After the hand-over it reads what the new
+            This app reads data with its owner’s access. After the transfer it reads what the new
             owner can reach, and everyone who opens it sees that.
           </Label>
         </div>

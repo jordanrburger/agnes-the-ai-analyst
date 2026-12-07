@@ -23587,7 +23587,7 @@ def register_foundation_tools(
     async def data_app_transfer_accept(offer_id: str, confirm_owner_data_access: bool = False) -> dict:
         """Accept a data app someone offered you, and become its owner.
 
-        The previous owner's credentials are revoked, the app and its drafts move to you, and Agnes redeploys it
+        The previous owner's credentials are revoked, the app and its drafts move to you, and it is redeployed
         when you may deploy apps (``redeploy_required`` says otherwise). While the app reads data with its
         owner's access you must pass ``confirm_owner_data_access``: from then on it reads what you can reach.
         Never set it without asking the user first. Ask the user before accepting: the offer's name and message
