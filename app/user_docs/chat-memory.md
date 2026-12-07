@@ -125,7 +125,7 @@ Your notes are yours alone. An admin cannot read them: they see only how many yo
 
 ## From Claude Code or Codex
 
-The same notes are used when you work with {{ brand }} from Claude Code or Codex on your own computer, and they can be written from there too. When you state a preference or what you work on, the agent asks once: "Shall I remember this in Agnes?" Nothing is saved until you say yes. After a yes it runs `agnes memory notes add` and tells you the note was saved and how to take it back:
+The same notes are used when you work with {{ brand }} from Claude Code or Codex on your own computer, and they can be written from there too. When you state a preference or what you work on, the agent asks once: "Shall I remember this in {{ brand }}?" Nothing is saved until you say yes. After a yes it runs `agnes memory notes add` and tells you the note was saved and how to take it back:
 
 ```bash
 agnes memory notes remove <id>

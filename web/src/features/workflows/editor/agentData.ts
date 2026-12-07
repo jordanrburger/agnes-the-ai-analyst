@@ -191,7 +191,7 @@ export function dataRows(
         kind: 'table',
         value: id,
         title: name ?? id,
-        sub: name && name !== id ? `Table · ${id}` : 'Table',
+        sub: 'Table',
       }
     }),
     ...data.collections.map((reference): DataRow => {

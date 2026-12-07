@@ -8,7 +8,10 @@
     "title": "My reports",
     "chrome": "app",
     "guard": "issue_reports",
-    "admin": false
+    "admin": false,
+    "stylesheets": [
+      "css/filter_toolbar.css"
+    ]
   },
   "gate": {}
 }

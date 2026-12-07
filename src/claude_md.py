@@ -6,7 +6,7 @@ at config/claude_md_template.txt.  When an override is saved, it replaces the
 default for every call to render_claude_md().
 
 Override content is a Jinja2 template (autoescape=False, StrictUndefined).
-Available placeholders: instance.{name,subtitle}, server.{url,hostname},
+Available placeholders: instance.{name,subtitle,brand}, server.{url,hostname},
 sync_interval, data_source.{type,source_types}, tables (list of
 {name,description,query_mode,source_type}), metrics.{count,categories},
 semantic_layer.has_models (True iff the calling user can read >=1 valid
@@ -41,7 +41,9 @@ from urllib.parse import urlparse
 import duckdb
 
 from app.instance_config import (
+    fix_brand_articles,
     get_data_source_type,
+    get_instance_brand_short,
     get_instance_name,
     get_instance_subtitle,
     get_sync_interval,
@@ -552,6 +554,7 @@ def build_claude_md_context(
         "instance": {
             "name": get_instance_name(),
             "subtitle": get_instance_subtitle(),
+            "brand": get_instance_brand_short(),
         },
         "server": {
             "url": server_url,
@@ -638,9 +641,8 @@ def compute_default_claude_md(
     source = _load_default_template()
     env = make_prompt_env()
     template = env.from_string(source)
-    return template.render(
-        **build_claude_md_context(conn, user=user, server_url=server_url, is_sandbox=is_sandbox, has_cli=has_cli)
-    )
+    context = build_claude_md_context(conn, user=user, server_url=server_url, is_sandbox=is_sandbox, has_cli=has_cli)
+    return fix_brand_articles(template.render(**context), context["instance"]["brand"])
 
 
 #: The spelling convention (#2499). The shipped template carries it as one
@@ -844,19 +846,18 @@ def render_claude_md(
     source = content if content else _load_default_template()
     env = make_prompt_env()
     template = env.from_string(source)
-    rendered = template.render(
-        **build_claude_md_context(
-            conn,
-            user=user,
-            server_url=server_url,
-            is_sandbox=is_sandbox,
-            has_cli=has_cli,
-            data_overview=data_overview,
-            now=now,
-            graph_enabled=graph_enabled,
-            access_reader=access_reader,
-        )
+    context = build_claude_md_context(
+        conn,
+        user=user,
+        server_url=server_url,
+        is_sandbox=is_sandbox,
+        has_cli=has_cli,
+        data_overview=data_overview,
+        now=now,
+        graph_enabled=graph_enabled,
+        access_reader=access_reader,
     )
+    rendered = fix_brand_articles(template.render(**context), context["instance"]["brand"])
     # An override replaced the shipped template, and with it the spelling
     # rule the template carries; the rule is a platform convention, not part
     # of what an admin customizes — see WRITING_LOCALE_RULE. Same reasoning

@@ -305,6 +305,7 @@ _ORPHAN_SWEEP_MIN_AGE_SEC = 120
 _UNOWNED_SESSION_SIGHTINGS = 2
 _COMPUTER_SANDBOX_PREFIX = "computer:"
 _UNOWNED_SESSION_SWEEP_EVERY_TICKS = 10
+_COMPUTER_PAUSED_RUNNERS_MAX = 3
 COMPUTER_SANDBOX_PREFIX = "computer:"
 
 
@@ -5365,7 +5366,7 @@ class ChatManager:
                 raise
             prepared_session = copy.deepcopy(session)
             session_dir = await self._run_workspace_preparation(
-                session, lambda: self._prepare_user_session_dir(prepared_session, designer_prof)
+                session, lambda: self._prepare_user_session_dir(prepared_session, designer_prof), threaded=True
             )
             live.session_dir = session_dir
             return session_dir
@@ -5377,7 +5378,7 @@ class ChatManager:
         )
         prepared_session = copy.deepcopy(session)
         session_dir = await self._run_workspace_preparation(
-            session, lambda: self._prepare_user_session_dir(prepared_session, prof)
+            session, lambda: self._prepare_user_session_dir(prepared_session, prof), threaded=True
         )
         live.session_dir = session_dir
         live.companion_fingerprint = resolution.pin_fingerprint
@@ -7405,7 +7406,7 @@ class ChatManager:
             elif session_dir is None:
                 prepared_session = copy.deepcopy(session)
                 session_dir = await self._run_workspace_preparation(
-                    session, lambda: self._prepare_user_session_dir(prepared_session)
+                    session, lambda: self._prepare_user_session_dir(prepared_session), threaded=True
                 )
         tool_fingerprint = await asyncio.to_thread(_current_tool_fingerprint, session.agent_id)
         try:
@@ -7588,7 +7589,7 @@ class ChatManager:
         else:
             prepared_session = copy.deepcopy(session)
             session_dir = await self._run_workspace_preparation(
-                session, lambda: self._prepare_user_session_dir(prepared_session, ensure=True)
+                session, lambda: self._prepare_user_session_dir(prepared_session, ensure=True), threaded=True
             )
         live = LiveSession(
             chat_id=chat_id,
@@ -15014,16 +15015,17 @@ class ChatManager:
         # still gets its stale tickets cleared. (Devin review on #849.)
         try:
             if not fixed_retired:
-                self._revoke_native_tickets(chat_id)
+                await asyncio.to_thread(self._revoke_native_tickets, chat_id)
         except Exception:
             logger.warning("broker ticket revocation failed for %s on kill (non-fatal)", chat_id)
+
         # Wave 3C Q4 (spec §7): SessionEnd hard cap on any `data-app-preview:*`
         # grants minted during this chat — best-effort, alongside the ticket
         # revoke above. The 30-minute `expires_at` on the token itself is the
         # real backstop (a failure here just means the window stays open a
         # little longer, never a hang or an error surfaced to the caller).
-        try:
-            session_for_preview = self._repo.get_session(chat_id) if revoke_preview_tokens else None
+        def revoke_previews() -> None:
+            session_for_preview = self._repo.get_session(chat_id)
             if session_for_preview is not None:
                 from app.api.data_apps import revoke_preview_tokens_for_user
                 from src.repositories import users_repo
@@ -15031,6 +15033,10 @@ class ChatManager:
                 owner = users_repo().get_by_email(session_for_preview.user_email)
                 if owner:
                     revoke_preview_tokens_for_user(owner["id"])
+
+        try:
+            if revoke_preview_tokens:
+                await asyncio.to_thread(revoke_previews)
         except Exception:
             logger.warning("preview-token revocation failed for %s on kill (non-fatal)", chat_id)
         live = self._live.pop(chat_id, None)
@@ -15067,7 +15073,7 @@ class ChatManager:
         elif self._durable.active(live):
             await self._durable.clear_refs(live)
         elif not live.fenced:
-            self._repo.clear_sandbox_ref(chat_id)
+            await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
         await self._durable.release_chat(chat_id)
         await asyncio.to_thread(
             write_audit,
@@ -15532,6 +15538,100 @@ class ChatManager:
                 return False
         return False
 
+    def _start_computer_runner_cap(self) -> None:
+        if getattr(self, "_computer_provider", None) is None:
+            return
+        task = self.__dict__.get("_computer_runner_cap_task")
+        if task is not None and not task.done():
+            return
+        self.__dict__["_computer_runner_cap_task"] = asyncio.create_task(self.cap_paused_computer_runners())
+
+    async def cap_paused_computer_runners(self) -> list[str]:
+        if getattr(self, "_computer_provider", None) is None:
+            return []
+        try:
+            paused = await asyncio.to_thread(self._repo.list_paused_sessions, paused_before=datetime.now(UTC))
+        except Exception:
+            logger.exception("computer paused-runner cap: listing paused sessions failed")
+            return []
+        current = self._current_runtime()
+        by_computer: dict[str, list[Any]] = {}
+        for session in paused or []:
+            if (
+                not session.sandbox_id
+                or session.sandbox_paused_at is None
+                or not session.sandbox_id.startswith(COMPUTER_SANDBOX_PREFIX)
+                or runtime_handoff.is_foreign_runtime_ref(session.sandbox_id, current=current)
+                or _requires_verified_retirement(session)
+            ):
+                continue
+            computer_id = session.sandbox_id[len(COMPUTER_SANDBOX_PREFIX) :].partition(":")[0]
+            if computer_id:
+                by_computer.setdefault(computer_id, []).append(session)
+        ended: list[str] = []
+        for sessions in by_computer.values():
+            sessions.sort(key=lambda s: s.sandbox_paused_at)
+            for session in sessions[: max(len(sessions) - _COMPUTER_PAUSED_RUNNERS_MAX, 0)]:
+                try:
+                    if await self._end_paused_computer_runner(session):
+                        ended.append(session.id)
+                except Exception:
+                    logger.exception("computer paused-runner cap: ending %s failed; continuing", session.id)
+        if ended:
+            logger.info(
+                "computer paused-runner cap: ended %d paused runner(s) over %d per computer: %s",
+                len(ended),
+                _COMPUTER_PAUSED_RUNNERS_MAX,
+                ended,
+            )
+        return ended
+
+    async def _end_paused_computer_runner(self, session) -> bool:
+        session_lock = self._get_session_lock(session.id)
+        live = self._live.get(session.id)
+        if session_lock.locked() or (
+            live is not None and (live.state != SessionState.PAUSED or live._resume_lock.locked() or live.sinks)
+        ):
+            return False
+        async with session_lock:
+            async with live._resume_lock if live is not None else contextlib.nullcontext():
+                if self._live.get(session.id) is not live or (
+                    live is not None and (live.state != SessionState.PAUSED or live.sinks)
+                ):
+                    return False
+                gateway_id = routing.this_gateway_id()
+                owner = await asyncio.to_thread(routing.owner_of, session.id)
+                if owner is not None and (owner != gateway_id or live is None):
+                    return False
+                if owner is None and not await asyncio.to_thread(
+                    routing.claim_session, session.id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC
+                ):
+                    return False
+                ended = False
+                try:
+                    row = await asyncio.to_thread(self._repo.get_session, session.id)
+                    if row is None or row.sandbox_id != session.sandbox_id or row.sandbox_paused_at is None:
+                        return False
+                    if await self._terminate_sandbox_verified(session.sandbox_id) is not True:
+                        logger.warning(
+                            "computer paused-runner cap: %s did not confirm its runner ended; kept it", session.id
+                        )
+                        return False
+                    if live is None:
+                        await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
+                    else:
+                        await self._kill_locked(
+                            session.id,
+                            reason="computer_runner_cap",
+                            sandbox_destroyed=True,
+                            revoke_preview_tokens=False,
+                        )
+                    ended = True
+                    return True
+                finally:
+                    if ended or owner is None:
+                        await asyncio.to_thread(routing.release_session, session.id, gateway_id)
+
     async def release_allocated_sandbox(self, chat_id: str) -> bool:
         """Make sure NO sandbox is left allocated to `chat_id`.
 
@@ -15906,6 +16006,7 @@ class ChatManager:
                         await self._end_unowned_computer_sessions()
                     except Exception:
                         logger.exception("reaper: unowned computer session sweep failed; continuing")
+                self._start_computer_runner_cap()
                 paused_cutoff = now - timedelta(seconds=self._config.paused_ttl_seconds)
                 # #867: a failing list_paused_sessions (DB hiccup) must skip
                 # this cycle's sweep, not propagate out and kill the reaper.

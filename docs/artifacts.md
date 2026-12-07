@@ -7071,8 +7071,23 @@ Selecting text in the document shows a small bar next to the selection (`.pubchi
 reader unless the author hid `copy_link`, never in view-as or while presenting. A generated
 Space index has no selection bar. **Copy link** copies a passage link: the reader URL of the version being read, always
 pinned (`/p/{s}/v/{n}`, `/p/{s}/pages/{p}/v/{n}`, keeping the validated space context), with
-the fragment `#agnes-passage=<encoded JSON {exact, prefix, suffix}>` (exact at most 300
-characters, prefix and suffix 32, the whole envelope at most 4,000 encoded characters, and
+the fragment `#agnes-passage=<exact>`, or `#agnes-passage=<prefix>~<exact>~<suffix>` when the
+exact text occurs more than once in the document. A selection of at least 80 characters
+(whitespace-collapsed) is linked by its first and last words instead,
+`#agnes-passage=<prefix>~<start>~<end>~<suffix>~<fingerprint>` (prefix and suffix usually empty),
+where the fingerprint is the collapsed selection's length and a 32-bit FNV-1a hash, both in base 36
+and joined by a dot. Opening it highlights from a `<start>` to the nearest `<end>` after it, on
+whitespace-collapsed text, only where the text between them has that length and hash, so a
+per-reader report that renders different text between the same words reports the passage
+missing instead of highlighting another one. When copying (on Copy link, not on every selection), `passage.js`
+runs that same match on the version being read and adds words (3 to 24 on each side, or 10 to 60
+characters in text without spaces), then context, until the match is exactly the selection; it
+copies this form when it covers a selection longer than 300 characters or is shorter than the
+exact form, and the exact form otherwise. Each part is percent-encoded with `~` written as
+`%7E` (exact at most 300 characters; prefix and suffix whitespace-collapsed and cut at a word
+boundary to at most 20 characters; a link carrying context is matched on whitespace-collapsed
+text; the older encoded-JSON `{exact, prefix, suffix}` form, prefix and suffix up to 32, still
+opens; the whole envelope at most 4,000 encoded characters, and
 `exact` shortened until the fragment also fits the sign-in and unlock carry below: 3,900
 characters once re-encoded with a 128-character share id). An authored fragment present when
 the link was copied is kept in front of it, `#<authored>&agnes-passage=…`, when it is at most
@@ -9738,7 +9753,7 @@ the homepage never has a parent and is never one. A composite foreign key
 parent row nulls only `parent_page_id`. `POST .../pages/{page}/move` (CLI `agnes artifact
 page move`, MCP `artifact_page_move`) and `parent_page_id` on page creation are the only
 entry points, and with the switch off they answer `404 confluence_import_disabled` while
-stored trees stay readable. The tree has at most 11 levels, a page cannot go under itself or a
+stored trees stay readable. The tree has at most 30 levels, a page cannot go under itself or a
 descendant, and the parent must be live and published. Every tree write takes the artifact
 row `FOR UPDATE` first, requires Editor access and refuses a Final artifact. The tree is
 current state, not versioned: a working copy that adds pages creates them at the top level.
@@ -9764,6 +9779,8 @@ page keeps its context; a filtered list is flat. A page's breadcrumb inserts its
 the artifact title and the page title. `navigation_pages(tree=True)` and the space map expansion
 page through the same depth-first order and prepend the ancestors of the first row of a window; the
 map's page-to-artifact edge is unchanged.
+
+**Confluence page links.** The converter rewrites a link to a page of the connected site (`/wiki/spaces/K/pages/ID`, an absolute URL on the site, `viewpage.action?pageId=ID`, or an anchor carrying `data-linked-resource-type="page"`) to `/p/confluence/{cloudId}/{pageId}` with the fragment kept; `/wiki/x/...` tiny links without that attribute are left and counted as `links_left` in the artifact report. Marking an artifact `done` upserts `knowledge_import_pages` (cloud_id, source_page_id, artifact_id, canonical page_id, title, import_id) in the same transaction; the table has no foreign key to `knowledge_imports`, so End import and the retention purge keep it. The reader route `GET /p/confluence/{cloudId}/{pageId}` (switch `confluence_import`) validates both ids, redirects to the page when the caller passes `resolve_reader_context`, and answers one 404 notice for not imported, trashed, no access and signed out, so it never reveals a share id or title. The notice links to `https://{allowed_site}/wiki/pages/viewpage.action?pageId={id}` only while `allowed_site` is set. `POST .../runs` with `fresh: true` requires every previous artifact of the Space to be trashed, deletes the Space's artifact rows and plans again with a run-salted export id. The reader renders a page tree sidebar (`page_tree_sidebar`, appended by `_tree_tail`) on the home and every page, `artifact_pages_repo().sidebar_pages` fetches a bounded projection: the whole tree when it has at most `knowledge_import.page_tree_max_nodes` (default 150) live pages, else the current page, its ancestors, its children, then the siblings along the path and the top level until the budget is spent, with a "More pages" link to the `/pages` list.
 
 **Section editing.** A revision with a retained Markdown source has an outline (the section map). The
 source resolver in `src/artifacts/section_edit.py` decides which Markdown that is and records it as
@@ -11703,6 +11720,260 @@ binary archive.
   allowed because the server itself stores them. Checksums prove integrity, not
   authenticity, and no URL in a manifest is ever fetched.
 
+## Connecting Confluence for a knowledge import
+
+An admin connects Confluence Cloud from the Artifacts page (the header's ⋯ menu, Import knowledge) while
+`confluence_import` is on. The connection and a read-only inventory exist so far (see
+"The Confluence inventory" below): no page content is read and nothing is imported. One import is open per instance, kept in
+`knowledge_imports` (one row, a partial unique index on the open ones). Its states are
+`connecting`, `connected`, `inventory_queued`, `inventory_running`, `needs_reconnect`,
+`inventory_done`, `inventory_failed` and `closed`; `closed` is terminal and every other
+write is conditional on the row not being closed and on its `generation`, which close,
+reconnect and a refused refresh token raise.
+
+- **Which site.** `knowledge_import.confluence.allowed_site` names the one site this
+  instance may connect to; empty refuses every connection. It is enforced on the OAuth
+  callback (against the sites Atlassian lists for the token), on the API token path and on
+  a reconnect. There is no site picker.
+- **OAuth (3LO).** `POST /api/knowledge-imports` needs an interactive admin session, not a
+  PAT, and stores a one-time nonce bound to the import, its generation, the admin, the
+  session, the client id and the redirect URI. The signed `state` carries the nonce; the
+  callback verifies the signature, consumes the nonce atomically and checks the binding
+  before it reads any error parameter. A denial leaves no tokens. The token exchange is a
+  JSON POST to `https://auth.atlassian.com/oauth/token` with the fixed scope list in
+  `src/knowledge_import/atlassian.py` (Atlassian's 3LO documents no PKCE). The identity is
+  `GET https://api.atlassian.com/me`; its `account_id` is stored.
+- **API token fallback.** `POST /api/knowledge-imports/token`: an unscoped API token
+  against `https://<site>/wiki` with Basic authentication only, verified with one read
+  before it is stored.
+- **Credentials.** Access and refresh tokens are Fernet-encrypted columns that no response,
+  audit row, `error` or log carries; the client keeps them out of its exceptions. Every
+  credentialed call is HTTPS only, through the SSRF-safe client, without following
+  redirects and with a bounded response.
+- **Refresh.** Only a worker holding the import's claim refreshes. It exchanges the refresh
+  token, then commits the rotated pair at once with a compare on the token generation and
+  retries the write on a database error; Atlassian's ten-minute reuse window covers a lost
+  write. `invalid_grant` wipes the tokens and moves the import to `needs_reconnect`.
+  Reconnecting keeps the inventory only when `cloud_id`, `account_id` and the granted scopes
+  match, else the next inventory starts fresh.
+- **Closing.** `POST /api/knowledge-imports/{id}/close` wipes both token columns and works
+  with the switch off. The job `knowledge-import-sweep` (hourly, on the scheduler) closes an
+  import `knowledge_import.credential_max_age_days` (default 14) after it was connected,
+  whatever its activity, and deletes an import `knowledge_import.retention_days` (default 90)
+  after it closed.
+
+### The Confluence inventory
+
+`POST /api/knowledge-imports/{id}/inventory` queues the job `knowledge-import-inventory`
+(`src/knowledge_import/inventory.py`) in the same transaction that moves the import to
+`inventory_queued`, with the idempotency key `knowledge-import-inventory:<id>:<generation>`;
+the payload holds ids only. The inventory only lists and counts: no page body is requested
+and no content is stored.
+
+- **Client.** `src/knowledge_import/confluence_client.py`. The base is
+  `https://api.atlassian.com/ex/confluence/<cloudId>/wiki` for OAuth and
+  `https://<site>/wiki` with Basic authentication for a token. Calls are HTTPS only through
+  the SSRF-safe client, never follow a redirect, and read at most 4 MiB. A `_links.next`
+  is validated against the origin, the tenant path prefix and the two API prefixes
+  (`/api/v2/`, `/rest/api/`) before any credential is attached; userinfo, another port, a
+  path escape or another tenant refuses the link. A 429 waits for the full `Retry-After`:
+  up to 30 seconds inline within a 90-second budget, longer by deferring the job to that
+  time. A 5xx is retried five times with a doubling wait, then fails the run with its
+  checkpoint kept. Errors are a closed set of codes raised `from None`, with no URL, query,
+  header or body. The request count and Atlassian's rate-limit headers are kept in progress.
+- **Stages.** In order: spaces (current and archived), space permissions (non-personal
+  spaces, the `read` permission on the space), group names (`/rest/api/group/by-id`), pages
+  (current and archived, through `/api/v2/pages` so archived spaces are not hidden), the folders,
+  whiteboards, databases and embeds that have pages under them (each distinct parent object
+  read once through `/api/v2/{folders|whiteboards|databases|embeds}/{id}`, found from the
+  `parentId` and `parentType` of the pages and, one level up, of those objects; one with no
+  pages under it is not listed, so the stage is reported as partly covered), attachments (current and
+  archived), the versions of each attachment that has more than one (`/api/v2/attachments/{id}/versions`,
+  counted, not sized). Page restrictions are no longer an inventory stage: `read_restrictions(client, page_ids)`
+  in `inventory.py` reads only the `read` operation (`/rest/api/content/{id}/restriction/byOperation/read`, v1, users
+  and groups paged separately and de-duplicated) for the permissions step to call on the selected spaces' pages. A run
+  started by an earlier version skips a stored `restrictions` stage and its stored restriction data is not reported.
+  `STAGES` in `inventory.py` holds each
+  stage's endpoint and the scopes it needs; an OAuth import whose granted scopes lack them
+  records the stage as not covered and goes on. A 401 that survives a token refresh counts
+  as a missing scope; a 403 on a stage is not covered, and a 403 on one space or page is
+  counted and the run goes on.
+- **Lists and limits.** Nested lists (permissions, children, comments, versions, restrictions)
+  are read to their last page and committed per parent, so a restart re-reads at most one
+  parent. A list that cannot be read completely is counted under `truncated` and marks the
+  report incomplete. Folders, whiteboards, databases and embeds are reached only through
+  pages and folders, so that stage is reported as partly covered (`partly_covered`). The
+  `Retry-After` of a 429 is kept in full; a wait that would pass the time budget ends the
+  run as `budget_exhausted` at once. The token refresh runs under the job's lease and the
+  import's generation too. Comment counts are not part of the inventory; they come with
+  the import. A run started by an earlier version resumes safely: stages it no longer has are
+  skipped and their stored items are left alone.
+- **Checkpoints.** Every item batch and its next checkpoint (stage, `_links.next` target or
+  the last parent id, folder round) commit in one transaction fenced on the job's lease and
+  the import's `generation`, and the generation, the lease, `cancel_requested_at`, the
+  `confluence_import` switch and the time budget are checked before each outbound request.
+  Close, a reconnect with another account and a refused refresh token raise the generation,
+  so a stale run writes nothing. A run works in slices of four minutes and defers itself, so
+  it does not hold a worker, and an expired or invalid stored cursor restarts that stage.
+  Items upsert on `(import_id, kind, source_id)`.
+- **Items.** `knowledge_import_items` holds an allowlist of metadata (ids, title, version,
+  status, source dates, author id, size, a few counters), never a body. At most
+  `knowledge_import.max_items` items are stored; at the limit the run ends, flagged
+  incomplete. They are deleted with their import by the retention purge (`ON DELETE CASCADE`).
+- **Report.** `knowledge_imports.report`, rebuilt from the stored items at the end of every
+  stage and once more at the end, never from counters: totals, per space counts, page depth,
+  age buckets, files over 200 MiB, anonymised author shares, the groups
+  and people with read access to each space, groups flagged for review by
+  `knowledge_import.review_group_patterns` (default none), request count and rate-limit
+  state, the stages not covered, the 403 counts, and a reconciliation of what was listed
+  against what the pages and spaces say. It is worded as "visible to the connected account",
+  says page restrictions are read in the permissions step. It is capped
+  (100 spaces, 20 files).
+- **Outages.** `unreachable` or a server error that survives the client's retries defers the job for 60 seconds
+  and counts `progress.outages`; any later write resets it, and the run fails with its checkpoint kept after ten in a
+  row or when the wait would pass the time budget. The pause uses the same fencing as a rate-limit pause.
+- **Cancel and failure.** `POST /api/knowledge-imports/{id}/cancel` sets
+  `cancel_requested_at`; the run stops before its next request and ends as
+  `inventory_failed` with the error `cancelled`. Other errors are fixed codes
+  (`upstream_error`, `unreachable`, `disabled`, `budget_exhausted`, `site_not_allowed`,
+  `worker_lost`, `internal_error`). Starting again resumes the checkpoint; after
+  `inventory_done` it starts fresh. The hourly sweep ends a run whose job vanished as
+  `worker_lost`. `invalid_grant` ends the run as `needs_reconnect`.
+
+### Importing one Confluence Space
+
+`POST /api/knowledge-imports/{id}/plans` with `{"space_id", "fresh"?}` first queues a preview, a run with
+`mode = 'preview'` of the same job `knowledge-import-run`: it reads the Space, plans it and finishes `done` with
+the plan, its digest and a `summary` (Spaces, artifacts, pages, left out, and the Space tree with sizes) stored in
+`knowledge_import_runs`, and writes no artifact. A plan that is refused (a Space over 1,000 direct members, or
+nothing to import) ends `failed` with `too_many_members` or `nothing_to_import`. `POST /api/knowledge-imports/{id}/runs`
+with `{"space_id", "plan_id"}` then queues the real run bound to that preview: in the transaction that locks the
+import row first, the preview must be `done`, of the same import, Space and generation, and its plan is copied into
+the new run with its digest (`bound_plan_id`), so nothing is substituted. `fresh` comes from the preview, never
+from the caller. The worker reads the Space tree again and ends the run `failed` with `source_changed` when it
+differs from the preview, and the panel asks for a new preview; a stored plan whose digest or shape does not hold
+ends with `plan_invalid`. Without a `plan_id` a run is only accepted to continue a Space that already has rows
+(`409 plan_required` otherwise); a Space that already has rows refuses a plan (`409 already_imported`) unless
+`fresh` is set. The rest of this section describes `POST .../runs`, which queues the job `knowledge-import-run`
+(`src/knowledge_import/run.py`) for one Space of a finished inventory (`inventory_done`), admin only, in the
+same transaction that locks the import row, checks the Space is in the inventory and not personal, and inserts
+the run (`knowledge_import_runs`, at most one active per import) and its job. It needs `confluence_import`,
+`artifact_knowledge_spaces` and `artifact_space_reader`; with any of them off the route answers `409` with the
+switch's name, and a running run stops. The inventory cannot be started again while a run is active.
+
+- **Reads.** The run enumerates the Space itself, through API v2 only, never from the inventory items: pages
+  (current and archived, every cursor to the end), folders, whiteboards, databases and embeds (found from
+  `parentId`/`parentType` and `direct-children`), then for every object the `read` restrictions
+  (`/rest/api/content/{id}/restriction/byOperation/read`, a v1 call), and for each page its versions with the
+  storage body (`/pages/{id}/versions`), the `export_view` body of each version (`/pages/{id}?version=N`),
+  labels, attachments with all their versions, footer and inline comments with their replies, and author names
+  (`/rest/api/user?accountId=`). A list that cannot be read to its end ends the planning with
+  `listing_incomplete`; a page that cannot be read is left out with its subtree and listed.
+- **Files.** `src/knowledge_import/confluence_client.py` `download` calls
+  `/rest/api/content/{pageId}/child/attachment/{id}/download?version=N` (archived ones with `status=archived`),
+  which answers `302`. It follows at most five redirects, only to `https` hosts that are the tenant host or end in
+  `.atlassian.net` or `.atlassian.com`, never forwards the credentials to another origin, streams to a temporary
+  file under the asset size limit and checks the cancel and switch guard before every request. A file over
+  `artifacts.limits.max_asset_bytes`, an empty one or one that cannot be downloaded is skipped and linked to
+  Confluence in the Attachments list.
+- **Restrictions fail closed.** An object with any direct `read` restriction, one whose restrictions cannot be
+  read (error, truncated or malformed answer) and one whose parent cannot be read is not imported, and neither is
+  anything under it. They are listed in the run with the reason (`restricted`, `restriction_unknown`,
+  `ancestor_missing`), by id and count only for restricted ones. An answer that names another operation, contradicts its
+  own counts or has a next link that cannot be followed counts as restricted. The parents and restrictions of the
+  pages and every ancestor are read again just before each bundle is handed to the importer; a move fails that
+  artifact with `ancestry_changed`, a new restriction with `restriction_changed` and turns macro replacement on for
+  the rest of the run (`progress.gaps` then asks for a second run). The accepted import records its run and
+  generation; cancel, End import, a reconnect or switching the feature off make the importer job fail instead of
+  publishing.
+- **Plan.** `src/knowledge_import/plan.py` is a pure function. The Confluence Space becomes one Agnes Space whose
+  own artifact is its home page (all versions, comments, files); if the home page is missing, restricted or too
+  large for one bundle, a generated title-only page of the Space's name stands in and no restricted content is
+  copied. Every eligible top-level tree attaches, the home page's children first. For each child of a container, in
+  Confluence order, with its size counted as pages after restriction skips (folders add structure, not size; an
+  empty folder is omitted): 1 page is an artifact; 2 to `knowledge_import.artifact_max_pages` (100) is one artifact
+  with a page tree (a folder gets a generated title-only home page, `synthetic`); more is a nested Space whose own
+  page is its artifact (a folder or an oversized page gets a title-only one), filled by the same rule. Nesting is at
+  most `knowledge_import.space_max_depth` (3, the top Space counting as 1); at the limit a large subtree stays one
+  artifact and is split only by the limits below. A Space holds at most 1,000 direct members, else the plan is
+  refused. Whiteboards, databases and embeds stay stub pages. With `artifact_sheets` on when the plan is made, each
+  database member also gets a row of its own (`part` 2, no members) in the same Space as the artifact that holds
+  it; the run handles those rows first: it reads the database's fields and entries
+  (`/api/v2/databases/{id}/fields|entries`), refuses one over `artifacts.limits.max_sheet_cells` or with a cell over
+  32,766 characters, writes header and rows as text (numbers as numbers, people by name, unknown field types as
+  their JSON) through the Sheet engine and creates the Sheet with `SheetDrafts.create` as the importing person; the
+  Sheet carries `origin` confluence, the original id `confluence:{cloud}:{id}` and the row's `export_id`, so a
+  second run adopts it instead of creating another. The database's stub page then links to the Sheet, and a link
+  to a converted database in URL form (`/wiki/spaces/{key}/database/{id}`) is rewritten to that stub page
+  (`/p/confluence/{cloud}/{id}`); Verify expects the same rewrite. Whiteboard, embed and folder URLs stay links to
+  Confluence. Confluence page URLs inside cells become absolute `{artifacts origin}/p/confluence/{cloud}/{id}`
+  links (a cell is plain text, so the relative form cannot be used); Verify classifies them like page links. A
+  file or entry-link cell, a value of an unexpected shape that cannot be rendered, or a database page without the
+  Sheet link blocks Verify; Verify compares the Sheet's reader head and rechecks it after reading. A database
+  whose rows cannot be read, or a run with Sheets turned off, fails that row and keeps the plain stub. **Verify**
+  reads the database again and compares every cell of the Sheet's latest version. The plan is sized against the limits read live
+  (revisions, entries, files and bytes per artifact, depth) for every bundle, hubs included; a tree over a limit is
+  split at its top and then deeper, the split-off artifacts staying members of the same container in order, and one
+  that cannot be split is skipped as `too_large`. `plan.validate` checks the plan is rooted, acyclic, has existing
+  parents and Space parents, assigns each page once, has unique positions and respects the nesting bound; the
+  reader's 8 ancestors and the 30 page depth are separate limits. The plan is
+  frozen before the first write, together with the tree it was made from, in `knowledge_import_runs.plan`; each
+  artifact has a row in `knowledge_import_artifacts` unique on `(import_id, root_page_id, part)` with its `role`
+  (`artifact` or `space`), `parent_key` (`root:part` of its container), `position`, `synthetic` and a stable export
+  id `uuid5(cloudId, root page id, part)`. The stored plan is data: nothing after the freeze reads the rule again. If anything was left out of the Space, the output of every macro except the static ones (`code`,
+  `panel`, `info`, `note`, `warning`, `tip`, `expand`, `status`, `toc`, `anchor`, `excerpt`) is replaced by a note
+  with a link on every imported page; a page whose storage body has such a macro that the rendered body does not
+  show is left out. Running a Space again continues with the partition of its first run (`adopt_plan`), so a page
+  moved or added in Confluence in between is neither duplicated nor dropped; start from a new import to plan again.
+- **Bundle.** `src/knowledge_import/bundle.py` writes one ZIP per artifact in the archive format (schema 3,
+  capabilities `assets`, `asset_names`, `page_tree`, `original_dates`, `origin`, origin `confluence`): the top page is
+  `home`, its children have no parent and deeper pages keep theirs; revision numbers are the Confluence version
+  numbers and `provenance.original_id` is `confluence:<cloudId>:<pageId>:v<n>`; bodies come from `export_view`
+  with scripts, forms and unsafe links removed, one shared stylesheet, images and attachment links rewritten to
+  `agnes-asset:` with the attachment version named by the page, else the one current at the page version's time
+  (shown as "matched by date"); every attachment version is listed in the Attachments list of the newest page
+  revision that had it, so none is orphaned. Each revision has a Markdown companion. A comment becomes a
+  passage comment only when its quoted text occurs once in the newest revision that holds it, otherwise a comment
+  on the page that quotes it; a resolved comment is `addressed` in the revision current when it was resolved, or
+  `dismissed` with "Resolved in Confluence" when no revision is known; bodies over the comment limits are cut
+  with a note.
+- **Hand-over.** Sheets first, one at a time; then up to `knowledge_import.concurrency` artifacts (default 4, 1 to
+  16, never more than `artifacts.limits.max_concurrent_imports`) at the same time, each handled whole by one thread:
+  look for an import with the export id (so a restart never creates a second one), build the bundle, store its
+  digest with state `accepting`, call `accept` with `visibility="instance"` (owner only, whatever
+  `artifacts.default_visibility` says), the admin running the import as owner and the run's concurrency as the
+  per-owner limit, then `finish_accept`, store the artifact id (`accepted`) and wait until the importer job has
+  finished (`done`). Artifacts do not depend on each other: links between them resolve when they are read. Further
+  imports of the same owner beyond that limit, or the instance limit, defer the run; a stop, a deferral or an error
+  in one thread stops new artifacts from starting, lets those in flight finish and then ends the slice (a stop wins
+  over an error, an error over a deferral, and of several deferrals the latest time is kept). A 429 from Confluence
+  pauses every thread of the run until its `Retry-After`; a wait longer than 30 seconds defers the run, and the next
+  slice runs with half as many artifacts at once, climbing back by one per slice without a 429. The importer jobs
+  run on the worker's light lane next to the run itself, so `worker.light_concurrency` bounds how many are imported
+  at once. An archive the importer refuses fails that artifact with the importer's message; the others go on.
+  Running a Space again re-plans it, skips artifacts that are `done` and retries `failed` ones.
+- **Spaces.** After every artifact is `done` or `failed`, the run persists `phase = 'reconcile'` and builds each
+  `role = 'space'` row through the `Spaces` service with the importing admin as actor, never SQL: `enable`, then
+  `curate` with `home_mode = 'index'` and the children that are `done`, in plan order, so a Space always lists its
+  members, nested Spaces included; the hub's own text, versions and comments stay in its artifact. Everything stays
+  owner-only: a Space grants no access to its members and sharing is a later step. Each Space row records
+  `reconciled_at` and the curation `revision` and `incarnation` it wrote. A resumed run (even one whose imports were
+  all done when it crashed) redoes only the Spaces not reconciled; it overwrites a Space only when it is still
+  pristine or still at the revision this run wrote, otherwise the Space is left as a person set it and the run
+  reports a gap, and a partial member listing is never used as the replacement set. A hub whose own import failed
+  falls back once to a generated title-only page (`fallback`, a new export id); a Space whose page still failed is
+  skipped with a gap. The run ends only after the reconcile phase; the result links to the top Space
+  (`result.top_space`). The page-link table maps a hub page to its Space's artifact, so a link to a hub opens the Space.
+- **Stopping.** Cancel (`POST .../runs/{run_id}/cancel`), End import, a reconnect, the switches going off and the time
+  budget `knowledge_import.run_budget_hours` (24) are checked before every request and while waiting; the run ends
+  `cancelled` or `failed` with a fixed error code, and an artifact already handed to the importer finishes by itself.
+- **Progress and result.** `GET .../runs/{run_id}` carries `progress` (`total`, `completed`, `failed`, `current`
+  (the artifact started or still running most recently), `in_flight` (artifacts being handled now), `concurrency`
+  (artifacts at once in this slice), `detail`), `artifacts` (title, state, the artifact id, the error and the bundle's notes: excluded pages, skipped
+  files, stripped macros, cut comments) and `result` (the Space, the objects left out with their reason and the
+  number of pages under each, and `strip_macros`).
+
+
 ## Whole-artifact import
 
 **Page tree in archives.** A page entry carries `parent_id` (the exported id of its parent)
@@ -11790,7 +12061,8 @@ only.
   unless `?as_copy=true`, which needs an `Idempotency-Key` header and dedupes retries by
   that key instead of by digest; reusing a key for a different file answers
   `409 idempotency_key_reused`. The upload is validated (schema, archive, content) before
-  any lookup or cleanup, so a refused file never touches an earlier operation. One import per person at a time, and at most
+  any lookup or cleanup, so a refused file never touches an earlier operation. One import per person at a time (a
+  Confluence Space import may hold up to `knowledge_import.concurrency`), and at most
   `artifacts.limits.max_concurrent_imports` (default 4) on the instance (`429`).
 - **Invisible until complete.** The new row carries `import_state = importing` and the
   visibility barrier hides it everywhere. The upload is spooled to the object store at

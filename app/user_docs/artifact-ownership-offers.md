@@ -1,7 +1,7 @@
 ---
 title: Handing an artifact to someone else
 summary: Offer an artifact you own to another person; it changes hands only when they accept, and you stay an Editor.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 35
 requires: artifacts
 ---

@@ -3,6 +3,7 @@ import { CodeBlock } from '../../../patterns'
 import type { FormField, FormValue } from '../../../patterns/FormPage'
 import { triggerText, type Obj } from '../present'
 import type { Definition } from '../types'
+import { DEFAULT_MAX_FAILURES } from './SettingsLine'
 import { bindingOptions, fieldName, plainValue, valueAt, type Control } from './fields'
 
 const EMPTY = '—'
@@ -16,6 +17,12 @@ function words(text: string, definition: Definition): string {
 
 function plainAt(key: string, source: Obj, definition: Definition): string {
   if (key === 'trigger') return triggerText(definition)
+  if (key === 'watch.max_failures') {
+    const set = valueAt(source, key)
+    return typeof set === 'number' || (typeof set === 'string' && set.trim() !== '')
+      ? `${set} in a row`
+      : `${DEFAULT_MAX_FAILURES} in a row, the default`
+  }
   return words(plainValue(key, valueAt(source, key), definition, source), definition)
 }
 
@@ -90,6 +97,13 @@ function readOnlyControl(control: Control, source: Obj, definition: Definition):
       fields: [shownRow(control.key, group, chosen.length > 0 ? chosen.join(', ') : 'None')],
     }
   }
+  const rows = control.shown?.(source)
+  if (rows)
+    return {
+      key: control.key,
+      read,
+      fields: rows.map((row, index) => shownRow(`${control.key}-${index}`, row.label, row.value)),
+    }
   const value =
     control.fields.length === 1
       ? fieldValue(first, values[first.name], control.key, source, definition)

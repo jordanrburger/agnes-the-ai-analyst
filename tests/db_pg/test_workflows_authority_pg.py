@@ -2082,3 +2082,51 @@ def test_an_agent_step_reads_a_lent_connection_with_the_owners_own_access(world)
     user_group_members_repo().add_member(OWNER, group["id"], source="system_seed")
     report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
     assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
+
+
+def test_an_agent_edit_marks_the_workflows_that_use_it_stopped_until_they_are_activated_again(world):
+    from src.repositories import agents_repo
+    from src.workflows.agent_use import agent_changes, stopped_artifacts, workflows_using_agent
+
+    aid = _save(world)
+    activation = _activate(aid)
+    owner = {"id": OWNER}
+
+    listed = workflows_using_agent(owner, "wfa-agent")
+    assert [(w["artifact_id"], w["steps"], w["stopped"]) for w in listed["data"]] == [(aid, ["read", "assess"], False)]
+    assert listed["hidden_count"] == 0
+    assert agent_changes(activation) == []
+
+    _sql(
+        world,
+        "INSERT INTO workflow_activations (id, artifact_id, version_number, definition_digest, owner_user_id, "
+        "activated_by, authority_epoch, state, pins, execution_snapshot, acknowledgements) "
+        "SELECT 'wfa-test-copy', artifact_id, version_number, definition_digest, owner_user_id, activated_by, "
+        "authority_epoch, 'test', pins, execution_snapshot, acknowledgements FROM workflow_activations "
+        "WHERE id = :id",
+        id=activation["id"],
+    )
+    assert len(workflows_using_agent(owner, "wfa-agent")["data"]) == 1
+
+    assert workflows_using_agent({"id": STRANGER}, "wfa-agent") == {"data": [], "hidden_count": 1}
+
+    agents_repo().update("wfa-agent", system_prompt="Answer in haiku.")
+    assert workflows_using_agent(owner, "wfa-agent")["data"][0]["stopped"] is True
+    assert [c["step"] for c in agent_changes(activation)] == ["read", "assess"]
+    assert stopped_artifacts([aid]) == {aid}
+    from app.api.agents_admin import agent_visible_to
+
+    assert agent_visible_to("wfa-agent", owner) and not agent_visible_to("wfa-agent", {"id": STRANGER})
+    hidden = agent_changes(activation, lambda agent_id: False)
+    assert [(c["step"], c["agent_id"], c["agent_name"]) for c in hidden] == [
+        ("read", None, None),
+        ("assess", None, None),
+    ]
+
+    again = _activate(aid)
+    assert stopped_artifacts([aid]) == set()
+    assert workflows_using_agent(owner, "wfa-agent")["data"][0]["stopped"] is False
+    assert agent_changes(again) == []
+
+    act.deactivate(user_id=OWNER, artifact_id=aid)
+    assert workflows_using_agent(owner, "wfa-agent")["data"] == []

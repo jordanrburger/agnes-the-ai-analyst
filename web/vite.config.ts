@@ -9,6 +9,7 @@ import { scopeDesignTokensPostcss } from './src/build-plugins/scope-design-token
 // `base` matches SPA_PUBLIC_BASE in app/web/spa.py. It applies in dev too, so the
 // dev-server URLs the shell emits are `<dev>/static/spa/@vite/client` etc.
 const domTestsInTs = [
+  'src/patterns/chartMeasureHost.test.ts',
   'src/artifact-review-helper.test.ts',
   'src/artifact-view-bridge.test.ts',
   'src/features/notifications/railBadges.test.ts',

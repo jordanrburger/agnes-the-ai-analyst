@@ -79,6 +79,7 @@ def _run(
     prompt: str = "Find the cheapest flight to Lisbon.",
     summary: str = "Booked TAP 1234.",
     agent_id: str | None = None,
+    trigger_ref: str | None = None,
 ) -> str:
     from src.repositories import agent_runs_repo
 
@@ -88,6 +89,7 @@ def _run(
         agent_id=agent_id or w.agent_id,
         owner_user_id="owner1",
         trigger_kind=kind,
+        trigger_ref=trigger_ref,
         prompt=prompt,
         status="running",
         triggered_by_user_id=starter,
@@ -230,6 +232,33 @@ class TestWhoMayRead:
     def test_owner_reads_an_unattended_run_that_ran_as_the_owner(self, world, kind):
         run_id, _ = _owner_run(world, kind=kind, starter=None)
         assert _get(world, run_id, "owner1").status_code == 200
+
+    @pytest.mark.pg_only
+    def test_workflow_principal_reads_a_run_a_workflow_step_launched(self, world):
+        session_id = _session(world.emails["grantee1"])
+        _msg(session_id, "user", "step prompt")
+        run_id = _run(world, kind="event", starter=None, session_id=session_id, trigger_ref="workflow:wfr_1")
+        resp = _get(world, run_id, "grantee1")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["history"] == "exact"
+        _forbidden(_get(world, run_id, "grantee2"))
+        _forbidden(_get(world, run_id, "owner1"))
+        assert _get(world, run_id, "admin1", ref=world.agent_id).status_code == 200
+
+    @pytest.mark.pg_only
+    def test_a_workflow_run_someone_else_started_is_read_by_its_principal_not_its_starter(self, world):
+        session_id = _session(world.emails["grantee1"])
+        _msg(session_id, "user", "step prompt")
+        run_id = _run(world, kind="event", starter="grantee2", session_id=session_id, trigger_ref="workflow:wfr_2")
+        assert _get(world, run_id, "grantee1").status_code == 200
+        _forbidden(_get(world, run_id, "grantee2"))
+
+    @pytest.mark.pg_only
+    def test_an_event_run_that_no_workflow_launched_stays_closed_to_its_principal(self, world):
+        session_id = _session(world.emails["grantee1"])
+        _msg(session_id, "user", "q")
+        run_id = _run(world, kind="event", starter=None, session_id=session_id, trigger_ref="other:wfr_1")
+        _forbidden(_get(world, run_id, "grantee1"))
 
     @pytest.mark.pg_only
     def test_owner_cannot_read_a_run_a_grantee_started(self, world):
@@ -733,3 +762,23 @@ def test_duckdb_answers_the_typed_501(seeded_app_both):
     resp = env["client"].get(_url("run_x"), headers=_auth(env["analyst_token"]))
     assert resp.status_code == 501, resp.text
     assert resp.json()["error"] == "requires_postgres_backend"
+
+
+@pytest.mark.pg_only
+def test_run_console_names_the_agent_of_each_agent_step(world):
+    from src.workflows.engine.console import _agent_runs
+
+    run_id = _run(world, kind="event", starter=None, trigger_ref="workflow:wfr_1")
+    steps = [
+        {"id": "step_a", "agent_run_id": run_id},
+        {"id": "step_b", "agent_run_id": None},
+        {"id": "step_c", "agent_run_id": "run_gone"},
+    ]
+    assert _agent_runs(steps) == {
+        "step_a": {
+            "agent_run_id": run_id,
+            "agent_id": world.agent_id,
+            "agent_slug": _SLUG,
+            "agent_name": "Researcher",
+        }
+    }

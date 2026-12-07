@@ -356,27 +356,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_topic_name_fit_check",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-09",
-        config_keys=("features", "session_topic_name_fit_check"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "After each refit, Conversation Topics whose name no longer matches their conversations are asked "
-            "whether the name still fits, and renamed when it does not. At most "
-            "session_analysis.taxonomy.max_name_fit_checks_per_run LLM calls per refit; pinned names never change. "
-            "Warm refits also start each extra cluster where it cuts total distance the most, rather than on the "
-            "farthest conversation, so new Topics survive. Off: only Topics whose centroid moved are rechecked, and "
-            "extra clusters start on the farthest conversation."
-        ),
-    ),
-    Switch(
         name="simple_agents_list",
         purpose="rollout",
         issue=6791,
@@ -1258,7 +1237,11 @@ SWITCHES: tuple[Switch, ...] = (
             "p95 at GET /api/admin/telemetry/web-journeys "
             "(`agnes admin telemetry web-journeys`). A flip reaches every "
             "chat opened after the save without a restart; a tab already open "
-            "keeps the value it loaded with until it reloads."
+            "keeps the value it loaded with until it reloads. The same "
+            "switch governs storing browser activity (pageviews, actions, "
+            "errors and timings, WITH the user id) sent to POST "
+            "/api/telemetry/web-events; with it off nothing is stored, and "
+            "browser errors are still written to the log without any user id."
         ),
     ),
     Switch(
@@ -1400,17 +1383,18 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="session_analysis",
-        purpose="config",
+        purpose="kill",
         config_keys=("session_analysis", "enabled"),
         env_var="AGNES_SESSION_ANALYSIS_ENABLED",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "On-instance conversation facet extraction (/admin/session-analysis). "
-            "Costs one LLM call per conversation — off by default."
+            "Costs one LLM call per conversation. On by default; kept as a kill switch so an instance "
+            "with no model provider or a tight budget can stop the spend."
         ),
     ),
     Switch(
@@ -1431,30 +1415,6 @@ SWITCHES: tuple[Switch, ...] = (
             "normal one they read up to the rated part; a restrict or erase one only a super admin reads. An erase "
             "one is erased after it ends and a hold. Needs `session_analysis` on and the Postgres backend. Off: "
             "everything reads as before; stored ratings stay and an erase already due still runs."
-        ),
-    ),
-    Switch(
-        name="brain_use_metric",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-23",
-        config_keys=("session_analysis", "brain_use", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Brain definitions used and accepted. On: session analysis records which Brain definitions each "
-            "conversation received (metrics and glossary entries the agent looked up, organisation memory items it "
-            "found, was cited or was given and that the conversation mentions), and the same facet call answers, "
-            "for each, whether it applied, whether the answer used it and whether the conversation showed a problem "
-            "with it. Admin › Session analysis shows the share of conversations with an applying definition where "
-            "one was used without a problem, the task succeeded and the user did not react negatively. Adds input "
-            "tokens to the facet call only for conversations with a definition; no extra call. Needs "
-            "`session_analysis` on and the Postgres backend. Off: the facet call is unchanged and no conversation "
-            "is judged; stored judgments stay."
         ),
     ),
     Switch(
@@ -1536,51 +1496,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_analysis_snapshots",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-18",
-        config_keys=("session_analysis", "snapshots", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Saved session analysis snapshots on /admin/session-analysis: an admin takes a dated "
-            "snapshot of adoption (conversations and people) and success by Conversation Theme, "
-            "since launch and over the last four weeks, optionally back-dated, then lists, compares "
-            "and exports them as Markdown or CSV (`/api/admin/session-analysis/snapshots`, `agnes "
-            "admin session-analysis snapshots`). Snapshots hold counts only. Off: those routes answer "
-            "404 and the page hides the snapshots. The success history since launch "
-            "(`/history`) and the trend ranges are not gated. Needs `session_analysis` on. "
-            "Postgres-only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="agent_instruction_proposals",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-10-26",
-        config_keys=("features", "agent_instruction_proposals"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agent findings: the daily Topic Findings job also flags a named agent whose conversations succeed "
-            "well below the rest of the instance on the same Conversation Topics, and records whether the finding "
-            "qualifies for an Instruction Proposal (failures across Topics, at least three people with none above "
-            "a third, no open knowledge or skill proposal on the same conversations, instructions the loop can "
-            "edit). Admins see them on the Improvement page beside Topic Findings. A finding changes nothing by "
-            "itself; nothing is drafted yet. Needs `session_analysis` on. Postgres-only. Makes no "
-            "LLM calls. Off by default."
-        ),
-    ),
-    Switch(
         name="session_analysis_skill_proposals",
         purpose="config",
         config_keys=("session_analysis", "skill_proposals", "enabled"),
@@ -1621,12 +1536,11 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="corporate_memory_v2",
-        purpose="rollout",
-        introduced="2026-10-02",
+        purpose="kill",
         config_keys=("corporate_memory_v2", "enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -1634,7 +1548,8 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only. While off, no corporate memory is delivered."
+            "Postgres-only. On by default; kept as a kill switch to stop the memory loop's spend. "
+            "While off, no corporate memory is delivered."
         ),
     ),
     Switch(
@@ -1669,31 +1584,6 @@ SWITCHES: tuple[Switch, ...] = (
             "second person, when its memory check passes, it names one domain, has no conflict or directive "
             "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
             "`corporate_memory_v2` on."
-        ),
-    ),
-    Switch(
-        name="memory_team_hint_scope",
-        purpose="rollout",
-        issue=7101,
-        introduced="2026-11-10",
-        config_keys=("features", "memory_team_hint_scope"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A new proposal hinted as one team's knowledge reaches only the author's group when the author is in "
-            "exactly one group that not everyone belongs to; in several, it reaches the one of them granted its memory "
-            "domain when exactly one is and everyone behind it is in that group, and otherwise waits for a person while "
-            "Review offers each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
-            "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
-            "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
-            "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
-            "lists groups, the listed groups decide instead. "
-            "Off: proposals reach everyone their domains allow, as before. Needs `corporate_memory_v2` on. Read "
-            "when a batch of signals starts and on each Review request."
         ),
     ),
     Switch(
@@ -1813,125 +1703,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_settle_unproven",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-10-29",
-        config_keys=("corporate_memory_v2", "settle_unproven"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Settles memory proposals whose checks show no gain without a person, under `approval_policy: auto`. "
-            "A new item the assistant already answers right without it closes as already known (rejected, with "
-            "a system note and an audit row; the check evidence stays). When the answers fail with and without "
-            "it, the checks are drafted again once and re-run; if they still fail, the proposal waits for a "
-            "person as 'checks could not show this helps'. Off, or under `review`: every such proposal waits "
-            "for a person, as before."
-        ),
-    ),
-    Switch(
-        name="memory_question_routing",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-16",
-        config_keys=("corporate_memory_v2", "question_routing"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Asks the person most likely to know an Open Knowledge Question's answer, once a day: the owner of a "
-            "metric the question names, then people who taught or corrected the assistant on the question's "
-            "Conversation Topic, then the curators of its domain, then admins. The person gets an inbox item "
-            "with Answer, Not me and Dismiss, and the question's look-alikes to mark as the same question "
-            "(merged before the answer, so one answer closes them all) or different. At most three asks per "
-            "person in seven days across inbox and chat, most-asked and oldest questions first, and never a "
-            "question the sensitivity screen holds back; Not me passes the question to the next person, and an "
-            "ask nobody settles expires after seven days. Asks go to the inbox only. A suggested domain that "
-            "clears the confidence bar reaches its curators without an admin confirming it, until one of them "
-            "says Not me; a person is asked one of two look-alikes and sees the other under it, and the admins' "
-            "rolled-up open-questions notice leaves out asked questions and those look-alikes. An answer becomes "
-            "a taught signal and goes through proposal, check and approval. Loop health counts asked, "
-            "answered, not-me, dismissed and expired. Needs `corporate_memory_v2` on. Postgres-only. Makes no "
-            "LLM calls. Off: nobody is asked and suggested domains wait for an admin as before."
-        ),
-    ),
-    Switch(
-        name="memory_business_owner_routing",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-18",
-        config_keys=("corporate_memory_v2", "business_owner_routing"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Routes Open Knowledge Questions and memory proposals to the business owners of their Memory Domain. "
-            "Question asks try a metric owner, then the domain's curators, then people who taught on the topic, "
-            "then the domain's Decision Owners, then admins. A curator can ask the domain's Decision Owners to "
-            "decide a question or a proposal, with a short reason; it becomes a Decision Request that the "
-            "Decision Owners see first. Every owner gets an Owner digest of what waits on them, every "
-            "`corporate_memory_v2.owner_digest_days` days (default 7): the item, how many people asked, since "
-            "when and a link. Decision Owners see their domains' open questions on the Improvement page, and "
-            "admins still see every question. Needs `corporate_memory_v2` on. Postgres-only. Makes no LLM calls. "
-            "Off: asks, proposals and Decision Requests route as before and no digest is sent."
-        ),
-    ),
-    Switch(
-        name="memory_curator_routing",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-10",
-        config_keys=("corporate_memory_v2", "curator_routing"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Routes Open Knowledge Questions and source gaps to the curators of their domain. A question or gap "
-            "with no domain set gets a suggested one, from the source gaps found in the same conversations or "
-            "from the wording of the domain and its knowledge; only admins see a suggestion, and the domain's "
-            "curators see it once an admin confirms it, one by one or in bulk. Questions sort by how many "
-            "people asked, then how many conversations, then how long they have waited; entries that state "
-            "something is missing rather than ask move to a Not questions view. Similar questions and similar "
-            "gaps are offered for merging as one cluster, and a merge keeps every count. Source gaps get "
-            "Open, Resolved and Dismissed views, Resolve for a gap that needs a fix at the source, a domain an "
-            "admin can set, and the questions each gap would answer. Needs `corporate_memory_v2` on. "
-            "Postgres-only. Makes no LLM calls. Off: both pages behave as before."
-        ),
-    ),
-    Switch(
-        name="memory_gap_merge_complete_linkage",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-20",
-        config_keys=("corporate_memory_v2", "gap_merge_complete_linkage"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Suggests merging source gaps only when every gap in the group is worded like every other one, so a "
-            "chain of look-alike pairs no longer joins unrelated gaps into one large group. The same "
-            "groups decide the domain a gap with none is given from its look-alikes. Takes effect only while "
-            "`memory_curator_routing` is on. Open questions keep their merge suggestions as before. Postgres-only. "
-            "Makes no LLM calls and writes nothing. Off: source gaps join any chain of look-alike pairs, as before."
-        ),
-    ),
-    Switch(
         name="memory_decision_offers",
         purpose="rollout",
         issue=8176,
@@ -1976,55 +1747,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_question_offers",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-16",
-        config_keys=("corporate_memory_v2", "question_offers"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Offers an Open Knowledge Question to a person in web chat when their conversation is on the same "
-            "topic, as a line under a finished answer: the question text only, with Answer and Not me. At most "
-            "one offer per conversation and three asks per person in seven days, never in agent, API, "
-            "scheduled, shared, channel or private conversations, and never a question the person asked, one "
-            "outside their memory domains or one meant for a team they are not in. An answer becomes a taught "
-            "signal and goes through proposal, check and approval; Not me stops that question for them. Each "
-            "person can turn offers off in Settings, Memory. Loop health counts offers, answers and Not me. "
-            "Needs `corporate_memory_v2` on and agent profiles on, since the setting lives on the Memory page. Postgres-only. Makes no LLM calls. Off: no offers are made."
-        ),
-    ),
-    Switch(
-        name="memory_question_decide",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-18",
-        config_keys=("corporate_memory_v2", "question_decide"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Lets an admin decide an Open Knowledge Question in place. Its panel names who asked, within what each "
-            "asker's signals let the viewer see, with how many times and when each first and last asked. Draft "
-            "asks {brand} for an answer and a suggested destination; the admin edits it and picks where it goes: a "
-            "company memory item (through proposal, check and approval as before), a company decision recorded in "
-            "their name that closes the question, or a definition note on an existing metric for semantic review. "
-            "The people who asked are notified with their own wording: at once for a decision or a metric note, "
-            "when the proposal is applied for a memory answer (never if it is rejected), and when a decision "
-            "request closes the question. The Improvement Summary lists the questions closed, decisions made and "
-            "company-wide knowledge approved in a period, as Markdown for release notes. Needs `corporate_memory_v2` on. Postgres-only. Draft makes one LLM "
-            "call, priced per person, 20 an hour at most; nothing else does. Off: the panel and notifications "
-            "behave as before."
-        ),
-    ),
-    Switch(
         name="memory_use_judge",
         purpose="rollout",
         issue=3258,
@@ -2044,26 +1766,6 @@ SWITCHES: tuple[Switch, ...] = (
             "or a private conversation, stops before any call that would pass the run's USD cap, writes nothing "
             "to memory and keeps only per-item counts in the job result. Needs `corporate_memory_v2` on. Off: "
             "`POST /api/memory/use-report/judge` answers 404 and a queued run refuses to start. Postgres only."
-        ),
-    ),
-    Switch(
-        name="memory_use_report",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-18",
-        config_keys=("corporate_memory_v2", "use_report"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Memory use report: `GET /api/memory/use-report` and `agnes admin memory use-report` count, per "
-            "approved memory item, the conversations it was loaded into, searched for and cited in, the context it "
-            "cost, and conversations where it may have applied but was neither loaded nor cited (candidates, not "
-            "confirmed). Admin only; the cited, searched and candidate counts need transcript access. Needs "
-            "`corporate_memory_v2` on. Off: the route answers 404. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -2175,26 +1877,6 @@ SWITCHES: tuple[Switch, ...] = (
             "Admin -> Apps shows an app's state with the shared status marks: deploying, sleeping, "
             "stopped and failed apps carry a mark and a running app stays unmarked. Off: the "
             "coloured state badges, as before."
-        ),
-    ),
-    Switch(
-        name="learned_check_results",
-        purpose="rollout",
-        issue=4475,
-        introduced="2026-11-10",
-        config_keys=("features", "learned_check_results"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Brain -> Learned shows each waiting proposal's check result in Review's words and offers "
-            "Approve only on verified ones; the rest open in Review or are rejected. Review stops leading "
-            "with Approve on proposals whose checks failed, found no clear gain, wait for the check budget "
-            "or have not run. Needs review counts every waiting memory proposal, and both pages say "
-            "Verified and Reaches. Off: one-click Approve on every waiting proposal, as before."
         ),
     ),
     Switch(
@@ -4763,7 +4445,10 @@ SWITCHES: tuple[Switch, ...] = (
             "and an archive that needs the `page_tree` or `original_dates` capability is refused. Original dates: with it on, an imported artifact "
             "lists, sorts and shows its source dates; off, the system dates. Origin: with it on the Artifacts list filters by "
             "where an artifact came from; off, an explicit `origin` answers `404 confluence_import_disabled`. Stored trees are kept and every "
-            "response stays complete. Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
+            "response stays complete. Connecting Confluence ships in the same switch: an admin connects it from the Artifacts page "
+            "(`/api/knowledge-imports`); off, every route except close answers `404 confluence_import_disabled`, and close still wipes the credentials. "
+            "A read-only inventory of the connected site (counts and metadata, no page content) ships in the same switch and stops when it goes off. "
+            "Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -5136,73 +4821,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_projection_incremental",
-        purpose="rollout",
-        issue=5359,
-        introduced="2026-10-26",
-        config_keys=("features", "session_projection_incremental"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "Incremental session projection: the worker job that turns a Claude Code or Codex telemetry session "
-            "into its usage rows (`usage_turns`, `usage_events`, `usage_session_summary`) re-reads only the events "
-            "from 15 minutes before the newest one it already projected, carrying what came before in "
-            "`client_session_projections`, instead of the whole session on every batch. The rows are the same as "
-            "a full projection; a run falls back to the full projection whenever it cannot prove that, and every "
-            "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
-            "transcript merged in project in full unless `session_projection_merged_incremental` is on. Off: every "
-            "run projects the whole session, as before. Postgres only. Read on every job."
-        ),
-    ),
-    Switch(
-        name="session_projection_reattribution",
-        purpose="rollout",
-        issue=5359,
-        introduced="2026-11-13",
-        config_keys=("features", "session_projection_reattribution"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "Marketplace changes without full re-projections: when the marketplace lookup changed since a "
-            "session's projection checkpoint (a curated plugin added, a store entity approved, hidden or "
-            "archived), the incremental projection re-resolves `source` and `ref_id` of the session's stored "
-            "`usage_events` rows in place and stays incremental, instead of projecting the whole session again. "
-            "The rows are the same as a full projection. Each job result carries `reattributed`, the number of "
-            "stored rows it re-attributed in place (0 on a full run, which rewrites every row). Needs "
-            "`session_projection_incremental`. Off: a lookup change makes the next run of "
-            "every session a full one, as before. Postgres only. Read on every job."
-        ),
-    ),
-    Switch(
-        name="session_projection_merged_incremental",
-        purpose="rollout",
-        issue=5359,
-        introduced="2026-11-13",
-        config_keys=("features", "session_projection_merged_incremental"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "Incremental projection for sessions with an uploaded transcript merged in: such a session keeps a "
-            "projection checkpoint, carrying the working directory of each agent, so the telemetry batches after "
-            "an upload are projected incrementally. A run falls back to the full projection while the "
-            "transcript's own events are still inside the window (`fallback` `file_window`); each upload is one "
-            "full run. Needs `session_projection_incremental`. Off: these sessions always project in full "
-            "(`fallback` `merged_upload`), as before. Postgres only. Read on every job."
-        ),
-    ),
-    Switch(
         name="facts_exclude_paths",
         purpose="rollout",
         issue=5803,
@@ -5380,10 +4998,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=9148,
         introduced="2026-12-03",
+        default_on_since="2026-12-04",
         config_keys=("features", "collections_mention_count"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5399,10 +5018,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=8750,
         introduced="2026-11-30",
+        default_on_since="2026-12-07",
         config_keys=("features", "collections_rerank"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5643,10 +5263,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=8225,
         introduced="2026-11-25",
+        default_on_since="2026-12-04",
         config_keys=("features", "ontology_query_map"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -6349,51 +5970,6 @@ SWITCHES: tuple[Switch, ...] = (
             "sessions. The owner is resolved as for Claude Code: the token's account, or for a service-account "
             "token the `agnes.user` resource attribute, then `user.email`. Off: Cowork batches are answered "
             "and dropped, as before. Postgres only. Read on every batch."
-        ),
-    ),
-    Switch(
-        name="memory_check_backfill",
-        purpose="rollout",
-        issue=7705,
-        introduced="2026-11-17",
-        config_keys=("features", "memory_check_backfill"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Memory items applied without a memory check get one, so the scheduled re-check covers them too. "
-            "When a re-check tick has fewer than three items due and today's check budget has room, it drafts "
-            "checks for one active, shared item that has none, the one changed longest ago, and asks for that "
-            "item to be re-checked; the next tick runs the check like any other re-check, and a check that "
-            "fails files the usual update proposal for a person. An item the check runner cannot read as its "
-            "audience is skipped until it can; an item whose drafting returned no check is not tried again until "
-            "it is revised. Drafting counts toward check_daily_budget_usd. Off: as before, an item without a "
-            "check is never re-checked. Postgres only. Read on every re-check tick."
-        ),
-    ),
-    Switch(
-        name="memory_check_measured_estimate",
-        purpose="rollout",
-        issue=7943,
-        introduced="2026-11-20",
-        config_keys=("features", "memory_check_measured_estimate"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Memory checks pace budget recovery by what evaluations really cost. When a proposal that ran out "
-            "of the daily check budget is queued again, each evaluation is counted at the mean cost of the "
-            "proposal evaluations that finished in the last 7 days with at least one attempt, leaving out "
-            "those the budget stopped, capped at the budget; with no such evaluation it falls back to the "
-            "planned attempts times the typical attempt cost. More waiting proposals fit in a day's budget; "
-            "the budget itself still stops spending, and an evaluation that runs out halfway waits again. "
-            "Off: as before. Postgres only. Read on every check run."
         ),
     ),
     Switch(

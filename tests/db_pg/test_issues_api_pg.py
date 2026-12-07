@@ -326,6 +326,21 @@ def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(
     assert titles("/api/issues/mine?status=open", tok) == {"still open"}
     assert titles("/api/issues/mine?status=awaiting_customer", tok) == {"parked on the reporter"}
     assert titles("/api/issues/mine?status=all", tok) == {"still open", "parked on the reporter", "done"}
+    assert titles("/api/issues/mine?status=open&status=awaiting_customer", tok) == {
+        "still open",
+        "parked on the reporter",
+    }
+    assert titles("/api/issues/mine?status=open&status=resolved", tok) == {"still open", "done"}
+    assert titles("/api/issues/mine?status=active&status=resolved", tok) == {
+        "still open",
+        "parked on the reporter",
+        "done",
+    }
+    waiting_or_done = titles("/api/admin/issues?status=awaiting_customer&status=resolved", adm)
+    assert waiting_or_done >= {"parked on the reporter", "done"}
+    assert "still open" not in waiting_or_done
+    assert c.get("/api/issues/mine?status=open&status=closed", headers=tok).status_code == 400
+    assert c.get("/api/issues/mine?status=all&status=closed", headers=tok).status_code == 400
 
     # `_count` runs the same clause as `_list`, and only `truncated.total` ever
     # surfaces its answer: `_envelope` sets `count` to `len(rows)`
@@ -334,6 +349,20 @@ def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(
     narrowed = c.get("/api/issues/mine?status=active&limit=1", headers=tok).json()
     assert len(narrowed["data"]) == 1
     assert narrowed["truncated"] == {"limit": 1, "total": 2}
+
+    def page(url: str, headers: dict) -> tuple[list[str], dict | None]:
+        answer = c.get(url, headers=headers).json()
+        return [row["id"] for row in answer["data"]], answer["truncated"]
+
+    last, more = page("/api/issues/mine?status=active&limit=1&offset=1", tok)
+    assert len(last) == 1 and last != [narrowed["data"][0]["id"]] and more is None
+    assert page("/api/issues/mine?status=active&offset=2", tok) == ([], None)
+    both, _ = page("/api/admin/issues?status=all&limit=2", adm)
+    first, more = page("/api/admin/issues?status=all&limit=1", adm)
+    second, _ = page("/api/admin/issues?status=all&limit=1&offset=1", adm)
+    assert first + second == both and more["total"] >= 3
+    for refused in ("-1", "99999999999999999999"):
+        assert c.get(f"/api/issues/mine?offset={refused}", headers=tok).status_code == 422
 
     # And the admin queue narrows the same way, on the other column spelling.
     assert titles("/api/admin/issues?status=active", adm) >= {"still open", "parked on the reporter"}
@@ -1001,7 +1030,9 @@ def test_search_narrows_mine_and_the_queue_never_widens_them(state_backend, seed
 
     c = seeded_app_both["client"]
     analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
-    own = c.post("/api/issues", json={"title": "Přehled tabulek padá", "body": "graf od Nguyễn"}, headers=analyst).json()
+    own = c.post(
+        "/api/issues", json={"title": "Přehled tabulek padá", "body": "graf od Nguyễn"}, headers=analyst
+    ).json()
     c.post("/api/issues", json={"title": "Unrelated", "body": "nothing"}, headers=analyst)
 
     def report(title: str, surface: str) -> dict:
@@ -1033,3 +1064,267 @@ def test_search_narrows_mine_and_the_queue_never_widens_them(state_backend, seed
     monkeypatch.setattr("app.api.issues._reads_session_analysis_issues", lambda _user: False)
     assert ids("/api/admin/issues", admin, "prehled") == {own["id"], theirs["id"]}
     assert c.get("/api/admin/issues", headers=analyst, params={"q": "prehled"}).status_code == 403
+
+
+def _rating_env(monkeypatch, seeded_app_both):
+    from app.api import me_session_ratings
+    from src.repositories import session_classification_repo
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    monkeypatch.setattr(me_session_ratings, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    repo = session_classification_repo()
+
+    def rate(thread_id, user_id, source="analyst", decision="restrict"):
+        repo.save_rating(
+            source,
+            thread_id,
+            user_id=user_id,
+            provider="builtin",
+            status="ok",
+            error=None,
+            categories={"mnpi": {"score": 81.5, "decision": "yes"}},
+            extras={},
+            versions={"model": "m"},
+            checked=[],
+            checked_chars=0,
+            decision=decision,
+            last_event_at=None,
+            chunks=[],
+        )
+
+    return seeded_app_both["client"], _auth(seeded_app_both["analyst_token"]), rate
+
+
+def test_a_wrong_rating_is_filed_as_an_issue_without_scores(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    from src.repositories import session_classification_repo
+
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    rate("t-own", "analyst1")
+
+    r = c.post("/api/me/sessions/ratings/analyst/t-own/report", json={"reason": "No secrets here."}, headers=tok)
+    assert r.status_code == 201, r.text
+    assert r.json()["thread_id"] == "t-own"
+    issue = c.get(f"/api/issues/{r.json()['number']}", headers=tok).json()
+    assert issue["title"] == "Wrong session rating: analyst/t-own"
+    assert issue["kind"] == "wrong_answer"
+    assert issue["page_url"].endswith("/admin/session-analysis?view=sensitivity")
+    rating = issue["context_json"]["session_rating"]
+    assert rating["decision"] == "restrict" and rating["rated_at"] and "categories" not in rating
+    assert "categories" not in issue["context_json"]
+
+    rate("t-held", "analyst1", decision="normal")
+    assert session_classification_repo().set_owner_restricted("analyst", "t-held", "analyst1", True)
+    r = c.post("/api/me/sessions/ratings/analyst/t-held/report", json={"reason": "x"}, headers=tok)
+    issue = c.get(f"/api/issues/{r.json()['number']}", headers=tok).json()
+    assert issue["context_json"]["session_rating"]["decision"] == "restrict"
+
+
+def test_a_rating_of_another_user_or_a_made_up_thread_gives_the_same_404(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    rate("t-other", "someone-else")
+
+    for thread in ("t-other", "t-made-up"):
+        r = c.post(f"/api/me/sessions/ratings/analyst/{thread}/report", json={"reason": "x"}, headers=tok)
+        assert r.status_code == 404 and r.json()["detail"]["error"] == "rating_not_found"
+    assert c.get("/api/issues/mine", headers=tok).json()["count"] == 0
+
+
+def test_an_unrated_row_an_empty_reason_and_an_unknown_source_are_refused(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    from sqlalchemy import text
+
+    from src.repositories import session_classification_repo
+
+    rate("t-unrated", "analyst1")
+    with session_classification_repo()._engine.begin() as conn:
+        conn.execute(text("update session_classification set rated_at = null where thread_id = 't-unrated'"))
+
+    url = "/api/me/sessions/ratings/analyst/t-unrated/report"
+    assert c.post(url, json={"reason": "x"}, headers=tok).json()["detail"]["error"] == "rating_not_found"
+    rate("t-own", "analyst1")
+    assert c.post("/api/me/sessions/ratings/analyst/t-own/report", json={"reason": ""}, headers=tok).status_code == 422
+    assert c.post("/api/me/sessions/ratings/other/t-own/report", json={"reason": "x"}, headers=tok).status_code == 422
+
+
+def test_a_person_reads_the_earlier_ratings_of_their_own_sessions_only(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    url = "/api/me/sessions/ratings/history"
+    for _ in range(2):
+        rate("t-own", "analyst1")
+        rate("t-other", "someone-else")
+    rate("t-once", "analyst1")
+
+    body = c.get(url, headers=tok).json()
+    assert ([r["thread_id"] for r in body["rows"]], body["next_cursor"]) == (["t-own"], None)
+    assert {"id", "source", "thread_id", "decision", "categories"} <= set(body["rows"][0])
+    assert len(c.get(url, params={"source": "analyst", "thread_id": "t-own"}, headers=tok).json()["rows"]) == 1
+    assert c.get(url, params={"source": "analyst", "thread_id": "t-once"}, headers=tok).json()["rows"] == []
+    assert c.get(url, params={"thread_id": "t-own"}, headers=tok).status_code == 422
+
+    rate("t-own", "analyst1")
+    first = c.get(url, params={"limit": 1}, headers=tok).json()
+    assert len(first["rows"]) == 1 and first["next_cursor"]
+    rest = c.get(url, params={"limit": 1, "cursor": first["next_cursor"]}, headers=tok).json()
+    assert len(rest["rows"]) == 1 and rest["next_cursor"] is None
+    assert rest["rows"][0]["id"] != first["rows"][0]["id"]
+    bad = c.get(url, params={"cursor": "junk!"}, headers=tok)
+    assert bad.status_code == 400 and bad.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_the_earlier_ratings_of_another_user_or_a_made_up_thread_give_the_same_404(
+    state_backend, seeded_app_both, monkeypatch
+):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    rate("t-other", "someone-else")
+    rate("t-other", "someone-else")
+
+    for thread in ("t-other", "t-made-up"):
+        r = c.get("/api/me/sessions/ratings/history", params={"source": "analyst", "thread_id": thread}, headers=tok)
+        assert r.status_code == 404 and r.json()["detail"]["error"] == "rating_not_found"
+
+
+def test_a_new_owner_does_not_read_earlier_ratings_made_for_the_previous_owner(
+    state_backend, seeded_app_both, monkeypatch
+):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    rate("t", "someone-else")
+    rate("t", "analyst1")
+
+    assert c.get("/api/me/sessions/ratings/history", headers=tok).json()["rows"] == []
+
+
+def test_own_ratings_search_matches_the_thread_id_on_the_server(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    for thread in ("abc", "xyz", "a_c"):
+        rate(thread, "analyst1")
+    rate("abc-theirs", "someone-else")
+
+    def found(q):
+        body = c.get("/api/me/sessions/ratings", params={"q": q}, headers=tok).json()
+        return body["total"], sorted(row["thread_id"] for row in body["rows"])
+
+    assert found("AB") == (1, ["abc"])
+    assert found("_") == (1, ["a_c"])
+    assert found("%") == (0, [])
+
+
+def test_list_filters_order_and_counts_follow_the_same_reports_as_the_list(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from src.repositories import issue_reports_repo
+    from src.session_analysis.failure_issues import SOURCE_SURFACE
+
+    c = seeded_app_both["client"]
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    repo = issue_reports_repo()
+
+    def report(title: str, by: str, surface: str = "web") -> str:
+        return repo.create(
+            title=title,
+            body=None,
+            kind="bug",
+            created_by=by,
+            created_by_email=f"{by}@example.com",
+            source_surface=surface,
+            page_url=None,
+            context=None,
+        )["id"]
+
+    old = c.post("/api/issues", json={"title": "old own"}, headers=analyst).json()["id"]
+    billing = c.post("/api/issues", json={"title": "billing own"}, headers=analyst).json()["id"]
+    parked = report("parked other", "other-user")
+    done = report("done other", "other-user")
+    withheld = report("withheld other", "other-user", SOURCE_SURFACE)
+    for issue_id in (billing, withheld):
+        repo.apply_external_change(
+            issue_id,
+            status="open",
+            external_category="Billing",
+            external_updated_at=datetime.now(UTC),
+            comments=[],
+            external_key=f"SUP-{issue_id[-4:]}",
+        )
+    assert repo.mark_external_error(parked, error="rejected")
+    c.post(f"/api/admin/issues/{done}/resolve", json={}, headers=admin)
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET created_at = now() - interval '40 days' WHERE id IN (:a, :b)"),
+            {"a": old, "b": withheld},
+        )
+        conn.execute(
+            sa.text("UPDATE issue_reports SET last_activity_at = now() + interval '1 day' WHERE id = :a"), {"a": old}
+        )
+    monkeypatch.setattr("app.api.issues._reads_session_analysis_issues", lambda _user: False)
+    monkeypatch.setattr("app.web.route_helpers.support_tracker_categorizes", lambda: True)
+
+    def ids(path: str, headers: dict, **params) -> list[str]:
+        r = c.get(path, headers=headers, params=params)
+        assert r.status_code == 200, r.text
+        return [row["id"] for row in r.json()["data"]]
+
+    def facets(path: str, headers: dict, **params) -> dict[str, dict[str, int]]:
+        r = c.get(path, headers=headers, params={**params, "facets": "true"})
+        assert r.status_code == 200, r.text
+        return {key: {v["value"]: v["count"] for v in values} for key, values in r.json()["facets"].items()}
+
+    queue = "/api/admin/issues"
+    assert set(ids(queue, admin, status="all", category="Billing")) == {billing}
+    assert set(ids(queue, admin, status="all", parked="true")) == {parked}
+    assert set(ids(queue, admin, status="all", reporter="other-user")) == {parked, done}
+    assert set(ids(queue, admin, status="all", created="30d", reporter="other-user")) == {parked, done}
+    assert ids(queue, admin, status="all", order="created")[-1] == old
+    assert ids(queue, admin, status="all")[0] == old
+
+    counted = facets(queue, admin, status="active")
+    assert counted["status"] == {"open": 3, "awaiting_customer": 0, "resolved": 1}
+    assert counted["category"] == {"Billing": 1, "~none": 2}
+    assert set(ids(queue, admin, category="~none")) == set(ids(queue, admin)) - {billing}
+    assert counted["parked"] == {"parked": 1}
+    assert counted["created"] == {"7d": 2, "30d": 2, "90d": 3, "365d": 3}
+    assert counted["reporter"]["other-user"] == 1
+    assert "team" not in counted
+    labels = {
+        v["value"]: v["label"]
+        for v in c.get(queue, headers=admin, params={"facets": "true"}).json()["facets"]["reporter"]
+    }
+    assert labels["other-user"] == "other-user@example.com"
+    monkeypatch.setattr("src.repositories.issue_reports_pg._REPORTER_FACET_LIMIT", 1)
+    assert len(facets(queue, admin, status="active", reporter="other-user")["reporter"]) == 2
+    narrowed = facets(queue, admin, status="all", category="Billing")
+    assert narrowed["category"] == {"Billing": 1, "~none": 3} and narrowed["status"] == {
+        "open": 1,
+        "awaiting_customer": 0,
+        "resolved": 0,
+    }
+    assert c.get(queue, headers=admin).json()["facets"] is None
+    assert c.get(queue, headers=admin, params={"facets": "true", "offset": 1}).json()["facets"] is None
+
+    mine = facets("/api/issues/mine", analyst, status="active")
+    assert set(mine) == {"status", "category", "created"}
+    assert mine["status"] == {"open": 2, "awaiting_customer": 0, "resolved": 0} and mine["category"] == {
+        "Billing": 1,
+        "~none": 1,
+    }
+    assert set(ids("/api/issues/mine", analyst, reporter="other-user")) == set()
+
+    assert ids(queue, admin, team="data") == ids(queue, admin)
+    assert c.get(queue, headers=admin, params={"created": "2d"}).status_code == 422
+    assert c.get(queue, headers=admin, params={"order": "title"}).status_code == 422

@@ -1365,12 +1365,6 @@ def get_unsaved_changes_guard_enabled() -> bool:
     return bool(switch_value("unsaved_changes_guard"))
 
 
-def get_learned_check_results_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("learned_check_results"))
-
-
 def get_admin_apps_status_marks_enabled() -> bool:
     from app.switches import switch_value
 
@@ -2215,6 +2209,12 @@ def with_brand(text: str, *, html: bool = False) -> str:
     return text.replace(BRAND_PLACEHOLDER, brand)
 
 
+def fix_brand_articles(text: str, brand: str) -> str:
+    article = "n" if brand[:1].lower() in "aeiou" else ""
+    pattern = re.compile(rf"\b([Aa])n? (?={re.escape(brand)}\b)")
+    return pattern.sub(lambda m: f"{m.group(1)}{article} ", text)
+
+
 def with_brand_deep(value: Any) -> Any:
     if isinstance(value, str):
         return with_brand(value)
@@ -2348,40 +2348,36 @@ def get_instance_support() -> str:
 
 
 def get_ssrf_allowed_hosts() -> frozenset[str]:
-    """Deployer-trusted hostnames exempt from the private/reserved-network
-    SSRF guard in ``app.api.admin._validate_url_not_private``.
+    """Operator-trusted host names exempt from the private-network SSRF guard.
 
-    Because that is the shared validator, a listed host is exempt on EVERY
-    admin URL that routes through it, not just git clone URLs: the marketplace
-    + initial-workspace clone URLs, the Keboola ``stack_url`` in the configure
-    wizard, and the URL-bearing server-config fields checked by
-    ``_validate_urls_in_patch`` (``data_source.keboola.stack_url``,
-    ``marketplace.curators_url``).
+    A listed host may resolve to a private address on every guarded path: the
+    shared admin URL validator ``app.api.admin._validate_url_not_private``
+    (marketplace and initial-workspace clone URLs, the Keboola ``stack_url``,
+    URL-bearing server-config fields), the SSO issuer check, the MCP source
+    URL policy and the outbound MCP OAuth client. Loopback, link-local and
+    metadata addresses stay refused for a listed host.
 
-    The motivating case is an organization hosting its git behind an internal
-    GitHub Enterprise / GitLab on a private network — a legitimate clone target
-    the guard would otherwise reject because the hostname resolves to an
-    RFC-1918 / reserved address. Listing the host is an explicit operator
-    opt-in: every affected URL is already admin-gated, so this is a
-    deployment-level trust decision, not a user-facing one.
-
-    Empty default keeps the OSS distribution fail-closed and vendor-neutral —
-    the concrete internal host is set in deployment config, outside this repo.
-
-    Resolution: ``AGNES_SSRF_ALLOWED_HOSTS`` env (comma-separated) >
-    ``security.ssrf_allowed_hosts`` in instance.yaml (a YAML list *or* a
-    comma-separated string) > empty. Hostnames are split on commas, stripped,
-    and lowercased.
+    The list is ``security.ssrf_allowed_hosts``, an admin setting edited in
+    the server-config editor and read on every call, so a change applies
+    without a restart. ``AGNES_SSRF_ALLOWED_HOSTS`` (comma-separated), set by
+    older deployments, adds its hosts to the setting rather than replacing
+    it. Empty by default, so the guard is fail-closed. Host names are
+    stripped and lowercased; the setting also accepts a comma-separated
+    string.
     """
-    raw = os.environ.get("AGNES_SSRF_ALLOWED_HOSTS")
-    if raw is None:
-        raw = get_value("security", "ssrf_allowed_hosts", default="")
-    if isinstance(raw, (list, tuple)):
-        tokens: list[str] = []
-        for item in raw:
+    return ssrf_allowed_hosts_with(get_value("security", "ssrf_allowed_hosts", default=""))
+
+
+def ssrf_allowed_hosts_with(setting: Any) -> frozenset[str]:
+    """The allowlist :func:`get_ssrf_allowed_hosts` returns when the
+    ``security.ssrf_allowed_hosts`` setting holds ``setting``: its hosts plus
+    those of ``AGNES_SSRF_ALLOWED_HOSTS``."""
+    tokens: list[str] = str(os.environ.get("AGNES_SSRF_ALLOWED_HOSTS") or "").split(",")
+    if isinstance(setting, (list, tuple)):
+        for item in setting:
             tokens.extend(str(item).split(","))
     else:
-        tokens = str(raw or "").split(",")
+        tokens.extend(str(setting or "").split(","))
     return frozenset(token.strip().lower() for token in tokens if token.strip())
 
 
@@ -4477,7 +4473,9 @@ def get_session_analysis_config() -> dict | None:
     a scheduler tick, and a typo in ``instance.yaml`` should degrade the
     feature, not take the tick down with it.
     """
-    if not feature_enabled("session_analysis", "enabled", env_var="AGNES_SESSION_ANALYSIS_ENABLED", default=False):
+    from app.switches import switch_value
+
+    if not switch_value("session_analysis"):
         return None
 
     model = str(get_value("session_analysis", "model", default="") or "").strip()
@@ -4519,6 +4517,8 @@ SESSION_SENSITIVITY_INT_BOUNDS: dict[tuple[str, ...], tuple[int, int, int]] = {
     ("triggers", "min_tail_chars"): (_SENSITIVITY_DEFAULTS.min_tail_chars, 0, 200_000),
     ("error_after_attempts",): (_SENSITIVITY_DEFAULTS.error_after_attempts, 1, 1000),
     ("concurrency",): (_SENSITIVITY_DEFAULTS.concurrency, 1, 64),
+    ("redecide", "max_per_run"): (_SENSITIVITY_DEFAULTS.redecide_max_per_run, 0, 100_000_000),
+    ("redecide", "pause_ms"): (_SENSITIVITY_DEFAULTS.redecide_pause_ms, 0, 60_000),
     ("builtin", "questions_version"): (_SENSITIVITY_DEFAULTS.builtin_questions_version, 1, 1_000_000),
 }
 SESSION_SENSITIVITY_FLOAT_BOUNDS: dict[tuple[str, ...], tuple[float, float, float]] = {
@@ -4626,6 +4626,8 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
         min_tail_chars=_sensitivity_int("triggers", "min_tail_chars"),
         error_after_attempts=_sensitivity_int("error_after_attempts"),
         concurrency=_sensitivity_int("concurrency"),
+        redecide_max_per_run=_sensitivity_int("redecide", "max_per_run"),
+        redecide_pause_ms=_sensitivity_int("redecide", "pause_ms"),
         builtin_categories=_sensitivity_builtin_categories(),
         builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
         builtin_scorer=("decision_model" if switch_value("session_sensitivity_scorer") == "decision_model" else "llm"),
@@ -4796,7 +4798,7 @@ def memory_keep_quoted_min_chars() -> int:
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
-    if not feature_enabled("corporate_memory_v2", "enabled", default=False):
+    if not switch_value("corporate_memory_v2"):
         return None
     policy = get_value("corporate_memory_v2", "approval_policy", default="review")
     default, lo, hi = MEMORY_MIN_DISTINCT_USERS_BOUNDS
@@ -4813,7 +4815,6 @@ def get_memory_config() -> dict | None:
         **_memory_check_config(),
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
-        "settle_unproven": bool(switch_value("memory_settle_unproven")),
     }
 
 
@@ -5041,10 +5042,6 @@ AGENT_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
 def get_agent_findings_config() -> AgentFindingThresholds | None:
     findings = get_session_analysis_findings_config()
     if findings is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("agent_instruction_proposals"):
         return None
     defaults = AgentFindingThresholds()
     ints = {

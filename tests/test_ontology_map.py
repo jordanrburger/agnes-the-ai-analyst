@@ -98,6 +98,8 @@ def test_search_widens_candidates_and_reports_terms(e2e_env, monkeypatch):
     mapped = retrieval.search_with_meta(scope, "service")
     assert mapped["ontology_terms"] == ["payments app"]
     assert [r["text"] for r in mapped["results"]] == ["restart procedure for the payments app"]
+    assert retrieval.search_with_meta(scope, "service", formats=["pdf"])["results"] == []
+    assert len(retrieval.search_with_meta(scope, "service", formats=["txt"])["results"]) == 1
 
     digest = "outage digest: each outage, disruption and degradation"
     specific = "one incident concerned the frankfurt region"

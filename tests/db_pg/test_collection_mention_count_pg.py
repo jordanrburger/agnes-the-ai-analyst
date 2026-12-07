@@ -70,11 +70,10 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
         assert response.status_code == 200, response.text
         return response.json()["mentions"]
 
+    (state / "instance.yaml").write_text("features:\n  collections_mention_count: false\n", encoding="utf-8")
     assert search("analyst_token", "outage") == {"status": "unavailable", "reason": "switched_off"}
 
-    (state / "instance.yaml").write_text(
-        "features:\n  collections_mention_count: true\n  ontology_query_map: true\n", encoding="utf-8"
-    )
+    (state / "instance.yaml").write_text("features:\n  ontology_query_map: true\n", encoding="utf-8")
     ontology = {
         "semantic_model": [
             {
@@ -105,6 +104,7 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
         validation_errors=None,
         validated_at=datetime.now(UTC),
     )
+    ontology_map.clear_cache()
 
     admin = search("admin_token", "outage")
     assert admin["documents"] == 4 and admin["status"] == "complete"
@@ -142,6 +142,11 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
     )
 
     from src.repositories import corpus_mentions_pg
+
+    assert search("analyst_token", "team payments")["documents"] == 0
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_chunks SET tsv = NULL"))
+    assert search("analyst_token", "payments team", "monthly")["documents"] == 2
 
     monkeypatch.setattr(corpus_mentions_pg, "TIMEOUT_MS", 20)
     with get_engine().connect() as blocker:

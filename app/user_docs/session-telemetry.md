@@ -1,7 +1,7 @@
 ---
 title: Sending your Claude Code and Codex sessions
 summary: What `agnes telemetry enable` sets up, what is sent to {{ brand }}, who can read it, and how to stop.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 27
 ---
 
@@ -26,7 +26,7 @@ configures each client it finds:
 
 - **Claude Code**: telemetry settings go into your `~/.claude/settings.json`.
   The token is not written into that file. `agnes telemetry enable` writes it
-  as a header into `telemetry-headers.json` next to your Agnes configuration
+  as a header into `telemetry-headers.json` next to your {{ brand }} configuration
   (`~/.config/agnes`, readable by you only), and Claude Code reads it through a
   small helper script beside it (`telemetry-headers.cmd` on Windows,
   `telemetry-headers.sh` elsewhere) that `otelHeadersHelper` points at. The
@@ -228,7 +228,7 @@ When your workspace policy sets `"session_content_export"` to `false`, a
 session started there is marked private as it starts. Content sent in the
 seconds before the mark is erased by it, not prevented. This covers only that
 workspace, and sessions in other folders are unaffected: `agnes telemetry
-status` says what applies in the folder you run it from. Agnes servers support
+status` says what applies in the folder you run it from. {{ brand }} servers support
 this policy; `agnes update` installs the workspace hook that applies it.
 
 ### Cowork
@@ -255,7 +255,7 @@ category labels and values are also available in an accessible data table.
 
 ## What it is used for
 
-When your administrator has turned on session analysis, a session that has
+Unless your administrator has turned session analysis off, a session that has
 been quiet for 30 minutes is analysed like an uploaded one: what the task was,
 whether it succeeded and, with company memory on, the moments where you
 taught or corrected the agent. A session that is both sent and uploaded is

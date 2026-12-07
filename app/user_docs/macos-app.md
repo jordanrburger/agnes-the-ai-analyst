@@ -1,7 +1,7 @@
 ---
 title: The {{ brand }} app for macOS
 summary: Download the native Mac app from this instance, install it, and open it the first time.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 25
 requires: desktop_app_download
 ---

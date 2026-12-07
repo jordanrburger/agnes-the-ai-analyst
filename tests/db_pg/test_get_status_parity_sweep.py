@@ -59,6 +59,27 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/session-analysis/snapshots": (
+        "session_analysis_snapshots_repo() is Postgres-only (0586_session_analysis_snapshots, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/me/preferences/question-offers": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/improvements": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/owner-digest": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/question-asks": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/source-gaps": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/use-report": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
     "GET /api/me/agent": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
@@ -276,6 +297,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "has no implementation to resolve; see src/repositories/web_journeys_pg.py. A DuckDB "
         "instance never collects a sample (the chat page does not enable the client there), so "
         "the 501 says so rather than reporting an empty distribution as if it were measured."
+    ),
+    "GET /api/admin/telemetry/web-events": (
+        "web_journeys_repo() is PG-only and `web_events` is a PG-only table (261204_web_events, "
+        "TEAG-3463, A3 ratchet) -- DuckDB has no implementation to resolve; see "
+        "src/repositories/web_journeys_pg.py. A DuckDB instance stores no browser events (the "
+        "ingest route only logs errors there), so the 501 says so rather than reporting empty lists."
     ),
     "GET /api/chat/uploads": (
         "chat_uploads_repo() is PG-only (0164_chat_upload_visibility, TEAG-212, A3 ratchet) -- "

@@ -53,6 +53,7 @@ def test_summary_reports_disabled_without_failing(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
+    monkeypatch.setattr(mod, "get_session_analysis_clustering_config", lambda: None)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo(taxonomy_live=False))
     resp = seeded_app["client"].get("/api/admin/session-analysis/summary", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
@@ -722,7 +723,8 @@ def test_status_adds_up_the_unchanged_skips_the_facets_runs_recorded(seeded_app,
 # ---------------------------------------------------------------------------
 
 
-def test_prompt_disclosure_reports_the_live_prompt_and_vocabularies(seeded_app):
+def test_prompt_disclosure_reports_the_live_prompt_and_vocabularies(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
     from src.session_analysis.prompt import SYSTEM_PROMPT
     from src.session_analysis.record import (
         FAILURE_TYPES,
@@ -732,6 +734,7 @@ def test_prompt_disclosure_reports_the_live_prompt_and_vocabularies(seeded_app):
         TASK_CATEGORIES,
     )
 
+    monkeypatch.setattr(mod, "get_memory_config", lambda: None)
     body = (
         seeded_app["client"]
         .get("/api/admin/session-analysis/prompt-disclosure", headers=_auth(seeded_app["admin_token"]))
@@ -830,6 +833,7 @@ def test_extraction_is_faithful_when_transcript_found_and_prompt_current(seeded_
     from src.session_analysis.record import PROMPT_VERSION
 
     row = _facet_row(prompt_version=PROMPT_VERSION)
+    monkeypatch.setattr(mod, "get_memory_config", lambda: None)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
     monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: _fake_record())
     resp = seeded_app["client"].get(
@@ -1043,7 +1047,16 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     monkeypatch.setattr(mod, "get_memory_config", lambda: None)
     received_knowledge_signals = []
 
-    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
+    def _fake_extract_facets(
+        rec,
+        extractor,
+        *,
+        model,
+        timeout_s=None,
+        knowledge_signals=False,
+        personal_signals=False,
+        brain_definitions=None,
+    ):
         received_knowledge_signals.append(knowledge_signals)
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(
@@ -1111,7 +1124,16 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
     monkeypatch.setattr(mod, "_build_extractor", lambda cfg: (object(), "test-model"))
     received = {}
 
-    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
+    def _fake_extract_facets(
+        rec,
+        extractor,
+        *,
+        model,
+        timeout_s=None,
+        knowledge_signals=False,
+        personal_signals=False,
+        brain_definitions=None,
+    ):
         received["knowledge_signals"] = knowledge_signals
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(

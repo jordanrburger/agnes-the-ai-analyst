@@ -55,7 +55,7 @@ source and resolves them on the target:
 Row ids (`chat_`, `msig_`, `mem_`, `prop_` and the rest) are random and kept as
 they are. The facets ledger hash `v<ver>:r<revision>:<owner>#t<sha>` is rewritten
 with the target owner id, so the target sees the copy as already analysed.
-`session_classification_history` takes a target id. `projected_revision` is not
+`session_classification_history` takes a target id and keeps the owner each rating was made for, mapped like any user id; a source too old to send that owner leaves the copy without one. `projected_revision` is not
 copied: the target projects each copied telemetry session itself (no model call),
 so the person's session list shows it; deleting a copy also deletes those projected usage rows. A bump of `WIRE_VERSION` makes a target
 on the old version refuse the source.

@@ -1,0 +1,2 @@
+### Fixed
+- **An on/off filter in the Filter menu looks like the menu's other rows.** Parked on Admin › Issue reports and Assigned to my teams, and Needs you on the Brain's knowledge lists, now use the same size, weight and spacing as the rows beside them. Parked also says what it means under its name (the send to the support tracker failed), read out to screen readers too. The × that removes an applied filter chip is now an easier target, with the chip the same size as before.

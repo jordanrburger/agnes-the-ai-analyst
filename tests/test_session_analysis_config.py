@@ -29,9 +29,9 @@ def _walk(block, path, default):
     return node
 
 
-def test_disabled_by_default(monkeypatch):
+def test_enabled_by_default(monkeypatch):
     _patch_config(monkeypatch, {})
-    assert get_session_analysis_config() is None
+    assert get_session_analysis_config() is not None
 
 
 def test_explicitly_disabled(monkeypatch):

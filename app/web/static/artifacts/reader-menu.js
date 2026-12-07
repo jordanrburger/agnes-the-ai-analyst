@@ -1432,9 +1432,8 @@ html.agnes-presenting .pubmenu-notice { display: none; }
         var captured = passageApi.capture(selection);
         if (!captured) { return null; }
         var review = passageApi.selector(captured.text, captured.start, captured.end, MAX_EXACT);
-        var link = passageApi.selector(captured.text, captured.start, captured.end, passageApi.LINK_EXACT);
-        if (!review || !link) { return null; }
-        return { rect: captured.rect, review: review, link: link };
+        if (!review) { return null; }
+        return { rect: captured.rect, review: review, captured: captured };
       }
 
       function reviewUrl(spec) {
@@ -1490,7 +1489,9 @@ html.agnes-presenting .pubmenu-notice { display: none; }
 
       if (linkChip) {
         linkChip.addEventListener("click", function () {
-          var url = picked ? passageApi.linkFor(copyUrl, base, version, window.location.hash, picked.link) : null;
+          var captured = picked ? picked.captured : null;
+          var link = captured ? passageApi.linkSelector(captured.text, captured.start, captured.end, window.location.hash) : null;
+          var url = link ? passageApi.linkFor(copyUrl, base, version, window.location.hash, link) : null;
           if (!url) { return; }
           function fallback() {
             hide();
@@ -1641,7 +1642,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
 
         similarChip.addEventListener("click", function () {
           if (!picked) { return; }
-          var exact = picked.link.exact;
+          var exact = picked.review.exact.slice(0, passageApi.LINK_EXACT).replace(/[\ud800-\udbff]$/, "");
           var rect = bar.getBoundingClientRect();
           similarAsk += 1;
           var ask = similarAsk;

@@ -373,7 +373,15 @@ physical location of a registered table the caller may read, `catalog_names`
 maps that path to the table's catalog name and the hint lists the pairs, up
 to ten, so the statement can be rewritten in one step; the location is
 matched exactly, a two-part path in the project the job runs in, and a table
-the caller may not read is never named) when, outside string literals and comments
+the caller may not read is never named, with one exception: when the table is
+not in the caller's stack but sits in a Data Package they can add,
+`addable_packages` maps the path to `{catalog_name, packages}` for up to three
+paths and the hint gives one line per table with the
+`agnes stack add data_package <id>` command, the same thing a query by the
+catalog name already tells them; the hint opens with the readable pairs, then
+these lines, before the general guidance, and both stay within one length
+budget because an MCP caller sees only the first 600 characters of an error)
+when, outside string literals and comments
 (read by BigQuery's own lexical rules), it contains:
 
 - a backtick-quoted name that could be part of a path: anything between
@@ -758,6 +766,12 @@ of the recorded tables is now the physical location of a passthrough row, or
 when it has no record (stored before this check existed, built when a dry run
 failed or could not list its tables, or on the DuckDB app-state backend,
 which keeps no record). A result that read no BigQuery table is unaffected.
+A shared snapshot whose last run failed and that kept no earlier rows records
+the tables that run's dry run listed, so its error (a BigQuery timeout, say)
+is checked like a result: readers and the data listing get the error when
+none of those tables reads as passthrough, and it is withheld otherwise or
+when the run failed before its dry run. One that still carries rows from an
+earlier success next to a new error keeps the record of those rows.
 
 A shared or viewer query over `materialized` BigQuery tables runs on the
 local parquet, so no dry run happens. Its record is the union of those
@@ -774,7 +788,7 @@ listing does.
 | Stored result | When withheld |
 |---|---|
 | Materialized parquet | download, `check-access`, scan, estimate, sample, stored profile, `/api/query` and the MCP per-table lookup (`POST /api/mcp/query-table/{id}`) refuse `passthrough_path_unsupported`; the analytics readers (legacy and DuckLake) carry the table in the same protected set as a passthrough table, so any other read through them, hybrid queries included, is refused too, and the admin effective-access view does not count its rows. Built from a passthrough table, the manifest marks it `server_only` and `source_passthrough` and `agnes pull` deletes the local copy; one Agnes has no record for is marked `stored_withheld` but not `server_only`, and `agnes pull` only stops downloading it. When the record cannot be read (a database error), the table is treated as having no record: withheld, never marked `source_passthrough`, and that run of the mirror uploads no BigQuery parquet and deletes nothing. The object-store distribution mirror does not upload a withheld parquet and deletes the object it uploaded earlier, so no signed URL serves it; while the modes cannot be read it mirrors no BigQuery parquet and deletes nothing. Before it publishes a new parquet the materialize pass records the tables the new result reads together with those the current record names, and after the publish it narrows the record to the new ones; if the first write fails the parquet is not published. A run that is refused or fails keeps the previous parquet and record, so a table built only from service tables and already recorded stays served while it runs and after a failure, and a crash between the two writes withholds more, never less. A table with no record yet (its first run after this release) gets none from the first write, so it stays withheld until the second write, or the next good run if that write fails |
-| Shared artifact snapshot | refused `passthrough_path_unsupported` on the reader host, public and password links, REST and MCP; the data listing withholds its counts. The next refresh rebuilds it, or is refused if the statement still reads passthrough data |
+| Shared artifact snapshot | refused `passthrough_path_unsupported` on the reader host, public and password links, REST and MCP; the data listing withholds its counts. The next refresh rebuilds it, or is refused if the statement still reads passthrough data. A failed run that kept no earlier rows is checked by the tables its dry run listed, and its error is shown when none reads as passthrough |
 | Viewer cache entry (service mode) | not served; the viewer's next refresh recomputes it |
 
 The record is Postgres-only (`artifact_data_snapshots.source_bases` and the

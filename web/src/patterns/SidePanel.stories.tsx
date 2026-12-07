@@ -287,7 +287,7 @@ export const DockedOnAPhone: Story = {
     docs: {
       description: {
         story:
-          'On a phone the same props open the overlay sheet with the same one row: the tabs and Close stay pinned above the scrolling body.',
+          'On a phone the same props open the overlay sheet with the same one row: the tabs and Close stay pinned above the scrolling body. On a phone the sheet fills the width with square corners and no frame (`full-bleed-square-corners`); on a wider screen it keeps its rounded inner corners.',
       },
     },
   },

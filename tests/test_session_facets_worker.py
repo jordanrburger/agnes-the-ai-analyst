@@ -299,7 +299,16 @@ def test_with_memory_on_a_base_version_row_is_re_extracted_with_signals(monkeypa
     facets.cache = {"c0": (datetime.fromisoformat("2026-09-01T10:00:00+00:00"), PROMPT_VERSION)}
     flags = []
 
-    def _tracking(record, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
+    def _tracking(
+        record,
+        extractor,
+        *,
+        model,
+        timeout_s=None,
+        knowledge_signals=False,
+        personal_signals=False,
+        brain_definitions=None,
+    ):
         flags.append(knowledge_signals)
         return _real_extract(record, extractor, model=model, timeout_s=timeout_s, knowledge_signals=knowledge_signals)
 
@@ -532,7 +541,16 @@ def test_concurrency_is_bounded_by_the_configured_maximum(monkeypatch):
     lock = threading.Lock()
     real_extract = mod.extract_facets
 
-    def _tracking(record, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
+    def _tracking(
+        record,
+        extractor,
+        *,
+        model,
+        timeout_s=None,
+        knowledge_signals=False,
+        personal_signals=False,
+        brain_definitions=None,
+    ):
         nonlocal live, peak
         with lock:
             live += 1
@@ -641,7 +659,16 @@ def test_pool_threads_inherit_the_worker_s_llm_context(monkeypatch):
     seen: list[str | None] = []
     real_extract = mod.extract_facets
 
-    def _capture(record, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
+    def _capture(
+        record,
+        extractor,
+        *,
+        model,
+        timeout_s=None,
+        knowledge_signals=False,
+        personal_signals=False,
+        brain_definitions=None,
+    ):
         seen.append(current_llm_context().job_id)
         return real_extract(record, extractor, model=model, timeout_s=timeout_s)
 
@@ -669,7 +696,16 @@ def test_a_permanent_failure_does_not_pin_the_page_forever(monkeypatch):
     _facets, marks = _enable(monkeypatch, mod)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
 
-    def _permanent(record, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
+    def _permanent(
+        record,
+        extractor,
+        *,
+        model,
+        timeout_s=None,
+        knowledge_signals=False,
+        personal_signals=False,
+        brain_definitions=None,
+    ):
         raise FacetExtractionError("nope") from LLMRefusalError("refused")
 
     monkeypatch.setattr(mod, "extract_facets", _permanent)
@@ -688,7 +724,16 @@ def test_a_model_the_provider_does_not_serve_fails_the_job_and_holds_the_page(mo
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
     attempts = []
 
-    def _unknown_model(record, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
+    def _unknown_model(
+        record,
+        extractor,
+        *,
+        model,
+        timeout_s=None,
+        knowledge_signals=False,
+        personal_signals=False,
+        brain_definitions=None,
+    ):
         attempts.append(record.thread_id)
         raise FacetExtractionError("nope") from LLMModelNotFoundError("model 'claude-haiku-5.5' not available")
 
@@ -713,7 +758,16 @@ def test_a_transient_failure_still_holds_the_page(monkeypatch):
     _facets, marks = _enable(monkeypatch, mod)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
 
-    def _transient(record, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
+    def _transient(
+        record,
+        extractor,
+        *,
+        model,
+        timeout_s=None,
+        knowledge_signals=False,
+        personal_signals=False,
+        brain_definitions=None,
+    ):
         raise FacetExtractionError("slow down") from LLMRateLimitError("429")
 
     monkeypatch.setattr(mod, "extract_facets", _transient)

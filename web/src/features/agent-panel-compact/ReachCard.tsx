@@ -2,6 +2,7 @@ import { Switch } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { guardOn } from '../../bootstrap'
 import { ConfirmAction } from '../../patterns'
 import { SettingRow } from '../../patterns/SettingRow'
 import { channelsApi, channelsHidden, turnOffWarning } from '../agent-settings/channels'
@@ -14,12 +15,20 @@ export function ReachCard({ api, agentId }: { api: ApiClient; agentId: string })
   const more = useMemo(() => moreApi(api), [api])
   const channelsKey = ['agent-builder', 'channels', agentId] as const
   const voiceKey = ['agent-panel', 'voice', agentId] as const
+  const channelsOn = guardOn('chat_channels')
+  const voiceOn = guardOn('voice_calls')
   const allowance = useQuery({
     queryKey: channelsKey,
     queryFn: () => channels.get(agentId),
     retry: false,
+    enabled: channelsOn,
   })
-  const voice = useQuery({ queryKey: voiceKey, queryFn: () => more.voice(agentId), retry: false })
+  const voice = useQuery({
+    queryKey: voiceKey,
+    queryFn: () => more.voice(agentId),
+    retry: false,
+    enabled: voiceOn,
+  })
   const [confirmOff, setConfirmOff] = useState(false)
   const setChannels = useMutation({
     mutationFn: (allowed: boolean) => channels.set(agentId, allowed),
@@ -56,7 +65,7 @@ export function ReachCard({ api, agentId }: { api: ApiClient; agentId: string })
   const channelsShown =
     allowance.isSuccess || (allowance.isError && !channelsHidden(allowance.error))
   const voiceShown = voice.isSuccess
-  if (allowance.isPending || voice.isPending) return null
+  if ((channelsOn && allowance.isPending) || (voiceOn && voice.isPending)) return null
   if (!channelsShown && !voiceShown) return null
   const parts = [
     'Web chat',

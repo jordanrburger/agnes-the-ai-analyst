@@ -92,6 +92,28 @@ def test_system_prompt_is_passed_separately_from_the_transcript():
     assert marker not in call["system"]
 
 
+def test_keys_in_the_transcript_reach_the_llm_masked():
+    aws = "AKIA" + "QX7RT2MZ8KLP4WNB"
+    github = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    fake = FakeExtractor()
+    extract_facets(_record(transcript=f"user: use {aws} and {github}\nassistant: ok"), fake, model="m1")
+    prompt = fake.calls[0]["prompt"]
+    assert aws not in prompt
+    assert github not in prompt
+    assert prompt.count("<secret>") == 2
+
+
+def test_a_key_inside_a_long_transcript_is_masked_before_it_is_clipped():
+    body = "QXpSdGZ2bkZoZ0Vob3JHZ1hwWkRzd3Ztb2t4cUxtVHlVaVB5aVdSd2JLeWo4TnhY\n" * 400
+    key = "-----BEGIN " + f"PRIVATE KEY-----\n{body}-----END " + "PRIVATE KEY-----"
+    transcript = "user: " + "intro " * 300 + key + "\nassistant: done\n" + "tail " * 300
+    fake = FakeExtractor()
+    extract_facets(_record(transcript=transcript, messages=()), fake, model="m1")
+    prompt = fake.calls[0]["prompt"]
+    assert "QXpSdGZ2bkZoZ0Vob3JH" not in prompt
+    assert "assistant: done" in prompt
+
+
 def test_call_is_tagged_for_the_llm_cost_ledger():
     seen = {}
 

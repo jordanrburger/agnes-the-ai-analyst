@@ -14,7 +14,6 @@ from src.corporate_memory.curator_routing import (
     domain_profiles,
     gap_wordings,
     match_score,
-    strict_gap_merges_on,
 )
 from src.corporate_memory.item_vectors import GAP_KIND, neighbours
 from src.corporate_memory.scope import MemoryReader
@@ -194,8 +193,7 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
         wordings = {gap.gap_id: gap.ref().wordings for gap in gaps}
         copied = instance_mirror_repo().copied_ids("improvement_proposals", list(titles))
         own = {gap_id: words for gap_id, words in wordings.items() if gap_id not in copied}
-        complete = strict_gap_merges_on()
-        peers = cluster_peers(own, complete=complete)
+        peers = cluster_peers(own, complete=True)
         named = {gap.gap_id: gap.domain_id for gap in gaps if gap.domain_id and not gap.domain_suggested}
         ranked = neighbours(GAP_KIND, list(own))
         near = {gap_id: set(others) for gap_id, others in ranked.items()}
@@ -209,7 +207,7 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
             for other in ranked.get(gap.gap_id, []):
                 if len(alike) - len(words) >= SUGGESTED_NEIGHBOURS:
                     break
-                if other in alike or (complete and not all(alike_pair(other, member) for member in alike)):
+                if other in alike or not all(alike_pair(other, member) for member in alike):
                     continue
                 alike.append(other)
             gap.suggested_merges = [(other, titles[other]) for other in alike if other in own]

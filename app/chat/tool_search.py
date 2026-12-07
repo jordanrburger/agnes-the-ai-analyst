@@ -231,6 +231,7 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
                 "server_info",
                 "telemetry_status",
                 "session_ratings",
+                "session_rating_report",
                 "activity",
                 "chat_suggestions",
                 "chat_upload_file",

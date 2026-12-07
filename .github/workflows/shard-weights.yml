@@ -1,0 +1,78 @@
+name: Shard weights
+
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: shard-weights
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CANDIDATE_RUNS: "30"
+      FULL_RUNS: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Download the test reports of the newest green merge-queue runs
+        id: reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main_shards=$(sed -n 's/^ *MAIN_SHARDS: "\([0-9][0-9]*\)"$/\1/p' .github/workflows/ci.yml)
+          pg_shards=$(sed -n 's/^ *PG_SHARDS: "\([0-9][0-9]*\)"$/\1/p' .github/workflows/ci.yml)
+          per_run=$((main_shards + pg_shards))
+          echo "per_run=$per_run" >> "$GITHUB_OUTPUT"
+          runsdir="$RUNNER_TEMP/queue-runs"
+          mkdir -p "$runsdir"
+          kept=0
+          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event merge_group --status success --limit "$CANDIDATE_RUNS" --json databaseId --jq '.[].databaseId'); do
+            found=0
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --pattern 'ci-results-test-*' --dir "$runsdir/$run_id" 2>/dev/null; then
+              found=$(find "$runsdir/$run_id" -name junit.xml | wc -l)
+            fi
+            if [ "$found" -ne "$per_run" ]; then
+              rm -rf "$runsdir/$run_id"
+              echo "run $run_id left out: $found of $per_run test reports"
+              continue
+            fi
+            echo "run $run_id kept"
+            kept=$((kept + 1))
+            if [ "$kept" -ge "$FULL_RUNS" ]; then
+              break
+            fi
+          done
+
+      - name: Build the weights from the full runs
+        env:
+          REPORTS_PER_RUN: ${{ steps.reports.outputs.per_run }}
+        run: |
+          set -o pipefail
+          {
+            echo "### Shard weights"
+            echo '```json'
+            python3 -m scripts.ci.queue_durations build --runs "$RUNNER_TEMP/queue-runs" --reports "$REPORTS_PER_RUN" --max-runs "$FULL_RUNS" --out shard-weights.json
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-weights
+          path: shard-weights.json
+          if-no-files-found: error
+          retention-days: 30

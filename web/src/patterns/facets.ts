@@ -19,8 +19,10 @@ export interface Facet<T> {
   order?: readonly string[]
   options?: readonly string[]
   counts?: Readonly<Record<string, number>>
+  countsCover?: boolean
   single?: boolean
   toggle?: boolean
+  description?: string
   match?: FacetMatch
   onMatchChange?: (match: FacetMatch) => void
   matchLabel?: string
@@ -101,14 +103,13 @@ export interface RelaxSuggestion {
   total: number
 }
 
-export function relaxSuggestion<T>(
-  rows: T[],
+function bestRelax<T>(
   facets: Facet<T>[],
   selection: FacetSelection,
-  skip?: (facet: Facet<T>) => boolean,
+  total: (facet: Facet<T>, rest: FacetSelection) => number | undefined,
 ): RelaxSuggestion | undefined {
   return facets
-    .filter((f) => (selection[f.key]?.length ?? 0) > 0 && !skip?.(f))
+    .filter((f) => (selection[f.key]?.length ?? 0) > 0)
     .map((f) => {
       const rest = { ...selection }
       delete rest[f.key]
@@ -116,11 +117,34 @@ export function relaxSuggestion<T>(
         facetKey: f.key,
         label: `“${f.label}: ${(selection[f.key] ?? []).map(f.display ?? ((v) => v)).join(', ')}”`,
         selection: rest,
-        total: applyFacets(rows, facets, rest).length,
+        total: total(f, rest) ?? 0,
       }
     })
     .filter((c) => c.total > 0)
     .sort((x, y) => y.total - x.total)[0]
+}
+
+export function relaxSuggestion<T>(
+  rows: T[],
+  facets: Facet<T>[],
+  selection: FacetSelection,
+  skip?: (facet: Facet<T>) => boolean,
+): RelaxSuggestion | undefined {
+  return bestRelax(facets, selection, (f, rest) =>
+    skip?.(f) ? undefined : applyFacets(rows, facets, rest).length,
+  )
+}
+
+export function countedRelaxSuggestion<T>(
+  facets: Facet<T>[],
+  selection: FacetSelection,
+  skip?: (facet: Facet<T>) => boolean,
+): RelaxSuggestion | undefined {
+  return bestRelax(facets, selection, (f) =>
+    f.countsCover && f.counts && !skip?.(f)
+      ? Object.values(f.counts).reduce((n, c) => n + c, 0)
+      : undefined,
+  )
 }
 
 export function appliedCount(sel: FacetSelection): number {

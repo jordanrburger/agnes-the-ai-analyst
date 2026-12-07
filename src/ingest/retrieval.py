@@ -878,6 +878,7 @@ def _with_ontology_candidates(
     *,
     cap: int,
     path_prefix: str | None,
+    formats: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     merged = list(body_chunks)
     seen = {ch.get("id") for ch in merged}
@@ -887,7 +888,7 @@ def _with_ontology_candidates(
             incomplete = True
             break
         try:
-            found = chunks_repo.search_candidates(scope, phrase, limit=cap, path_prefix=path_prefix)
+            found = chunks_repo.search_candidates(scope, phrase, limit=cap, path_prefix=path_prefix, formats=formats)
         except sa.exc.OperationalError as exc:
             if not exceeded_statement_bound(exc):
                 raise
@@ -1086,7 +1087,7 @@ def _search_with_meta(
     body_capped = len(body_chunks) >= cap or body_timed_out
     if ontology_terms and not body_timed_out:
         body_chunks, widened_incomplete = _with_ontology_candidates(
-            chunks_repo, scope, body_chunks, ontology_terms, cap=cap, path_prefix=path_prefix
+            chunks_repo, scope, body_chunks, ontology_terms, cap=cap, path_prefix=path_prefix, formats=formats
         )
         body_capped = body_capped or widened_incomplete
 

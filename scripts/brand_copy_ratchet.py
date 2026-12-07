@@ -20,10 +20,12 @@ ROOTS = (
     REPO / "config" / "claude_md_template.txt",
     REPO / "docs" / "api-reference.md",
 )
-SUFFIXES = {".py", ".ts", ".tsx", ".js", ".html", ".jinja", ".md", ".txt"}
+SUFFIXES = {".py", ".ts", ".tsx", ".js", ".html", ".jinja", ".md", ".txt", ".json"}
+JSON_COPY_ROOT = REPO / "app" / "agnes_features"
 SKIP_DIRS = {"tests", "__tests__", "testing", "node_modules", "vendor", "spa", "__pycache__", "fonts"}
 GENERATED = {"routeTree.gen.ts", "schema.d.ts"}
 
+NAME = "Agnes"
 PRODUCT_NAME = re.compile(r"(?<!X-)(?<!window\.)\bAgnes\b(?!\.app\b|\.[a-z_]|-macOS\b| CLI\b| Cowork\b| Desktop\b)")
 MARKUP_COMMENTS = re.compile(r"\{#.*?#\}|<!--.*?-->", re.DOTALL)
 BLOCK_COMMENTS = re.compile(r"/\*.*?\*/", re.DOTALL)
@@ -36,6 +38,8 @@ def _skipped(path: Path) -> bool:
     if SKIP_DIRS.intersection(path.relative_to(REPO).parts):
         return True
     if path.suffix == ".md" and path.is_relative_to(REPO / "web" / "src"):
+        return True
+    if path.suffix == ".json" and not path.is_relative_to(JSON_COPY_ROOT):
         return True
     return path.name.startswith("test_") or path.name.endswith(
         (".test.ts", ".test.tsx", ".stories.tsx", ".min.js", "_test.py")
@@ -99,10 +103,12 @@ def _strip_script_comments(text: str) -> str:
 def visible_text(path: Path) -> str:
     text = path.read_text(encoding="utf-8", errors="ignore")
     if path.suffix == ".py":
-        return _python_strings(text)
+        return _python_strings(text) if NAME in text else ""
     text = MARKUP_COMMENTS.sub("", text)
     if path.suffix in {".ts", ".tsx", ".js"}:
-        text = _strip_script_comments(BLOCK_COMMENTS.sub("", text))
+        text = BLOCK_COMMENTS.sub("", text)
+        if NAME in text:
+            text = _strip_script_comments(text)
     return text
 
 

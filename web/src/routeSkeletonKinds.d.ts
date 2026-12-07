@@ -13,6 +13,8 @@ declare module 'virtual:route-skeleton-kinds' {
     | 'inbox'
     | 'agents'
     | 'home'
+    | 'viewer'
+    | 'artifact'
   >
   export default kinds
 }

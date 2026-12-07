@@ -1,0 +1,3 @@
+### Fixed
+- Month-end close flags on Home: a single blocked company now gets its own close card (with its red tag and Chase) instead of landing in From your agents, and two agents flagging the same close share one card. A close flag that is neither a blocker nor a decision no longer shows "Needs a decision", and "to decide" counts only real decisions.
+- Agent flag details call a flag without a tag an "Agent flag" (not "Finding" or "Action for you"), and a decision without a link no longer points at a button that isn't there. The page flags panel lists the company on screen first, then blockers, decisions and other flags.

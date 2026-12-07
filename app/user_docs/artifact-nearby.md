@@ -1,7 +1,7 @@
 ---
 title: Find nearby artifacts
 summary: See which other artifacts cover a topic similar to an artifact, one of its pages or one section, and where they match.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 33
 requires: better_search
 ---

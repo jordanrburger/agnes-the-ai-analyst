@@ -2098,7 +2098,8 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "basic",
-        "help": "{brand} reviews conversations to find what people struggle with and what they teach it.",
+        "help": "{brand} reviews conversations to find what people struggle with and what they teach it. "
+        "On by default; turn it off to stop the spend.",
         "control": "toggle",
         "essential": 25,
     },
@@ -2369,14 +2370,6 @@ FIELDS: dict[str, _Field] = {
         "Since launch range and new snapshots start here. Leave empty to start at the "
         "first analysed conversation.",
     },
-    "session_analysis.snapshots.enabled": {
-        "label": "Save session analysis snapshots",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Lets admins save a dated snapshot of adoption and success by Theme, "
-        "compare two of them and export one as Markdown or CSV. Off by default.",
-    },
     "session_analysis.correct_refusal.model": {
         "label": "Model for finding correct refusals",
         "area": "knowledge",
@@ -2417,13 +2410,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
         "hidden": "tuning",
-    },
-    "session_analysis.brain_use.enabled": {
-        "label": "Measure Brain definitions used and accepted",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Records which Brain definitions each analysed conversation got and whether the answer used them, in the same analysis call. Shown on Session analysis. Off by default.",
     },
     "session_analysis.sensitivity.enabled": {
         "label": "Rate sessions for sensitive content",
@@ -2504,6 +2490,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
         "hidden": "tuning",
     },
+    "session_analysis.sensitivity.actions.secrets": {
+        "label": "What happens to keys and tokens",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
     "session_analysis.sensitivity.erase_hold_days": {
         "label": "Days before an erased session's content is removed",
         "area": "knowledge",
@@ -2567,6 +2561,20 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Provider calls a rating run makes at the same time. The model's or provider's rate limits bound how many help. 1 to 64.",
         "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.redecide.max_per_run": {
+        "label": "Stored ratings decided again per run after an action changes",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "The rest waits for the next run; erasing those sessions waits too. 0 means no limit. 0 to 100000000.",
+    },
+    "session_analysis.sensitivity.redecide.pause_ms": {
+        "label": "Pause between pages of stored ratings decided again, milliseconds",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Spreads the load of a change to an action over time. 0 to 60000.",
     },
     "session_analysis.sensitivity.builtin.questions_version": {
         "label": "Version of the built-in questions",
@@ -2789,6 +2797,103 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The largest share of an agent's failures one person may account for before an Instruction Proposal is considered; above it, the behaviour is that person's preference. 0.05 to 0.333; never above a third.",
         "hidden": "tuning",
+    },
+    "knowledge_import.confluence.client_id": {
+        "label": "Confluence OAuth client id",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Client id of the Atlassian OAuth 2.0 app used to connect Confluence for a knowledge import. "
+        "Its callback URL is the public URL plus /api/knowledge-imports/confluence/callback.",
+    },
+    "knowledge_import.confluence.allowed_site": {
+        "label": "Allowed Confluence site",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The one Confluence Cloud site this instance may connect to, such as name.atlassian.net. "
+        "Empty refuses every connection.",
+    },
+    "knowledge_import.credential_max_age_days": {
+        "label": "Close an import after",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Days after connecting at which an import is closed and its Confluence credentials wiped.",
+    },
+    "knowledge_import.retention_days": {
+        "label": "Keep a closed import for",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Days a closed import is kept before it is deleted.",
+    },
+    "knowledge_import.max_items": {
+        "label": "Largest Confluence inventory",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "items",
+        "help": "The most items one inventory stores. At the limit it stops and its report says it is incomplete.",
+    },
+    "knowledge_import.inventory_budget_hours": {
+        "label": "Longest Confluence inventory",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Hours an inventory may run in total, rate-limit waits included, before it stops and keeps what it found.",
+    },
+    "knowledge_import.run_budget_hours": {
+        "label": "Longest Confluence Space import",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Hours one Space import may run in total, rate-limit waits included, before it stops and a new run continues.",
+    },
+    "knowledge_import.concurrency": {
+        "label": "Artifacts imported at once from a Space",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "artifacts",
+        "help": "How many artifacts one Confluence Space import reads and hands over at the same time, and how many "
+        "page checks and page-tree children reads its plan runs at once, 1 to 16 and "
+        "never more than the instance's artifact imports at once. A long Confluence rate-limit wait halves it for the "
+        "next part of the import.",
+    },
+    "knowledge_import.page_tree_max_nodes": {
+        "label": "Pages in the reader page tree",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "pages",
+        "help": "The most pages the reader's page tree sidebar lists at once; a larger tree keeps the open page, its ancestors and its children and links to the full list.",
+    },
+    "knowledge_import.artifact_max_pages": {
+        "label": "Pages in one imported artifact",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "pages",
+        "help": "The most pages one imported Confluence artifact holds. A page with more pages under it becomes a nested Space and its children are placed by the same rule.",
+    },
+    "knowledge_import.space_max_depth": {
+        "label": "Nesting of imported Spaces",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "How deep imported Spaces nest, the top Space counting as 1. At the limit a large subtree stays one artifact.",
+    },
+    "knowledge_import.review_group_patterns": {
+        "label": "Groups to flag in the inventory report",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Words matched anywhere in a Confluence group name, ignoring case. A matching group is flagged for review in the report. Empty flags nothing.",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
@@ -3704,14 +3809,6 @@ FIELDS: dict[str, _Field] = {
         "per region, so pinning different regions can raise total "
         "throughput.",
     },
-    "features.agent_instruction_proposals": {
-        "label": "Flag agents that need attention",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "The daily Topic check also lists named agents whose conversations keep failing across Topics, and whether each could get an Instruction Proposal. A finding changes nothing by itself. Needs Topic findings on. Off by default.",
-        "control": "toggle",
-    },
     "features.package_quality_report": {
         "label": "Quality reports on data packages",
         "area": "data",
@@ -4109,15 +4206,6 @@ FIELDS: dict[str, _Field] = {
         "help": "{brand} publishes company memory as pages in Artifacts, one set per audience, with each statement's "
         "sources. Comments on a page become suggestions for the memory. Needs Artifact knowledge for agents, "
         "Published Spaces and the artifact viewer. Off: the pages cannot be opened and comments are not taken.",
-        "control": "toggle",
-    },
-    "features.learned_check_results": {
-        "label": "Show check results on Brain › Company memory",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Each waiting proposal on Brain › Company memory shows its check result, and Approve appears only on "
-        "verified ones. Review no longer leads with Approve on failed or unchecked proposals. Off by default.",
         "control": "toggle",
     },
     "features.unsaved_changes_guard": {
@@ -4717,33 +4805,6 @@ FIELDS: dict[str, _Field] = {
         "sessions and analysed like Claude Code sessions. Off: Cowork exports are dropped.",
         "control": "toggle",
     },
-    "features.session_projection_incremental": {
-        "label": "Project long telemetry sessions incrementally",
-        "area": "privacy",
-        "group": "Session telemetry",
-        "tier": "advanced",
-        "help": "Builds the usage rows of a live Claude Code or Codex session from its last few minutes instead "
-        "of the whole session on every batch, with the same result. Each projection job names the path it took.",
-        "control": "toggle",
-    },
-    "features.session_projection_reattribution": {
-        "label": "Re-attribute instead of re-projecting after marketplace changes",
-        "area": "privacy",
-        "group": "Session telemetry",
-        "tier": "advanced",
-        "help": "When a store or plugin change alters how skills are attributed, updates the attribution of each "
-        "live session's usage events in place instead of rebuilding the whole session. Needs incremental projection.",
-        "control": "toggle",
-    },
-    "features.session_projection_merged_incremental": {
-        "label": "Project sessions with an uploaded transcript incrementally",
-        "area": "privacy",
-        "group": "Session telemetry",
-        "tier": "advanced",
-        "help": "Keeps projecting a live session incrementally after its uploaded transcript was merged in, instead "
-        "of rebuilding it on every batch. Needs incremental projection.",
-        "control": "toggle",
-    },
     "features.directory": {
         "label": "Directory",
         "area": "privacy",
@@ -5332,7 +5393,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Company memory",
         "tier": "basic",
-        "help": "Captures what users teach, correct or find missing in "
+        "help": "On by default. Captures what users teach, correct or find missing in "
         "conversations as memory signals; needs session analysis on and "
         "re-analyzes past history once when turned on.",
         "control": "toggle",
@@ -5428,16 +5489,6 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
-    "features.memory_team_hint_scope": {
-        "label": "Keep one team's knowledge with that team",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "New knowledge hinted as one team's reaches only the author's group, and only a person can widen it. "
-        "An author in several groups waits for a person to choose. Review also shows the hint and flags knowledge "
-        "reaching everyone on one person's word. Off by default.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.knowledge_groups": {
         "label": "Groups that keep their own knowledge",
         "area": "knowledge",
@@ -5446,24 +5497,6 @@ FIELDS: dict[str, _Field] = {
         "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
         "control": "checks",
-    },
-    "features.memory_check_backfill": {
-        "label": "Check items applied without a memory check",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Applied items that have no memory check get one drafted, one item per re-check tick within the "
-        "daily check budget, and are then re-checked like any other item.",
-        "control": "toggle",
-    },
-    "features.memory_check_measured_estimate": {
-        "label": "Pace memory check recovery by measured cost",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Checks that waited for budget are queued again by what recent checks really cost, not by the "
-        "most a check could cost, so more of them run each day. The daily check budget still stops spending.",
-        "control": "toggle",
     },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
@@ -6578,6 +6611,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Google sign-in keys. Not editable here, and they are most likely set through the server environment.",
         "hidden": "locked",
     },
+    "worker.light_concurrency": {
+        "label": "Light background jobs at once",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "unit": "jobs",
+        "help": "How many light background jobs, such as artifact imports and Confluence Space imports, the worker runs "
+        "at the same time, 1 to 16. Read each time a light job is claimed.",
+    },
     "server.public_url": {
         "label": "Public address",
         "area": "server",
@@ -6613,6 +6655,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The address the server binds to. Nothing reads it live, so changing it currently has no effect.",
         "hidden": "unused",
+    },
+    "security.ssrf_allowed_hosts": {
+        "label": "Hosts allowed on a private network",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Host names {brand} may reach on a private network address, such as an internal git server "
+        "or MCP server. Covers admin URLs, SSO issuers and MCP sign-in. Loopback and cloud metadata "
+        "addresses stay refused. Applies without a restart.",
     },
     "theme.*": {
         "label": "Custom brand colors and fonts",
@@ -6934,7 +6986,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifact search",
         "tier": "advanced",
         "help": "Collections search re-orders its best passages with the search re-ranker, so their text goes to it. "
-        "Off by default; needs a re-ranker under search.reranker.",
+        "On by default; needs a re-ranker under search.reranker.",
         "control": "toggle",
     },
     "features.search_index_mirror": {
@@ -7437,7 +7489,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Knowledge Graph",
         "tier": "advanced",
-        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
+        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes. On by default.",
         "control": "toggle",
     },
     "features.ontology_auto_proposal": {
@@ -7454,7 +7506,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Collections search can answer how many documents a person can read mention a word or phrase, "
-        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. Off by default.",
+        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. On by default.",
         "control": "toggle",
     },
     "features.collections_search_index": {
@@ -7465,14 +7517,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Searches Collections in the one search index instead of the chunk table's own text index and vectors. "
         "Who may find which passage does not change. Passages not yet copied into the index are not found. Needs the "
         "search index copy. Off by default.",
-        "control": "toggle",
-    },
-    "features.session_topic_name_fit_check": {
-        "label": "Recheck Conversation Topic names against their conversations",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "After each refit, Conversation Topics whose name no longer matches their conversations are asked whether the name still fits, and renamed when it does not. Pinned names never change. Refits also start new clusters where they help most, so more new Topics survive.",
         "control": "toggle",
     },
     "features.personal_memory_capture": {
@@ -8855,15 +8899,6 @@ FIELDS: dict[str, _Field] = {
         "once its memory check passes.",
         "control": "toggle",
     },
-    "corporate_memory_v2.settle_unproven": {
-        "label": "Settle proposals checks show no gain for",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
-        "checks again once when they fail with and without it.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.question_domain_coverage": {
         "label": "Confident domain: wording covered",
         "area": "knowledge",
@@ -8880,24 +8915,6 @@ FIELDS: dict[str, _Field] = {
         "help": "How many times the next domain's score the best domain must reach for a confident suggestion. "
         "Between 1.0 and 10.0.",
     },
-    "corporate_memory_v2.question_routing": {
-        "label": "Ask the person most likely to know",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Ask each open question's metric owner, a person who taught on its topic, its domain owners or an "
-        "admin, in their inbox, with Answer, Not me and Dismiss. Three asks a week at most per person.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.business_owner_routing": {
-        "label": "Route to business owners",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Ask each domain's owners, then its Decision Owners, about open questions; let domain owners ask the "
-        "Decision Owners to decide a question or proposal; send each owner a digest of what waits on them.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.owner_digest_days": {
         "label": "Owner digest every (days)",
         "area": "knowledge",
@@ -8905,24 +8922,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How often each owner gets the digest of what waits on them. Between 1 and 30 days.",
         "control": "number",
-    },
-    "corporate_memory_v2.curator_routing": {
-        "label": "Route open questions and source gaps to domain owners",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
-        "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.gap_merge_complete_linkage": {
-        "label": "Merge only source gaps that are all alike",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
-        "chain of look-alike pairs does not join unrelated gaps. Needs routing to domain owners on.",
-        "control": "toggle",
     },
     "corporate_memory_v2.decision_offers": {
         "label": "Ask people to settle open knowledge in chat",
@@ -8943,24 +8942,6 @@ FIELDS: dict[str, _Field] = {
         "Needs Ask people to settle open knowledge in chat on.",
         "control": "toggle",
     },
-    "corporate_memory_v2.question_offers": {
-        "label": "Offer open knowledge questions in chat",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "When a person's chat is on the topic of an open knowledge question they may know, show the question under a "
-        "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.question_decide": {
-        "label": "Decide open questions in place",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Show who asked an open question, draft an answer with {brand}, approve it as a memory item, a decision "
-        "or a metric note in one step, tell the people who asked, and export the Improvement Summary for a period.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.use_judge": {
         "label": "Memory use judge",
         "area": "knowledge",
@@ -8969,16 +8950,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Let a super admin price, and then start, one paid run that asks the session analysis model whether "
         "each loaded or possibly missed item applied to a conversation and was used in its final answer. Each run "
         "has a USD cap and keeps only per-item counts.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.use_report": {
-        "label": "Memory use report",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Turn on GET /api/memory/use-report and agnes admin memory use-report: per approved item, the "
-        "conversations it was loaded into, searched for and cited in, the context it cost, and conversations where "
-        "it may have applied but was neither loaded nor cited.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {
@@ -9163,6 +9134,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("chat.copilot.choice.models",), {"key": "features.copilot_conversations", "values": [True]}),
     (("chat.llm.gateway.",), {"key": "chat.llm.provider", "values": ["gateway"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
+    (("knowledge_import.",), {"key": "features.confluence_import", "values": [True]}),
     (
         (
             "push.apns.",

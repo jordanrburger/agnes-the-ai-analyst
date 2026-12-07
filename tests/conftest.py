@@ -751,6 +751,7 @@ def _reset_module_caches():
     - app.instance_config._instance_config — instance.yaml deep-merge cache
     - get_bq_access (functools.cache) — BqAccess(BqProjects(...)) lru
     - app.api.v2_quota._quota_singleton — per-user quota tracker
+    - src.search.ontology_map — saved ontology terms, kept for a few seconds
 
     Pre-existing flakiness; surfaced by issue #160 PR #168 shifting the
     test bucket distribution on xdist worker gw2.
@@ -758,6 +759,9 @@ def _reset_module_caches():
     semantic_search = sys.modules.get("src.artifacts.semantic_search")
     if semantic_search is not None:
         semantic_search.clear_caches()
+    ontology_map = sys.modules.get("src.search.ontology_map")
+    if ontology_map is not None:
+        ontology_map.clear_cache()
     try:
         import app.instance_config as _ic
 
@@ -830,13 +834,10 @@ def _reset_module_caches():
     except ImportError:
         pass
     try:
-        from app.coordination import factory as _coordination_factory
-        from app.services import activity_summary as _act
+        from app.coordination import reset_coordination_for_tests
 
-        if _coordination_factory._instance is not None:
-            for _days in _act.PERIOD_DAYS_CHOICES:
-                _coordination_factory._instance.kv_delete(_act._leaderboard_rows_key(_days))
-    except (ImportError, AttributeError):
+        reset_coordination_for_tests()
+    except ImportError:
         pass
     yield
     try:

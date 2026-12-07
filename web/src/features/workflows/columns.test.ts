@@ -9,6 +9,7 @@ const row = (title: string, created_at: string | null, updated_at: string): Work
   updated_at,
   instance: false,
   needs_reactivation: false,
+  agent_stopped: false,
   step_count: 0,
   viewer_is_deputy: false,
 })

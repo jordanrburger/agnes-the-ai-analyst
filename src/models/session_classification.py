@@ -59,6 +59,19 @@ class SessionClassification(Base):
             "thread_id",
             postgresql_where=text("content_seen_at IS NULL OR status = 'error'"),
         ),
+        Index(
+            "ix_session_classification_actions",
+            text("(versions ->> 'actions')"),
+            "source",
+            "thread_id",
+            postgresql_where=text("purged_at IS NULL AND rated_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_session_classification_erase_due",
+            "erase_due_at",
+            "thread_id",
+            postgresql_where=text("purged_at IS NULL AND erase_due_at IS NOT NULL"),
+        ),
     )
 
 
@@ -68,6 +81,7 @@ class SessionClassificationHistory(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
     thread_id: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     rated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provider: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False)
@@ -75,7 +89,11 @@ class SessionClassificationHistory(Base):
     versions: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     decision: Mapped[str] = mapped_column(String, nullable=False)
 
-    __table_args__ = (Index("ix_session_classification_history_thread", "source", "thread_id"),)
+    __table_args__ = (
+        Index("ix_session_classification_history_thread", "source", "thread_id"),
+        Index("ix_session_classification_history_rated", "rated_at", "id"),
+        Index("ix_session_classification_history_user", "user_id", "rated_at", "id"),
+    )
 
 
 class SessionSensitivityState(Base):

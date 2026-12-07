@@ -311,18 +311,15 @@ auth:
 
 # --- Security (optional) ---
 # security:
-#   # Hostnames exempt from the private/reserved-network SSRF guard on admin-
-#   # configured URLs. The check lives in the shared validator, so a listed host
-#   # is exempt on EVERY admin URL that routes through it — the marketplace +
-#   # initial-workspace clone URLs (git-cloned server-side), the Keboola
-#   # stack_url, and URL-bearing server-config fields (data_source.keboola.
-#   # stack_url, marketplace.curators_url) — not just clone URLs. By default any
-#   # host resolving to a private/reserved/loopback/link-local address is
-#   # rejected; list an internal host here (e.g. an on-prem GitHub Enterprise on
-#   # a private network) to allow it. Accepts a YAML list ([git.internal,
-#   # ghe.corp]) or a comma-separated string ("git.internal,ghe.corp").
-#   # Empty/unset (default) keeps the guard fail-closed. Env override:
-#   # AGNES_SSRF_ALLOWED_HOSTS.
+#   # Host names that may resolve to a private network address: admin URLs
+#   # (marketplace and initial-workspace clone URLs, the Keboola stack_url,
+#   # URL-bearing server-config fields), the SSO issuer, the MCP source URL
+#   # policy and MCP OAuth sign-in. Use for an internal git server or MCP
+#   # server. Loopback, link-local and metadata addresses stay refused. Edit it
+#   # live in /admin/server-config (Server & operations). Accepts a YAML list
+#   # ([git.internal, mcp.corp]) or a comma-separated string. Empty/unset keeps
+#   # the guard fail-closed. AGNES_SSRF_ALLOWED_HOSTS, set by older
+#   # deployments, adds its hosts to this list.
 #   ssrf_allowed_hosts: []
 
 # --- MCP sources (optional) ---
@@ -461,12 +458,12 @@ auth:
 # --- On-instance conversation facet extraction (optional) ---
 # Distils every conversation into structured, PII-free facets — what the user
 # wanted, whether it worked, why it failed — and surfaces the aggregate at
-# /admin/session-analysis. Off unless `enabled: true`. Unlike
+# /admin/session-analysis. On unless `enabled: false`. Unlike
 # observability.conversation_export above, the analysis stays ON the instance:
 # the only outbound call is to the LLM provider already configured under `ai`.
 #
 # session_analysis:
-#   enabled: false
+#   enabled: true
 #   model: ""              # blank = the instance's own ai.model, which may
 #                          # be a frontier model — NOT a cheap default.
 #                          # One call per conversation, so pinning a small
@@ -512,6 +509,7 @@ auth:
 #       mnpi: restrict
 #       personal: erase
 #       pii_high: erase
+#       secrets: record
 #     erase_hold_days: 7
 #     owner_reads_restricted: true
 #     triggers:
@@ -521,6 +519,9 @@ auth:
 #       min_tail_chars: 500
 #     error_after_attempts: 24
 #     concurrency: 8
+#     redecide:            # after an action changes, stored ratings are decided again
+#       max_per_run: 50000 # per rating run; the next run continues; 0 = no limit
+#       pause_ms: 0        # pause between pages of 200
 #     builtin:
 #       questions_version: 1
 #       categories:
@@ -567,7 +568,7 @@ auth:
 # regardless of observability.content_export — see docs/session-analysis.md.
 
 # corporate_memory_v2:
-#   enabled: false
+#   enabled: true
 #   model: ""
 #   approval_policy: review      # review | auto
 #   min_distinct_users: 2        # under auto only, 1-50
@@ -578,7 +579,6 @@ auth:
 #   recheck_interval_days: 14     # re-run each item's checks this often; 0 = only when asked
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
-#   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
 
 # brain_score:
 #   weights:

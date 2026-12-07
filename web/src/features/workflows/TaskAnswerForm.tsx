@@ -1,12 +1,14 @@
 import { Button, ButtonInline, Checkbox, FormGroup, Label, Select, Textarea } from '@keboola/design'
 import { useEffect, useId, useMemo, useState } from 'react'
-import { FactList, Note, ReadMore, Timestamp, type Fact } from '../../patterns'
+import { AppLink, FactList, Note, ReadMore, Timestamp, type Fact } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import {
   buildAnswer,
   choiceLabels,
   decisionAnswer,
   decisionOf,
+  firstMissing,
+  missingText,
   initialValues,
   takesNote,
   taskFields,
@@ -100,20 +102,34 @@ function FieldInput({
   )
 }
 
+function noteLabelOf(decision: TaskDecision): string {
+  const own = decision.noteLabel?.trim() || 'Note'
+  return decision.noteRequired ? own : `${own} (optional)`
+}
+
 function DecisionForm({
   decision,
   onAnswer,
   busy,
+  final,
 }: {
   decision: TaskDecision
   onAnswer: (answer: Record<string, unknown>) => void
   busy: boolean
+  final: boolean
 }) {
   const noteId = useId()
   const [note, setNote] = useState('')
-  const [noting, setNoting] = useState(false)
+  const [asked, setAsked] = useState(false)
+  const [missing, setMissing] = useState(false)
+  const noting = asked || decision.kind === 'named' || decision.noteRequired
   const [chosen, setChosen] = useState<boolean | string | undefined>()
   const decide = (value: boolean | string) => {
+    if (decision.noteRequired && note.trim() === '') {
+      setMissing(true)
+      document.getElementById(noteId)?.focus()
+      return
+    }
     setChosen(value)
     onAnswer(decisionAnswer(decision, value, note))
   }
@@ -121,23 +137,46 @@ function DecisionForm({
   const options: { value: boolean | string; label: string }[] =
     decision.kind !== 'choice'
       ? [
-          { value: true, label: 'Approve' },
-          { value: false, label: 'Reject' },
+          {
+            value: true,
+            label: decision.kind === 'named' && decision.words !== 'approve' ? 'OK' : 'Approve',
+          },
+          {
+            value: false,
+            label: decision.kind === 'named' && decision.words !== 'approve' ? 'Not OK' : 'Reject',
+          },
         ]
       : decision.choices.map((choice, index) => ({ value: choice, label: labels[index] ?? choice }))
   return (
-    <>
+    <div
+      data-card-footer
+      className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-col tw:gap-3 tw:border-t tw:border-border tw:bg-card tw:pb-1 tw:pt-3"
+    >
       {takesNote(decision) && noting && (
-        <FormGroup>
-          <Label htmlFor={noteId}>Note (optional)</Label>
+        <FormGroup state={missing ? 'error' : undefined}>
+          <Label htmlFor={noteId}>
+            {noteLabelOf(decision)}
+            {decision.noteRequired && <Label.Required />}
+          </Label>
           <Textarea
             id={noteId}
             value={note}
             disabled={busy}
             maxLength={10000}
-            autoFocus
-            onValueChange={setNote}
+            autoFocus={asked}
+            state={missing ? 'error' : undefined}
+            aria-required={decision.noteRequired ? true : undefined}
+            aria-invalid={missing ? true : undefined}
+            onValueChange={(next) => {
+              setNote(next)
+              if (next.trim() !== '') setMissing(false)
+            }}
           />
+          {missing && (
+            <FormGroup.Error>
+              This step needs a note with your answer. Write one, then choose again.
+            </FormGroup.Error>
+          )}
         </FormGroup>
       )}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -155,16 +194,24 @@ function DecisionForm({
           </Button>
         ))}
         {takesNote(decision) && !noting && (
-          <ButtonInline color="muted" disabled={busy} onClick={() => setNoting(true)}>
+          <ButtonInline color="muted" disabled={busy} onClick={() => setAsked(true)}>
             Add a note
           </ButtonInline>
         )}
       </div>
-    </>
+      {decision.kind === 'named' && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          {final
+            ? 'Your answer ends the run.'
+            : 'Your answer goes to the next step. It does not stop the run.'}
+        </p>
+      )}
+    </div>
   )
 }
 
 const SHORT_VALUE_CHARS = 80
+const SHORT_LABEL_CHARS = 12
 
 function isShort(value: string): boolean {
   return !value.includes('\n') && value.length <= SHORT_VALUE_CHARS
@@ -204,13 +251,25 @@ function groupParts(parts: TaskPart[]): PartGroup[] {
   return groups
 }
 
-function TaskQuestion({ task }: { task: WorkflowTask }) {
+function TaskQuestion({
+  task,
+  part = 'all',
+}: {
+  task: WorkflowTask
+  part?: 'all' | 'lead' | 'rest'
+}) {
   const parts = taskPartsOf(task.task_parts)
-  if (!parts) return <TaskText source={task.task} />
+  if (!parts) return part === 'rest' ? null : <TaskText source={task.task} />
+  const all = groupParts(parts)
+  const firstValues = all.findIndex((group) => group.kind === 'values')
+  const split = firstValues < 0 ? all.length : firstValues
+  const shown = part === 'lead' ? all.slice(0, split) : part === 'rest' ? all.slice(split) : all
+  const offset = part === 'rest' ? split : 0
   return (
     <>
-      {groupParts(parts).map((group, index) =>
-        group.kind === 'text' ? (
+      {shown.map((group, at) => {
+        const index = at + offset
+        return group.kind === 'text' ? (
           <TaskText key={index} source={group.text} />
         ) : (
           <FactList
@@ -220,12 +279,26 @@ function TaskQuestion({ task }: { task: WorkflowTask }) {
               label: part.label,
               value: <PartValue value={part.value} crowded={group.parts.length > 2} />,
             }))}
-            layout={group.parts.every((part) => isShort(part.value)) ? 'properties' : 'stacked'}
+            layout={
+              group.parts.every(
+                (part) => isShort(part.value) && part.label.length <= SHORT_LABEL_CHARS,
+              )
+                ? 'properties'
+                : 'stacked'
+            }
             label="What this question is about"
           />
-        ),
-      )}
+        )
+      })}
     </>
+  )
+}
+
+export function OpenRunButton({ href }: { href: string }) {
+  return (
+    <Button asChild variant="secondary">
+      <AppLink href={href}>Open the run</AppLink>
+    </Button>
   )
 }
 
@@ -235,6 +308,47 @@ function WaitLine({ task }: { task: WorkflowTask }) {
       Asked <Timestamp value={task.created_at} /> · expires <Timestamp value={task.expires_at} />
       {task.test_run ? ' · a test run you started' : ''}
     </p>
+  )
+}
+
+function EscalationNote({ task }: { task: WorkflowTask }) {
+  const escalation = task.escalation
+  if (!escalation) return null
+  const handedOver = escalation.mode === 'hand_over'
+  const asked = <Timestamp value={task.created_at} focusable={false} />
+  if (escalation.yours) {
+    return (
+      <Note tone="neutral" heading="Escalated to you">
+        {escalation.first_person} was asked first ({asked}) and has not answered.{' '}
+        {handedOver
+          ? 'Only you can answer now.'
+          : 'Either of you can answer; the first answer counts.'}
+      </Note>
+    )
+  }
+  return (
+    <Note tone="neutral" heading={handedOver ? 'Handed over' : 'Escalated'}>
+      You were asked first ({asked}) and the question went on to {escalation.second_person}
+      {escalation.escalated_at ? (
+        <>
+          {' ('}
+          <Timestamp value={escalation.escalated_at} focusable={false} />)
+        </>
+      ) : null}
+      .{' '}
+      {handedOver
+        ? 'Only they can answer now; nothing more is needed from you.'
+        : 'Either of you can answer; the first answer counts.'}
+    </Note>
+  )
+}
+
+export function TaskHandedOver({ task }: { task: WorkflowTask }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <EscalationNote task={task} />
+      <TaskQuestion task={task} />
+    </div>
   )
 }
 
@@ -254,16 +368,21 @@ export function TaskAnswerForm({
   onAnswer,
   busy,
   problem,
+  answerFirst = false,
+  final = false,
 }: {
   task: WorkflowTask
   onAnswer: (answer: Record<string, unknown>) => void
   busy: boolean
   problem: string | undefined
+  answerFirst?: boolean
+  final?: boolean
 }) {
   const fields = useMemo(() => taskFields(task.answer_schema), [task.answer_schema])
   const decision = useMemo(() => decisionOf(fields, task.step), [fields, task.step])
   const [values, setValues] = useState<Record<string, TaskValue>>(() => initialValues(fields))
   const [local, setLocal] = useState<{ field: string; text: string; attempt: number } | undefined>()
+  const missing = firstMissing(fields, values)
   const submit = () => {
     const built = buildAnswer(fields, values)
     if ('problem' in built) {
@@ -279,9 +398,10 @@ export function TaskAnswerForm({
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      <TaskQuestion task={task} />
+      <EscalationNote task={task} />
+      <TaskQuestion task={task} part={answerFirst ? 'lead' : 'all'} />
       {decision ? (
-        <DecisionForm decision={decision} onAnswer={onAnswer} busy={busy} />
+        <DecisionForm decision={decision} onAnswer={onAnswer} busy={busy} final={final} />
       ) : (
         fields.map((field) => (
           <FieldInput
@@ -305,11 +425,19 @@ export function TaskAnswerForm({
       )}
       {!decision && (
         <div className="tw:flex tw:gap-2">
-          <Button type="button" variant="primary" size="small" isLoading={busy} onClick={submit}>
+          <Button
+            type="button"
+            variant="primary"
+            size="small"
+            isLoading={busy}
+            disabledReason={missing ? missingText(missing) : undefined}
+            onClick={submit}
+          >
             Send answer
           </Button>
         </div>
       )}
+      {answerFirst && <TaskQuestion task={task} part="rest" />}
       <WaitLine task={task} />
     </div>
   )

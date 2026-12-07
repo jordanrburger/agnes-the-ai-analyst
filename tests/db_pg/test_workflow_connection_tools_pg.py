@@ -100,6 +100,12 @@ def test_a_connection_the_caller_cannot_see_or_that_does_not_exist_is_not_found(
     )
     for r in (hidden, missing):
         assert (r.status_code, r.json()["detail"]["error"]) == (404, "connection_not_found")
+    probed = c.get(
+        "/api/workflows/connection-tools",
+        params={"connection": "src-crm", "probe": "true"},
+        headers=_auth(seeded_app_both["analyst_token"]),
+    )
+    assert (probed.status_code, probed.json()) == (200, {"source": None, "tools": []})
     seen = c.get(
         "/api/workflows/connection-tools",
         params={"connection": "src-crm"},

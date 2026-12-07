@@ -50,10 +50,6 @@ def routed_world(pg_engine_with_schema, monkeypatch, tmp_path):
 
     db_pg.dispose()
     db_pg.get_engine()
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_curator_routing" or real(name))
     from src.repositories import memory_domains_repo
 
     memory_domains_repo().ensure_seed(domain_id="md_data", slug="data", name="Data")

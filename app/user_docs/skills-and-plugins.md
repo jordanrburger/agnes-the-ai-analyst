@@ -1,7 +1,7 @@
 ---
 title: Skills and plugins
 summary: Find, add and build the skills, plugins and agent templates that teach {{ brand }} how your team works.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 20
 ---
 

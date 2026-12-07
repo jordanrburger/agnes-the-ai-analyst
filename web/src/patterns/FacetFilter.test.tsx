@@ -483,6 +483,64 @@ describe('FacetFilter — counts from the server', () => {
   })
 })
 
+describe('FacetFilter — on/off row', () => {
+  const parked: Facet<Row> = {
+    key: 'parked',
+    label: 'Parked',
+    description: 'What parked means',
+    values: () => [],
+    options: ['parked'],
+    counts: { parked: 2 },
+    toggle: true,
+  }
+
+  it('names the row by its label, describes it and applies its one value', () => {
+    const onChange = vi.fn()
+    render(
+      <FacetFilter
+        label="Filter reports"
+        facets={[parked]}
+        rows={rows}
+        selection={{}}
+        onChange={onChange}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    const box = screen.getByRole('checkbox', { name: parked.label })
+    expect(box).toHaveAccessibleDescription(parked.description!)
+    fireEvent.click(box)
+    expect(onChange).toHaveBeenCalledWith({ parked: ['parked'] })
+  })
+
+  it('takes focus when its chip reopens it, so Space clears it', () => {
+    const onChange = vi.fn()
+    function Reopen() {
+      const menu = useFacetMenu()
+      const all = [...facets, parked]
+      const selection = { parked: ['parked'] }
+      return (
+        <>
+          <FacetFilter
+            label="Filter reports"
+            facets={all}
+            rows={rows}
+            selection={selection}
+            onChange={onChange}
+            menu={menu}
+          />
+          <FacetChips facets={all} selection={selection} onChange={onChange} onEdit={menu.openAt} />
+        </>
+      )
+    }
+    render(<Reopen />)
+    fireEvent.click(screen.getByRole('button', { name: /Edit filter/ }))
+    const box = screen.getByRole('checkbox', { name: parked.label })
+    expect(box).toHaveFocus()
+    fireEvent.click(box)
+    expect(onChange).toHaveBeenCalledWith({})
+  })
+})
+
 describe('menuMaxHeight', () => {
   it('leaves the CSS cap when the room below is larger', () => {
     expect(menuMaxHeight(100, 1000, 600)).toBeNull()

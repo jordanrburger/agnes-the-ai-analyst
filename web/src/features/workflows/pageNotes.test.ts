@@ -7,7 +7,6 @@ import {
   pausedAfterFailures,
   redChecks,
   redCheckTitle,
-  waitingTitle,
 } from './pageNotes'
 import type { WorkflowCheck, WorkflowRun } from './types'
 
@@ -98,6 +97,8 @@ describe('page notes', () => {
       failedRunAsk(
         { count: 3, runId: 'wfr_1' },
         {
+          heading: null,
+          details: null,
           step: 'Long',
           code: 'budget_exhausted',
           reason: "'Long' stopped at its budget: spent $0.08 of $0.08",
@@ -120,10 +121,8 @@ describe('page notes', () => {
     expect(noteRow({ id: 'q', tone: 'warn', title: 'x', actions: [] }).action).toBeUndefined()
   })
 
-  it('names the steps of a red check and counts what waits', () => {
+  it('names the steps of a red check', () => {
     const check = { message: 'No grant', steps: [{ id: 'n', label: 'Notify' }] } as WorkflowCheck
     expect(redCheckTitle(check)).toBe('Notify: No grant')
-    expect(waitingTitle(1)).toBe('1 approval or task waits for you')
-    expect(waitingTitle(3)).toBe('3 approvals or tasks wait for you')
   })
 })

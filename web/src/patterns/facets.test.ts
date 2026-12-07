@@ -5,6 +5,7 @@ import {
   chipValues,
   countText,
   facetOptions,
+  countedRelaxSuggestion,
   relaxSuggestion,
   type Facet,
 } from './facets'
@@ -96,6 +97,19 @@ describe('relaxSuggestion', () => {
     expect(
       relaxSuggestion(rows, [shared, cat], { cat: ['Sales'] }, (f) => f.key === 'cat'),
     ).toBeUndefined()
+  })
+})
+
+describe('countedRelaxSuggestion', () => {
+  it('adds up the server counts of a facet whose counts cover the list, and only such a facet', () => {
+    const status = { ...shared, key: 'status', label: 'Status', counts: { open: 0, done: 2 } }
+    const picked = { status: ['open'] }
+    expect(countedRelaxSuggestion([{ ...status, countsCover: true }], picked)).toMatchObject({
+      facetKey: 'status',
+      total: 2,
+      selection: {},
+    })
+    expect(countedRelaxSuggestion([status], picked)).toBeUndefined()
   })
 })
 

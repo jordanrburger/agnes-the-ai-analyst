@@ -127,6 +127,14 @@ _TURN_DAYS_NEXT_FILES_SQL = sa.text(
     "SELECT DISTINCT session_file FROM usage_turns WHERE session_file > :after ORDER BY session_file LIMIT :limit"
 )
 
+_TURN_ROLLUP_MARKER = "usage_turn_days_complete"
+
+_TURN_FILES_WITHOUT_ROLLUP_SLICE_SQL = sa.text(
+    "SELECT session_file, EXISTS (SELECT 1 FROM usage_turn_days d WHERE d.session_file = f.session_file) AS rolled "
+    "FROM (SELECT DISTINCT session_file FROM usage_turns WHERE session_file > :after "
+    "ORDER BY session_file LIMIT :limit) f ORDER BY session_file"
+)
+
 _TURN_DAYS_UNMODELLED_FILES_SQL = sa.text(
     "SELECT DISTINCT session_file FROM usage_turn_days WHERE model IS NULL ORDER BY session_file LIMIT :limit"
 )
@@ -391,6 +399,50 @@ class UsageTurnsPgRepository:
             ).all()
             refresh_turn_days_in(conn, [row[0] for row in deleted])
         return sum(row[1] for row in deleted)
+
+    def turn_rollup_complete(self) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT items_extracted FROM session_processor_state "
+                    "WHERE processor_name = :p AND session_file = '__rollup__'"
+                ),
+                {"p": _TURN_ROLLUP_MARKER},
+            ).fetchone()
+        return bool(row and row[0])
+
+    def mark_turn_rollup_complete(self) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO session_processor_state
+                        (processor_name, session_file, username, processed_at, items_extracted)
+                    VALUES (:p, '__rollup__', 'system', :now, 1)
+                    ON CONFLICT (processor_name, session_file) DO UPDATE SET
+                        processed_at = EXCLUDED.processed_at,
+                        items_extracted = 1
+                    """
+                ),
+                {"p": _TURN_ROLLUP_MARKER, "now": datetime.now(UTC)},
+            )
+
+    def roll_up_files(self, session_files: Sequence[str], *, batch_size: int = 500) -> int:
+        files = [f for f in dict.fromkeys(session_files) if f]
+        for start in range(0, len(files), batch_size):
+            batch = files[start : start + batch_size]
+            with self._engine.begin() as conn:
+                refresh_long_prompt_flags_in(conn, batch)
+                refresh_turn_days_in(conn, batch)
+        return len(files)
+
+    def turn_files_without_rollup(self, after: str, limit: int) -> tuple[list[str], str | None]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(_TURN_FILES_WITHOUT_ROLLUP_SLICE_SQL, {"after": after, "limit": limit}).all()
+        if not rows:
+            return [], None
+        missing = [row[0] for row in rows if not row[1]]
+        return missing, rows[-1][0] if len(rows) >= limit else None
 
     def rebuild_turn_days(self, *, batch_size: int = 500) -> int:
         if batch_size <= 0:

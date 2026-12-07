@@ -111,6 +111,7 @@ export function workflowsApi(api: ApiClient) {
       probe: boolean,
       version: number | null = null,
       acknowledged: string[] = [],
+      impact = false,
     ): Promise<WorkflowReadiness> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/readiness', {
@@ -118,6 +119,7 @@ export function workflowsApi(api: ApiClient) {
             path: { artifact_id: id },
             query: {
               probe,
+              ...(impact ? { impact } : {}),
               ...(version ? { version } : {}),
               ...(acknowledged.length > 0 ? { acknowledged } : {}),
             },
@@ -166,7 +168,11 @@ export function workflowsApi(api: ApiClient) {
         }),
       ),
     connectionTools: (connection: string): Promise<ConnectionToolsView> =>
-      unwrap(api.GET('/api/workflows/connection-tools', { params: { query: { connection } } })),
+      unwrap(
+        api.GET('/api/workflows/connection-tools', {
+          params: { query: { connection, probe: true } },
+        }),
+      ),
     dsl: (instance = false): Promise<WorkflowDsl> =>
       unwrap(api.GET('/api/workflows/dsl', { params: { query: instance ? { instance } : {} } })),
     previewEdits: (id: string, body: EditPreviewRequest): Promise<EditPreview> =>
@@ -363,6 +369,21 @@ export function workflowsApi(api: ApiClient) {
           }),
         )
       ).data,
+    recentRuns: async (id: string, count: number): Promise<WorkflowRun[]> => {
+      const read = async (mode?: 'live'): Promise<WorkflowRun[]> =>
+        (
+          await unwrap(
+            api.GET('/api/workflows/{artifact_id}/runs', {
+              params: {
+                path: { artifact_id: id },
+                query: { limit: count, ...(mode ? { mode } : {}) },
+              },
+            }),
+          )
+        ).data
+      const live = await read('live')
+      return live.length > 0 ? live : read()
+    },
     runsPage: async (id: string, filter?: RunQuery | null): Promise<RunsPage> => {
       const page = await unwrap(
         api.GET('/api/workflows/{artifact_id}/runs', {
@@ -490,11 +511,11 @@ export function workflowsApi(api: ApiClient) {
           },
         }),
       ),
-    approvals: async (id: string): Promise<WorkflowApproval[]> =>
+    approvals: async (id?: string): Promise<WorkflowApproval[]> =>
       (
         await unwrap(
           api.GET('/api/workflow-approvals', {
-            params: { query: { limit: APPROVALS_CAP, artifact_id: id } },
+            params: { query: { limit: APPROVALS_CAP, ...(id ? { artifact_id: id } : {}) } },
           }),
         )
       ).data,
@@ -516,11 +537,13 @@ export function workflowsApi(api: ApiClient) {
           body: { decision, payload_hash: payloadHash, ...(reason ? { reason } : {}) },
         }),
       ),
-    tasks: async (id: string, q?: string): Promise<WorkflowTask[]> =>
+    tasks: async (id?: string, q?: string): Promise<WorkflowTask[]> =>
       (
         await unwrap(
           api.GET('/api/workflow-tasks', {
-            params: { query: { limit: TASKS_CAP, artifact_id: id, ...(q ? { q } : {}) } },
+            params: {
+              query: { limit: TASKS_CAP, ...(id ? { artifact_id: id } : {}), ...(q ? { q } : {}) },
+            },
           }),
         )
       ).data,

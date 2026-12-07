@@ -252,6 +252,10 @@ LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app
 pnpm --dir web check            # lint + format + typecheck + test + build — what CI runs
 ```
 
+`pnpm` runs every script on the Node pinned in `.nvmrc` and `web/package.json`
+`devEngines.runtime`, downloaded by `pnpm install`, whatever `node` is on
+`PATH` (see `CONTRIBUTING.md` → *Frontend toolchain*).
+
 `LOCAL_DEV_MODE=1` is not optional: `dev_server_from_env` (`app/web/spa.py`)
 reads `AGNES_SPA_DEV_SERVER` only in dev mode, because a deployed instance has
 no Vite server to point at and the variable is an origin an operator could be
@@ -587,8 +591,9 @@ rather than read from the source:
   default link colour.
 - **`nested-frame`** — a bordered box at least 240 × 48 px holding text,
   inside another such box (code blocks are not counted as boxes).
-- **`stacked-padding`** — the first line of text in a bordered box, in
-  reading order, sits more than 40 px from its top or left edge, the
+- **`stacked-padding`** — the first line of text or picture (an image, or a
+  box painted with a background image such as a card cover) in a bordered
+  box, in reading order, sits more than 40 px from its top or left edge, the
   signature of two padded layers.
 - **`heading-gap`** — the first line of text, image or control under an
   `h1`, `h2` or `h3` starts less than 0.4 × the heading's font size below

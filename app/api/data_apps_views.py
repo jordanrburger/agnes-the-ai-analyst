@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -144,6 +144,38 @@ class AppProgressOut(BaseModel):
     items: list[AppProgressItemOut] = []
 
 
+class AppTrustTableOut(BaseModel):
+    """A key table the app imported too long ago, by the app's own key and a readable name."""
+
+    key: str
+    label: str
+    last_import: str | None = None
+
+
+class AppTrustEntityOut(BaseModel):
+    """A company whose data for the month hasn't arrived, by the app's code and its name."""
+
+    entity: str
+    label: str
+
+
+class AppTrustOut(BaseModel):
+    """Whether the data behind a month's numbers can be trusted on one page, from the app's declared check."""
+
+    app: str
+    period: str
+    applies: bool = Field(description="False when the page isn't one the app's check covers; nothing else is set then.")
+    verdict: Literal["ok", "stale", "blocked"] | None = None
+    stale_tables: list[AppTrustTableOut] = []
+    missing: list[AppTrustEntityOut] = []
+    no_data: bool = False
+    failed_count: int = 0
+    reasons: list[str] = Field(default_factory=list, description="Up to three failed checks as plain sentences.")
+    freshness_measured: bool | None = None
+    details_tab: str | None = None
+    sources_tab: str | None = None
+
+
 class AgentAccessStateOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -162,6 +194,10 @@ class AgentAccessStateOut(BaseModel):
     tabs: list[dict[str, Any]] = Field(default_factory=list)
     actions: list[dict[str, Any]] = Field(default_factory=list)
     ui_targets: list[dict[str, Any]] = Field(default_factory=list)
+    trust: dict[str, Any] | None = Field(
+        default=None,
+        description="The pages the app's data check covers (`tabs`), the parameter that carries the month on screen and the pages that explain a failure; null when the app declares no check.",
+    )
     allowed_agents: list[dict[str, Any]] | None = Field(
         default=None,
         description="The agents allowed to read the app, for its owner and admins; null means every agent, and is also what everyone else sees.",
@@ -971,6 +1007,66 @@ async def read_data_app_progress(
     it runs as the person asking, so they only see what they may see in the app.
     """
     return await run_in_threadpool(_read_progress, slug, report, period, user)
+
+
+@router.get(
+    "/{slug}/trust",
+    response_model=AppTrustOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
+@_rate_limiter.limit("60/minute")
+async def read_data_app_trust(
+    request: Request,
+    slug: str,
+    period: str | None = Query(None, description="The month as YYYY-MM; the month being closed when omitted."),
+    tab: str | None = Query(None, description="The page on screen; a page the check doesn't cover isn't asked about."),
+    user: Any = Depends(get_current_user),
+):
+    """Whether the data behind ``period``'s numbers can be trusted, from the app's own check.
+
+    The app declares which read action answers this in ``trust`` in ``agnes-config/views.json``;
+    it runs as the person asking. The app page shows an Old data bar or a Not ready stop from it.
+    """
+    return await run_in_threadpool(_read_trust, slug, period, tab, user)
+
+
+def _read_trust(slug: str, period: str | None, tab: str | None, user: Any) -> dict[str, Any]:
+    _gate()
+    _refuse_restricted_principal(user)
+    row = _get_row_or_404(slug, user=user)
+    _authorize(user, row)
+    caller_user_id = views_service.caller_person_id(user)
+    try:
+        declaration = views_service.require_agent_ready(row)
+        result, identity = views_service.read_trust(row, period, tab, user, declaration=declaration)
+    except ViewsError as exc:
+        raise _views_error(exc) from exc
+    except views_service.ViewAccessError as exc:
+        if exc.status in (403, 409, 502):
+            log_safe(
+                user_id=caller_user_id,
+                action="data_app.trust_read",
+                resource=f"data_app:{slug}",
+                params={"period": period, "tab": tab, "refusal": exc.code},
+                result="denied" if exc.status != 502 else "failure",
+                client_kind=client_kind_from_user(user),
+            )
+        raise _access_error(exc) from exc
+    if identity is not None:
+        log_safe(
+            user_id=caller_user_id or identity.user_id,
+            action="data_app.trust_read",
+            resource=f"data_app:{slug}",
+            params={
+                "period": result["period"],
+                "tab": tab,
+                "verdict": result.get("verdict"),
+                "acting_as": identity.kind,
+            },
+            result="success",
+            client_kind=client_kind_from_user(user),
+        )
+    return result
 
 
 def _read_progress(slug: str, report: str, period: str, user: Any) -> dict[str, Any]:

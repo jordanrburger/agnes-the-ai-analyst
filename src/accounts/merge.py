@@ -77,6 +77,8 @@ GRANT_LABELS: dict[tuple[str, str], str] = {
     "WHERE assignee_user_id = :id AND state = 'pending' ORDER BY id",
     ("workflow_human_tasks", "assignee_user_id"): "SELECT 'workflow task ' || id FROM workflow_human_tasks "
     "WHERE assignee_user_id = :id AND state = 'open' ORDER BY id",
+    ("workflow_human_tasks", "escalated_to_user_id"): "SELECT 'workflow task ' || id || ' (escalated to it)' "
+    "FROM workflow_human_tasks WHERE escalated_to_user_id = :id AND state = 'open' ORDER BY id",
     ("issue_participants", "user_id"): "SELECT 'issue ' || issue_id FROM issue_participants WHERE user_id = :id "
     "ORDER BY issue_id",
     ("spending_mandates", "funding_user_id"): "SELECT 'spending mandate ' || id || ' (funding)' "

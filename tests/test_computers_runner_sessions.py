@@ -63,6 +63,7 @@ class SessionFake(FakeIncus):
         self.follows = []
         self.guest = {}
         self.next_pid = 4242
+        self.tree_times_out = False
         self.pulls = []
         self.pushes = []
         self.files = {}
@@ -135,8 +136,10 @@ class SessionFake(FakeIncus):
             return 0, b"", b""
         if cmd[0] == sessions.KILL:
             return self._kill(int(cmd[1].lstrip("-")), int(cmd[2]))
-        if cmd[:3] == [sessions.PYTHON, "-c", sessions.KILL_TREE_SCRIPT]:
-            return self._kill(9, int(cmd[3]))
+        if cmd[:3] == [sessions.PYTHON, "-c", sessions.TREE_SIGNAL_SCRIPT]:
+            if self.tree_times_out:
+                return sessions.TREE_SIGNAL_TIMEOUT, b"", b""
+            return self._kill({"stop": 19, "cont": 18, "kill": 9}[cmd[3]], int(cmd[4]))
         if cmd[0] == sessions.SETPRIV and cmd[cmd.index("--") + 1] == "mkdir":
             return self.mkdir_code, b"", b""
         if cmd[:2] == [sessions.SH, "-c"] and self.agent_down:
@@ -278,10 +281,19 @@ def test_stdin_reaches_the_session_and_one_live_session_per_id(client, fake):
 def test_signals_reach_the_guest_process_and_a_kill_reports_minus_one(client, fake):
     up(client)
     assert signal(client, "KILL").status_code == 200
-    assert [sessions.PYTHON, "-c", sessions.KILL_TREE_SCRIPT, "4242", "s1"] in fake.runs
+    assert [sessions.PYTHON, "-c", sessions.TREE_SIGNAL_SCRIPT, "kill", "4242", "s1"] in fake.runs
     assert status(client).json() == {"state": "exited", "exit_code": -1, "pid": 4242}
     assert signal(client, "HUP").status_code == 422
     assert signal(client, "TERM").status_code == 409
+
+
+def test_a_tree_that_does_not_settle_is_a_timeout_not_an_exit(client, fake):
+    up(client)
+    fake.tree_times_out = True
+    for name in ("STOP", "KILL"):
+        response = signal(client, name)
+        assert (response.status_code, response.json()["detail"]) == (504, "signal_timeout")
+    assert status(client).json()["state"] == "running"
 
 
 def test_unknown_session_and_bad_cwd(client, fake):
@@ -308,10 +320,12 @@ def test_stopped_session_is_not_busy_until_continued(client, fake):
 
     assert listed() == ["s1"] and count() == 1 and status(client).json()["state"] == "running"
     assert signal(client, "STOP").status_code == 200
+    assert [sessions.PYTHON, "-c", sessions.TREE_SIGNAL_SCRIPT, "stop", "4242", "s1"] in fake.runs
     assert listed() == [] and count() == 0 and status(client).json()["state"] == "stopped"
     held = client.get(f"/computers/{NAME}/sessions", params={"include_stopped": "true"}, headers=H).json()
     assert held == ["s1"], "the cleanup sweep still sees a stopped runner that holds memory"
     assert signal(client, "CONT").status_code == 200
+    assert [sessions.PYTHON, "-c", sessions.TREE_SIGNAL_SCRIPT, "cont", "4242", "s1"] in fake.runs
     assert listed() == ["s1"] and count() == 1 and status(client).json()["state"] == "running"
 
 

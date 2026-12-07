@@ -16,8 +16,8 @@ workflows:
   rc-regression.yml: {owner: ondrejhlavacek, critical: false}
   release-digest.yml: {owner: janhavlik, critical: false}
   selection-recall-weekly.yml: {owner: janhavlik, critical: false}
+  shard-weights.yml: {owner: janhavlik, critical: false}
   stale-prs.yml: {owner: janhavlik, critical: false}
   switch-lifecycle.yml: {owner: janhavlik, critical: false}
   test-health.yml: {owner: janhavlik, critical: false}
   test-maintenance-inputs.yml: {owner: janhavlik, critical: false}
-  update-test-durations.yml: {owner: janhavlik, critical: false}

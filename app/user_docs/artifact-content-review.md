@@ -1,7 +1,7 @@
 ---
 title: Review artifacts for clean-up
 summary: List the artifacts you can open with what helps decide what to keep, and move many of them to the trash at once.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 34
 requires: better_search
 ---

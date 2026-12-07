@@ -1,7 +1,7 @@
 ---
 title: "Report actions: define your own action"
 summary: Let a report open a ready-made chat with one of your agents, with your task and the reader's own numbers already written in.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 35
 requires: agent_profiles
 audience: admin

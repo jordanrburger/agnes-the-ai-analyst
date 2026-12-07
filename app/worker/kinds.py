@@ -1818,6 +1818,24 @@ def _run_artifact_visits_close(payload: dict) -> dict:
     return run_close_tick(service())
 
 
+def _run_knowledge_import_sweep(payload: dict) -> dict:
+    from src.knowledge_import.service import run_sweep
+
+    return run_sweep()
+
+
+def _run_knowledge_import_inventory(payload: dict, claim: ClaimContext) -> Any:
+    from src.knowledge_import.inventory import run_inventory
+
+    return run_inventory(payload, claim)
+
+
+def _run_knowledge_import_run(payload: dict, claim: ClaimContext) -> Any:
+    from src.knowledge_import.run import run_import
+
+    return run_import(payload, claim)
+
+
 def _run_issue_connector_maintenance(payload: dict) -> dict:
     from src.issue_connector_feed import run_maintenance_job
 
@@ -2969,6 +2987,12 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
     return run_admin_queue_notifications(payload)
 
 
+def _run_activity_prewarm(payload: dict) -> dict:
+    from app.services.activity_summary import prewarm_activity_cache
+
+    return prewarm_activity_cache()
+
+
 def _run_memory_question_asks(payload: dict) -> dict:
     from src.corporate_memory.owner_digest import run_owner_digest
     from src.corporate_memory.question_inbox import run_asks
@@ -3132,6 +3156,30 @@ def _run_extraction_runs_prune(payload: dict) -> dict:
     from app.worker.kinds_extraction_runs_prune import run_extraction_runs_prune
 
     return run_extraction_runs_prune(payload)
+
+
+def _run_usage_turn_days_check(payload: dict) -> dict:
+    from app.worker.kinds_usage_turn_days_check import run_usage_turn_days_check
+
+    return run_usage_turn_days_check(payload)
+
+
+def _run_usage_days_apply(payload: dict) -> dict:
+    from app.worker.kinds_usage_days import run_usage_days_apply
+
+    return run_usage_days_apply(payload)
+
+
+def _run_usage_days_build(payload: dict) -> dict:
+    from app.worker.kinds_usage_days import run_usage_days_build
+
+    return run_usage_days_build(payload)
+
+
+def _run_usage_days_check(payload: dict) -> dict:
+    from app.worker.kinds_usage_days import run_usage_days_check
+
+    return run_usage_days_check(payload)
 
 
 def _run_jobs_prune(payload: dict) -> dict:
@@ -3639,11 +3687,42 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="knowledge-import-sweep",
+            handler=_run_knowledge_import_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="issue-connector-maintenance",
             handler=_run_issue_connector_maintenance,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-import-inventory",
+            handler=_run_knowledge_import_inventory,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+            transient_retry_in_seconds=60,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-import-run",
+            handler=_run_knowledge_import_run,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+            transient_retry_in_seconds=60,
+            takes_claim=True,
         )
     )
     register_kind(
@@ -3897,6 +3976,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="admin-queue-notifications",
             handler=_run_admin_queue_notifications,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="activity-prewarm",
+            handler=_run_activity_prewarm,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -4190,6 +4278,42 @@ def register_all_kinds() -> None:
         JobKind(
             name="brain-test-cleanup",
             handler=_run_brain_test_cleanup,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="usage-turn-days-check",
+            handler=_run_usage_turn_days_check,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="usage-days-apply",
+            handler=_run_usage_days_apply,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="usage-days-build",
+            handler=_run_usage_days_build,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="usage-days-check",
+            handler=_run_usage_days_check,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

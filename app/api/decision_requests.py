@@ -146,7 +146,7 @@ class DecisionRequestOut(BaseModel):
     passed_by: str | None = Field(
         None,
         description="The curator who asked the domain's Decision Owners to decide this, with their reason in "
-        "`context`; such requests list first for the Decision Owners while business-owner routing is on.",
+        "`context`; such requests list first for the Decision Owners.",
     )
     passed_at: datetime | None = None
     conflict: MemoryConflictOut | None = Field(

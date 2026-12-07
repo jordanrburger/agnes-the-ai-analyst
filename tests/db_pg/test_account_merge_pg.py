@@ -1049,6 +1049,13 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
                 {},
             ),
             (
+                "INSERT INTO workflow_human_tasks (id, root_run_id, run_id, step_run_id, step_name, assignee_user_id, "
+                "authority_epoch, task, output_schema, schema_digest, expires_at, escalated_to_user_id, "
+                "escalation_mode) VALUES ('task2', 'r1', 'r1', 's2', 'ask', 'admin1', 0, 't', CAST('{}' AS jsonb), "
+                "'sd', now() + interval '1 day', 'dup1', 'hand_over')",
+                {},
+            ),
+            (
                 "INSERT INTO spending_mandates (id, wallet_id, funding_user_id, agent_id, task, amount_atomic, "
                 "expires_at) VALUES ('md1', 'w1', 'dup1', 'agent-dup', 't', 1, now() + interval '1 day')",
                 {},
@@ -1123,6 +1130,7 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
         "source connection credential conn1",
         "workflow approval ap1",
         "workflow task task1",
+        "workflow task task2 (escalated to it)",
         "spending mandate md1 (funding)",
         "issue iss1",
         "agent exchange allow-list of admin1",
@@ -1143,6 +1151,7 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
     assert _scalar(env, "SELECT user_id FROM source_user_credentials WHERE connection_key = 'conn1'") == "dup1"
     assert _scalar(env, "SELECT assignee_user_id FROM workflow_approvals WHERE id = 'ap1'") == "dup1"
     assert _scalar(env, "SELECT assignee_user_id FROM workflow_human_tasks WHERE id = 'task1'") == "dup1"
+    assert _scalar(env, "SELECT escalated_to_user_id FROM workflow_human_tasks WHERE id = 'task2'") == "dup1"
     assert _scalar(env, "SELECT funding_user_id FROM spending_mandates WHERE id = 'md1'") == "dup1"
     assert _scalar(env, "SELECT user_id FROM issue_participants WHERE issue_id = 'iss1'") == "dup1"
     assert _scalar(env, "SELECT allowed_emails FROM agent_exchange_policies WHERE owner_user_id = 'admin1'") == [

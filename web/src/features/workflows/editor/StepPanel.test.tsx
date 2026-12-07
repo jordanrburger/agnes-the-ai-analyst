@@ -154,7 +154,7 @@ describe('StepPanel', () => {
     expect(title).toHaveValue('Draft summary')
     expect(within(panel).getByRole('textbox', { name: /Task/ })).toHaveValue('Draft it')
     expect(within(panel).getByRole('combobox', { name: /Agent/ })).toHaveTextContent(
-      'Writer (default)',
+      'Default (writer)',
     )
     await waitFor(() =>
       expect(within(panel).getByText('The step budget is at most 5 USD.')).toBeVisible(),

@@ -810,6 +810,18 @@ def _artifact_visits_close_schedule() -> "str | None":
     return "every 1m"
 
 
+def _knowledge_import_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no knowledge-import-sweep row")
+        return None
+    return "every 1h"
+
+
 def _artifact_event_sequence_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -976,6 +988,18 @@ def _admin_queue_notifications_schedule() -> "str | None":
             return None
     except Exception:
         logger.exception("scheduler: could not tell the app-state backend; no admin-queue-notifications row")
+        return None
+    return "every 5m"
+
+
+def _activity_prewarm_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no activity-prewarm row")
         return None
     return "every 5m"
 
@@ -1496,6 +1520,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "usage-turn-days-check": {"kind": "usage-turn-days-check", "idempotency_key": "usage-turn-days-check"},
+    "usage-days-apply": {"kind": "usage-days-apply", "idempotency_key": "usage-days-apply"},
+    "usage-days-build": {"kind": "usage-days-build", "idempotency_key": "usage-days-build"},
+    "usage-days-check": {"kind": "usage-days-check", "idempotency_key": "usage-days-check"},
     "brain-test-cleanup": {"kind": "brain-test-cleanup", "idempotency_key": "brain-test-cleanup"},
     "extraction-runs-prune": {"kind": "extraction-runs-prune", "idempotency_key": "extraction-runs-prune"},
     "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
@@ -1628,6 +1656,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifact-visits-close",
         "idempotency_key": "artifact-visits-close",
     },
+    "knowledge-import-sweep": {
+        "kind": "knowledge-import-sweep",
+        "idempotency_key": "knowledge-import-sweep",
+    },
     "artifact-event-sequence": {
         "kind": "artifact-event-sequence",
         "idempotency_key": "artifact-event-sequence",
@@ -1687,6 +1719,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
         "idempotency_key": "admin-queue-notifications",
+    },
+    "activity-prewarm": {
+        "kind": "activity-prewarm",
+        "idempotency_key": "activity-prewarm",
     },
     "memory-question-asks": {
         "kind": "memory-question-asks",
@@ -1944,6 +1980,38 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             "POST",
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["jobs-prune"],
+        ),
+        (
+            "usage-turn-days-check",
+            "every 30m",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["usage-turn-days-check"],
+        ),
+        (
+            "usage-days-apply",
+            "every 1m",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["usage-days-apply"],
+        ),
+        (
+            "usage-days-build",
+            "every 5m",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["usage-days-build"],
+        ),
+        (
+            "usage-days-check",
+            "daily 03:20",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["usage-days-check"],
         ),
         (
             "brain-test-cleanup",
@@ -2536,6 +2604,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    import_sweep_sched = _knowledge_import_sweep_schedule()
+    if import_sweep_sched is not None:
+        jobs.append(
+            (
+                "knowledge-import-sweep",
+                import_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["knowledge-import-sweep"],
+            )
+        )
+
     event_sequence_sched = _artifact_event_sequence_schedule()
     if event_sequence_sched is not None:
         jobs.append(
@@ -2725,6 +2806,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
+    activity_prewarm_sched = _activity_prewarm_schedule()
+    if activity_prewarm_sched is not None:
+        jobs.append(
+            (
+                "activity-prewarm",
+                activity_prewarm_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["activity-prewarm"],
             )
         )
 

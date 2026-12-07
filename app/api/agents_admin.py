@@ -83,6 +83,7 @@ from app.chat.tool_runtime import (
 )
 from app.instance_config import get_instance_brand_short
 from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused
+from app.phase_clock import PhaseClock
 from app.resource_types import ResourceType
 from app.services.agent_activity import RunStates
 from app.services.agent_attention_notify import resolve_schedule_attention
@@ -1192,6 +1193,14 @@ def _load_agent(
     return row
 
 
+def agent_visible_to(agent_id: str, user: dict) -> bool:
+    try:
+        _load_agent(agent_id, user, None, require_owner=False)
+    except HTTPException:
+        return False
+    return True
+
+
 @router.post("", status_code=201)
 async def create_agent(
     payload: CreateAgentRequest,
@@ -1502,26 +1511,7 @@ def list_agents(
     }
 
 
-class _PhaseClock:
-    def __init__(self) -> None:
-        self.start = time.perf_counter()
-        self.last = self.start
-        self.marks: list[tuple[str, float]] = []
-
-    def lap(self, name: str) -> None:
-        now = time.perf_counter()
-        self.marks.append((name, now - self.last))
-        self.last = now
-
-    def span(self, name: str, since: float) -> None:
-        self.marks.append((name, time.perf_counter() - since))
-
-    def header(self) -> str:
-        marks = [*self.marks, ("handler_total", time.perf_counter() - self.start)]
-        return ", ".join(f"{name};dur={seconds * 1000:.1f}" for name, seconds in marks)
-
-
-_phase_clock: ContextVar[_PhaseClock | None] = ContextVar("agents_index_phase_clock", default=None)
+_phase_clock: ContextVar[PhaseClock | None] = ContextVar("agents_index_phase_clock", default=None)
 
 
 def _lap(name: str) -> None:
@@ -2004,7 +1994,7 @@ def agents_index(
     from app.services.agent_ingredients import knowledge_source_names_for
 
     is_admin = is_user_admin(user["id"])
-    clock = _PhaseClock() if is_admin else None
+    clock = PhaseClock() if is_admin else None
     token = _phase_clock.set(clock)
     try:
         rows_started = time.perf_counter()
@@ -2098,6 +2088,13 @@ def get_agent(
         admin_reach(user["id"], conn) and admin_reaches_item(row.get("owner_user_id"), user["id"], conn)
     ):
         out["scope"] = scope_rows
+        from app.artifacts import access as pub_access
+        from src.workflows import exposure
+
+        if use_pg() and pub_access.artifacts_enabled() and exposure.surfaces_on_for(user):
+            from src.workflows.agent_use import workflows_using_agent
+
+            out["workflows_using"] = workflows_using_agent(user, row["id"])
     return out
 
 
@@ -2127,6 +2124,10 @@ class ReachItem(BaseModel):
     acts_as_sentence: str | None = Field(
         default=None,
         description="Connections that run with the owner's login only: the sentence to show about it, whose account it uses, or that it fails on the owner's side.",
+    )
+    deleted: bool | None = Field(
+        default=None,
+        description="Connections only: an admin deleted the connection, so the agent cannot use it until it is removed from the agent.",
     )
 
 
