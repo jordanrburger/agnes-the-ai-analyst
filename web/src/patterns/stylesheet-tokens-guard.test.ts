@@ -33,7 +33,7 @@ const ROOTS = ['web/src', 'app/web/static/css']
 const TOKENS: Record<TokenRule, RegExp> = {
   'hover-background': /^--ds-state-(hover|hover-solid|pressed)$/,
   'disabled-opacity': /^--ds-disabled-opacity$/,
-  radius: /^--(ds-)?radius-[\w-]+$/,
+  radius: /^--ds-radius-[\w-]+$/,
   'focus-outline': /^--ds-focus-outline$/,
 }
 
@@ -167,7 +167,7 @@ const sheets = ROOTS.flatMap((root) => stylesheets(join(REPO, root))).map((full)
   css: readFileSync(full, 'utf8'),
 }))
 
-const exceptionKey = ({ rule, file, selector }: Pick<Offence, 'rule' | 'file' | 'selector'>) =>
+const exceptionKey = ({ rule, file, selector }: { rule: string; file: string; selector: string }) =>
   `${rule} ${file} ${selector}`
 
 const allOffences = tokenOffences(sheets)

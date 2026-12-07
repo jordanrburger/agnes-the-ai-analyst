@@ -32,6 +32,7 @@
       "app/web/static/css/admin_data_packages.css": 1,
       "app/web/static/css/admin_mcp_sources.css": 5,
       "app/web/static/css/admin_package_detail.css": 3,
+      "app/web/static/css/admin_store_lint.css": 2,
       "app/web/static/css/admin_store_submissions.css": 4,
       "app/web/static/css/agent_mark.css": 1,
       "app/web/static/css/chat_row_menu.css": 1,
@@ -44,6 +45,7 @@
       "app/web/static/css/knowledge_digests.css": 3,
       "app/web/static/css/look-next.css": 11,
       "app/web/static/css/motion.css": 3,
+      "app/web/static/css/paper-skin.css": 1,
       "app/web/static/css/rail.css": 34,
       "app/web/static/css/shell.css": 1,
       "app/web/static/css/stack_card.css": 5,
@@ -73,10 +75,11 @@
       "web/src/patterns/SpaceStack.css": 4,
       "web/src/patterns/TileFigure.css": 5,
       "web/src/patterns/WeekTimeline.css": 2,
+      "web/src/patterns/agents.css": 1,
       "web/src/patterns/askDock.css": 3,
       "web/src/patterns/aura/aura.css": 1,
       "web/src/patterns/knowledge.css": 2,
-      "web/src/patterns/patterns.css": 53
+      "web/src/patterns/patterns.css": 61
     },
     "focus-outline": {
       "app/web/static/css/components.css": 1,
