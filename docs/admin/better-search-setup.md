@@ -224,16 +224,17 @@ built-in backfill running:
    idempotency key, so the scheduler does not start another one. If it is already
    running it finishes its 60-second slice first; repeat the update until a queued
    row exists. Then read where it stopped: `select after_id from embedding_fill`.
-   A helper exits at once when that position is at or above the start of its
-   range, so every range must start above it; the part below was already done by
-   the job.
+   A helper exits at once when that position is above the start of its range,
+   so use the position itself as the first lower bound and leave out any range
+   that lies entirely below it; the part below was already done by the job.
 2. Start one helper per part of the id range with `docker exec` in an
    `extraction-worker` container. A helper is a plain process, not a job, so it
    takes no job slot. Chunk ids are `ck_` plus random
    hex, so equal parts are equal in work: for four helpers on an untouched fill use
    `ck_00 ck_40`, `ck_40 ck_80`, `ck_80 ck_c0` and `ck_c0 ck_g` (`ck_g` is above
-   every id). When the job had already moved, begin the first range at the next
-   two-digit prefix above its position (position `ck_0402...`: `ck_05 ck_40`). The
+   every id). When the job had already moved, begin the first range at its exact
+   position (`ck_0402000000000000 ck_40`); a helper scans strictly after its
+   start, so nothing is skipped or done twice. The
    model server decides how many run at once: four with a gateway limit of four
    parallel requests, never more than that limit.
 3. Watch the rate in each helper's output (counts only). Three helpers gave about
@@ -279,7 +280,7 @@ def say(message):
 
 def step(repo, key, after, high, state, max_batches):
     fill = embedding_serving_repo().find_fill(key)
-    if fill and fill["after_id"] and fill["after_id"] >= after:
+    if fill and fill["after_id"] and fill["after_id"] > after:
         raise SystemExit("stop: the main job caught up")
     rows, end = repo.scan_missing_embeddings(after_id=after, window=FILL_WINDOW, model=key)
     rows = [row for row in rows if row["id"] < high]
