@@ -99,6 +99,7 @@ def css_merges(since: date, until: date, ref: str) -> int:
             "log",
             ref,
             "--first-parent",
+            "--merges",
             f"--since={since.isoformat()}T00:00:00Z",
             f"--until={until.isoformat()}T00:00:00Z",
             "--format=%H",
