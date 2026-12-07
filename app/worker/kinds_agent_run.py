@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.chat import agent_job_turns, agent_jobs
+from app.chat.agent_outcome import SENDER_LIMIT_MESSAGES
 from app.worker.registry import ClaimContext, Deferred, HandedOff
 from src.repositories.agent_job_protocol_pg import DISPATCHING, NOT_STARTED, TERMINAL, TURN_ERROR, TURN_INTERRUPTED
 from src.repositories.agent_runs_pg import RunDispatchRefused
@@ -21,6 +22,7 @@ JOB_SESSION_TAMPERED = "job_session_tampered"
 _UNSENT_PROMPT_MESSAGES = {
     "message_too_long": "message exceeds the current character limit",
     "message_empty": "the prompt is empty",
+    **SENDER_LIMIT_MESSAGES,
 }
 
 
