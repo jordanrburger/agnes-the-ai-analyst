@@ -370,6 +370,8 @@ def _period_instant(value: Any) -> datetime | None:
             text += "-01-01"
         elif re.fullmatch(r"[0-9]{4}-[0-9]{2}", text):
             text += "-01"
+        elif re.fullmatch(r"[0-9]{4}(0[1-9]|1[0-2])", text):
+            text = f"{text[:4]}-{text[4:]}-01"
         try:
             moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:

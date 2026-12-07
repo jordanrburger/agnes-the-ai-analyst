@@ -137,7 +137,12 @@ class AppCandidate(BaseModel):
     label: str
     description: str
     unit: str | None = None
+    history: bool = False
     pinned: bool
+    last_value: ArtifactQueryResult | None = Field(
+        default=None,
+        description="For a number already on Home: its last stored result, never a fresh read of the app.",
+    )
 
 
 class TileCandidateList(BaseModel):
@@ -284,11 +289,15 @@ def _usage_value(user: Any, key: str) -> ArtifactQueryResult | None:
 
 
 def _app_value(user: Any, pin: Any, *, run: bool, force: bool = False) -> ArtifactQueryResult | None:
-    from app.services import home_app_numbers as apps
-
     row = next((p for p in _repo().list_for_user(human_id(user)) if p["id"] == pin.id), None)
     if row is None:
         return None
+    return _app_row_value(user, row, run=run, force=force)
+
+
+def _app_row_value(user: Any, row: dict, *, run: bool, force: bool = False) -> ArtifactQueryResult | None:
+    from app.services import home_app_numbers as apps
+
     try:
         resolved = apps.resolve(user, row["artifact_id"], row["query_name"], pin_id=row["id"])
     except apps.AppNumberUnavailable:
@@ -969,7 +978,7 @@ def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_s
 def _app_candidates(user: Any, pins: list[dict]) -> list[AppCandidate]:
     from app.services import home_app_numbers as apps
 
-    pinned = {(p["artifact_id"], p["query_name"]) for p in pins if p.get("kind") == "app"}
+    pinned = {(p["artifact_id"], p["query_name"]): p for p in pins if p.get("kind") == "app"}
     return [
         AppCandidate(
             app=c.app,
@@ -978,7 +987,13 @@ def _app_candidates(user: Any, pins: list[dict]) -> list[AppCandidate]:
             label=c.metric.label,
             description=c.metric.description,
             unit=c.metric.unit or None,
+            history=c.metric.shape == "series",
             pinned=(c.app, c.metric.name) in pinned,
+            last_value=(
+                _app_row_value(user, pinned[(c.app, c.metric.name)], run=False)
+                if (c.app, c.metric.name) in pinned
+                else None
+            ),
         )
         for c in apps.offered(user)
     ]
