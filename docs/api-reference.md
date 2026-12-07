@@ -1797,7 +1797,8 @@ holds it, and nothing is saved.
   `story_mode` in the body chooses how the story plays: `record` plays it with
   the model and keeps every model answer of its Brain steps as the set's
   recording, `live` plays it with the model without recording. Without it, a
-  run replays the recording when one matches the story (`mode: replay`,
+  run replays the recording when one matches the story and is less than 14
+  days old, the window personal-memory capture accepts (`mode: replay`,
   priced at 0) and plays live otherwise, also when sensitivity rating uses
   the HTTP provider or the decision model, which a recording does not cover.
   A replay calls no model. A call the recording has no answer for, or one that

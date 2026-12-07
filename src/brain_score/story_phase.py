@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
 from collections.abc import Callable
 from typing import Any
@@ -51,8 +51,15 @@ def _mode(set_id: str, digest: str, wanted: str | None) -> str:
     if wanted in (MODE_LIVE, MODE_RECORD):
         return wanted
     recording = brain_score_repo().story_recording(set_id)
-    matches = recording is not None and recording["digest"] == digest
+    matches = recording is not None and recording["digest"] == digest and recording_fresh(recording)
     return MODE_REPLAY if matches and _rating_taped() else MODE_LIVE
+
+
+def recording_fresh(recording: dict[str, Any]) -> bool:
+    from src.corporate_memory.personal_capture import PERSONAL_LOOKBACK_DAYS
+
+    recorded = recording.get("recorded_at")
+    return isinstance(recorded, datetime) and datetime.now(UTC) - recorded < timedelta(days=PERSONAL_LOOKBACK_DAYS)
 
 
 def story_snapshot(set_id: str, *, mode: str | None = None) -> dict[str, Any] | None:
@@ -336,7 +343,7 @@ def _tape(set_id: str, story: dict[str, Any]) -> Tape | None:
     if mode != MODE_REPLAY:
         return None
     recording = brain_score_repo().story_recording(set_id)
-    same = recording is not None and recording["digest"] == story["digest"]
+    same = recording is not None and recording["digest"] == story["digest"] and recording_fresh(recording)
     if not same or recording is None:
         return Player([])
     return Player(list(recording["calls"] or []), dict(recording.get("clocks") or {}))
