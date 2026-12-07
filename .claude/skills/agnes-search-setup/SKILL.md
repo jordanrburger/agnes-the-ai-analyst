@@ -108,7 +108,8 @@ person asks what leaves the instance.
    check` shows the chunks left. A change that keeps the vector length leaves old
    collection vectors in place and the count does not show it; see the page.
 9. **Watch.** With millions of chunks the single background job needs days and
-   holds a light-lane slot; park it and run parallel helpers as described in
+   holds a light-lane slot; on a Postgres instance with an embedding endpoint, park
+   it and run parallel helpers as described in
    [Filling a large backlog faster](../../../docs/admin/better-search-setup.md#filling-a-large-backlog-faster)
    (changing the instance's jobs and starting processes in its containers is the
    operator's step, with approval). Come back to `check --throughput` until the chunks to embed reach

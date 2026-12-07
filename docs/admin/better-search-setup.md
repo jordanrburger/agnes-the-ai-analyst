@@ -214,19 +214,26 @@ with millions of chunks that is about 20 to 30 chunks per second, so 10 million
 chunks take about four days, and while it runs it holds one of the two slots:
 background jobs such as sweeps and notifications wait 30 to 40 seconds instead of
 under one. A change in the job itself is the real fix; until then, run the walk in
-parallel helper processes and keep the job parked:
+parallel helper processes and keep the job parked. This applies to a Postgres
+instance with an embedding endpoint (the helper exits without one); leave the
+built-in backfill running:
 
 1. Right after the settings are applied and the key is stored, park the queued
    job: `update jobs set run_after = '<a date after the helpers finish>' where
    kind = 'corpus-chunks-embed' and status = 'queued'`. Its row keeps the
    idempotency key, so the scheduler does not start another one. If it is already
    running it finishes its 60-second slice first; repeat the update until a queued
-   row exists.
+   row exists. Then read where it stopped: `select after_id from embedding_fill`.
+   A helper exits at once when that position is at or above the start of its
+   range, so every range must start above it; the part below was already done by
+   the job.
 2. Start one helper per part of the id range with `docker exec` in an
    `extraction-worker` container. A helper is a plain process, not a job, so it
    takes no job slot. Chunk ids are `ck_` plus random
-   hex, so equal parts are equal in work: for four helpers use `ck_00 ck_40`,
-   `ck_40 ck_80`, `ck_80 ck_c0` and `ck_c0 ck_g` (`ck_g` is above every id). The
+   hex, so equal parts are equal in work: for four helpers on an untouched fill use
+   `ck_00 ck_40`, `ck_40 ck_80`, `ck_80 ck_c0` and `ck_c0 ck_g` (`ck_g` is above
+   every id). When the job had already moved, begin the first range at the next
+   two-digit prefix above its position (position `ck_0402...`: `ck_05 ck_40`). The
    model server decides how many run at once: four with a gateway limit of four
    parallel requests, never more than that limit.
 3. Watch the rate in each helper's output (counts only). Three helpers gave about
@@ -241,7 +248,9 @@ parallel helper processes and keep the job parked:
    and the search model switches by itself when a pass ends with at most 2000
    chunks found. Expect the walk itself to take hours on a large index.
 5. Stopping: `pkill -f embed-helper` inside each container (stopping the
-   `systemd-run` unit alone leaves the process running) and un-park the job. A
+   `systemd-run` unit alone leaves the process running). Un-park the job after a
+   stop for any reason but low disk space; the job has no free-space check of
+   its own, so after a low-space stop keep it parked until space is restored. A
    container restart or an upgrade stops the helpers; start them again, the walk
    skips what is embedded. Stop when `/data` free space falls below your floor;
    the script exits below 300 GiB.
