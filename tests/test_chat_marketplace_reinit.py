@@ -66,8 +66,7 @@ def test_marketplace_sha_debounced(tmp_path):
     )
     sentinel = mgr.user_workspace("u@x") / ".claude" / "init-complete"
     sentinel.parent.mkdir(parents=True)
-    sentinel.write_text("server_url: https://example\n")
-    mgr._brand_stamp_path("u@x").write_text(get_instance_brand_short())
+    sentinel.write_text(f"server_url: https://example\nbrand: {get_instance_brand_short()}\n")
 
     # First call → reads SHA.
     assert mgr.needs_reinit("u@x") is False

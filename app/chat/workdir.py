@@ -24,6 +24,7 @@ from src.initial_workspace import (
     copy_branded_file,
     initialize_default_workspace,
     initialize_workspace_from_template,
+    read_sentinel_brand,
     read_sentinel_server_url,
 )
 from src.memory_rules import AGENT_NOTES_FILENAME
@@ -627,7 +628,7 @@ class WorkdirManager:
         # a malformed env var should not cost a full template copy per session.
         if read_sentinel_server_url(self.user_workspace(user_email)) != self._server_url.strip():
             return True
-        if self._read_brand_stamp(user_email) != get_instance_brand_short():
+        if read_sentinel_brand(self.user_workspace(user_email)) != get_instance_brand_short():
             return True
         if self._template_override_active() or self._render_workspace_prompt is None:
             return False
@@ -638,15 +639,6 @@ class WorkdirManager:
         from app.chat.agent_profile import agent_roster_fingerprint
 
         return agent_roster_fingerprint(user_email)
-
-    def _brand_stamp_path(self, user_email: str) -> Path:
-        return self.user_workspace(user_email) / ".claude" / "brand"
-
-    def _read_brand_stamp(self, user_email: str) -> str | None:
-        try:
-            return self._brand_stamp_path(user_email).read_text(encoding="utf-8").strip()
-        except OSError:
-            return None
 
     def _roster_stamp_path(self, user_email: str) -> Path:
         return self.user_workspace(user_email) / ".claude" / "agent-roster"
@@ -823,7 +815,6 @@ class WorkdirManager:
         stamp = self._roster_stamp_path(user_email)
         stamp.parent.mkdir(parents=True, exist_ok=True)
         stamp.write_text(self._roster_fingerprint(user_email), encoding="utf-8")
-        self._brand_stamp_path(user_email).write_text(get_instance_brand_short(), encoding="utf-8")
         self._repo.upsert_workdir(
             user_email=user_email,
             marketplace_sha=self._current_marketplace_sha(),

@@ -1070,6 +1070,8 @@ def write_sentinel(
     override: bool,
 ) -> None:
     """Write ``.claude/init-complete`` marking the workspace as initialized."""
+    from app.instance_config import get_instance_brand_short
+
     sentinel = workspace / ".claude" / "init-complete"
     sentinel.parent.mkdir(parents=True, exist_ok=True)
     sentinel.write_text(
@@ -1078,7 +1080,8 @@ def write_sentinel(
         f"server_url: {server_url}\n"
         f"override: {'true' if override else 'false'}\n"
         f"template_source: {template_source or ''}\n"
-        f"template_sha: {template_sha or ''}\n",
+        f"template_sha: {template_sha or ''}\n"
+        f"brand: {get_instance_brand_short()}\n",
         encoding="utf-8",
     )
 
@@ -1119,6 +1122,14 @@ def read_sentinel_server_url(workspace: Path) -> str | None:
     carries no ``server_url`` line (sentinels written before the key existed).
     Same whitespace-tolerant line parsing as :func:`is_override_workspace`.
     """
+    return read_sentinel_value(workspace, "server_url")
+
+
+def read_sentinel_brand(workspace: Path) -> str | None:
+    return read_sentinel_value(workspace, "brand")
+
+
+def read_sentinel_value(workspace: Path, name: str) -> str | None:
     sentinel = workspace / ".claude" / "init-complete"
     if not sentinel.exists():
         return None
@@ -1131,7 +1142,7 @@ def read_sentinel_server_url(workspace: Path) -> str | None:
         if not stripped or stripped.startswith("#") or ":" not in stripped:
             continue
         key, _, value = stripped.partition(":")
-        if key.strip().lower() == "server_url":
+        if key.strip().lower() == name:
             return value.strip()
     return None
 
