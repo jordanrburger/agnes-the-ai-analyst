@@ -19,10 +19,11 @@ projections. Half the tests, ~2% of the wall-clock.
 * **The budget is a recorded-time threshold, not a wall-clock one.**
   ``.test_durations`` holds times measured on CI runners
   (``scripts/ci/queue_durations.py`` builds it from merge-queue runs), so its
-  absolute numbers drift with runner contention.
-  ``tests/test_test_lanes.py`` pins the lane's total recorded cost against a
-  budget, so a regeneration that shifts the scale fails loudly instead of
-  quietly turning the fast lane into the slow one.
+  absolute numbers drift with runner contention, and a test that shares cached
+  setup with a slower test of its file is recorded without that setup. The
+  lane's recorded total is therefore not its run time; since the impacted lane
+  became the local gate the fast lane is only the fallback behind
+  ``--broad-local``.
 
 ``--lane impacted`` answers the other half: of the tests that exist, which ones
 could *this diff* have broken? The selection lives in
@@ -82,7 +83,7 @@ argon2.PasswordHasher = _TestPasswordHasher
 # than the previous one and put that valley at 180-200 ms (it was 200-260 ms,
 # hence the old 250). A regeneration that moves the scale again moves this
 # number too; `tests/test_test_lanes.py` says when.
-DEFAULT_LANE_BUDGET_MS = 65.0
+DEFAULT_LANE_BUDGET_MS = 70.0
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
