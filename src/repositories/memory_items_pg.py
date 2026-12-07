@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
+from src.brain_testing.context import current_test_run
 from src.brain_testing.visibility import visible, visible_sql, with_run
 from src.corporate_memory.scope import ORGANISATIONAL_KINDS, MemoryReader, Scope
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
@@ -35,7 +36,7 @@ _DUE_FOR_RECHECK = sa.text(
     "SELECT i.id, i.current_revision AS revision, r.scope, i.recheck_requested_at IS NOT NULL AS requested "
     "FROM memory_items i JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision "
     f"AND {visible_sql('r')} "
-    f"WHERE {visible_sql('i')} AND i.mirrored_from IS NULL AND i.status = 'active' AND i.scope_kind IN ('all', 'group') "
+    f"WHERE {visible_sql('i', 'memory_items')} AND i.mirrored_from IS NULL AND i.status = 'active' AND i.scope_kind IN ('all', 'group') "
     "AND EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active' "
     "AND c.mirrored_from IS NULL) "
     "AND (i.recheck_requested_at IS NOT NULL OR (:interval > 0 AND "
@@ -53,10 +54,12 @@ _STALE_WHERE = (
     f"AND (p.status IN {_OPEN_PROPOSAL_STATUSES} OR p.created_at >= :cutoff))"
 )
 _STALE_CANDIDATES = sa.text(
-    f"SELECT i.id, i.current_revision AS revision FROM memory_items i WHERE {visible_sql('i')} AND {_STALE_WHERE} "
+    f"SELECT i.id, i.current_revision AS revision FROM memory_items i WHERE {visible_sql('i', 'memory_items')} AND {_STALE_WHERE} "
     "ORDER BY i.updated_at, i.id LIMIT :limit"
 )
-_STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {visible_sql('i')} AND {_STALE_WHERE}")
+_STILL_STALE = sa.text(
+    f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {visible_sql('i', 'memory_items')} AND {_STALE_WHERE}"
+)
 _WITHOUT_CHECKS_WHERE = (
     "i.mirrored_from IS NULL AND i.status = 'active' AND i.scope_kind IN ('all', 'group') "
     "AND NOT EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
@@ -66,11 +69,11 @@ _WITHOUT_CHECKS_WHERE = (
 _WITHOUT_CHECKS_ORDER = " ORDER BY i.updated_at, i.id LIMIT :limit"
 _WITHOUT_CHECKS = sa.text(
     "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
-    f"WHERE {visible_sql('i')} AND {_WITHOUT_CHECKS_WHERE}{_WITHOUT_CHECKS_ORDER}"
+    f"WHERE {visible_sql('i', 'memory_items')} AND {_WITHOUT_CHECKS_WHERE}{_WITHOUT_CHECKS_ORDER}"
 )
 _WITHOUT_CHECKS_AFTER = sa.text(
     "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
-    f"WHERE {visible_sql('i')} AND {_WITHOUT_CHECKS_WHERE} "
+    f"WHERE {visible_sql('i', 'memory_items')} AND {_WITHOUT_CHECKS_WHERE} "
     "AND (i.updated_at, i.id) > (CAST(:after_at AS timestamptz), :after_id)"
     f"{_WITHOUT_CHECKS_ORDER}"
 )
@@ -274,6 +277,66 @@ class MemoryItemsPgRepository:
                 )
             )
             return bool(result.rowcount)
+
+    def shadows_for_run(self, item_ids: Sequence[str], *, conn: Connection) -> dict[str, str]:
+        wanted = list(dict.fromkeys(item_id for item_id in item_ids if item_id))
+        run = current_test_run()
+        if run is None or not wanted:
+            return {item_id: item_id for item_id in wanted}
+        items = self._items
+        rows = conn.execute(
+            sa.select(items.c.id, items.c.test_run_id, items.c.shadow_of).where(
+                items.c.id.in_(wanted), sa.or_(items.c.test_run_id.is_(None), items.c.test_run_id == run)
+            )
+        ).all()
+        mapping = {row.id: row.id for row in rows}
+        real = sorted(row.id for row in rows if row.test_run_id is None)
+        if not real:
+            return {item_id: mapping.get(item_id, item_id) for item_id in wanted}
+        existing = conn.execute(
+            sa.select(items.c.shadow_of, items.c.id).where(items.c.shadow_of.in_(real), items.c.test_run_id == run)
+        ).all()
+        mapping.update({row.shadow_of: row.id for row in existing})
+        for item_id in real:
+            if mapping[item_id] == item_id:
+                mapping[item_id] = self._shadow(conn, item_id, run)
+        return {item_id: mapping.get(item_id, item_id) for item_id in wanted}
+
+    def _shadow(self, conn: Connection, item_id: str, run: str) -> str:
+        items, revisions, domains = self._items, self._revisions, self._domains
+        shadow = new_item_id()
+        real = sa.and_(items.c.id == item_id, items.c.test_run_id.is_(None), items.c.shadow_of.is_(None))
+        kept = [column for column in items.c if column.name not in ("id", "shadow_of", "test_run_id")]
+        conn.execute(
+            sa.insert(items).from_select(
+                ["id", "shadow_of", "test_run_id", *(column.name for column in kept)],
+                sa.select(sa.literal(shadow), items.c.id, sa.literal(run), *kept).where(real),
+            )
+        )
+        kept = [column for column in revisions.c if column.name not in ("id", "item_id", "test_run_id")]
+        conn.execute(
+            sa.insert(revisions).from_select(
+                ["id", "item_id", "test_run_id", *(column.name for column in kept)],
+                sa.select(sa.literal(_revision_id()), sa.literal(shadow), sa.literal(run), *kept)
+                .select_from(
+                    revisions.join(
+                        items,
+                        sa.and_(items.c.id == revisions.c.item_id, revisions.c.revision == items.c.current_revision),
+                    )
+                )
+                .where(real, revisions.c.test_run_id.is_(None)),
+            )
+        )
+        kept = [column for column in domains.c if column.name not in ("item_id", "test_run_id")]
+        conn.execute(
+            sa.insert(domains).from_select(
+                ["item_id", "test_run_id", *(column.name for column in kept)],
+                sa.select(sa.literal(shadow), sa.literal(run), *kept).where(
+                    domains.c.item_id == item_id, domains.c.test_run_id.is_(None)
+                ),
+            )
+        )
+        return shadow
 
     def lock_items(self, item_ids: Sequence[str], *, conn: Connection) -> dict[str, str]:
         wanted = sorted(set(item_ids))
