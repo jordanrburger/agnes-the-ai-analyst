@@ -82,7 +82,7 @@ argon2.PasswordHasher = _TestPasswordHasher
 # than the previous one and put that valley at 180-200 ms (it was 200-260 ms,
 # hence the old 250). A regeneration that moves the scale again moves this
 # number too; `tests/test_test_lanes.py` says when.
-DEFAULT_LANE_BUDGET_MS = 70.0
+DEFAULT_LANE_BUDGET_MS = 65.0
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
