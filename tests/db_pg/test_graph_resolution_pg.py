@@ -739,7 +739,7 @@ def test_reconcile_keeps_related_rotations_apart_and_joins_a_code_to_its_own_pro
     text = "Alpine Lake Tent replaces Lake Tent Alpine. Lake Tent Alpine has SKU LTA-100. LTA-100 ships."
     doc = _doc("d1", text)
     with (
-        _switches("graph_auto_reconcile", "graph_word_order_key"),
+        _switches("graph_write_time_resolution", "graph_auto_reconcile", "graph_word_order_key"),
         patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
     ):
         report = graph.ingest_batch(

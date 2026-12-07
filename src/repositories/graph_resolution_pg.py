@@ -572,6 +572,7 @@ class ResolutionBatch:
     attached_aliases: list[tuple[str, str, str]] = field(default_factory=list)
     attached: Counter = field(default_factory=Counter)
     refused: Counter = field(default_factory=Counter)
+    related: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
 
     def keys_for(self, type_: str, natural_key: str, attrs: dict[str, Any] | None) -> list[MatchKey]:
         return match_keys(natural_key, type_, attrs, self.identity.get(type_), word_order=self.word_order)
@@ -585,6 +586,15 @@ class ResolutionBatch:
         incoming: Iterable[tuple[str, str]] = (),
     ) -> None:
         self.pending.append((type_, natural_key, self.keys_for(type_, natural_key, attrs), [f for _, f in incoming]))
+
+    def _held_by_related(self, conn: Connection, natural_key: str, fact_id: str) -> bool:
+        related = self.related.get(natural_key)
+        return bool(related) and bool(
+            conn.execute(
+                sa.text("SELECT 1 FROM node_aliases WHERE fact_id = :fid AND natural_key = ANY(:nks) LIMIT 1"),
+                {"fid": fact_id, "nks": sorted(related)},
+            ).first()
+        )
 
     def resolve(
         self,
@@ -607,6 +617,8 @@ class ResolutionBatch:
                 identity=self.identity.get(type_),
                 attrs=attrs,
             )
+            if found.fact_id and self._held_by_related(conn, natural_key, found.fact_id):
+                found = Resolution(refused="related")
         self.pending.append((type_, natural_key, keys, [f for _, f in incoming]))
         if found.fact_id is not None:
             self.attached[found.rule or "unknown"] += 1
@@ -660,11 +672,17 @@ def accept(batch: ResolutionBatch | None, type_: str, natural_key: str, file_id:
         batch.accept(type_, natural_key, file_id)
 
 
-def batch_for_ingest() -> ResolutionBatch | None:
+def batch_for_ingest(edges: Iterable[Mapping[str, Any]] = ()) -> ResolutionBatch | None:
     attach = write_time_enabled()
     if not attach and not reconcile_enabled():
         return None
-    return ResolutionBatch(identity=identity_config(), attach=attach, word_order=word_order_enabled())
+    batch = ResolutionBatch(identity=identity_config(), attach=attach, word_order=word_order_enabled())
+    for edge in edges:
+        src, dst = edge.get("src"), edge.get("dst")
+        if src and dst and src != dst:
+            batch.related[src].add(dst)
+            batch.related[dst].add(src)
+    return batch
 
 
 def attach_alias(conn: Connection, found: Resolution, type_: str, natural_key: str) -> dict[str, Any]:

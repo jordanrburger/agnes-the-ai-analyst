@@ -10476,7 +10476,7 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 `graph_edges`, plus `include_claims` on `graph_search`/`graph_neighbors` and
 `limit` on `graph_claims`.
 
-**Dependents the graph does not record** (`graph_record_unknown_sources`, off
+**Dependents the graph does not record** (`graph_record_unknown_sources`, on
 by default) — when a `neighbors` or `edges` answer holds a table or a metric
 node, it also carries `"not_tracked": [{kind, label, dependents: "unknown",
 reason}]`, one entry per kind of dependent the Record Route does not record
@@ -10486,7 +10486,7 @@ neighbors|edges` (one line per kind after the table) and the MCP `graph_neighbor
 and `graph_edges` tools all carry it. A kind leaves the list the day the Record
 Route covers it.
 
-**Exact answers** (`graph_exact_answers`, off by default) — `POST /api/graph/aggregate`
+**Exact answers** (`graph_exact_answers`, on by default) — `POST /api/graph/aggregate`
 `{metric: "count"|"sum"|"avg"|"median"|"min"|"max", type? | edge_type?, src_type?,
 dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided_by?,
 period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte"|"before"|"after"|"contains",
