@@ -1,6 +1,6 @@
 import type { Collection, CollectionFiles, Draft, Impact, OntologyClient } from './api'
 import type { StepId } from './model'
-import type { Adopt, Write } from './useDraftWriter'
+import type { Adopt, Serialize, Write } from './useDraftWriter'
 
 export interface ImpactState {
   data: Impact | undefined
@@ -16,5 +16,6 @@ export interface StepDeps {
   impact: ImpactState
   write: Write
   adopt: Adopt
+  serialize: Serialize
   goTo: (step: StepId) => void
 }

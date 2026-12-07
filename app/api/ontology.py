@@ -58,6 +58,7 @@ from src.ontology_proposal import (
     SAMPLE_DEFAULT,
     SAMPLE_MAX,
     SYSTEM_PROMPT,
+    addable_suggestions,
     build_prompt,
     call_model,
     fence,
@@ -281,13 +282,7 @@ def _without_hidden_example(spec: Any, scope: ReadScope, reserved: frozenset[str
 
 
 def _addable_suggestions(row: Dict[str, Any]) -> List[Dict[str, Any]]:
-    pending = (row.get("auto") or {}).get("suggestions") or []
-    known = set(row.get("node_types") or {}) | {item["name"] for item in pending if item.get("kind") == "entity"}
-    return [
-        item
-        for item in pending
-        if item.get("kind") != "relationship" or {item["spec"].get("src"), item["spec"].get("dst")} <= known
-    ]
+    return addable_suggestions(row.get("node_types") or {}, (row.get("auto") or {}).get("suggestions") or [])
 
 
 def _visible_draft(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:

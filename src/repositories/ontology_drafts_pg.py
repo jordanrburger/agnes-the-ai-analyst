@@ -284,8 +284,8 @@ class OntologyDraftsPgRepository:
         new_names = {old: new for new, old in renames.items()}
 
         def rename(row: dict) -> dict:
-            pending = row["auto"].get("suggestions") or []
-            for item in pending:
+            held = [*(row["auto"].get("suggestions") or []), *(row["auto"].get("dismissed_items") or [])]
+            for item in held:
                 for end in ("src", "dst"):
                     if item["spec"].get(end) in new_names:
                         item["spec"][end] = new_names[item["spec"][end]]
@@ -329,6 +329,11 @@ class OntologyDraftsPgRepository:
             else:
                 if found["name"] in (nodes if found["kind"] == "entity" else edges):
                     raise DraftTypeConflict("A type with this name is already in the draft.")
+                if any(
+                    item["name"] == found["name"] and item["kind"] == found["kind"]
+                    for item in auto.get("suggestions") or []
+                ):
+                    raise DraftTypeConflict("A suggestion with this name is already listed.")
                 names = list(auto.get("dismissed") or [])
                 if found["name"] in names:
                     names.remove(found["name"])

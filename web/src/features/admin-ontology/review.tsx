@@ -589,7 +589,9 @@ function SuggestionCards({ deps, shown }: { deps: StepDeps; shown: Suggestion[] 
   const [busy, setBusy] = useState<string | null>(null)
   const restore = async (suggestion: Suggestion) => {
     try {
-      await deps.adopt(await deps.client.restoreSuggestion(deps.draft.id, suggestion.id))
+      await deps.serialize(async () =>
+        deps.adopt(await deps.client.restoreSuggestion(deps.draft.id, suggestion.id)),
+      )
       toast(`Restored ${suggestion.name}`, 'success')
     } catch (failure) {
       toast(humanError(failure), 'error')
@@ -599,7 +601,7 @@ function SuggestionCards({ deps, shown }: { deps: StepDeps; shown: Suggestion[] 
     setBusy(suggestion.id)
     const send = accept ? deps.client.acceptSuggestion : deps.client.dismissSuggestion
     try {
-      await deps.adopt(await send(deps.draft.id, suggestion.id))
+      await deps.serialize(async () => deps.adopt(await send(deps.draft.id, suggestion.id)))
       toast(
         accept ? `Added ${suggestion.name}` : `Dismissed ${suggestion.name}`,
         'success',

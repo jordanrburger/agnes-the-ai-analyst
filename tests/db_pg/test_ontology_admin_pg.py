@@ -594,6 +594,19 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     assert {item["name"] for item in restored.json()["suggestions"]} == {"vendor", "sells_to"}
     assert client.post(f"{base}/{ids['vendor']}/restore", headers=headers).status_code == 409
     assert client.post(f"{base}/{ids['vendor']}/dismiss", headers=headers).json()["suggestions"] == []
+    ontology_drafts_repo().edit_auto(
+        draft["id"],
+        lambda row: {
+            **row["auto"],
+            "dismissed_items": [
+                {"id": "x1", "kind": "relationship", "name": "uses", "spec": {"src": "team", "dst": "app"}}
+            ],
+        },
+    )
+    ontology_drafts_repo().rename_suggested_ends(draft["id"], {"crew": "team"})
+    renamed_item = ontology_drafts_repo().get(draft["id"])["auto"]["dismissed_items"][0]
+    assert renamed_item["spec"]["src"] == "crew"
+    ontology_drafts_repo().edit_auto(draft["id"], lambda row: {**row["auto"], "dismissed_items": []})
 
     _add_document(corpus_id, "invoice.md", "An invoice.")
     assert tick("vendor", relationships=[("sells_to", "vendor", "team")]) == {"suggested": 0}
