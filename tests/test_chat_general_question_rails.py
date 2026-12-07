@@ -32,6 +32,7 @@ what this file pins is the CONTRACT reaching every carrier:
 """
 
 from __future__ import annotations
+from app.instance_config import with_brand
 
 import re
 
@@ -60,7 +61,7 @@ def _general_carriers() -> dict[str, str]:
         "bundled CLAUDE.md": _section(_read(WORKSPACE_CLAUDE_MD), GENERAL_HEADING),
         "server default (sandbox)": _section(_rendered_server_default_claude_md(is_sandbox=True), GENERAL_HEADING),
         "server default (laptop)": _section(_rendered_server_default_claude_md(is_sandbox=False), GENERAL_HEADING),
-        "persona rail": _section(agent_profile.GENERAL_QUESTION_RAILS, GENERAL_HEADING),
+        "persona rail": _section(with_brand(agent_profile.GENERAL_QUESTION_RAILS), GENERAL_HEADING),
     }
 
 
@@ -174,7 +175,7 @@ def test_the_laptop_render_tells_the_agent_to_act_on_its_surface():
 
 
 def test_the_persona_rail_names_the_picture_channel_too():
-    rail = _collapse_ws(agent_profile.GENERAL_QUESTION_RAILS)
+    rail = _collapse_ws(with_brand(agent_profile.GENERAL_QUESTION_RAILS))
     assert "inline `<svg>`" in rail
     assert 'viewBox="0 0 960 540" width="960" height="540"' in rail
     assert "neither is an illustration" in rail
@@ -203,15 +204,19 @@ def test_the_persona_rail_is_appended_to_every_persona(monkeypatch):
     and before the file rails (which it does not change)."""
     monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
     md = agent_profile.build_profile(_agent_row(system_prompt="You write poems."), surface=Surface.WEB).claude_md
-    assert agent_profile.GENERAL_QUESTION_RAILS in md
-    assert md.index(agent_profile.DOCUMENT_SEARCH_RAILS) < md.index(agent_profile.GENERAL_QUESTION_RAILS)
-    assert md.index(agent_profile.GENERAL_QUESTION_RAILS) < md.index(agent_profile.FILE_DELIVERY_RAILS)
+    assert with_brand(agent_profile.GENERAL_QUESTION_RAILS) in md
+    assert md.index(with_brand(agent_profile.DOCUMENT_SEARCH_RAILS)) < md.index(
+        with_brand(agent_profile.GENERAL_QUESTION_RAILS)
+    )
+    assert md.index(with_brand(agent_profile.GENERAL_QUESTION_RAILS)) < md.index(
+        with_brand(agent_profile.FILE_DELIVERY_RAILS)
+    )
 
 
 def test_the_persona_rail_says_it_holds_regardless_of_the_persona():
     """Every appended rail opens with the same sentence, so an author reading
     their persona's rendered prompt knows which parts they cannot remove."""
-    assert "holds regardless of the persona" in _collapse_ws(agent_profile.GENERAL_QUESTION_RAILS)
+    assert "holds regardless of the persona" in _collapse_ws(with_brand(agent_profile.GENERAL_QUESTION_RAILS))
 
 
 def test_a_persona_is_told_to_file_and_tell_only_on_postgres(monkeypatch):
@@ -222,4 +227,6 @@ def test_a_persona_is_told_to_file_and_tell_only_on_postgres(monkeypatch):
     monkeypatch.setattr(repositories, "use_pg", lambda: False)
     assert "report_cant_answer" not in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
     monkeypatch.setattr(repositories, "use_pg", lambda: True)
-    assert agent_profile.CANT_ANSWER_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
+    assert (
+        with_brand(agent_profile.CANT_ANSWER_RAILS) in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
+    )

@@ -1410,6 +1410,27 @@ def _brand_frontmatter(text: str, brand: str) -> str:
     return f"---\n{lines}---\n{_fill_brand(text[header.end() :], brand)}"
 
 
+def _with_brand_frontmatter_line(line: str) -> str:
+    from app.instance_config import BRAND_PLACEHOLDER, with_brand
+
+    field = FRONTMATTER_FIELD.match(line)
+    if field is None or BRAND_PLACEHOLDER not in line:
+        return with_brand(line)
+    value = with_brand(field["value"])
+    shown = value if _reads_back_as(value) else json.dumps(value, ensure_ascii=False)
+    return f"{field['key']}: {shown}"
+
+
+def with_brand_skill(text: str) -> str:
+    from app.instance_config import with_brand
+
+    header = FRONTMATTER.match(text)
+    if header is None:
+        return with_brand(text)
+    lines = "\n".join(_with_brand_frontmatter_line(line) for line in header[1].split("\n"))
+    return f"---\n{lines}---\n{with_brand(text[header.end() :])}"
+
+
 def brand_template_text(text: str, brand: str) -> str:
     return _brand_frontmatter(HOOK_BRAND_LINE.sub(lambda _m: f"BRAND = {json.dumps(brand)}", text), brand)
 
