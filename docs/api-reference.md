@@ -4725,6 +4725,7 @@ materializes it — conversation and import never apply on their own.
 - /api/admin/ontology/drafts/{draft_id}/save
 - /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept
 - /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss
+- /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/restore
 - /api/admin/ontology/dry-run
 
 `POST/GET /drafts` create and list drafts; `GET/PUT/DELETE /drafts/{id}` read,
@@ -4744,8 +4745,10 @@ With `features.ontology_auto_proposal` on, the hourly `ontology-auto-proposal`
 job fills an empty draft, or adds `suggestions` (`id`, `kind`, `name`, `spec`)
 to a draft that has types. `POST …/suggestions/{suggestion_id}/accept` adds that
 type to the draft and answers `409` when a type with its name exists or a
-relationship's entity types are missing; `POST …/dismiss` drops it, and its name
-is not suggested again. `POST …/propose` and `POST /dry-run` answer
+relationship's entity types are missing; `POST …/dismiss` takes it off the list, and its name
+is not suggested again; `POST …/restore` puts a dismissed suggestion back (`409` when it was already
+restored or a type with its name exists). A relationship suggestion is listed only while both of its
+entity types are in the draft or are pending entity suggestions. `POST …/propose` and `POST /dry-run` answer
 `429 spend_cap_reached` once the daily extraction spend cap is reached.
 
 ### `/api/admin/contributed-skills` — Contributed skill management

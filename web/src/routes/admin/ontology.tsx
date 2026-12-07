@@ -77,7 +77,7 @@ function AdminOntologyRoute() {
     retry: retryUnlessUnavailable,
     enabled: graphEnabled,
   })
-  const { write, adopt } = useDraftWriter(client, QUERY_KEY)
+  const { write, adopt, serialize } = useDraftWriter(client, QUERY_KEY)
   const [published, setPublished] = useState<string | null>(null)
   const [nameEdit, setNameEdit] = useState<string | null>(null)
   const [sampleDirty, setSampleDirty] = useState(false)
@@ -155,6 +155,7 @@ function AdminOntologyRoute() {
       },
       write,
       adopt,
+      serialize,
       goTo,
     }
     const current = {

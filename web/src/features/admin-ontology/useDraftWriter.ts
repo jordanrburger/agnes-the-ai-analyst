@@ -7,6 +7,7 @@ import type { Draft, DraftUpdate, OntologyClient, OntologyData } from './api'
 
 export type Write = (change: (draft: Draft) => DraftUpdate) => Promise<Draft>
 export type Adopt = (draft: Draft) => Promise<void>
+export type Serialize = <T>(task: () => Promise<T>) => Promise<T>
 
 export function useDraftWriter(client: OntologyClient, queryKey: QueryKey) {
   const queryClient = useQueryClient()
@@ -20,9 +21,15 @@ export function useDraftWriter(client: OntologyClient, queryKey: QueryKey) {
     [queryClient, queryKey],
   )
 
+  const serialize: Serialize = useCallback((task) => {
+    const run = queue.current.then(task)
+    queue.current = run.catch(() => undefined)
+    return run
+  }, [])
+
   const write: Write = useCallback(
-    (change) => {
-      const run = queue.current.then(async () => {
+    (change) =>
+      serialize(async () => {
         const data = queryClient.getQueryData<OntologyData>(queryKey)
         if (!data) throw new Error('The draft is not loaded.')
         const update = change(data.draft)
@@ -39,14 +46,11 @@ export function useDraftWriter(client: OntologyClient, queryKey: QueryKey) {
           }
           throw error
         }
-      })
-      queue.current = run.catch(() => undefined)
-      return run
-    },
-    [adopt, client, queryClient, queryKey],
+      }),
+    [adopt, client, queryClient, queryKey, serialize],
   )
 
-  return { write, adopt }
+  return { write, adopt, serialize }
 }
 
 export async function reported(action: Promise<unknown>): Promise<boolean> {

@@ -172,6 +172,12 @@ export function ontologyApi(api: ApiClient) {
           params: { path: { draft_id: draftId, suggestion_id: suggestionId } },
         }),
       ),
+    restoreSuggestion: (draftId: string, suggestionId: string) =>
+      unwrap(
+        api.POST('/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/restore', {
+          params: { path: { draft_id: draftId, suggestion_id: suggestionId } },
+        }),
+      ),
     save: (draftId: string) =>
       unwrap(api.POST('/api/admin/ontology/drafts/{draft_id}/save', draftPath(draftId))),
     dryRun: (draft: Draft, entry: SampleEntry) =>

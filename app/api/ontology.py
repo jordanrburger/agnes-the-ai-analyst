@@ -58,6 +58,7 @@ from src.ontology_proposal import (
     SAMPLE_DEFAULT,
     SAMPLE_MAX,
     SYSTEM_PROMPT,
+    addable_suggestions,
     build_prompt,
     call_model,
     fence,
@@ -280,6 +281,10 @@ def _without_hidden_example(spec: Any, scope: ReadScope, reserved: frozenset[str
     return spec
 
 
+def _addable_suggestions(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return addable_suggestions(row.get("node_types") or {}, (row.get("auto") or {}).get("suggestions") or [])
+
+
 def _visible_draft(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
     visible = dict(row)
     reserved = reserved_collection_ids()
@@ -295,8 +300,7 @@ def _visible_draft(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
         entry for entry in row.get("document_sample") or [] if _file_readable(entry, scope, reserved)
     ]
     visible["suggestions"] = [
-        {**item, "spec": _without_hidden_example(item["spec"], scope, reserved)}
-        for item in (row.get("auto") or {}).get("suggestions") or []
+        {**item, "spec": _without_hidden_example(item["spec"], scope, reserved)} for item in _addable_suggestions(row)
     ]
     visible["example_links"] = _example_links(visible)
     return visible
@@ -520,11 +524,13 @@ def update_draft(
     return _visible_draft(row, scope)
 
 
-def _resolve_suggestion(draft_id: str, suggestion_id: str, accept: bool, scope: ReadScope) -> Dict[str, Any]:
+def _resolve_suggestion(
+    draft_id: str, suggestion_id: str, action: Literal["accept", "dismiss", "restore"], scope: ReadScope
+) -> Dict[str, Any]:
     from src.repositories.ontology_drafts_pg import DraftTypeConflict
 
     try:
-        row = ontology_drafts_repo().resolve_suggestion(draft_id, suggestion_id, accept)
+        row = ontology_drafts_repo().resolve_suggestion(draft_id, suggestion_id, action)
     except DraftTypeConflict as exc:
         raise HTTPException(status_code=409, detail={"error": "suggestion_conflict", "message": exc.args[0]}) from exc
     if row is None:
@@ -541,7 +547,7 @@ def accept_suggestion(
 ):
     """Add one suggested type to the draft's types. Nothing is published, and a
     type already in the draft is never overwritten."""
-    return _resolve_suggestion(draft_id, suggestion_id, True, scope)
+    return _resolve_suggestion(draft_id, suggestion_id, "accept", scope)
 
 
 @router.post("/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss", response_model=OntologyDraftOut)
@@ -551,8 +557,20 @@ def dismiss_suggestion(
     user: dict = Depends(require_admin),
     scope: ReadScope = Depends(get_read_scope),
 ):
-    """Remove one suggestion and remember its name, so it is not suggested again."""
-    return _resolve_suggestion(draft_id, suggestion_id, False, scope)
+    """Take one suggestion off the list and remember its name, so it is not suggested again.
+    The suggestion is kept, so ``restore`` can bring it back."""
+    return _resolve_suggestion(draft_id, suggestion_id, "dismiss", scope)
+
+
+@router.post("/drafts/{draft_id}/suggestions/{suggestion_id}/restore", response_model=OntologyDraftOut)
+def restore_suggestion(
+    draft_id: str,
+    suggestion_id: str,
+    user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
+):
+    """Put a dismissed suggestion back on the list and let it be suggested again."""
+    return _resolve_suggestion(draft_id, suggestion_id, "restore", scope)
 
 
 @router.delete("/drafts/{draft_id}", status_code=204)

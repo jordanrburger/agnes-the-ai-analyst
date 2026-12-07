@@ -35,8 +35,11 @@ newly imported documents and calls the model at most once a day.
   check, not every one of them.
 - With a draft that has types it only **suggests** missing ones. They wait in
   **Suggested** on the Review step. **Add** puts a type into
-  the draft as done, where you can still rename or edit it. **Dismiss** removes it, and its
-  name is not suggested again. Your own edits are never overwritten.
+  the draft as done, where you can still rename or edit it. **Dismiss** takes it off the list, and its
+  name is not suggested again; **Undo** in the message that follows puts it back. A suggested
+  relationship is listed only while both entity types it connects are in the draft or are
+  suggested too, so dismissing or dropping an entity type hides its relationships until you
+  bring the entity back. Your own edits are never overwritten.
 - It reads only collections shared with everyone in the workspace, because
   every admin sees the types it writes. Private and group-only collections,
   managed document sources and, where SharePoint permissions are enforced per

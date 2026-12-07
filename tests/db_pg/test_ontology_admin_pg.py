@@ -537,6 +537,21 @@ def _add_document(corpus_id, name, text):
     corpus_chunks_repo().add_many([{"corpus_id": corpus_id, "file_id": file_id, "ordinal": 0, "text": text}])
 
 
+def test_a_relationship_suggestion_is_listed_only_while_both_ends_can_be_added():
+    from app.api.ontology import _addable_suggestions
+
+    link = {"id": "r", "kind": "relationship", "name": "owned_by", "spec": {"src": "service", "dst": "team"}}
+    team = {"id": "t", "kind": "entity", "name": "team", "spec": {}}
+    row = {"node_types": {"service": {}}, "auto": {"suggestions": [link, team]}}
+    assert _addable_suggestions(row) == [link, team]
+    row["auto"]["suggestions"] = [link]
+    assert _addable_suggestions(row) == []
+    row["node_types"]["team"] = {}
+    assert _addable_suggestions(row) == [link]
+    row["node_types"] = {}
+    assert _addable_suggestions(row) == []
+
+
 def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, pg_engine_at_head):
     import app.instance_config as ic
     import src.ontology_auto as ontology_auto
@@ -597,6 +612,23 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     assert set(after["node_types"]) == {"app", "team"} and set(after["edge_types"]) == {"owned_by"}
     assert after["node_types"]["team"]["builder_accepted"] is True
     assert after["suggestions"] == []
+    restored = client.post(f"{base}/{ids['vendor']}/restore", headers=headers)
+    assert {item["name"] for item in restored.json()["suggestions"]} == {"vendor", "sells_to"}
+    assert client.post(f"{base}/{ids['vendor']}/restore", headers=headers).status_code == 409
+    assert client.post(f"{base}/{ids['vendor']}/dismiss", headers=headers).json()["suggestions"] == []
+    ontology_drafts_repo().edit_auto(
+        draft["id"],
+        lambda row: {
+            **row["auto"],
+            "dismissed_items": [
+                {"id": "x1", "kind": "relationship", "name": "uses", "spec": {"src": "team", "dst": "app"}}
+            ],
+        },
+    )
+    ontology_drafts_repo().rename_suggested_ends(draft["id"], {"crew": "team"})
+    renamed_item = ontology_drafts_repo().get(draft["id"])["auto"]["dismissed_items"][0]
+    assert renamed_item["spec"]["src"] == "crew"
+    ontology_drafts_repo().edit_auto(draft["id"], lambda row: {**row["auto"], "dismissed_items": []})
 
     _add_document(corpus_id, "invoice.md", "An invoice.")
     assert tick("vendor", relationships=[("sells_to", "vendor", "team")]) == {"suggested": 0}
