@@ -122,21 +122,21 @@ class DataAppOwnershipOffersPgRepository:
             is not None
         )
 
-    def settle_claim(self, offer_id: str) -> bool:
+    def settle_claim(self, offer_id: str, claim: str) -> bool:
         with self.engine.begin() as conn:
             return (
                 conn.execute(
                     sa.text(
                         "UPDATE data_app_ownership_offers SET close_reason = NULL "
-                        "WHERE id = :id AND status = 'accepted' AND close_reason = 'in_progress' RETURNING 1"
+                        "WHERE id = :id AND status = 'accepted' AND close_reason = :claim RETURNING 1"
                     ),
-                    {"id": offer_id},
+                    {"id": offer_id, "claim": claim},
                 ).first()
                 is not None
             )
 
-    def reopen_or_close(self, offer_id: str, decided_by: str) -> bool:
-        params = {"id": offer_id, "by": decided_by}
+    def reopen_or_close(self, offer_id: str, decided_by: str, claim: str) -> bool:
+        params = {"id": offer_id, "by": decided_by, "claim": claim}
         try:
             with self.engine.begin() as conn:
                 return (
@@ -144,7 +144,7 @@ class DataAppOwnershipOffersPgRepository:
                         sa.text(
                             "UPDATE data_app_ownership_offers SET status = 'pending', decided_at = NULL, "
                             "decided_by = NULL, close_reason = NULL "
-                            "WHERE id = :id AND status = 'accepted' AND decided_by = :by AND close_reason = 'in_progress' "
+                            "WHERE id = :id AND status = 'accepted' AND decided_by = :by AND close_reason = :claim "
                             "RETURNING 1"
                         ),
                         params,

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -14,6 +15,8 @@ logger = logging.getLogger(__name__)
 
 MESSAGE_MAX = 1000
 OWNER_DAILY_QUOTA = 50
+CLAIM_PREFIX = "in_progress:"
+CLAIM_STALE_AFTER = timedelta(minutes=10)
 LIST_LIMIT_MAX = 50
 
 OUTCOME_ACCEPTED = "Accepted"
@@ -194,8 +197,18 @@ def offer(
     return created
 
 
+def _stale_claim(found: dict) -> bool:
+    reason = str(found.get("close_reason") or "")
+    decided = found.get("decided_at")
+    if found["status"] != "accepted" or not reason.startswith(CLAIM_PREFIX) or decided is None:
+        return False
+    if decided.tzinfo is None:
+        decided = decided.replace(tzinfo=UTC)
+    return datetime.now(UTC) - decided > CLAIM_STALE_AFTER
+
+
 def _heal_interrupted(found: dict) -> dict:
-    if found["status"] != "accepted" or found.get("close_reason") != "in_progress":
+    if not _stale_claim(found):
         return found
     app = _apps().get(found["app_id"])
     if app is None:
@@ -210,13 +223,13 @@ def _heal_interrupted(found: dict) -> dict:
     try:
         offer = _offers().get(found["id"])
         app = _apps().get(found["app_id"])
-        if offer is not None and app is not None and offer["status"] == "accepted":
-            if offer.get("close_reason") == "in_progress":
-                owner = str(app["owner_user_id"])
-                if owner == str(offer["from_user_id"]):
-                    _offers().reopen_or_close(found["id"], str(offer.get("decided_by") or ""))
-                elif owner == str(offer["to_user_id"]):
-                    _offers().settle_claim(found["id"])
+        if offer is not None and app is not None and _stale_claim(offer):
+            claim = str(offer["close_reason"])
+            owner = str(app["owner_user_id"])
+            if owner == str(offer["from_user_id"]):
+                _offers().reopen_or_close(found["id"], str(offer.get("decided_by") or ""), claim)
+            elif owner == str(offer["to_user_id"]):
+                _offers().settle_claim(found["id"], claim)
     finally:
         release_op_lease(slug, holder)
     return _offers().get(found["id"]) or found
@@ -379,6 +392,7 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
     can_deploy = bool(can_access(actor_id, "data_app_authoring", "data_app_authoring"))
     offers = _offers()
     claimed = False
+    claim_reason = f"{CLAIM_PREFIX}{secrets.token_hex(8)}"
 
     def claim(fresh: dict) -> None:
         nonlocal claimed
@@ -395,7 +409,7 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
                 hint="accept again with confirm_owner_data_access=true",
             )
         with offers.engine.begin() as conn:
-            if not offers.transition(conn, offer_id, to="accepted", decided_by=actor_id, close_reason="in_progress"):
+            if not offers.transition(conn, offer_id, to="accepted", decided_by=actor_id, close_reason=claim_reason):
                 raise HTTPException(status_code=409, detail="transfer_closed")
         claimed = True
 
@@ -413,7 +427,7 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
         if claimed:
             moved = _apps().get(found["app_id"])
             if moved is None or str(moved["owner_user_id"]) != actor_id:
-                offers.reopen_or_close(offer_id, actor_id)
+                offers.reopen_or_close(offer_id, actor_id, claim_reason)
         else:
             current = offers.get(offer_id)
             if current is not None and _is_replay(current, "accepted", actor_id):
@@ -421,7 +435,7 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
         if isinstance(exc, HTTPException):
             raise _from_http(exc) from exc
         raise
-    offers.settle_claim(offer_id)
+    offers.settle_claim(offer_id, claim_reason)
     resolve_offer_notice(offer_id, OUTCOME_ACCEPTED, actor_id)
     current = offers.get(offer_id) or found
     redeployed = bool(outcome.held_result and outcome.held_result.get("ok"))

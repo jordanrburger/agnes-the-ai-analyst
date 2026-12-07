@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+import sqlalchemy as sa
 import yaml
 
 from app.auth.jwt import create_access_token
@@ -139,7 +140,11 @@ def test_an_interrupted_accept_is_reopened_and_the_recipient_search_needs_no_art
     offer = _offer(env).json()
     repo = data_app_ownership_offers_repo()
     with repo.engine.begin() as conn:
-        assert repo.transition(conn, offer["id"], to="accepted", decided_by="heir1", close_reason="in_progress")
+        assert repo.transition(conn, offer["id"], to="accepted", decided_by="heir1", close_reason="in_progress:old")
+        conn.execute(
+            sa.text("UPDATE data_app_ownership_offers SET decided_at = now() - interval '1 hour' WHERE id = :id"),
+            {"id": offer["id"]},
+        )
     assert _owner_of("board") == "owner1"
     done = client.post(
         f"/api/data-app-ownership-offers/{offer['id']}/accept",
