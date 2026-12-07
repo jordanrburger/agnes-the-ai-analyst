@@ -19,10 +19,14 @@ export function usePinMutations() {
   })
 
   const remove = useMutation({
-    mutationFn: (input: { id: string; target: NavPinTarget; name: string }) =>
+    mutationFn: (input: { id: string; target: NavPinTarget; name: string; undo?: boolean }) =>
       client.remove(input.id),
     onSuccess: (_result, input) => {
       void refresh()
+      if (input.undo === false) {
+        toast.success(`Unpinned ${input.name}`)
+        return
+      }
       toast.success(`Unpinned ${input.name}`, {
         action: {
           label: 'Undo',

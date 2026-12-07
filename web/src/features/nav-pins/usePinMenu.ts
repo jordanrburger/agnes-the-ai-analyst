@@ -31,13 +31,14 @@ export function usePinMenu({
     target: NavPinTarget,
     name: string,
     labels: [string, string],
+    undo = true,
   ): OverflowMenuItem => {
     const existing = findPin(pins, target)
     if (existing) {
       return {
         label: labels[1],
         disabled: busy,
-        onSelect: () => remove.mutate({ id: existing.id, target, name }),
+        onSelect: () => remove.mutate({ id: existing.id, target, name, undo }),
       }
     }
     return {
@@ -66,10 +67,12 @@ export function usePinMenu({
     if (pin.app_slug !== slug || pin.kind !== 'app_tab' || known.has(pin.tab_id ?? '')) continue
     const label = pin.tab_label ?? pin.tab_id ?? ''
     items.push(
-      entry({ kind: 'app_tab', app_slug: slug, tab_id: pin.tab_id }, `${appName} · ${label}`, [
-        '',
-        `Remove old pin "${label}"`,
-      ]),
+      entry(
+        { kind: 'app_tab', app_slug: slug, tab_id: pin.tab_id },
+        `${appName} · ${label}`,
+        ['', `Remove old pin "${label}"`],
+        false,
+      ),
     )
   }
   if (listed && listed.tabs.length > 0) {

@@ -116,6 +116,7 @@ export function RailPinned({ pins, pathname, searchStr }: RailPinnedProps) {
                 tab_id: pin.kind === 'app_tab' ? pin.tab_id : undefined,
               },
               name: pinLabel(pin),
+              undo: false,
             },
             { onSettled: () => setAsking(null) },
           )
