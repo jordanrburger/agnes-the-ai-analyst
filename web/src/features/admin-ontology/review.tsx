@@ -587,13 +587,24 @@ function ReviewCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name
 
 function SuggestionCards({ deps, shown }: { deps: StepDeps; shown: Suggestion[] }) {
   const [busy, setBusy] = useState<string | null>(null)
-  const [dismissing, setDismissing] = useState<Suggestion | null>(null)
+  const restore = async (suggestion: Suggestion) => {
+    try {
+      deps.adopt(await deps.client.restoreSuggestion(deps.draft.id, suggestion.id))
+      toast(`Restored ${suggestion.name}`, 'success')
+    } catch (failure) {
+      toast(humanError(failure), 'error')
+    }
+  }
   const decide = async (suggestion: Suggestion, accept: boolean) => {
     setBusy(suggestion.id)
     const send = accept ? deps.client.acceptSuggestion : deps.client.dismissSuggestion
     try {
       await deps.adopt(await send(deps.draft.id, suggestion.id))
-      toast(accept ? `Added ${suggestion.name}` : `Dismissed ${suggestion.name}`, 'success')
+      toast(
+        accept ? `Added ${suggestion.name}` : `Dismissed ${suggestion.name}`,
+        'success',
+        accept ? undefined : { action: { label: 'Undo', onClick: () => void restore(suggestion) } },
+      )
     } catch (failure) {
       toast(humanError(failure), 'error')
       if (failure instanceof ApiError && failure.status === 409) {
@@ -601,60 +612,46 @@ function SuggestionCards({ deps, shown }: { deps: StepDeps; shown: Suggestion[] 
       }
     } finally {
       setBusy(null)
-      setDismissing(null)
     }
   }
   return (
-    <>
-      <CardGrid label="Suggested types">
-        {shown.map((suggestion) => (
-          <QueueCard
-            key={suggestion.id}
-            draft={deps.draft}
-            name={suggestion.name}
-            kind={suggestion.kind}
-            spec={suggestion.spec}
-            actions={
-              <>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="small"
-                  aria-label={`Dismiss ${suggestion.name}`}
-                  disabled={busy !== null}
-                  disabledReason={busy !== null ? 'Saving your last choice' : undefined}
-                  onClick={() => setDismissing(suggestion)}
-                >
-                  Dismiss
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="small"
-                  aria-label={`Add ${suggestion.name}`}
-                  disabled={busy !== null}
-                  disabledReason={busy !== null ? 'Saving your last choice' : undefined}
-                  onClick={() => void decide(suggestion, true)}
-                >
-                  Add
-                </Button>
-              </>
-            }
-          />
-        ))}
-      </CardGrid>
-      {dismissing && (
-        <ConfirmAction
-          open
-          title={`Dismiss ${dismissing.name}`}
-          body={`${dismissing.name} is removed from this list and its name is not suggested again. You can still add a type with this name by hand.`}
-          confirmLabel="Dismiss"
-          busy={busy !== null}
-          onCancel={() => setDismissing(null)}
-          onConfirm={() => void decide(dismissing, false)}
+    <CardGrid label="Suggested types">
+      {shown.map((suggestion) => (
+        <QueueCard
+          key={suggestion.id}
+          draft={deps.draft}
+          name={suggestion.name}
+          kind={suggestion.kind}
+          spec={suggestion.spec}
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                aria-label={`Dismiss ${suggestion.name}`}
+                disabled={busy !== null}
+                disabledReason={busy !== null ? 'Saving your last choice' : undefined}
+                onClick={() => void decide(suggestion, false)}
+              >
+                Dismiss
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                aria-label={`Add ${suggestion.name}`}
+                disabled={busy !== null}
+                disabledReason={busy !== null ? 'Saving your last choice' : undefined}
+                onClick={() => void decide(suggestion, true)}
+              >
+                Add
+              </Button>
+            </>
+          }
         />
-      )}
-    </>
+      ))}
+    </CardGrid>
   )
 }
 

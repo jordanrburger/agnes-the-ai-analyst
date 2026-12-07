@@ -285,6 +285,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/ontology/drafts/{draft_id}/propose": "knowledge",
     "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept": "knowledge",
     "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": "knowledge",
+    "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/restore": "knowledge",
     "POST /api/admin/ontology/drafts/{draft_id}/save": "knowledge",
     "POST /api/admin/ontology/dry-run": "knowledge",
     "POST /api/admin/instance-mirror/runs": "deletes_and_purges",

@@ -229441,7 +229441,7 @@
     },
     "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": {
       "post": {
-        "description": "Remove one suggestion and remember its name, so it is not suggested again.",
+        "description": "Take one suggestion off the list and remember its name, so it is not suggested again.\nThe suggestion is kept, so ``restore`` can bring it back.",
         "operationId": "dismiss_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__dismiss_post",
         "parameters": [
           {
@@ -229508,6 +229508,80 @@
           }
         },
         "summary": "Dismiss Suggestion",
+        "tags": [
+          "ontology"
+        ]
+      }
+    },
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/restore": {
+      "post": {
+        "description": "Put a dismissed suggestion back on the list and let it be suggested again.",
+        "operationId": "restore_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Suggestion",
         "tags": [
           "ontology"
         ]
