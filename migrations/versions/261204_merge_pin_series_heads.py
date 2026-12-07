@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from alembic import op
-
 revision: str = "261204_merge_pin_series_heads"
 down_revision: str | Sequence[str] | None = ("261203_home_pin_series", "261203_push_card_decide")
 branch_labels: str | Sequence[str] | None = None
