@@ -266,7 +266,8 @@ def _set_old_marker(conn) -> None:
         sa.text(
             "INSERT INTO session_processor_state "
             "(processor_name, session_file, username, processed_at, items_extracted, file_hash) "
-            "VALUES (:p, '__rollup__', 'system', now(), 1, NULL)"
+            "VALUES (:p, '__rollup__', 'system', now(), 1, NULL) "
+            "ON CONFLICT (processor_name, session_file) DO UPDATE SET items_extracted = 1, file_hash = NULL"
         ),
         {"p": _OLD_MARKER},
     )
@@ -291,7 +292,7 @@ def _existing(conn, names) -> set[str]:
     }
 
 
-def test_the_deltas_migration_leaves_the_old_tables_and_marker_to_old_code(pg_engine_with_schema):
+def test_the_deltas_migration_keeps_old_tables_and_sends_old_reads_to_the_source(pg_engine_with_schema):
     engine = pg_engine_with_schema
     module = _module(_DELTAS_REVISION)
     _run(engine, module.downgrade)
@@ -305,7 +306,14 @@ def test_the_deltas_migration_leaves_the_old_tables_and_marker_to_old_code(pg_en
         _run(engine, module.upgrade)
     with engine.connect() as conn:
         assert _existing(conn, _OLD_TABLES) == set(_OLD_TABLES)
-        assert _OLD_MARKER in _markers(conn)
+        old_state = conn.execute(
+            sa.text(
+                "SELECT items_extracted, file_hash FROM session_processor_state "
+                "WHERE processor_name = :p AND session_file = '__rollup__'"
+            ),
+            {"p": _OLD_MARKER},
+        ).one()
+        assert tuple(old_state) == (0, f"failed:{datetime.now(UTC).date().isoformat()}")
         assert UsageDaysPgRepository._state(conn, "events") == (False, None)
         assert UsageDaysPgRepository._state(conn, "sessions") == (True, None)
     with engine.begin() as conn:

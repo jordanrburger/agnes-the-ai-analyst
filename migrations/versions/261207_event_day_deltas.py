@@ -118,6 +118,14 @@ def upgrade() -> None:
     )
     for name, body in _FUNCTIONS.items():
         op.execute(_delta_function(name, body))
+    op.execute(
+        "INSERT INTO session_processor_state "
+        "(processor_name, session_file, username, processed_at, items_extracted, file_hash) "
+        "VALUES ('usage_days_events', '__rollup__', 'system', now(), 0, "
+        "'failed:' || to_char(CAST((now() AT TIME ZONE 'UTC') AS DATE), 'YYYY-MM-DD')) "
+        "ON CONFLICT (processor_name, session_file) DO UPDATE SET "
+        "processed_at = EXCLUDED.processed_at, items_extracted = 0, file_hash = EXCLUDED.file_hash"
+    )
 
 
 def downgrade() -> None:
