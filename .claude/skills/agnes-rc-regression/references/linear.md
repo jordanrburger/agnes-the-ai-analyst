@@ -14,7 +14,8 @@ reach the filing script only as findings: write each confirmed one to
 `$RUN/triage/plain/findings_plain.json` like every other finding, before filing. The format follows
 the earlier QA epics (label `QA`: TEAG-590, TEAG-687, TEAG-762, TEAG-894);
 list them with `linear issue list --team TEAG --all-states --all-assignees --limit all --label QA` (children
-carry `QA` too: take the ones without a parent issue) and
+carry `QA` too, and so do the parentless issues `scripts/rc/linear_report.py` files: take the
+ones titled `Regression tests findings …`) and
 read the most recently created one before filing, and match it where it has moved on.
 
 ## The parent
@@ -34,8 +35,7 @@ read the most recently created one before filing, and match it where it has move
   issue links per class), the clusters (one PR each) and the issues already
   tracked elsewhere. Rewrite only the current run's section as children land;
   a total line above the sections sums them.
-- Attach a `Prompt` document (`linear document create --issue <parent>`), also to
-  a parent the daily run created without one, before filing children:
+- Attach a `Prompt` document (`linear document create --issue <parent>`) before filing children:
   copy the Prompt of the most recent QA epic that has one and change only the epic link and
   title, the candidate build and commit (`git log <commit>..origin/main`), and
   what Urgent means for this release. A second run of the same day adds its
@@ -69,7 +69,8 @@ rest after triage. Tell the operator about every Urgent child at once.
 1. Map every finding to existing TEAG issues: first the children of every
    top-level issue (parent) labelled `QA`, including the one this run files into (an earlier run
    of the same day may have filed the same defect there) (`linear issue list --team TEAG --all-states
-   --all-assignees --limit all --label QA`, then each parent's sub-issues, open and closed), then anything
+   --all-assignees --limit all --label QA`, then each parent's sub-issues, open and closed), then the
+   parentless `QA` issues of `scripts/rc/linear_report.py` (each carries an `rc-fingerprint` line), then anything
    else (read the issue, not just its title), into
    `$RUN/triage/linear_map.jsonl`: `{finding, match, match_state, relation,
    why}` with relation `duplicate`, `incomplete-fix`, `related` or null. A

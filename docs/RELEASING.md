@@ -1722,13 +1722,10 @@ candidate and "Daily regression" for the daily build.
   files the findings of `result.json` in Linear team TEAG, project
   `RC_LINEAR_PROJECT_ID`, for both kinds; every text it writes names the kind
   ("Daily regression run …" or "Release regression run …", from `run_kind` in
-  `result.json`). Each day has one parent issue in that project,
-  "Regression tests findings YYYY-MM-DD" (the Europe/Prague date the first
-  attempt of the GitHub run started, so a re-run files under the same day),
-  labelled QA and Bug; it is created only when the run files a
-  new issue, so a day with only repeat findings creates no parent and its
-  comments go to the existing issues. A finding of a filed class (`regression`, `pre_existing`,
-  `new_coverage`, `upgrade`) becomes a child issue labelled QA, Bug and the
+  `result.json`), with the run link, the candidate and the run date (the
+  Europe/Prague date the first attempt of the GitHub run started, so a re-run
+  keeps the date); issues have no parent issue. A finding of a filed class (`regression`, `pre_existing`,
+  `new_coverage`, `upgrade`) becomes an issue labelled QA, Bug and the
   `domain:*` label `scripts/rc/domains.py` maps its test to (an upgrade
   check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Findings of
   filed classes with the same key (the same test failing in several
@@ -1743,7 +1740,7 @@ candidate and "Daily regression" for the daily build.
   every new finding of that run goes instead into one summary issue per
   `domain:*` label, which lists each finding with its fingerprint. Every
   issue and comment it writes carries a line `rc-run: <run url> <fingerprint>`
-  for each finding it covers (the parent carries `rc-run: <run url>`); a
+  for each finding it covers; a
   finding whose matched issue (open or closed) already has its exact line in
   its description or a comment is counted as already reported, so re-running
   the same GitHub run neither comments twice nor re-creates an issue it
