@@ -611,7 +611,7 @@ suite (precondition 7) and of the charters go to one parent issue,
 `Regression tests findings <YYYY-MM-DD>` with label `QA`, as self-contained
 child issues: Urgent for regressions and blockers,
 High for security, Medium for other majors, Low for the rest. Before filing,
-each finding is checked against the children of every other `QA` parent and the
+each finding is checked against the children of every `QA` parent, this run's included, and the
 parentless `QA` issues of `scripts/rc/linear_report.py` ([`linear.md`](references/linear.md));
 a duplicate gets a comment with the new evidence instead, and findings with one
 root cause, or so close that one change fixes them, become one issue. A run with
