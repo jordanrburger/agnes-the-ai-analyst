@@ -260,6 +260,7 @@ class BrainScoreStoryRecording(Base):
     )
     code_version: Mapped[str] = mapped_column(String, nullable=False)
     calls: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    clocks: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_NOW, nullable=False)
 
 

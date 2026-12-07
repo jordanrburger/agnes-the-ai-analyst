@@ -7,7 +7,6 @@ import re
 import threading
 from collections import defaultdict
 from collections.abc import Callable
-from datetime import date
 from typing import Any
 
 MODE_LIVE = "live"
@@ -29,37 +28,8 @@ def _ids(text: str) -> list[str]:
     return list(dict.fromkeys(_ID.findall(text)))
 
 
-_RUN_DAY = re.compile(r"(Conversation date: )\d{4}-\d{2}-\d{2}")
-
-
 def _masked(text: str | None) -> str:
-    return _RUN_DAY.sub(r"\1<run day>", _TIME.sub("<time>", _ID.sub("<id>", text or "")))
-
-
-_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
-
-
-def _run_day(text: str) -> date | None:
-    found = _RUN_DAY.search(text)
-    return date.fromisoformat(found.group(0).rsplit(" ", 1)[-1]) if found else None
-
-
-def _shifted(text: str, prompt: str, then: date | None, now: date | None) -> str:
-    if then is None or now is None or then == now:
-        return text
-    stated = set(_DATE.findall(_RUN_DAY.sub("", prompt)))
-    delta = now - then
-
-    def shift(found: re.Match[str]) -> str:
-        value = found.group(1)
-        if value in stated:
-            return value
-        try:
-            return (date.fromisoformat(value) + delta).isoformat()
-        except ValueError:
-            return value
-
-    return _DATE.sub(shift, text)
+    return _TIME.sub("<time>", _ID.sub("<id>", text or ""))
 
 
 def _text(request: dict[str, Any]) -> str:
@@ -97,6 +67,7 @@ def _purpose() -> str:
 class Recorder:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.clocks: dict[str, list[str]] = {}
         self._lock = threading.Lock()
 
     def call(self, request: dict[str, Any], live: Callable[[], dict]) -> dict:
@@ -107,7 +78,6 @@ class Recorder:
             "digest": request_digest(request),
             "ids": ids,
             "real": _real(ids),
-            "day": (day.isoformat() if (day := _run_day(_text(request))) else None),
             "response": copy.deepcopy(response),
         }
         with self._lock:
@@ -116,7 +86,8 @@ class Recorder:
 
 
 class Player:
-    def __init__(self, calls: list[dict[str, Any]]) -> None:
+    def __init__(self, calls: list[dict[str, Any]], clocks: dict[str, list[str]] | None = None) -> None:
+        self.clocks = dict(clocks or {})
         self._by_key: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         for entry in calls:
             self._by_key[(str(entry.get("purpose") or ""), str(entry["digest"]))].append(entry)
@@ -148,5 +119,4 @@ class Player:
             raise self._miss(f"this {key[0] or 'model'} call names other records than the recording")
         mapping = dict(zip(then, now, strict=True))
         text = _ID.sub(lambda m: mapping.get(m.group(0), m.group(0)), json.dumps(entry["response"]))
-        then_day = date.fromisoformat(str(entry["day"])) if entry.get("day") else None
-        return json.loads(_shifted(text, _text(request), then_day, _run_day(_text(request))))
+        return json.loads(text)

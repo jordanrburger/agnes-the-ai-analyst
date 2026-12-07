@@ -574,19 +574,34 @@ class BrainScoreRepository:
         return rows[0] if rows else None
 
     def save_story_recording(
-        self, set_id: str, *, digest: str, run_id: str, code_version: str, calls: list[dict]
+        self,
+        set_id: str,
+        *,
+        digest: str,
+        run_id: str,
+        code_version: str,
+        calls: list[dict],
+        clocks: dict[str, list[str]],
     ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO brain_score_story_recordings (set_id, digest, run_id, code_version, calls) "
-                    "SELECT s.set_id, :d, :r, :v, CAST(:c AS jsonb) FROM brain_score_stories s "
+                    "INSERT INTO brain_score_story_recordings (set_id, digest, run_id, code_version, calls, clocks) "
+                    "SELECT s.set_id, :d, :r, :v, CAST(:c AS jsonb), CAST(:k AS jsonb) FROM brain_score_stories s "
                     "JOIN brain_score_runs r ON r.id = :r AND r.status = 'running' AND r.stop_reason IS NULL "
                     "WHERE s.set_id = :s "
                     "ON CONFLICT (set_id) DO UPDATE SET digest = EXCLUDED.digest, run_id = EXCLUDED.run_id, "
-                    "code_version = EXCLUDED.code_version, calls = EXCLUDED.calls, recorded_at = now()"
+                    "code_version = EXCLUDED.code_version, calls = EXCLUDED.calls, clocks = EXCLUDED.clocks, "
+                    "recorded_at = now()"
                 ),
-                {"s": set_id, "d": digest, "r": run_id, "v": code_version, "c": json.dumps(calls)},
+                {
+                    "s": set_id,
+                    "d": digest,
+                    "r": run_id,
+                    "v": code_version,
+                    "c": json.dumps(calls),
+                    "k": json.dumps(clocks),
+                },
             )
 
     def remove_story(self, set_id: str) -> bool:

@@ -104,9 +104,23 @@ def _write_chat(position: int, step: dict[str, Any]) -> _Chat:
     )
 
 
+def _clock(chat: _Chat) -> tuple[datetime, datetime]:
+    tape = current_tape()
+    clocks: dict[str, list[str]] | None = getattr(tape, "clocks", None)
+    key = str(chat.position)
+    if clocks is not None and key in clocks:
+        start, end = clocks[key]
+        return datetime.fromisoformat(start), datetime.fromisoformat(end)
+    pinned = (chat.started_at, datetime.now(UTC))
+    if isinstance(tape, Recorder):
+        tape.clocks[key] = [pinned[0].isoformat(), pinned[1].isoformat()]
+    return pinned
+
+
 def _record(chat: _Chat) -> Any:
     from app.worker.kinds_session_facets import record_from_conversation
 
+    start, end = _clock(chat)
     return record_from_conversation(
         {
             "thread_id": chat.thread_id,
@@ -114,8 +128,8 @@ def _record(chat: _Chat) -> Any:
                 {"role": m["role"], "content": m["content"], "turn_id": f"story-{index // 2}"}
                 for index, m in enumerate(chat.messages)
             ],
-            "conversation_start": chat.started_at,
-            "conversation_end": datetime.now(UTC),
+            "conversation_start": start,
+            "conversation_end": end,
             "turn_count": sum(1 for m in chat.messages if m["role"] == "user"),
             "user_id": chat.persona_user_id,
             "last_run_status": "ok",
@@ -323,7 +337,9 @@ def _tape(set_id: str, story: dict[str, Any]) -> Tape | None:
         return None
     recording = brain_score_repo().story_recording(set_id)
     same = recording is not None and recording["digest"] == story["digest"]
-    return Player(list(recording["calls"] or []) if same and recording is not None else [])
+    if not same or recording is None:
+        return Player([])
+    return Player(list(recording["calls"] or []), dict(recording.get("clocks") or {}))
 
 
 def _code_version() -> str:
@@ -342,7 +358,12 @@ def play(
     stop = _play(run_id, story, tape=tape, job_id=job_id, guard=guard)
     if stop is None and isinstance(tape, Recorder) and guard(None, Decimal(0)) is None:
         repo.save_story_recording(
-            set_id, digest=str(story["digest"]), run_id=run_id, code_version=_code_version(), calls=tape.calls
+            set_id,
+            digest=str(story["digest"]),
+            run_id=run_id,
+            code_version=_code_version(),
+            calls=tape.calls,
+            clocks=tape.clocks,
         )
     return stop
 

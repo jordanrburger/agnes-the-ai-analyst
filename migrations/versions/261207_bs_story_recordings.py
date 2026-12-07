@@ -32,6 +32,7 @@ def upgrade() -> None:
         sa.Column("run_id", sa.String(), sa.ForeignKey("brain_score_runs.id", ondelete="SET NULL"), nullable=True),
         sa.Column("code_version", sa.String(), nullable=False),
         sa.Column("calls", JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
+        sa.Column("clocks", JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
         sa.Column(
             "recorded_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")
         ),
