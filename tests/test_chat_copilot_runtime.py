@@ -223,8 +223,8 @@ def test_copilot_tells_the_agent_to_build_person_links_on_the_public_url_not_the
     options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
 
     system = options["system_message"]["content"]
-    assert "https://agnes.example.com/settings" in system
-    assert "$AGNES_SERVER_BASE" in system
+    assert "https://agnes.example.com" in system
+    assert "127.0.0.1:8765" not in system
 
 
 @pytest.mark.parametrize("mode", ["normal", "action"])

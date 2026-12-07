@@ -1772,8 +1772,8 @@ deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
    The rails URL, and the loopback relay the runner puts in front of it
    (`$AGNES_SERVER`, `$AGNES_SERVER_BASE`), are for the agent's own calls
    only. Links the agent gives a person are built on the instance's public
-   address, resolved as `get_public_url()` resolves it (`PUBLIC_URL`, then
-   `server.public_url`, then an absolute `AGNES_BASE_URL` or `SERVER_URL`).
+   address: the first of `PUBLIC_URL`, `server.public_url`, `AGNES_BASE_URL`
+   and `SERVER_URL` that is an absolute `http(s)` URL (`get_public_link_base()`).
    The manager passes it into every sandbox, scheduled and API-started runs
    included, as `AGNES_PUBLIC_URL`, and both engines' system prompts tell the
    agent to use it. With none of these set, the agent gives the path (for

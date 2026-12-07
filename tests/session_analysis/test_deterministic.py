@@ -210,11 +210,12 @@ def test_links_on_the_public_host_or_the_internet_are_not_foreign_and_analyst_ru
         Message("user", "how do I log in"),
         Message(
             "assistant",
-            "The CLI opens http://localhost:1717/OauthRedirect and http://127.0.0.1:8085/callback?code=x on your machine.",
+            "The CLI opens **http://localhost:1717/OauthRedirect** and http://127.0.0.1:8085/callback?code=x, "
+            "then http://localhost:8085/oauth2/callback.",
         ),
     )
     assert failure_signatures(_record(messages=callbacks, public_host="agnes.example.com")) == {}
-    relay = (Message("user", "settings?"), Message("assistant", "Open http://127.0.0.1:41234/agnes-api/settings"))
+    relay = (Message("user", "settings?"), Message("assistant", "Open http://127.0.0.1:41234/agnes-api/callback"))
     assert failure_signatures(_record(messages=relay, public_host="agnes.example.com")) == {"foreign_link_host": ()}
 
 

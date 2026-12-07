@@ -737,6 +737,7 @@ def test_spawn_sets_agnes_server_not_agnes_api(manager: ChatManager, tmp_path, m
     """The runner env must carry AGNES_SERVER (the var the CLI reads) sourced
     from SERVER_URL — not the dead AGNES_API the CLI ignores."""
     monkeypatch.setenv("SERVER_URL", "https://chat.example.com")
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com/")
     monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
 
     captured = {}
@@ -756,6 +757,7 @@ def test_spawn_sets_agnes_server_not_agnes_api(manager: ChatManager, tmp_path, m
 
     env = captured["env"]
     assert env["AGNES_SERVER"] == "https://chat.example.com"
+    assert env["AGNES_PUBLIC_URL"] == "https://agnes.example.com"
     assert "AGNES_API" not in env
     # Chat sandbox secret broker (2026-07-14): the real session JWT is never
     # forwarded into the sandbox env — it flows to the runner via a
@@ -790,32 +792,6 @@ def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_pa
 
     env = captured["env"]
     assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
-
-
-def test_spawn_runner_env_carries_the_public_url_apart_from_the_rails_address(
-    manager: ChatManager, tmp_path, monkeypatch
-):
-    monkeypatch.setenv("SERVER_URL", "http://app:8000")
-    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com/")
-    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
-
-    captured = {}
-
-    async def fake_spawn(**kw):
-        captured.update(kw)
-        return FakeHandle()
-
-    manager._provider.spawn = fake_spawn
-
-    async def _run():
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        sess = manager._repo.get_session(s.id)
-        await manager._spawn_runner(sess, tmp_path)
-
-    asyncio.run(_run())
-
-    assert captured["env"]["AGNES_SERVER"] == "http://app:8000"
-    assert captured["env"]["AGNES_PUBLIC_URL"] == "https://agnes.example.com"
 
 
 def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
