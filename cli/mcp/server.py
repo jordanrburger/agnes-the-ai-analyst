@@ -344,7 +344,7 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
         # `limit`/`offset`/`q` to `GET /api/collections/{id}` instead looked
         # equivalent and passed every parity guard (the signatures match),
         # but that endpoint declares none of those parameters, so FastAPI
-        # dropped all three silently: `q="Riveron"` came back as the
+        # dropped all three silently: `q="Northwind"` came back as the
         # endpoint's own unfiltered 25-file preview, and an agent reading
         # `files` concluded the collection held no such file. Observed live.
         detail = api_get_json(f"/api/collections/{collection_id}")

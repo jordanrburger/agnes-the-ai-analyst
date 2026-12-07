@@ -160,7 +160,7 @@ def test_all_words_database_error_is_refused_as_too_broad_unless_it_is_not_a_tim
 ):
     from src.ingest import retrieval
 
-    cid = _seed_files("tsv-db-error", [("compound.txt", ["Riveronium is a compound"])])
+    cid = _seed_files("tsv-db-error", [("compound.txt", ["Northwindium is a compound"])])
     inject_database_error(sqlstate, when=_all_words_pass)
 
     if not refused:

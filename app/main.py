@@ -791,6 +791,7 @@ from app.api.admin_contributed_skills import router as admin_contributed_skills_
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.admin_data_app_files_secrets import router as admin_data_app_files_secrets_router
 from app.api.admin_data_apps import router as admin_data_apps_router
+from app.api.data_app_ownership_offers import router as data_app_ownership_offers_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_directory import router as admin_directory_router
 from app.api.admin_directory_absences import job_router as directory_absences_job_router
@@ -4552,6 +4553,7 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_code_router)
     app.include_router(data_apps_secrets_router)
     app.include_router(data_apps_collaborators_router)
+    app.include_router(data_app_ownership_offers_router)
     app.include_router(data_apps_deployments_router)
     app.include_router(data_apps_alerts_router)
     app.include_router(data_apps_usage_router)

@@ -405,7 +405,7 @@ only when the agent asks for it too. In rare cases a longer word split between t
 passages of a file counts as its shorter part, so the number can be a little high.
 On a very large set of files, counting a
 very common word or a phrase of common words can run out of time, and the agent
-then has no number to give. This is on unless your administrator turns it off.
+then has no number to give. Your administrator turns this on.
 
 From the command line, repeat the option for each form:
 

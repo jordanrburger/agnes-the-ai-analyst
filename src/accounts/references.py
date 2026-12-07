@@ -300,6 +300,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     _principal("artifact_reader_drafts", "reader_id", "reader_kind", "u"),
     _principal("artifact_response_receipts", "reader_id", "reader_kind", "u"),
     *_moves("artifact_ownership_transfers", "decided_by"),
+    *_moves("data_app_ownership_offers", "decided_by"),
     *_moves("artifact_assets", "created_by"),
     *_moves("artifact_comment_mentions", "mentioned_by_user_id", "mentioned_user_id"),
     *_not_refs("artifact_comment_mentions", "email_sent_at"),

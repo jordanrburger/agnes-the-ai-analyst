@@ -31,7 +31,7 @@ export type AppSheetSection = (typeof APP_SHEET_SECTIONS)[number]
 
 const GROUPS: { id: AppSheetSection; label: string; ids: string[] }[] = [
   { id: 'about', label: 'About', ids: ['labels', 'description-override'] },
-  { id: 'access', label: 'Access', ids: ['access'] },
+  { id: 'access', label: 'Access', ids: ['access', 'handover'] },
   { id: 'data', label: 'Data', ids: ['identity', 'data-tables', 'files'] },
   { id: 'agents', label: 'Agents', ids: ['agents'] },
   { id: 'menu', label: 'Left menu', ids: ['app-menu'] },
