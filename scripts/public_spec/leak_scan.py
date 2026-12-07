@@ -57,9 +57,12 @@ def strip_accents(s):
 
 
 def dictionary():
+    words = set()
     if DICT_FILE.is_file():
-        return {w.strip().lower() for w in DICT_FILE.read_text(errors="ignore").splitlines()}
-    return set()
+        words |= {w.strip().lower() for w in DICT_FILE.read_text(errors="ignore").splitlines()}
+    for doc in sorted((REPO / "app" / "user_docs").glob("*.md")) + [REPO / "GLOSSARY.md"]:
+        words |= {w.lower() for w in re.findall(r"[A-Za-z]{3,}", doc.read_text(errors="ignore"))}
+    return words
 
 
 def iter_files(root, suffixes):

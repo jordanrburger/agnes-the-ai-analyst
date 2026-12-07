@@ -8,7 +8,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = Path(__file__).resolve().parent / "manifest.json"
 STATE_FILE = ".generated-from"
-BASE_REF = "origin/main"
+BASE_REF = "HEAD"
 
 
 def git(*args: str) -> str:
@@ -49,12 +49,18 @@ def report(spec: Path, as_json: bool) -> None:
             pages[page] = hits
 
     fragments = []
-    added = git("diff", "--name-only", "--diff-filter=A", rng, "--", "changelog.d/").splitlines()
-    for name in sorted(added):
-        if name.endswith("README.md"):
-            continue
-        text = git("show", f"{BASE_REF}:{name}").strip()
-        fragments.append({"file": name, "text": text})
+    seen = set()
+    log = git("log", "--diff-filter=A", "--format=%x00%H", "--name-only", rng, "--", "changelog.d/")
+    for block in log.split("\x00")[1:]:
+        lines = [line for line in block.splitlines() if line]
+        commit, names = lines[0], lines[1:]
+        for name in names:
+            if name.endswith("README.md") or name in seen:
+                continue
+            seen.add(name)
+            text = git("show", f"{commit}:{name}").strip()
+            fragments.append({"file": name, "text": text})
+    fragments.sort(key=lambda f: f["file"])
 
     prs = []
     for line in git("log", "--merges", "--first-parent", "--format=%s%x1f%b%x1e", rng).split("\x1e"):
@@ -83,6 +89,9 @@ def report(spec: Path, as_json: bool) -> None:
     print("## Pages whose sources changed\n")
     for page, hits in pages.items():
         print(f"- {page}: " + ", ".join(hits[:8]) + (" ..." if len(hits) > 8 else ""))
+    print("\n## Merged pull requests\n")
+    for pr in prs:
+        print(f"- #{pr['pr']} {pr['title']}")
     print("\n## User-visible changes (changelog fragments)\n")
     for frag in fragments:
         print(f"### {frag['file']}\n\n{frag['text']}\n")
@@ -95,7 +104,6 @@ def main() -> None:
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--commit", default=BASE_REF)
     args = parser.parse_args()
-    git("fetch", "--quiet", "origin", "main")
     if args.command == "stamp":
         stamp(args.spec, args.commit)
     else:

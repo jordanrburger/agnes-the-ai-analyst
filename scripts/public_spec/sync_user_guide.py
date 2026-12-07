@@ -351,6 +351,8 @@ def scrub_inline(text):
         inner = m.group(1)
         if re.match(r"(?:(?:GET|POST|PUT|PATCH|DELETE)\s+)?/api/", inner):
             return "the REST API"
+        if re.match(r'\s*\{\s*"', inner):
+            return "a JSON body"
         if inner.startswith(("agnes ", "/")) and not re.search(
             r"\.(py|ts|tsx|yaml|yml|duckdb|parquet|json|sql|sh)\b", inner
         ):
