@@ -1,5 +1,6 @@
 import { useMatch, useRouterState } from '@tanstack/react-router'
 import { readBootstrap } from './bootstrap'
+import { routeKeyFor } from './routePattern'
 import routeKinds from 'virtual:route-skeleton-kinds'
 import {
   AgentsPageSkeleton,
@@ -36,8 +37,12 @@ const SKELETON: Record<
 const routePath = (fullPath: string) =>
   fullPath.length > 1 ? fullPath.replace(/\/$/, '') : fullPath
 
-const kindOf = (fullPath: string, pathname: string): RouteKind | undefined =>
-  routeKinds[routePath(fullPath)] ?? routeKinds[routePath(pathname)]
+const routeKeys = Object.keys(routeKinds)
+
+const kindOf = (fullPath: string, pathname: string): RouteKind | undefined => {
+  const key = routeKeyFor(routeKeys, routePath(pathname)) ?? routePath(fullPath)
+  return routeKinds[key]
+}
 
 const skeletonFor = (kind: RouteKind | undefined, focus: boolean): PageSkeletonProps => {
   if (kind === 'home' && !focus) return SKELETON['home-classic']
