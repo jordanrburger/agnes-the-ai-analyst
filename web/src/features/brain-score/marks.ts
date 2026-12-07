@@ -60,14 +60,14 @@ export const RESULT_WORD: Record<CellResult, string> = {
   running: 'Running',
 }
 
-export type ResultMark = { tone: StatusTone; glyph?: boolean } | 'tick' | 'lock'
+export type ResultMark = { tone: StatusTone; glyph?: boolean; hand?: boolean }
 
 export function resultMark(r: CellResult): ResultMark {
   switch (r) {
     case 'right':
-      return 'tick'
+      return { tone: 'ready', glyph: true }
     case 'refused':
-      return 'lock'
+      return { tone: 'ready', hand: true }
     case 'changed':
     case 'needs_review':
       return { tone: 'needs-you' }
