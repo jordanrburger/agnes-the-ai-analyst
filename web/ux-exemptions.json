@@ -455,11 +455,15 @@
       }
     },
     "features/data-app-detail/sections.tsx": {
-      "count": 1,
+      "count": 2,
       "sections": {
         "code": {
           "kind": "not-settings",
           "reason": "The app's files opened as an editor (D92); a code browser, not a setting."
+        },
+        "handover": {
+          "kind": "not-settings",
+          "reason": "An action that offers the app to another person; the pending offer shows inside it and nothing is saved as a setting."
         }
       }
     },

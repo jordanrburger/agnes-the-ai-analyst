@@ -112,6 +112,7 @@ from src.data_apps.identity import (
     runtime_principal_id,
     service_account_of,
 )
+from src.data_apps.ownership_transfer import close_offers, offer_ids_of, settle_deleted_offers
 from src.data_apps.packages import (
     broad_share_confirmation_detail,
     broad_share_risk,
@@ -4685,6 +4686,7 @@ async def trash_data_app(
         if current.get("repo_mode") != "linked":
             for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
                 await _teardown_draft(repo, slug, draft, conn, user["id"])
+        await run_in_threadpool(close_offers, current["id"], "trashed")
         _audit(conn, user["id"], "data_app.trash", f"data_app:{slug}")
         trashed = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
         return {"slug": slug, "trashed_at": trashed["trashed_at"] if trashed else None}
@@ -4875,7 +4877,9 @@ async def _delete_data_app_row(
         await run_in_threadpool(_purge_app_jobs, current)
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
         repo_removed = await run_in_threadpool(_release_slug, slug)
+        open_offer_ids = await run_in_threadpool(offer_ids_of, row["id"])
         repo.delete(row["id"])
+        await run_in_threadpool(settle_deleted_offers, open_offer_ids, row["id"])
         try:
             from src.data_apps import notifications_service
 
