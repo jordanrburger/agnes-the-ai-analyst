@@ -132,6 +132,13 @@ created when the table was made) skips the deletion. No code path converts the
 column back to arrays, so a rollback of the model or of `better_search` does not
 undo it. A person approves it for the named instance before `better_search` goes
 on there.
+The conversion needs an exclusive lock on the section table and sets no lock
+timeout. A database dump holds a shared lock on every table for its whole run,
+so the conversion waits behind it and every read of the table queues behind the
+conversion (`agnes admin search-models check` then answers `500`). Turn
+`better_search` on only when no dump runs (`systemctl is-active
+agnes-db-backup.service` says `inactive`). If it happened, set `better_search`
+back to `false` and cancel the waiting `ALTER TABLE` with `pg_cancel_backend`.
 
 `agnes admin search-models check --throughput` times the model in use and gives
 hours for the collection backlog only. For artifacts it shows
