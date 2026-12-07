@@ -9,6 +9,7 @@ from pathlib import Path
 from cli.lib.client_launch import resolve_client
 from cli.lib.launcher_quote import quote_launcher
 from cli.lib.marketplace import clone_dir, marketplace_name
+from cli.lib.terminal_text import terminal_plain
 from src.clients import CODEX
 from src.process_group import kill_group, popen_group_kwargs
 
@@ -142,7 +143,7 @@ def _plugin_state() -> dict[str, dict] | None:
 def _add_plugin(plugin_id: str) -> str | None:
     result = _run(["plugin", "add", plugin_id])
     if result is None or result.returncode != 0:
-        return ((result.stderr or result.stdout) if result else "codex did not answer").strip()[:200]
+        return ((result.stderr or result.stdout) if result else "codex did not answer").strip()
     return None
 
 
@@ -273,7 +274,7 @@ def _converge_hooks_plugin() -> ArtifactState:
     if info is None or info.get("version") != HOOKS_CONTRACT_VERSION:
         err = _add_plugin(HOOKS_PLUGIN_ID)
         if err:
-            return ArtifactState("codex", "hooks", "error", err)
+            return ArtifactState("codex", "hooks", "error", err[:200])
     return _hooks_state()
 
 
@@ -296,20 +297,48 @@ def _plugins_plan(manifest: dict[str, str], installed: dict[str, dict]) -> tuple
     return to_add, to_remove, disabled
 
 
+_CODEX_MANIFEST_DIRS = (".codex-plugin", ".claude-plugin")
+_REFUSED_HINT = "update Codex, or ask the plugin's curator to fix its plugin.json"
+
+
+_MANIFEST_REFUSALS = (
+    "missing or invalid plugin.json",
+    "missing plugin.json",
+    "failed to parse plugin.json",
+    "invalid plugin version in plugin.json",
+    "does not match marketplace plugin name",
+)
+
+
+def _is_manifest_refusal(err: str) -> bool:
+    return any(marker in err for marker in _MANIFEST_REFUSALS)
+
+
+def _refusal_reason(err: str) -> str:
+    lines = [line.strip() for line in err.splitlines() if line.strip()]
+    return terminal_plain(lines[-1] if lines else err)[:200]
+
+
 def _expected_versions(served: dict[str, str]) -> dict[str, str]:
-    manifest_path = clone_dir() / ".claude-plugin" / "marketplace.json"
+    root = clone_dir()
+    manifest_path = root / ".claude-plugin" / "marketplace.json"
     try:
         entries = json.loads(manifest_path.read_text(encoding="utf-8")).get("plugins", [])
     except (OSError, ValueError, AttributeError):
         return dict(served)
     sources = {e.get("name"): e.get("source") for e in entries if isinstance(e, dict)}
     expected = dict(served)
+    root_resolved = str(root.resolve())
     for name in served:
         source = sources.get(name)
         if not isinstance(source, str):
             continue
-        plugin_json = (clone_dir() / source / ".claude-plugin" / "plugin.json").resolve()
-        if not str(plugin_json).startswith(str(clone_dir().resolve())):
+        candidates = (root / source / folder / "plugin.json" for folder in _CODEX_MANIFEST_DIRS)
+        found = next((p for p in candidates if p.is_file()), None)
+        if found is None:
+            continue
+        plugin_json = found.resolve()
+        if not str(plugin_json).startswith(root_resolved):
             continue
         try:
             version = json.loads(plugin_json.read_text(encoding="utf-8")).get("version")
@@ -330,22 +359,28 @@ def _reconcile_plugins(manifest: dict[str, str]) -> Report:
         )
     to_add, to_remove, disabled = _plugins_plan(manifest, installed)
     failures: list[str] = []
+    refused: list[str] = []
     for pid in to_add:
         err = _add_plugin(pid)
-        if err:
-            failures.append(f"{pid}: {err}")
+        if not err:
+            continue
+        if _is_manifest_refusal(err):
+            refused.append(f"{pid}: {_refusal_reason(err)}")
+        else:
+            failures.append(f"{pid}: {terminal_plain(err)[:200]}")
     for pid in to_remove:
         err = _remove_plugin(pid)
         if err:
-            failures.append(f"{pid}: {err}")
+            failures.append(f"{pid}: {terminal_plain(err)}")
+    refused_note = [f"Codex refused {'; '.join(refused)}"] if refused else []
     if failures:
-        return Report(rows=[ArtifactState("codex", "plugins", "error", "; ".join(failures))])
+        return Report(rows=[ArtifactState("codex", "plugins", "error", "; ".join(failures + refused_note))])
+    notes = refused_note
     if disabled:
-        return Report(
-            rows=[
-                ArtifactState("codex", "plugins", "drifted", f"disabled by user: {', '.join(disabled)} (not re-added)")
-            ]
-        )
+        notes = [f"disabled by user: {', '.join(disabled)} (not re-added)", *refused_note]
+    if notes:
+        hint = _REFUSED_HINT if refused else ""
+        return Report(rows=[ArtifactState("codex", "plugins", "drifted", "; ".join(notes), hint)])
     detail = f"{len(manifest)} served; added {len(to_add)}, removed {len(to_remove)}"
     return Report(rows=[ArtifactState("codex", "plugins", "ok", detail)])
 

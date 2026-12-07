@@ -52,6 +52,9 @@ elif args[:3] == ["plugin", "marketplace", "list"]:
         print(name + "  " + directory)
 elif args[:2] == ["plugin", "add"]:
     plugin, _, market = args[2].partition("@")
+    if args[2] in state.get("add_errors", {{}}):
+        print(state["add_errors"][args[2]], file=sys.stderr)
+        sys.exit(1)
     directory = state["marketplaces"].get(market)
     version = plugin_version(directory, plugin) if directory else None
     if version is None:
