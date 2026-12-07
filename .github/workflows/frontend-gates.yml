@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.scope.outputs.mode == 'selected'
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       - name: Install web dependencies
         if: steps.scope.outputs.mode == 'selected'
@@ -143,7 +143,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       - name: Enable pnpm
         run: corepack enable && corepack prepare pnpm@11.9.0 --activate

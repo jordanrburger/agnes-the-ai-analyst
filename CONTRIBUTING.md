@@ -1236,6 +1236,7 @@ mirror is missing.
 | A UX principle is added, changed or retired (`docs/ux-principles/<slug>.md`) | its line in `.claude/rules/ux-principles.md` (Rule sentence verbatim), its guard and the tests its Enforcement names, and its `web/ux-exemptions.json` entries — all in one PR; a new or changed Rule is confirmed by the product owner and stays `proposed` until then (`.claude/skills/agnes-ux-principles/SKILL.md`) | BLOCKING | yes — `tests/test_ux_principles.py` + the principle's own tests (`web/src/patterns/ux-list-quick-filter.test.ts` for `list-quick-filter`) |
 | Agent, skill, slash command or path rule added, renamed, removed or re-described under `.claude/` | the generated Codex layer: run `scripts/dev/sync_codex_kit.py` and commit what it writes (`.agents/skills/`, `.codex/agents/`, and each explicit-only skill's `agents/openai.yaml`) | BLOCKING | `tests/test_codex_kit.py` |
 | New or changed hook in `.claude/settings.json` | port it to `.codex/hooks.json` as a dispatch through `scripts/codex_hook.py` (Codex reads that file from the main checkout even in a worktree), or exempt the event in `tests/test_codex_kit.py` with a reason | BLOCKING | `tests/test_codex_kit.py` |
+| Node version for `web/` | `.nvmrc` and `devEngines.runtime.version` in `web/package.json` (same exact version, then `pnpm --dir web install` to re-lock); the Dockerfile `web` stage base `node:22-alpine` stays on the same major. CI reads `.nvmrc` through `setup-node`'s `node-version-file` | BLOCKING | `tests/test_node_version_pin.py` |
 
 ### Parity enforcement reality
 
@@ -1342,9 +1343,18 @@ to be on the list (`tests/test_exhaustiveness_gate.py`).
 
 ### Frontend toolchain (web/)
 
-Only needed if your change touches `web/`. Node >= 22 with corepack
+Only needed if your change touches `web/`. Node >= 22.13 with corepack, the
+minimum pnpm 11.9.0 itself runs on
 (`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
-`pnpm --dir web install`. The one command that mirrors CI is
+`pnpm --dir web install`. The Node version is pinned once, in `.nvmrc` and
+`devEngines.runtime` of `web/package.json`: `pnpm install` downloads that
+Node into `web/node_modules` and every `pnpm` script and `pnpm exec` runs on
+it, whatever `node` is on `PATH`, so local runs match CI and the Docker image.
+Run tools through `pnpm`, not a bare `node node_modules/...`. The first
+install on a machine downloads the Node archive from the URL in
+`web/pnpm-lock.yaml` for the platform (`nodejs.org`, or
+`unofficial-builds.nodejs.org` for Alpine arm64); after that it comes from the pnpm store,
+also offline. The one command that mirrors CI is
 `pnpm --dir web check` (oxfmt + oxlint, the
 Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
 the fixes). The post-edit hook runs eslint and oxlint `--fix` on every edited

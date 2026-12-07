@@ -57,6 +57,7 @@ tests/test_mcp_tool_parity.py
 tests/test_mcp_transport_auth_parity.py
 tests/test_min_python_syntax.py
 tests/test_native_foundation_mcp.py::test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations
+tests/test_node_version_pin.py
 tests/test_openapi_snapshot.py
 tests/test_page_registry.py
 tests/test_pagination_bounds_guard.py
