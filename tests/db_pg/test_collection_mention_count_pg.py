@@ -143,6 +143,11 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
 
     from src.repositories import corpus_mentions_pg
 
+    assert search("analyst_token", "team payments")["documents"] == 0
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_chunks SET tsv = NULL"))
+    assert search("analyst_token", "payments team", "monthly")["documents"] == 2
+
     monkeypatch.setattr(corpus_mentions_pg, "TIMEOUT_MS", 20)
     with get_engine().connect() as blocker:
         blocker.execute(sa.text("LOCK TABLE corpus_chunks IN ACCESS EXCLUSIVE MODE"))
