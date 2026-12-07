@@ -19,6 +19,7 @@ from src.repositories import brain_score_repo, brain_test_data_repo, chat_messag
 logger = logging.getLogger(__name__)
 
 MISMATCH = RecordingMismatch.__name__
+CHECKED_KINDS = frozenset({"proposal", "held", "stored", "decision_request", "card"})
 
 STORY_CHAT_USD = Decimal("0.07")
 STEP_SECONDS = 300
@@ -260,9 +261,11 @@ def _first_failed_step(run_id: str, entries: list[dict[str, Any]], stretch: str)
 
 
 def _evaluate(check: dict[str, Any], run_id: str, entries: list[dict[str, Any]], stretch: str) -> dict[str, Any]:
+    ((kind, expected),) = check.items()
+    if kind not in CHECKED_KINDS:
+        return {"check": check, "ok": None, "found": _NOT_CHECKED}
     if any(e.get("error") == MISMATCH for e in entries):
         return {"check": check, "ok": False, "found": [], "step_failed": "recording_mismatch"}
-    ((kind, expected),) = check.items()
     threads = [e["thread_id"] for e in entries]
     ok: bool | None
     if kind == "proposal":
