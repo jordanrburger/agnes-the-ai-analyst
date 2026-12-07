@@ -18,7 +18,7 @@ CAROL = {"id": "carol", "email": "carol@example.org"}
 def world(pg_engine_at_head, monkeypatch, tmp_path):
     from src import db_pg, repositories
 
-    monkeypatch.setenv("AGNES_DB_URL", pg_engine_at_head.url.render_as_string(hide_password=False))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     db_pg.dispose()
     db_pg.get_engine()
