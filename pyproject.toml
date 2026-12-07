@@ -544,7 +544,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "e31548de73fa6cd99834a6468380e6ffbea1695131c48754cf0f286ac95ca356"
+released_changelog_sha256 = "c979aaa230b7f2cc20343eeb0ee12636cbe437cbb35507923e06281b23a7cc2f"
 
 [tool.agnes.pre_push_gate]
 check_timeout_seconds = 240
