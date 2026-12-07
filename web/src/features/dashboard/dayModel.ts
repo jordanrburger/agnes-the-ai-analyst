@@ -468,3 +468,9 @@ export const DAY_HEADING: Record<DayKind, string> = {
   task: 'Tasks',
   agent: 'Agents',
 }
+
+export const dayItemText = (item: DayItem): string[] => [
+  item.title,
+  item.context ?? '',
+  item.kind === 'task' ? (item.key ?? '') : '',
+]

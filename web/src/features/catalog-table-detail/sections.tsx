@@ -20,6 +20,7 @@ import { shapeFacts } from '../catalog-common/shape'
 import { formatBytes, formatRows } from './format'
 import type { CatalogTableDetail, TableColumn } from './types'
 import { formatNumber } from '../../patterns/numberFormat'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 
 const COLUMN_COLUMNS: Column<TableColumn>[] = [
   {
@@ -49,10 +50,11 @@ export function KeyGotchas({ table }: { table: CatalogTableDetail }) {
         keys[0]?.body
       ) : (
         <CollapsibleList
+          search={{ text: (item) => item.words, noun: { one: 'gotcha', other: 'gotchas' } }}
           label="Key gotchas"
           initialCount={3}
           wrap
-          items={keys.map((g, i) => ({ id: String(i), summary: g.body }))}
+          items={keys.map((g, i) => ({ id: String(i), summary: g.body, words: [g.body] }))}
         />
       )}
     </Note>
@@ -98,7 +100,7 @@ export function mainSections(
           rows={table.columns}
           term={search.term}
           noun={COLUMNS_NOUN}
-          matches={(c, term) => (c.name ?? '').toLowerCase().includes(term.toLowerCase())}
+          matches={(c, term) => matchesAllTerms(c.name ?? '', term)}
         >
           {(visible, state) => (
             <IndexBody<TableColumn>

@@ -55,10 +55,14 @@ describe('LandingRunRow and LandingArtifacts', () => {
 describe('LandingList', () => {
   it('shows the first rows and expands in place to show all', () => {
     render(
-      <LandingList label="Tasks" shown={2}>
-        {['One', 'Two', 'Three'].map((t) => (
-          <span key={t}>{t}</span>
-        ))}
+      <LandingList
+        label="Tasks"
+        shown={2}
+        items={['One', 'Two', 'Three']}
+        itemKey={(t) => t}
+        search={{ bounded: 'A test fixture.' }}
+      >
+        {(t) => <span>{t}</span>}
       </LandingList>,
     )
     expect(screen.queryByText('Three')).toBeNull()
@@ -240,5 +244,28 @@ describe('MetricTile card', () => {
     expect(screen.getByText('Couldn’t load')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Ask why/ })).toBeNull()
     expect(screen.getByRole('button', { name: /unpin win rate/i })).toBeInTheDocument()
+  })
+})
+
+describe('LandingList quick filter', () => {
+  it('searches every row, not only the shown ones', () => {
+    const rows = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven']
+    render(
+      <LandingList
+        label="Tasks"
+        shown={2}
+        items={rows}
+        itemKey={(t) => t}
+        search={{ text: (t) => t, noun: { one: 'task', other: 'tasks' } }}
+      >
+        {(t) => <span>{t}</span>}
+      </LandingList>,
+    )
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search tasks' }), {
+      target: { value: 'seven' },
+    })
+    expect(screen.getByText('Seven')).toBeInTheDocument()
+    expect(screen.queryByText('One')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Show all/ })).toBeNull()
   })
 })

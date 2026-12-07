@@ -147,11 +147,17 @@ export const Home: Story = {
                 <LandingRunRow time="17:00" title="Pipeline digest" state="next" href="#" />
               </LandingGroup>
               <LandingGroup title="Later">
-                <LandingList label="Later runs" shown={1}>
-                  {[
+                <LandingList
+                  label="Later runs"
+                  shown={1}
+                  itemKey={(row) => String(row.key)}
+                  search={{ bounded: 'A story fixture.' }}
+                  items={[
                     <LandingRunRow key="a" time="18:00" title="Cash check" state="next" href="#" />,
                     <LandingRunRow key="b" time="19:00" title="Churn scan" state="next" href="#" />,
                   ]}
+                >
+                  {(row) => row}
                 </LandingList>
               </LandingGroup>
             </LandingCard>
@@ -288,8 +294,12 @@ export const ListActionsOnHover: Story = {
     children: (
       <div style={{ display: 'grid', gap: 16, maxWidth: 560 }}>
         <LandingCard title="Needs you" count={3}>
-          <LandingList label="Needs you" actions="hover">
-            {[
+          <LandingList
+            label="Needs you"
+            actions="hover"
+            itemKey={(row) => String(row.key)}
+            search={{ bounded: 'A story fixture.' }}
+            items={[
               <ListRow
                 key="a"
                 size="large"
@@ -326,6 +336,39 @@ export const ListActionsOnHover: Story = {
                 trailing={<ChevronRight size={16} />}
               />,
             ]}
+          >
+            {(row) => row}
+          </LandingList>
+        </LandingCard>
+      </div>
+    ),
+  },
+}
+
+const SOURCES = [
+  'Salesforce',
+  'HubSpot',
+  'Stripe',
+  'Zendesk',
+  'Jira',
+  'Google Ads',
+  'Snowflake',
+  'Keboola',
+]
+
+export const ListWithQuickFilter: Story = {
+  args: {
+    children: (
+      <div style={{ display: 'grid', gap: 16, maxWidth: 560 }}>
+        <LandingCard title="Sources" count={SOURCES.length}>
+          <LandingList
+            label="Sources"
+            items={SOURCES}
+            itemKey={(source) => source}
+            shown={5}
+            search={{ text: (source) => source, noun: { one: 'source', other: 'sources' } }}
+          >
+            {(source) => <ListRow key={source} href="#" title={source} />}
           </LandingList>
         </LandingCard>
       </div>

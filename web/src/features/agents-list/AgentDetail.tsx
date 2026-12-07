@@ -15,6 +15,7 @@ import {
   type ActivityItem,
   type NoteProps,
   type OverflowMenuItem,
+  activityText,
 } from '../../patterns'
 import { ActorHeader } from '../../patterns/ActorHeader'
 import { DialogHost } from '../../patterns/DialogShell'
@@ -772,6 +773,7 @@ export function AgentDetail({
     </Muted>
   ) : schedules.length > 0 || chatItem.length > 0 ? (
     <ActivityList
+      search={{ text: activityText, noun: { one: 'schedule', other: 'schedules' } }}
       label={`Schedules of ${name}`}
       layout="table"
       columns={['Schedule', 'Last run', 'Next run']}

@@ -115,11 +115,13 @@ function Breakdown({ report }: { report: QualityReport }) {
   if (parts.length === 0) return null
   return (
     <CollapsibleList
+      search={{ text: (item) => item.words, noun: { one: 'part', other: 'parts' } }}
       label={`${report.source.name} breakdown`}
       initialCount={parts.length}
       wrap
       items={parts.map((c, i) => ({
         id: `part-${i}`,
+        words: [componentLabel(c), c.note ?? ''],
         summary: (
           <ScoreBar
             label={componentLabel(c)}
@@ -168,11 +170,16 @@ function Report({ report }: { report: QualityReport }) {
       {recommendations.length > 0 ? (
         <SidePanelSection title="Recommendations">
           <CollapsibleList
+            search={{
+              text: (item) => item.words,
+              noun: { one: 'recommendation', other: 'recommendations' },
+            }}
             label={`${report.source.name} recommendations`}
             initialCount={3}
             wrap
             items={recommendations.map((r, i) => ({
               id: `rec-${i}`,
+              words: [r.text, r.impact ?? '', r.where ?? ''],
               summary: (
                 <span>
                   <ExternalLink href={r.link}>{r.text}</ExternalLink>
@@ -187,11 +194,13 @@ function Report({ report }: { report: QualityReport }) {
       {findings.length > 0 ? (
         <SidePanelSection title="Findings">
           <CollapsibleList
+            search={{ text: (item) => item.words, noun: { one: 'finding', other: 'findings' } }}
             label={`${report.source.name} findings`}
             initialCount={3}
             wrap
             items={findings.map((f, i) => ({
               id: `finding-${i}`,
+              words: [f.text],
               summary: <ExternalLink href={f.link}>{f.text}</ExternalLink>,
             }))}
           />

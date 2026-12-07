@@ -489,7 +489,13 @@ export function RunDrawer({
               : 'No runs match.'}
           </p>
         ) : (
-          <ActivityList label="Run history" items={items} />
+          <ActivityList
+            search={{
+              debt: 'Run history loads by page and its endpoint has no text search; the Filter menu narrows it on the server.',
+            }}
+            label="Run history"
+            items={items}
+          />
         )}
         {history.hasNextPage ? (
           <div className="agent-detail__more">

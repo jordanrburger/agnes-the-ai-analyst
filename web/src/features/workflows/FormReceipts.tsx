@@ -23,6 +23,9 @@ export function FormReceipts({
   }
   return (
     <ActivityList
+      search={{
+        debt: 'Loads the newest 50 submissions; the receipts endpoint has no search over older ones.',
+      }}
       label="Your submissions"
       items={receipts.map((receipt) => {
         const mark = receipt.state

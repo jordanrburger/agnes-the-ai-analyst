@@ -8,7 +8,12 @@ export const PRINCIPLE = 'list-quick-filter'
 export interface Offender {
   tag: string
   line: number
+  problem?: 'debt' | 'paginated'
 }
+
+const SEARCH_DECLARED = new Set(['ActivityList', 'CollapsibleList', 'LandingList'])
+
+const PAGINATED = /\bLoadMore\b|\bfetchNextPage\b|\bhasNextPage\b|\buseInfiniteQuery\b/
 
 export function patternBindings(sf: ts.SourceFile): Map<string, string> {
   const bindings = new Map<string, string>()
@@ -17,13 +22,19 @@ export function patternBindings(sf: ts.SourceFile): Map<string, string> {
     if (
       ts.isImportDeclaration(node) &&
       ts.isStringLiteral(node.moduleSpecifier) &&
-      /(^|\/)patterns(\/index|\/IndexPage|\/IndexSection)?$/.test(node.moduleSpecifier.text) &&
+      /(^|\/)patterns(\/index|\/IndexPage|\/IndexSection|\/ActivityList|\/CollapsibleList|\/LandingPage)?$/.test(
+        node.moduleSpecifier.text,
+      ) &&
       node.importClause?.namedBindings &&
       ts.isNamedImports(node.importClause.namedBindings)
     )
       for (const el of node.importClause.namedBindings.elements) {
         const imported = (el.propertyName ?? el.name).text
-        if (imported === 'IndexPage' || imported === 'IndexSection')
+        if (
+          imported === 'IndexPage' ||
+          imported === 'IndexSection' ||
+          SEARCH_DECLARED.has(imported)
+        )
           bindings.set(el.name.text, imported)
       }
     if (
@@ -60,6 +71,22 @@ export function listsWithoutSearch(source: string): Offender[] {
       expr.properties.some((p) => p.name?.getText(sf) === 'search')
     )
   }
+  const paginated = PAGINATED.test(source)
+  const declaredKeys = (attr: ts.JsxAttributeLike | undefined): string[] => {
+    const init = attr && ts.isJsxAttribute(attr) ? attr.initializer : undefined
+    const expr = init && ts.isJsxExpression(init) ? init.expression : undefined
+    return expr && ts.isObjectLiteralExpression(expr)
+      ? expr.properties.flatMap((p) => (p.name ? [p.name.getText(sf)] : []))
+      : []
+  }
+  const declarationProblem = (
+    attr: ts.JsxAttributeLike | undefined,
+  ): Offender['problem'] | undefined => {
+    const keys = declaredKeys(attr)
+    if (keys.includes('debt')) return 'debt'
+    if (paginated && keys.includes('text')) return 'paginated'
+    return undefined
+  }
   const visit = (node: ts.Node, covered: boolean): void => {
     const head = ts.isJsxElement(node)
       ? node.openingElement
@@ -76,13 +103,18 @@ export function listsWithoutSearch(source: string): Offender[] {
         ts.isJsxAttribute(a) ? [[a.name.getText(sf), a] as const] : [],
       ),
     )
+    const line = sf.getLineAndCharacterOfPosition(head.getStart(sf)).line + 1
+    if (SEARCH_DECLARED.has(kind)) {
+      const problem = attrs.has('search') ? declarationProblem(attrs.get('search')) : undefined
+      if (!attrs.has('search')) offenders.push({ tag: kind, line })
+      else if (problem) offenders.push({ tag: kind, line, problem })
+      for (const attr of head.attributes.properties) visit(attr, false)
+      if (ts.isJsxElement(node)) for (const child of node.children) visit(child, false)
+      return
+    }
     const container = kind === 'IndexPage' && attrs.has('sections')
     const filteredByShared = covered && attrs.has('sectionId')
-    if (!container && !filteredByShared && !attrs.has('search'))
-      offenders.push({
-        tag: kind,
-        line: sf.getLineAndCharacterOfPosition(head.getStart(sf)).line + 1,
-      })
+    if (!container && !filteredByShared && !attrs.has('search')) offenders.push({ tag: kind, line })
     const sharedSections =
       container && sharedSearch(attrs.get('sharedToolbar')) ? attrs.get('sections') : undefined
     for (const attr of head.attributes.properties) visit(attr, attr === sharedSections)
@@ -92,14 +124,22 @@ export function listsWithoutSearch(source: string): Offender[] {
   return offenders
 }
 
-export const MAY_RENDER_LIST = /\bIndex(?:Page|Section)\b/
+export const MAY_RENDER_LIST =
+  /\b(?:Index(?:Page|Section)|ActivityList|CollapsibleList|LandingList)\b/
+
+export const describeOffender = (o: Offender): string =>
+  o.problem === 'debt'
+    ? `<${o.tag}> declares its search as debt`
+    : o.problem === 'paginated'
+      ? `<${o.tag}> filters only the loaded page of a paginated list`
+      : `<${o.tag}> list with no quick filter`
 
 export function findings(source: string, file: string): { line: number; what: string }[] {
   void file
   return MAY_RENDER_LIST.test(source)
     ? listsWithoutSearch(source).map((o) => ({
         line: o.line,
-        what: `<${o.tag}> list with no quick filter`,
+        what: describeOffender(o),
       }))
     : []
 }

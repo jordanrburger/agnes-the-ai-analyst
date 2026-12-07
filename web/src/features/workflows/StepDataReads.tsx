@@ -33,12 +33,13 @@ export function StepDataReads({
   const reads = dataReadsOf(step.data_reads)
   if (reads.length === 0) return null
   const limits = dataLimitsOf(step.data_limits)
-  const items: CollapsibleListItem[] = reads.map((read, index) => {
+  const items: (CollapsibleListItem & { words: string[] })[] = reads.map((read, index) => {
     const amount = readAmount(read)
     const problem = readProblem(read)
     const headline = readHeadline(read, names)
     return {
       id: `read-${index}`,
+      words: [headline, amount ?? ''],
       summary: (
         <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-x-2">
           <ReadMark read={read} />
@@ -62,7 +63,12 @@ export function StepDataReads({
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <Subheading className="tw:m-0 tw:text-sm tw:font-semibold">Data the agent read</Subheading>
-      <CollapsibleList label={`Data the agent read in ${title}`} items={items} wrap />
+      <CollapsibleList
+        search={{ text: (item) => item.words, noun: { one: 'read', other: 'reads' } }}
+        label={`Data the agent read in ${title}`}
+        items={items}
+        wrap
+      />
       {limits ? (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{limitsLine(limits)}</p>
       ) : null}

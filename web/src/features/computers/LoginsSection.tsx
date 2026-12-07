@@ -129,6 +129,7 @@ export function LoginsSection({ computer }: { computer: Computer }) {
             />
           ) : (
             <ActivityList
+              search={{ elsewhere: 'The search above the table filters every saved login.' }}
               label="Saved logins"
               layout="table"
               items={items}

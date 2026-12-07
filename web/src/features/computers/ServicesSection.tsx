@@ -1,7 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ActivityList, ConfirmAction, StateView, type ActivityItem } from '../../patterns'
+import {
+  ActivityList,
+  ConfirmAction,
+  StateView,
+  type ActivityItem,
+  activityText,
+} from '../../patterns'
 import { Button } from '@keboola/design'
 import { computersApi, servicesKey } from './api'
 import { isAsleep, type Computer, type ComputerService } from './model'
@@ -65,6 +71,7 @@ export function ServicesSection({ computer }: { computer: Computer }) {
   return (
     <>
       <ActivityList
+        search={{ text: activityText, noun: { one: 'service', other: 'services' } }}
         label="Services"
         layout="table"
         items={items}

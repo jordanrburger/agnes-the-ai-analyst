@@ -5,6 +5,7 @@ import { groupByPeriod, momentText, sinceWord, toDate, type MomentInput } from '
 import { StateView } from './StateView'
 import { StatusMark } from './StatusMark'
 import { isMutedTone, STATUS_WORDS, type StatusTone } from './statusWords'
+import type { QuickFilter } from './quickFilter'
 
 export interface FeedStatus {
   tone: StatusTone
@@ -15,6 +16,7 @@ export interface ActivityFeedProps<T> {
   label: string
   layout: 'feed'
   items: readonly T[]
+  search: QuickFilter<T>
   id: (item: T) => string
   moment: (item: T) => MomentInput
   status: (item: T) => FeedStatus

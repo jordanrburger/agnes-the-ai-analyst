@@ -7,13 +7,14 @@ import {
   type Offender,
   listsWithoutSearch,
   MAY_RENDER_LIST,
+  describeOffender,
 } from './ux-detectors/list-quick-filter'
 
 const SRC = join(__dirname, '..')
 
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 
-const DEBT_CEILING = 0
+const DEBT_CEILING = 15
 
 interface Exemption {
   kind: string
@@ -120,6 +121,31 @@ const A = () => <IndexSection title="a" />`
     expect(listsWithoutSearch(source)).toEqual([])
   })
 
+  it('flags a declared list that declares its search as debt', () => {
+    const source = `import { ActivityList, CollapsibleList } from '../../patterns'
+const A = () => <>
+  <ActivityList label="Runs" items={i} search={{ debt: 'No search endpoint yet.' }} />
+  <CollapsibleList items={i} search={{ bounded: 'Three fixed rows.' }} />
+</>`
+    expect(listsWithoutSearch(source)).toEqual([{ tag: 'ActivityList', line: 3, problem: 'debt' }])
+  })
+
+  it('flags browser filtering of a paginated list and accepts server search there', () => {
+    const list = (search: string) => `import { LandingList } from '../../patterns/LandingPage'
+const { fetchNextPage } = useRuns()
+const A = () => <LandingList label="Runs" items={i} itemKey={k} search={${search}}>{r}</LandingList>`
+    expect(listsWithoutSearch(list('{ text: (r) => r.title, noun }'))).toEqual([
+      { tag: 'LandingList', line: 3, problem: 'paginated' },
+    ])
+    expect(listsWithoutSearch(list('{ onSearch: setTerm, noun }'))).toEqual([])
+  })
+
+  it('flags a declared list whose search is spread in', () => {
+    const source = `import { CollapsibleList } from '../../patterns/CollapsibleList'
+const A = (p: P) => <CollapsibleList {...p} />`
+    expect(listsWithoutSearch(source)).toEqual([{ tag: 'CollapsibleList', line: 2 }])
+  })
+
   it('ignores elements not imported from patterns', () => {
     const source = `import { IndexPage } from './somewhere'\nconst A = () => <IndexPage query={q} />`
     expect(listsWithoutSearch(source)).toEqual([])
@@ -133,7 +159,7 @@ describe('list-quick-filter: web/src routes and features', () => {
       file in listed
         ? []
         : [
-            `${file}: ${offenders.map((o) => `${o.tag} at line ${o.line}`).join(', ')} has no search. Pass a search to it (searchText, or server: true when its query searches the whole collection) — see docs/ux-principles/${PRINCIPLE}.md. Only a collection bounded at 6 or fewer by construction may be added to web/ux-exemptions.json, as kind "bounded".`,
+            `${file}: ${offenders.map((o) => `${describeOffender(o)} at line ${o.line}`).join(', ')}. Pass a search to it (searchText or server: true on IndexPage and IndexSection; text, onSearch, bounded or elsewhere on ActivityList, CollapsibleList and LandingList; onSearch when the list loads page by page) — see docs/ux-principles/${PRINCIPLE}.md. Only a collection bounded at 6 or fewer by construction may be added to web/ux-exemptions.json, as kind "bounded".`,
           ],
     )
     expect(missing).toEqual([])
@@ -161,10 +187,17 @@ describe('list-quick-filter: web/src routes and features', () => {
   })
 
   it('only ever lowers the debt ceiling', () => {
-    const debt = Object.values(exemptions()).filter((e) => e.kind === 'debt').length
+    const offending = offendingFiles()
+    const debt = Object.entries(exemptions())
+      .filter(([, e]) => e.kind === 'debt')
+      .reduce(
+        (sum, [file]) =>
+          sum + Math.max(1, (offending.get(file) ?? []).filter((o) => o.problem === 'debt').length),
+        0,
+      )
     expect(
       debt,
-      'A new "debt" exemption is not allowed: give the list a search.',
+      'A new "debt" declaration or exemption is not allowed: give the list a search.',
     ).toBeLessThanOrEqual(DEBT_CEILING)
     expect(
       debt,

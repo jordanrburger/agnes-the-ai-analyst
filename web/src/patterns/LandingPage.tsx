@@ -4,6 +4,8 @@ import { AppLink } from './AppLink'
 import { ArtifactCover, type ArtifactCoverKind } from './ArtifactCover'
 import { GlassIcon } from './GlassIcon'
 import { ListRow } from './ListRow'
+import { QuickFiltered } from './LongList'
+import { useQuickFilter, type QuickFilter } from './quickFilter'
 import { StateView } from './StateView'
 import { FINISHED_WORD, STATUS_WORDS } from './statusWords'
 import { Iridescence } from './motion'
@@ -358,26 +360,35 @@ export function LandingArtifacts({
   )
 }
 
-export function LandingList({
+export function LandingList<I>({
   label,
+  items,
+  itemKey,
+  search,
   shown,
   actions,
   children,
 }: {
   label: string
+  items: readonly I[]
+  itemKey: (item: I) => string
+  search: QuickFilter<I>
   shown?: number
   actions?: 'hover'
-  children: ReactNode[]
+  children: (item: I) => ReactNode
 }) {
   const id = useId()
   const [all, setAll] = useState(false)
-  const hidden = shown === undefined ? 0 : Math.max(children.length - shown, 0)
+  const filter = useQuickFilter(items, search)
+  const found = filter.found
+  const capped = shown !== undefined && !filter.searching
+  const hidden = capped ? Math.max(found.length - shown, 0) : 0
   return (
-    <>
+    <QuickFiltered filter={filter}>
       <div id={id} className="landing-list" role="list" aria-label={label} data-actions={actions}>
-        {(all || shown === undefined ? children : children.slice(0, shown)).map((child, index) => (
-          <div key={index} role="listitem">
-            {child}
+        {(all || !capped ? found : found.slice(0, shown)).map((item) => (
+          <div key={itemKey(item)} role="listitem">
+            {children(item)}
           </div>
         ))}
       </div>
@@ -389,10 +400,10 @@ export function LandingList({
           aria-controls={id}
           onClick={() => setAll(!all)}
         >
-          {all ? 'Show fewer' : `Show all ${children.length}`}
+          {all ? 'Show fewer' : `Show all ${found.length}`}
         </ButtonInline>
       )}
-    </>
+    </QuickFiltered>
   )
 }
 

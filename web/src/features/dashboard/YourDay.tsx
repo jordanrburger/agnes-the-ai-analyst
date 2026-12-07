@@ -39,6 +39,7 @@ import {
   type NeedCounts,
   TODAY_EMPTY,
   TODAY_NOTHING_ON,
+  dayItemText,
   dueLabel,
   upcomingItems,
   type DayGroup,
@@ -459,10 +460,13 @@ function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
   if (group.kind !== 'agent') {
     const next = nextToPrepare(group.items, now)
     return (
-      <LandingList label={DAY_HEADING[group.kind]}>
-        {group.items.map((item) => (
-          <NeedItemRow key={item.id} item={item} now={now} next={item.id === next} />
-        ))}
+      <LandingList
+        label={DAY_HEADING[group.kind]}
+        items={group.items}
+        itemKey={(item) => item.id}
+        search={{ text: dayItemText, noun: { one: 'item', other: 'items' } }}
+      >
+        {(item) => <NeedItemRow item={item} now={now} next={item.id === next} />}
       </LandingList>
     )
   }
@@ -526,10 +530,18 @@ export function NeedsYouCard({
       {group.state === 'ready' ? (
         <>
           {shown.length > 0 && (
-            <LandingList label="Needs you" actions="hover" shown={NEEDS_SHOWN}>
-              {shown.map((item) => (
-                <NeedItemRow key={item.id} item={item} now={now} opensRow needsYou />
-              ))}
+            <LandingList
+              label="Needs you"
+              actions="hover"
+              shown={NEEDS_SHOWN}
+              items={shown}
+              itemKey={(item) => item.id}
+              search={{
+                elsewhere:
+                  'A summary card; the Inbox it links to searches everything that needs you.',
+              }}
+            >
+              {(item) => <NeedItemRow item={item} now={now} opensRow needsYou />}
             </LandingList>
           )}
           {more.length > 0 && (
@@ -667,10 +679,13 @@ function TasksBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
             section.key === 'move' ? section.title : `${section.title} · ${section.items.length}`
           }
         >
-          <LandingList label={section.title}>
-            {section.items.map((item) => (
-              <NeedItemRow key={item.id} item={item} now={now} />
-            ))}
+          <LandingList
+            label={section.title}
+            items={section.items}
+            itemKey={(item) => item.id}
+            search={{ text: dayItemText, noun: { one: 'item', other: 'items' } }}
+          >
+            {(item) => <NeedItemRow item={item} now={now} />}
           </LandingList>
         </LandingGroup>
       ))}

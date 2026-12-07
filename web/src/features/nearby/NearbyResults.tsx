@@ -89,6 +89,7 @@ function NearbyRow({
       />
       {item.pairs.length > 0 && (
         <CollapsibleList
+          search={{ bounded: 'One disclosure that explains the match.' }}
           label={`Why ${title} matches`}
           items={[
             {
