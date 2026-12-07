@@ -57,9 +57,13 @@ def strip_accents(s):
 
 
 def dictionary():
-    words = set()
     if DICT_FILE.is_file():
-        words |= {w.strip().lower() for w in DICT_FILE.read_text(errors="ignore").splitlines()}
+        return {w.strip().lower() for w in DICT_FILE.read_text(errors="ignore").splitlines()}
+    return set()
+
+
+def prose_words():
+    words = set()
     for doc in sorted((REPO / "app" / "user_docs").glob("*.md")) + [REPO / "GLOSSARY.md"]:
         words |= {w.lower() for w in re.findall(r"[A-Za-z]{3,}", doc.read_text(errors="ignore"))}
     return words
@@ -133,7 +137,7 @@ def harvest_paths():
     return pairs
 
 
-def harvest_people(words):
+def harvest_people(words, prose=frozenset()):
     try:
         out = subprocess.run(
             ["git", "-C", str(REPO), "log", "--format=%an%n%cn"], capture_output=True, text=True, check=True
@@ -157,7 +161,7 @@ def harvest_people(words):
                 names.add(strip_accents(last))
         else:
             t = tokens[0]
-            if len(t) >= 5 and strip_accents(t).lower() not in words:
+            if len(t) >= 5 and strip_accents(t).lower() not in words | prose:
                 names.add(t)
                 names.add(strip_accents(t))
             m = re.fullmatch(r"([A-Z][a-z]+)([A-Z][a-z]+)", t)
@@ -278,7 +282,7 @@ def scan(target, show=False):
     words = dictionary()
     camel, funcs, modules, code_words = harvest_identifiers()
     paths = harvest_paths()
-    people = harvest_people(words)
+    people = harvest_people(words, prose_words())
     customers = harvest_customers(words, code_words)
     projects = harvest_projects()
     if show:
