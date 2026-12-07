@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 import time
@@ -15,7 +16,7 @@ from src.sharepoint_access.scope import ReadScope
 logger = logging.getLogger(__name__)
 
 PROBE_TIMEOUT_MS = 30_000
-CACHE_TTL_SECONDS = 300.0
+CACHE_TTL_SECONDS = 60.0
 FAILURE_TTL_SECONDS = 60.0
 CACHE_MAX_ENTRIES = 1024
 
@@ -61,7 +62,9 @@ def _fresh(key: tuple) -> frozenset[Probe] | None:
 
 
 def _cached_readable_probes(reader: ReadScope, collection_id: str, probes: list[Probe]) -> frozenset[Probe]:
-    key = (collection_id, reader.readable_sets.set_ids, frozenset(probes))
+    files = reader.readable_files("f")
+    fingerprint = hashlib.blake2b(repr((files.text, files.params)).encode(), digest_size=16).hexdigest()
+    key = (collection_id, fingerprint, frozenset(probes))
     cached = _fresh(key)
     if cached is not None:
         return cached

@@ -446,6 +446,31 @@ def test_concurrent_source_checks_of_one_reader_run_a_single_probe(store, monkey
     assert results == [["Finance/Public"]] * 2
 
 
+def test_source_check_results_are_shared_only_between_readers_with_the_same_rules(store, monkeypatch):
+    import dataclasses
+
+    from src.collection_sources import collection_sources
+    from src.sharepoint_access import source_scopes
+
+    _exec("UPDATE corpus_files SET path = 'Finance/Public/direct.docx' WHERE id = 'f_direct'")
+    _connect_scopes([_folder_scope("Public")])
+    reader = _reader("u_direct", "document", monkeypatch)
+    shared_with_one_file = dataclasses.replace(reader, direct_search_files=(("f_tenant", "col_a"),))
+    source_scopes.invalidate()
+    real, calls = source_scopes._readable_probes, []
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(source_scopes, "_readable_probes", counting)
+
+    for scope in (reader, shared_with_one_file, reader, shared_with_one_file):
+        collection_sources(scope)
+
+    assert len(calls) == 2
+
+
 def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):
     from app.auth.human_caller import HumanCaller
     from connectors.sharepoint import crawler
