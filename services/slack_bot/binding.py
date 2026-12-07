@@ -91,11 +91,6 @@ def bind_link(public_url: str, code: str) -> str:
 
 
 def bind_prompt(public_url: str, code: str) -> str:
-    """The reply the bot sends an unbound Slack user — a single clickable link,
-    no copy-paste. The link carries the short-lived one-time code; the bind
-    only completes once the caller is signed in (the ``/slack/bind``
-    endpoint is auth-gated), so the code in the URL cannot bind anyone on its
-    own."""
     return (
         with_brand(
             "👋 Welcome! To connect your Slack to {brand}, open this link while "

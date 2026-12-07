@@ -681,7 +681,7 @@ async def _signed_link_result(base_url: str, headers: dict, session_id: str, pat
         result["note"] = await asyncio.to_thread(
             with_brand,
             f"File exceeds the inline size cap and a signed link could not be made for this path ({reason}). "
-            "Prefix authenticated_path with the {{brand}} server URL you are connected to and fetch it "
+            "Prefix authenticated_path with the {brand} server URL you are connected to and fetch it "
             "with your Authorization header.",
         )
         return result

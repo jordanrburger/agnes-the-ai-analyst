@@ -811,7 +811,9 @@ def reconnect_href(source_id: str) -> str:
 # user in web chat / Cowork gets a clickable path; CLI fallback otherwise so an
 # unset public URL degrades gracefully instead of emitting a broken link. Both
 # live here as constants so every transport emits identical text.
-_REMEDY_WEB = "You are not connected to {label!r}. Open {base}{path} and add your token, then try again."
+_REMEDY_WEB = (
+    "You are not connected to {label!r}. Open {base}{path} and add your token, then try again."
+)
 _REMEDY_CLI = "You are not connected to {label!r}. Run `agnes mcp my-secret set {sid}` to connect your own account."
 _REMEDY_WEB_OAUTH = (
     "You are not connected to {label!r}. Open {base}{path}, choose "
