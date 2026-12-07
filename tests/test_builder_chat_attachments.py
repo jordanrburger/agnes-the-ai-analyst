@@ -23,6 +23,8 @@ not to claim otherwise.
 
 from __future__ import annotations
 
+from app.instance_config import with_brand
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -175,7 +177,7 @@ class TestTheMaterialReachesThePromptSafely:
         prompt the fenced runbook is sitting in."""
         with_file = _system([BuilderAttachment(**_file())])
         assert ATTACHMENT_JOB in with_file
-        assert SYSTEM in with_file
+        assert with_brand(SYSTEM) in with_file
         prompt = _prompt(
             entity_type="skill",
             message="",
