@@ -554,12 +554,67 @@ Set it with `gh variable set PR_SELECTION --body coverage`, unset it with
 `gh variable delete PR_SELECTION`; it takes effect on the next run of any PR,
 no code change. The `full-ci` label, the full-suite triggers in
 `scripts/ci/selection_rules.json`, the docs lane and an unclassifiable diff
-behave the same under both values. With `coverage`, `decide` fetches the newest
+behave the same under both values; `PR_FULL_SUITE` below decides whether a
+full-suite trigger runs the full suite on the pull request. With `coverage`, `decide` fetches the newest
 of the last five successful `coverage-map.yml` runs that still holds its
 artifact; none available means the rule layer alone selects, and the step
 summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
+
+### The full suite on pull requests: `PR_FULL_SUITE`
+
+A pull request can end up with the full suite (10 `test-shard` and 10
+`test-pg` jobs) without anyone asking for it: a full-suite trigger of the
+coverage selector, a selection too long to hand to the test jobs, an ejection
+retest that could not be planned, an unclassifiable diff or a selector error.
+The merge queue runs the full suite for every entry anyway. The repository
+variable `PR_FULL_SUITE` decides whether the pull request runs it too:
+
+| Value | A pull request that would run the full suite |
+|---|---|
+| unset, empty or anything but `queue-only` | runs it, as before |
+| `queue-only` | runs the smoke set, the test files it changed and what the selector chose for the rest of the diff; the merge queue is the only full run |
+
+With `queue-only`, `decide` passes `--pr-full-suite queue-only` to
+`scripts/ci/ci_scope.py`, which never plans the full suite for a pull request
+and caps every selection at 75% of the recorded runtime (`PR_SELECTION_CAP`).
+A selection over the cap, or too long for the test jobs, is cut to the smoke
+set, the changed test files while they fit under the cap, and a sample of the
+rest seeded by the head SHA, up to 30% of the recorded runtime. An
+unclassifiable diff or unreadable `.test_durations` runs the smoke set in one
+`test-shard` and one `test-pg`. A selection under the cap, the docs lane, a
+draft's light lane, the `guards` job, merge-queue entries and pushes are not
+affected. Two things still run the full suite on the pull request: the
+`full-ci` label, and an ejection retest whose files cannot all run (it could
+not be planned, or the files the merge queue left failed or unfinished do not
+fit under the cap). Those files are never sampled out, because
+`ejection-retest` and `scripts/ci/queue_reentry_guard.py` read a green run as
+proof that they ran. The `decide` step
+summary has a `Pull-request rule` line with the rule that applied and what was
+left for the merge queue.
+
+The variable assumes the merge queue runs the full suite. With
+`MERGE_QUEUE_SCOPE=selected` the queue runs the uncapped selection, and the
+full suite only on a full-suite trigger and in the CQ+ share.
+
+Set it with `gh variable set PR_FULL_SUITE --body queue-only`; delete it
+(`gh variable delete PR_FULL_SUITE`) and the next run of any pull request
+behaves as before. No code change.
+
+What to measure while it is on, per calendar week:
+
+- **Runner-minutes of full pull-request runs.** List the `ci.yml` runs of the
+  week with `gh api "repos/<repo>/actions/workflows/ci.yml/runs?event=pull_request&created=<from>..<to>" --paginate`,
+  read each run's jobs (`actions/runs/<id>/jobs?filter=all`), keep the runs with
+  20 or more `test-shard` and `test-pg` jobs and sum `completed_at - started_at`
+  over all their jobs. Measured before the switch (22 November to 5 December
+  2026): 161,327 minutes in 607 runs, 80,664 a week. Target: under 45,000 a
+  week.
+- **Share of unsuccessful merge-queue runs.** Of the week's `ci.yml` runs with
+  `event=merge_group`, the share whose `conclusion` is not `success`. Measured
+  before the switch: 92 of 1,155, 8.0%. Delete the variable if the share is
+  above 10% two weeks in a row.
 
 ### The package cache of the lock install
 

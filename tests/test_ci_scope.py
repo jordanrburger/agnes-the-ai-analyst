@@ -12,15 +12,18 @@ from scripts.ci.ci_scope import (
     DOCS,
     FULL,
     IMPACTED,
+    PR_SELECTION_CAP,
     SAMPLE,
     SAMPLE_MIN_SHARE,
     decide,
+    full_suite_in_queue_only,
     in_cq_plus,
     is_markdown_only_path,
     main,
     plan,
     sample_area,
     selected_selector,
+    selection_share,
     string_literals,
     suite_groups,
     touches_docker_build,
@@ -916,3 +919,133 @@ def test_the_cq_plus_share_follows_the_head_hash_and_the_percentage() -> None:
     assert set(picked) <= {head for head in heads if in_cq_plus(head, 30)}
     assert not any(in_cq_plus(head, 0) for head in heads)
     assert all(in_cq_plus(head, 100) for head in heads)
+
+
+def _queue_only(repo: Path, base: str, head: str, **options: object):
+    return plan(repo, base, head, impacted=True, main_shards=4, pg_shards=4, queue_only=True, **options)
+
+
+def _share(repo: Path, tests: list[str]) -> float:
+    return selection_share(json.loads((repo / ".test_durations").read_text()), tests)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("", False), ("full", False), ("Queue-Only", False), ("queue-only", True)]
+)
+def test_only_the_queue_only_value_takes_the_full_suite_off_pull_requests(value: str, expected: bool) -> None:
+    assert full_suite_in_queue_only(value) is expected
+
+
+def test_a_diff_that_cannot_be_classified_runs_the_smoke_set_when_the_full_suite_is_queue_only(
+    repo: Path, impacted_base: str
+) -> None:
+    assert _plan(repo, impacted_base, "0" * 40).scope == FULL
+    result = _queue_only(repo, impacted_base, "0" * 40)
+    assert result.scope == IMPACTED
+    assert set(result.tests) == set(ALWAYS_RUN) | set(REPO_WIDE_GATES)
+    assert (result.main_groups, result.pg_groups) == ([1], [1])
+    assert result.rule
+
+
+def test_a_full_suite_trigger_runs_what_the_selector_chose_for_the_rest_of_the_diff(
+    repo: Path, coverage_base: tuple[str, Path]
+) -> None:
+    base, map_path = coverage_base
+    change = {"uv.lock": "x\n", "src/report.py": COVERAGE_SOURCE.replace("sum(rows)", "sum(rows) + 1")}
+    head = _commit(repo, change, "lock and total")
+    options = {"selector": "coverage", "coverage_map": map_path}
+    assert plan(repo, base, head, impacted=True, main_shards=4, pg_shards=4, **options).scope == FULL
+    result = _queue_only(repo, base, head, **options)
+    assert result.scope == IMPACTED
+    assert "tests/test_report.py::test_total" in result.tests
+    assert not any("test_count" in entry for entry in result.tests)
+    assert _share(repo, result.tests) <= PR_SELECTION_CAP
+    assert result.rule
+
+
+def test_a_selection_over_the_cap_is_cut_to_the_smoke_set_the_changed_tests_and_a_seeded_sample(
+    repo: Path, impacted_base: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ci_scope, "PR_SELECTION_CAP", 0.12)
+    monkeypatch.setattr(ci_scope, "SAMPLE_TIME_SHARE", 0.11)
+    named = {"tests/test_orders.py", "tests/db_pg/test_orders_pg.py"}
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    uncapped = _plan(repo, impacted_base, head)
+    assert named <= set(uncapped.tests) and _share(repo, uncapped.tests) > 0.12
+    result = _queue_only(repo, impacted_base, head)
+    assert result.scope == IMPACTED and result.rule
+    assert set(REPO_WIDE_GATES) <= set(result.tests)
+    assert len(named & set(result.tests)) == 1
+    assert _share(repo, result.tests) <= 0.12
+    assert result.tests == _queue_only(repo, impacted_base, head).tests
+    edited = _commit(repo, {"tests/test_orders.py": "from src.orders import total  # noqa\n"}, "edit the test")
+    kept = _queue_only(repo, impacted_base, edited)
+    assert named & set(kept.tests) == {"tests/test_orders.py"}
+    assert _share(repo, kept.tests) <= 0.12
+
+
+def test_the_files_the_merge_queue_left_failed_always_run_or_the_full_suite_does(
+    repo: Path, impacted_base: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    monkeypatch.setattr(ci_scope, "PR_SELECTION_CAP", 0.5)
+    sampled = _queue_only(repo, impacted_base, head, also=["tests/test_unrelated.py"])
+    assert sampled.scope == IMPACTED and "tests/test_unrelated.py" in sampled.tests
+    assert _share(repo, sampled.tests) <= 0.5
+    too_many = _queue_only(repo, impacted_base, head, also=["tests/test_unrelated.py", "tests/db_pg/test_other_pg.py"])
+    assert (too_many.scope, too_many.main_groups, too_many.pg_groups) == (FULL, [1, 2, 3, 4], [1, 2, 3, 4])
+    unsized = _commit(repo, {".test_durations": "not json"}, "broken durations")
+    unknown = _queue_only(repo, impacted_base, unsized, also=["tests/test_unrelated.py"])
+    assert (unknown.scope, unknown.main_groups) == (FULL, [1, 2, 3, 4])
+
+
+def test_a_full_suite_trigger_beside_a_hot_function_keeps_the_functions_tests(
+    repo: Path, coverage_base: tuple[str, Path]
+) -> None:
+    base, map_path = coverage_base
+    change = {"uv.lock": "x\n", "src/report.py": COVERAGE_SOURCE.replace("sum(rows)", "sum(rows) + 1")}
+    head = _commit(repo, change, "lock and total")
+    result = _queue_only(repo, base, head, selector="coverage", coverage_map=map_path, sample_hot_scopes=True)
+    assert result.scope == IMPACTED
+    assert any(entry.startswith("tests/test_report.py") for entry in result.tests)
+
+
+def test_a_selection_under_the_cap_is_the_same_with_and_without_the_full_suite_on_pull_requests(
+    repo: Path, impacted_base: str
+) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    kept = _plan(repo, impacted_base, head)
+    result = _queue_only(repo, impacted_base, head)
+    assert result._replace(rule="") == kept
+    assert result.rule
+    docs = _commit(repo, {"docs/guide.md": "# g\n"}, "docs")
+    assert _queue_only(repo, head, docs) == _plan(repo, head, docs)
+
+
+def test_unreadable_durations_run_the_smoke_set_when_the_full_suite_is_queue_only(
+    repo: Path, impacted_base: str
+) -> None:
+    start = _commit(repo, {".test_durations": "not json"}, "broken durations")
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    result = _queue_only(repo, start, head)
+    assert result.scope == IMPACTED
+    assert set(result.tests) == set(ALWAYS_RUN) | set(REPO_WIDE_GATES)
+    assert (result.main_groups, result.pg_groups) == ([1], [1])
+
+
+def test_main_applies_the_queue_only_rule_to_pull_requests_and_never_to_the_merge_queue(
+    repo: Path, impacted_base: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(repo)
+    shards = ["--main-shards", "4", "--pg-shards", "4", "--pr-full-suite", "queue-only"]
+
+    def outputs(*argv: str) -> tuple[dict[str, str], int]:
+        assert main([*shards, *argv, impacted_base, "0" * 40]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        values = dict(line.split("=", 1) for line in lines if not line.startswith("#"))
+        return values, sum(line.startswith("# pull-request rule:") for line in lines)
+
+    pull_request, rules = outputs("--impacted")
+    assert (pull_request["scope"], pull_request["main_groups"], rules) == (IMPACTED, "[1]", 1)
+    queue, rules = outputs("--queue-scope", "")
+    assert (queue["scope"], queue["main_groups"], rules) == (FULL, "[1,2,3,4]", 0)
