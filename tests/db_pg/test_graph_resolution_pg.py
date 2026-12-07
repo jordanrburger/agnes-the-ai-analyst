@@ -684,13 +684,14 @@ def test_the_plan_lists_rule_matches_and_write_keys_records_them(pg_env, graph, 
     from scripts.facts_resolution_plan import main as plan_main
 
     doc = _doc("d1", "Rowanby Alloys Ltd ships. Rowanby Alloys Limited sells. OMTP-6952106 | USD 640 |")
-    graph.ingest_batch(
-        nodes=[
-            _node("supplier:rowanby-alloys-ltd", doc, "Rowanby Alloys Ltd ships."),
-            _node("supplier:rowanby-alloys-limited", doc, "Rowanby Alloys Limited sells."),
-            _node("product:omtp-6952106", doc, "OMTP-6952106 | USD 640 |", sku="OMTP-6952106"),
-        ]
-    )
+    with _switches():
+        graph.ingest_batch(
+            nodes=[
+                _node("supplier:rowanby-alloys-ltd", doc, "Rowanby Alloys Ltd ships."),
+                _node("supplier:rowanby-alloys-limited", doc, "Rowanby Alloys Limited sells."),
+                _node("product:omtp-6952106", doc, "OMTP-6952106 | USD 640 |", sku="OMTP-6952106"),
+            ]
+        )
     out = tmp_path / "plan.json"
     dsn = str(pg_env.url.render_as_string(hide_password=False))
     code = plan_main(["--dsn", dsn, "--out", str(out), "--identity", "product.sku=true", "--write-keys"])

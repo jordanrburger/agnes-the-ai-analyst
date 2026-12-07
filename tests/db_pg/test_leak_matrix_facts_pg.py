@@ -405,7 +405,10 @@ def test_server_config_says_why_document_mode_blocks_source_anchors(anchored_mat
 
     am = anchored_matrix
     overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
-    overlay.write_text("graph:\n  enabled: true\n  source_anchors: true\nsharepoint:\n  read_model: document\n")
+    overlay.write_text(
+        "graph:\n  enabled: true\n  source_anchors: true\n  source_anchors_document_mode: false\n"
+        "sharepoint:\n  read_model: document\n"
+    )
     reset_cache()
     overview = am["http"].get("/api/admin/server-config/overview", headers=_bearer(am["admin_token"])).json()
     item = next(a for a in overview["attention"] if a["id"] == "source_anchors_document_mode")
@@ -682,7 +685,7 @@ def _switch_off_skills_memory() -> None:
 
     (Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml").write_text(
         "graph:\n  enabled: true\n  source_anchors: true\n  record_route: true\n"
-        "corporate_memory_v2:\n  enabled: true\nartifacts:\n  enabled: true\n"
+        "  record_skills_memory: false\ncorporate_memory_v2:\n  enabled: true\nartifacts:\n  enabled: true\n"
     )
     reset_cache()
 
@@ -1306,7 +1309,9 @@ def test_in_document_mode_an_exact_answer_refuses_under_all_evidence_or_with_its
     assert refused.json()["detail"]["reason"] == "graph_aggregate_unavailable"
     assert "all_evidence" in refused.json()["detail"]["hint"] and "value" not in refused.json()
 
-    _write_exact_overlay(DOCUMENT_EXACT_OVERLAY.replace("  exact_answers_document_mode: true\n", ""))
+    _write_exact_overlay(
+        DOCUMENT_EXACT_OVERLAY.replace("exact_answers_document_mode: true", "exact_answers_document_mode: false")
+    )
     off = world.http.post("/api/graph/aggregate", json=query, headers=_bearer(world.analyst))
     assert off.status_code == 409 and "value" not in off.json()
 

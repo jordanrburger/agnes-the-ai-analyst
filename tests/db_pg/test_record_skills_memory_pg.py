@@ -411,7 +411,9 @@ def test_the_switch_off_skips_the_sweep_hides_the_claims_and_refuses_a_write(rep
     _sweep()
     item_node, skill_node = _node("memory", "mem_switch"), _node("skill", source)
 
-    _write_config(True, extra="  record_route: true\ncorporate_memory_v2:\n  enabled: true\n")
+    _write_config(
+        True, extra="  record_route: true\n  record_skills_memory: false\ncorporate_memory_v2:\n  enabled: true\n"
+    )
     report = _sweep()
     assert report["skill"]["status"] == report["memory"]["status"] == "skipped"
     assert _anchored("memory") == {"mem_switch"}
@@ -671,7 +673,9 @@ def test_a_name_of_only_underscores_has_no_letter_or_digit():
 def test_with_the_route_on_and_this_switch_off_nothing_is_written_and_admins_keep_the_fast_path(repo):
     from src.source_anchors import read_kind
 
-    _write_config(True, extra="  record_route: true\ncorporate_memory_v2:\n  enabled: true\n")
+    _write_config(
+        True, extra="  record_route: true\n  record_skills_memory: false\ncorporate_memory_v2:\n  enabled: true\n"
+    )
     _table("gold_orders")
     _plugin()
     _store_skill()
@@ -720,7 +724,7 @@ def test_removing_a_kind_returns_admins_to_the_fast_path_and_leaves_no_claim_beh
     from src.record_route import RecordSwitchOn, remove_records
     from src.repositories import graph_repo
 
-    off = "  record_route: true\ncorporate_memory_v2:\n  enabled: true\n"
+    off = "  record_route: true\n  record_skills_memory: false\ncorporate_memory_v2:\n  enabled: true\n"
     _write_config(True, extra=ON)
     _table("gold_orders")
     source = _plugin(body="Reads gold_orders.")
