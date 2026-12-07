@@ -58,7 +58,7 @@ from app.api.mcp.foundation_tools import (
 from app.auth.scoring_identity import is_scoring_caller
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.middleware.single_response import SingleResponseMiddleware
-from src.mcp_tooling import surface_tool_failure_reasons
+from src.mcp_tooling import brand_tool_listing, surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +88,7 @@ _BASE = os.environ.get("AGNES_MCP_INTERNAL_URL", "http://localhost:8000").rstrip
 mcp = MCPServer("Agnes", instructions=SERVER_INSTRUCTIONS)
 attach_server_instructions(mcp)
 surface_tool_failure_reasons(mcp)
+brand_tool_listing(mcp)
 
 
 def _headers() -> dict[str, str]:

@@ -11,6 +11,7 @@ time; keeping them local makes this phase self-contained).
 
 from __future__ import annotations
 
+from app.instance_config import with_brand, with_brand_async
 import asyncio
 import logging
 from typing import Any
@@ -51,7 +52,7 @@ async def _send_or_explain_limit_ephemeral(send, response_url: str) -> bool:
         msg = _SENDER_LIMIT_MESSAGES.get(str(exc))
         if msg is None:
             raise
-        await send_ephemeral(response_url, msg)
+        await send_ephemeral(response_url, await with_brand_async(msg))
         return False
     return True
 
@@ -90,10 +91,10 @@ async def _run_logged(coro, *, response_url: str | None = None) -> None:
 
 
 def _help_body() -> str:
-    return (
-        "*Agnes slash commands*\n"
-        "• `/agnes <question>` — ask Agnes; the answer also appears on web /chat.\n"
-        "• `/agnes-new` — archive your current Agnes DM session and start fresh.\n"
+    return with_brand(
+        "*{brand} slash commands*\n"
+        "• `/agnes <question>` — ask {brand}; the answer also appears on web /chat.\n"
+        "• `/agnes-new` — archive your current {brand} DM session and start fresh.\n"
         "• `/agnes-status` — show your active session count and cap.\n"
         "• `/agnes help` — show this message."
     )
@@ -163,14 +164,16 @@ async def _cmd_agnes(app, cmd: dict) -> None:
     if user_email is None:
         code = issue_verification_code(repo._conn, slack_user_id=slack_user_id)
         public_url = getattr(app.state, "public_url", "")
-        await send_ephemeral(response_url, bind_prompt(public_url, code))
+        await send_ephemeral(response_url, await asyncio.to_thread(bind_prompt, public_url, code))
         return
 
     _u = users_repo().get_by_email(user_email)
     if not _u or not can_access(_u["id"], ResourceType.CHAT.value, "chat", repo._conn):
         await send_ephemeral(
             response_url,
-            "You don't have access to Agnes chat yet — ask an admin to grant your group access on /admin/access.",
+            await with_brand_async(
+                "You don't have access to {brand} chat yet — ask an admin to grant your group access on /admin/access."
+            ),
         )
         return
 
@@ -179,7 +182,7 @@ async def _cmd_agnes(app, cmd: dict) -> None:
     if is_blank_message(text):
         from services.slack_bot.events import _SENDER_LIMIT_MESSAGES
 
-        await send_ephemeral(response_url, _SENDER_LIMIT_MESSAGES["message_empty"])
+        await send_ephemeral(response_url, await with_brand_async(_SENDER_LIMIT_MESSAGES["message_empty"]))
         return
 
     im_channel = await open_im(slack_user_id)
@@ -235,7 +238,7 @@ async def _cmd_agnes(app, cmd: dict) -> None:
             response_url,
         )
         if accepted:
-            await send_ephemeral(response_url, "On it — Agnes will reply in your DM.")
+            await send_ephemeral(response_url, await with_brand_async("On it — {brand} will reply in your DM."))
         return
 
     try:
@@ -277,7 +280,7 @@ async def _cmd_agnes(app, cmd: dict) -> None:
             response_url,
         )
         if accepted:
-            await send_ephemeral(response_url, "On it — Agnes will reply in your DM.")
+            await send_ephemeral(response_url, await with_brand_async("On it — {brand} will reply in your DM."))
         return
 
     # Attach a one-shot ephemeral sink only if no permanent sink (web/DM)
@@ -295,7 +298,7 @@ async def _cmd_agnes(app, cmd: dict) -> None:
         if not await mgr.wait_until_live(session.id):
             await send_ephemeral(
                 response_url,
-                "Agnes is still starting up — please rerun `/agnes` in a few seconds.",
+                await with_brand_async("{brand} is still starting up — please rerun `/agnes` in a few seconds."),
             )
             return
     await _send_or_explain_limit_ephemeral(mgr.send_user_message(session.id, text), response_url)
@@ -381,9 +384,14 @@ async def _cmd_new(app, cmd: dict) -> None:
     # for unbound users (no DM session can exist), so we skip the gate here.
     archived = await _soft_archive_dm(app, slack_user_id)
     if archived:
-        await send_ephemeral(response_url, "Archived your Agnes session — your next `/agnes` starts fresh.")
+        await send_ephemeral(
+            response_url, await with_brand_async("Archived your {brand} session — your next `/agnes` starts fresh.")
+        )
     else:
-        await send_ephemeral(response_url, "No active Agnes session to archive — your next `/agnes` starts fresh.")
+        await send_ephemeral(
+            response_url,
+            await with_brand_async("No active {brand} session to archive — your next `/agnes` starts fresh."),
+        )
 
 
 async def _cmd_status(app, cmd: dict) -> None:
@@ -398,7 +406,7 @@ async def _cmd_status(app, cmd: dict) -> None:
     if user_email is None:
         code = issue_verification_code(repo._conn, slack_user_id=slack_user_id)
         public_url = getattr(app.state, "public_url", "")
-        await send_ephemeral(response_url, bind_prompt(public_url, code))
+        await send_ephemeral(response_url, await asyncio.to_thread(bind_prompt, public_url, code))
         return
 
     if mgr is not None:
@@ -424,7 +432,8 @@ async def _cmd_status(app, cmd: dict) -> None:
     chat_link = f"{public_url}/chat" if public_url else "/chat"
     await send_ephemeral(
         response_url,
-        f"*Agnes status* — active sessions: *{active}* / {cap}\nOpen the full chat UI: {chat_link}",
+        await with_brand_async("*{brand} status*")
+        + f" — active sessions: *{active}* / {cap}\nOpen the full chat UI: {chat_link}",
     )
 
 

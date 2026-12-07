@@ -1,6 +1,7 @@
 """Slack Events webhook + identity binding endpoint."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -65,7 +66,7 @@ async def slack_commands(request: Request):
     text = (form.get("text") or "").strip()
     # /agnes help answers synchronously in the 3 s ack — no session, no async.
     if command == "/agnes" and text in ("", "help"):
-        return {"response_type": "ephemeral", "text": _help_body()}
+        return {"response_type": "ephemeral", "text": await asyncio.to_thread(_help_body)}
     # Wrap the dispatch in _cmd_run_logged so an UNHANDLED handler exception
     # posts a best-effort ephemeral instead of vanishing (per-command errors
     # already reach response_url via the sink — this is the backstop).

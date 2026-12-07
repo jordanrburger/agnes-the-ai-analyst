@@ -382,7 +382,9 @@ async def _forward_with_gates(
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
         raise PassthroughRefusal(
-            upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin, owner_view=call.owner_view)
+            await asyncio.to_thread(
+                upstream_failure_text, exc, call.source, is_admin=call.caller_is_admin, owner_view=call.owner_view
+            )
         ) from exc
     images = await screen_images(
         result, pii_fields=call.pii_fields, is_error=effective_is_error(result), policy=images_policy

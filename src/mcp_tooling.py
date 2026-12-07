@@ -22,6 +22,7 @@ budget:
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import inspect
 import json
@@ -1486,7 +1487,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "message_agent": "Send A Message To Another Agent",
     "task_continue": "Open Or Continue A Task For A Subject",
     "agent_task_list": "List My Agent's Tasks",
-    "colleagues_find": "Find A Colleague In Agnes",
+    "colleagues_find": "Find A Colleague In {brand}",
     "my_sharing_rules_get": "Read What I May Share With Other People's Agents",
     "my_sharing_rules_set": "Set What I May Share With Other People's Agents",
     "approval_level_get": "Get How Much My Agents May Do Without Asking",
@@ -1829,6 +1830,33 @@ def not_found_next_step(mcp: Any, tool_name: str, message: str) -> str | None:
 def _with_next_step(mcp: Any, tool_name: str, message: str) -> str:
     step = not_found_next_step(mcp, tool_name, message)
     return f"{message} {step}" if step else message
+
+
+def _branded_tool(tool: Any, brand: str) -> Any:
+    from app.instance_config import BRAND_PLACEHOLDER, fill_brand
+
+    update: dict[str, Any] = {}
+    if tool.description and BRAND_PLACEHOLDER in tool.description:
+        update["description"] = fill_brand(tool.description, brand)
+    if tool.title and BRAND_PLACEHOLDER in tool.title:
+        update["title"] = fill_brand(tool.title, brand)
+    annotations = tool.annotations
+    if annotations is not None and annotations.title and BRAND_PLACEHOLDER in annotations.title:
+        update["annotations"] = annotations.model_copy(update={"title": fill_brand(annotations.title, brand)})
+    return tool.model_copy(update=update) if update else tool
+
+
+def brand_tool_listing(mcp: Any) -> None:
+    sdk_list_tools = mcp.list_tools
+
+    async def list_tools() -> list[Any]:
+        from app.instance_config import get_instance_brand_short
+
+        tools = await sdk_list_tools()
+        brand = await asyncio.to_thread(get_instance_brand_short)
+        return [_branded_tool(tool, brand) for tool in tools]
+
+    mcp.list_tools = list_tools
 
 
 def surface_tool_failure_reasons(mcp: Any) -> None:

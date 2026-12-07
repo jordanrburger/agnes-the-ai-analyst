@@ -14,6 +14,7 @@ approval round-trip become visible chat posts.
 
 from __future__ import annotations
 
+from app.instance_config import with_brand_async
 import asyncio
 import logging
 import time
@@ -55,9 +56,9 @@ from services.slack_bot.sender import (
 logger = logging.getLogger(__name__)
 
 _RUNNER_GONE_KINDS = frozenset({"server_restarting", "subprocess_crashed"})
-_RUNNER_GONE_TEXT = ":warning: Agnes restarted while answering, so this reply stopped here. Send your message again."
+_RUNNER_GONE_TEXT = ":warning: {brand} restarted while answering, so this reply stopped here. Send your message again."
 _RUNNER_RETRY_TEXT = (
-    ":warning: Agnes restarted while answering and is trying again. If no answer follows, send your message again."
+    ":warning: {brand} restarted while answering and is trying again. If no answer follows, send your message again."
 )
 
 
@@ -323,7 +324,7 @@ class SlackSinkBridge:
             if not turn_id or turn_id in (self._ended_turn_id, self._notified_turn_id):
                 return
             self._notified_turn_id = turn_id
-            text = _RUNNER_RETRY_TEXT if data.get("auto_respawn") is True else _RUNNER_GONE_TEXT
+            text = await with_brand_async(_RUNNER_RETRY_TEXT if data.get("auto_respawn") is True else _RUNNER_GONE_TEXT)
             await self._close_live()
             await send_thread_reply(self._channel, self._thread_ts, text)
             await self._strip_stop_button()
@@ -393,12 +394,12 @@ class SlackSinkBridge:
         question = _approval_question(data.get("preview"))
         if plan:
             self._plan_approvals.add(request_id)
-            lines = [":clipboard: *Agnes has a plan that needs your approval*"]
+            lines = [await with_brand_async(":clipboard: *{brand} has a plan that needs your approval*")]
             lines.append("```{}```".format(plan[:400].replace("`", "'")))
         elif question:
             self._change_approvals.add(request_id)
             preview = data["preview"]
-            lines = [":raised_hand: *Agnes needs your OK*", _slack_safe(question)]
+            lines = [await with_brand_async(":raised_hand: *{brand} needs your OK*"), _slack_safe(question)]
             lines += [":no_entry: " + _slack_safe(r) for r in _strings(preview.get("refusals"))]
             lines += [":warning: " + _slack_safe(w) for w in _strings(preview.get("warnings"))]
             facts = preview.get("facts") if isinstance(preview.get("facts"), list) else []
@@ -492,7 +493,7 @@ class SlackSinkBridge:
         if data.get("attended"):
             return
         self._pending_approvals.add(str(data.get("request_id", "")))
-        lines = [":question: *Agnes is asking you a question*"]
+        lines = [await with_brand_async(":question: *{brand} is asking you a question*")]
         for q in data.get("questions") or []:
             text = str((q or {}).get("question", "")).strip() if isinstance(q, dict) else ""
             if text:

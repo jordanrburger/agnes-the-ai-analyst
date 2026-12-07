@@ -92,7 +92,7 @@ from app.auth.public_url import (
     public_base_url,
 )
 from app.middleware.single_response import SingleResponseMiddleware
-from src.mcp_tooling import surface_tool_failure_reasons
+from src.mcp_tooling import brand_tool_listing, surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -1028,6 +1028,7 @@ def _make_streamable_app() -> ASGIApp:
     )
     attach_server_instructions(mcp)
     surface_tool_failure_reasons(mcp)
+    brand_tool_listing(mcp)
 
     # ── tools ─────────────────────────────────────────────────────────────
     # Shared with the SSE server (mcp_http.py) — see foundation_tools.py.
