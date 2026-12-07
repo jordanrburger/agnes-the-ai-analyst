@@ -107,7 +107,11 @@ person asks what leaves the instance.
    until the background job has embedded the texts; `agnes admin search-models
    check` shows the chunks left. A change that keeps the vector length leaves old
    collection vectors in place and the count does not show it; see the page.
-9. **Watch.** Come back to `check --throughput` until the chunks to embed reach
+9. **Watch.** With millions of chunks the single background job needs days and
+   holds a light-lane slot; park it and run parallel helpers as described in
+   [Filling a large backlog faster](../../../docs/admin/better-search-setup.md#filling-a-large-backlog-faster)
+   (changing the instance's jobs and starting processes in its containers is the
+   operator's step, with approval). Come back to `check --throughput` until the chunks to embed reach
    zero, and report the time it took and the chunks per second. With
    `better_search` on, wait for `artifacts_to_index` to reach zero too. With it
    off the check does not show that field and the indexer does not rebuild
