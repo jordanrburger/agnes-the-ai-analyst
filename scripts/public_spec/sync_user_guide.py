@@ -318,7 +318,7 @@ def command_lines_ok(code):
 
 def rewrite_fences(body):
     def repl(m):
-        indent, fence, info, code = m.group(1), m.group(2), m.group(3).strip().lower(), m.group(4)
+        indent, info, code = m.group(1), m.group(3).strip().lower(), m.group(4)
         lang = info.split()[0] if info else ""
         if lang in CODE_LANG_SHELL or lang == "":
             if command_lines_ok(code):
