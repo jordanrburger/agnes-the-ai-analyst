@@ -343,7 +343,7 @@ jobs:
           deadline=$((SECONDS + SMOKE_READ_TIMEOUT_SECONDS))
           until smoke="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
             --jq 'first(.jobs[] | select(.name == "smoke-test")) | .conclusion // "pending"')"; do
-            [ "$SECONDS" -lt "$deadline" ] || { smoke="unreadable"; break; }
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::could not read the smoke-test result of release.yml run $run_id for ${SMOKE_READ_TIMEOUT_SECONDS}s: $url; do not dispatch another build: check that run and, once its smoke-test passed, dispatch tag-release.yml again with the same tag and target as docs/RELEASING.md describes for a build-image timeout"; exit 1; }
             sleep "$RUN_POLL_SECONDS"
           done
           if [ "$smoke" != "success" ]; then
