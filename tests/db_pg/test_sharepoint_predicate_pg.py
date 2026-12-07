@@ -423,27 +423,59 @@ def test_concurrent_source_checks_of_one_reader_run_a_single_probe(store, monkey
     _connect_scopes([_folder_scope("Public")])
     reader = _reader("u_direct", "document", monkeypatch)
     source_scopes.invalidate()
-    real, release, calls = source_scopes._readable_probes, threading.Event(), []
+    real_probe, real_fresh = source_scopes._readable_probes, source_scopes._fresh
+    release, both_missed, calls, askers = threading.Event(), threading.Event(), [], set()
 
     def counting(*args, **kwargs):
         calls.append(1)
         release.wait(5)
-        return real(*args, **kwargs)
+        return real_probe(*args, **kwargs)
+
+    def asking(key):
+        askers.add(threading.get_ident())
+        if len(askers) == 2:
+            both_missed.set()
+        return real_fresh(key)
 
     monkeypatch.setattr(source_scopes, "_readable_probes", counting)
+    monkeypatch.setattr(source_scopes, "_fresh", asking)
     results = []
     workers = [
         threading.Thread(target=lambda: results.append(collection_sources(reader)["col_a"]["paths"])) for _ in range(2)
     ]
     for worker in workers:
         worker.start()
-    workers[1].join(0.3)
+    assert both_missed.wait(5)
     release.set()
     for worker in workers:
         worker.join(10)
 
     assert len(calls) == 1
     assert results == [["Finance/Public"]] * 2
+
+
+def test_a_source_check_overtaken_by_an_invalidation_is_not_cached(store, monkeypatch):
+    from src.collection_sources import collection_sources
+    from src.sharepoint_access import source_scopes
+
+    _exec("UPDATE corpus_files SET path = 'Finance/Public/direct.docx' WHERE id = 'f_direct'")
+    _connect_scopes([_folder_scope("Public")])
+    reader = _reader("u_direct", "document", monkeypatch)
+    source_scopes.invalidate()
+    real, calls = source_scopes._readable_probes, []
+
+    def invalidating(*args, **kwargs):
+        calls.append(1)
+        rows = real(*args, **kwargs)
+        source_scopes.invalidate()
+        return rows
+
+    monkeypatch.setattr(source_scopes, "_readable_probes", invalidating)
+
+    collection_sources(reader)
+    collection_sources(reader)
+
+    assert len(calls) == 2
 
 
 def test_source_check_results_are_shared_only_between_readers_with_the_same_rules(store, monkeypatch):
