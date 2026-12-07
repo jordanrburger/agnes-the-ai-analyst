@@ -64,23 +64,22 @@ def test_the_change_is_against_the_latest_earlier_period_that_has_a_value():
     assert gap["previous"] == 10.0
 
 
-def test_decimal_month_keys_serialised_as_text_still_order_by_month():
-    answer = apps.parse_answer(["period", "value"], [["202611.00", 200], ["202610.00", 100]])
-    assert (answer["value"], answer["period"], answer["previous"]) == (200.0, "202611", 100.0)
-
-
-def test_text_years_are_ordered_by_year_whatever_order_the_app_returns():
-    answer = apps.parse_answer(["period", "value"], [["2025", 200], ["2024", 100]])
-    assert (answer["value"], answer["period"], answer["previous"]) == (200.0, "2025", 100.0)
+@pytest.mark.parametrize(
+    ("rows", "series", "period"),
+    [
+        ([["2025", 200], ["2024", 100]], [["2024", 100.0], ["2025", 200.0]], "2025"),
+        ([["202611.00", 200], ["202610.00", 100]], [["202610", 100.0], ["202611", 200.0]], "202611"),
+        ([[202610.0, 1], [Decimal("202611"), 2]], [["202610", 1.0], ["202611", 2.0]], "202611"),
+    ],
+)
+def test_a_period_written_as_text_year_decimal_or_float_is_read_and_ordered(rows, series, period):
+    answer = apps.parse_answer(["period", "value"], rows)
+    assert answer["series"] == series
+    assert answer["period"] == period
 
 
 def test_the_same_period_twice_is_not_a_series():
     assert apps.parse_answer(["entity", "period", "value"], [["A", "2026-11", 1], ["B", "2026-11", 2]]) is None
-
-
-def test_a_whole_number_period_from_a_decimal_or_float_column_is_read():
-    answer = apps.parse_answer(["period", "value"], [[202610.0, 1], [Decimal("202611"), 2]])
-    assert answer["series"] == [["202610", 1.0], ["202611", 2.0]]
 
 
 def test_a_series_keeps_the_latest_twelve_and_honours_the_apps_own_previous():
