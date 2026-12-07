@@ -519,6 +519,9 @@ auth:
 #       min_tail_chars: 500
 #     error_after_attempts: 24
 #     concurrency: 8
+#     redecide:            # after an action changes, stored ratings are decided again
+#       max_per_run: 50000 # per rating run; the next run continues; 0 = no limit
+#       pause_ms: 0        # pause between pages of 200
 #     builtin:
 #       questions_version: 1
 #       categories:
@@ -1624,13 +1627,13 @@ graph:
   single_valued_edges: ["owned_by", "for_client"]
   facet_types: []
   library_read_timeout_s: 20
-  exact_answers: false
+  exact_answers: true
   typed_values: false
-  document_status: false
+  document_status: true
   document_status_attributes: ["document_status", "doc_status", "status"]
   provisional_document_statuses: ["draft", "proposed", "superseded"]
   document_status_routes: ["source", "node", "status_line", "heading", "filename"]
-  source_anchors_document_mode: false
+  source_anchors_document_mode: true
   aggregate_max_concurrent: 4
 
 

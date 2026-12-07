@@ -825,7 +825,7 @@ def test_collection_get_reads_the_files_endpoint_on_both_servers():
     ``test_a_shared_tool_takes_the_same_arguments_on_both_servers`` above
     passed while the stdio server sent ``limit``/``offset``/``q`` to
     ``GET /api/collections/{id}`` — an endpoint that declares none of them,
-    so FastAPI dropped all three without a word. ``q="Riveron"`` came back
+    so FastAPI dropped all three without a word. ``q="Northwind"`` came back
     as that endpoint's own unfiltered 25-file preview, and an agent reading
     the result concluded the collection held no matching file. Observed
     live. Both servers must page through ``/files``, which is the endpoint

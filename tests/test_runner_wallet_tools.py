@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from app.chat import runner
+from app.instance_config import with_brand
 
 PAID_FETCH = "mcp__agnes-wallet__paid_fetch"
 WALLET_STATUS = "mcp__agnes-wallet__wallet_status"
@@ -337,7 +338,10 @@ def test_runner_registers_access_tools():
 
     pinned = [tool for adapter in ADAPTERS.values() for tool in adapter.tools]
     mirrored = [(tool.exposed_name, tool.description, tool.input_schema, tool.mutating) for tool in pinned]
-    assert list(runner._ACCESS_ADAPTER_TOOLS) == mirrored
+    rendered = [
+        (name, with_brand(text), schema, mutating) for name, text, schema, mutating in runner._ACCESS_ADAPTER_TOOLS
+    ]
+    assert rendered == mirrored
     specs = {name: (description, schema) for name, description, schema, _ in runner._access_tool_specs()}
     assert set(specs) == set(ACCESS_NATIVE) | {tool.exposed_name for tool in pinned}
     for tool in pinned:

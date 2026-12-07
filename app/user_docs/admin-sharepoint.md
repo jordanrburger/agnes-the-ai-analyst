@@ -306,7 +306,7 @@ change travels, and what hides a document, is in
   read only when every table part was. A table part whose rows yield no facts
   is read once more, and if it is still empty the run's report counts it under
   empty table parts.
-- **Relationships from table rows** in Instance settings (off by default) reads
+- **Relationships from table rows** in Instance settings (on by default) reads
   a table row as a statement. When a row names both ends of a relationship in
   your ontology, such as a deal and its client, extraction records that
   relationship and quotes the row as its evidence, for every row of the table.
@@ -314,7 +314,7 @@ change travels, and what hides a document, is in
   relationship is recorded. A column header that names some other relation,
   such as a competitor, records none. Documents already read get the rule only
   when you read them again.
-- **Revised table row rule** in Instance settings (off by default) replaces
+- **Revised table row rule** in Instance settings (on by default) replaces
   the rule above, whether or not it is on. A column header that only names the
   kind of thing in its column, such as Material, fits every relationship your
   ontology has between those kinds. A relationship that records something
@@ -323,7 +323,7 @@ change travels, and what hides a document, is in
   relationship fits, the row records it; when two or more fit and the header
   doesn't say which, the row records none. Documents already read get the rule
   only when you read them again.
-- **Ask again about short table replies** in Instance settings (off by default,
+- **Ask again about short table replies** in Instance settings (on by default,
   needs **Read long tables in parts**) reads a table part once more when its
   reply yields facts from fewer than half of the rows that can state one: rows
   of a table whose header names two kinds of thing your ontology relates, or a
@@ -332,7 +332,7 @@ change travels, and what hides a document, is in
   document** (2 by default) and **Table re-asks per pass** (200 by default) cap
   how many are made, and the run's report counts table parts asked again and
   re-asks skipped by the cap.
-- **Attribute types and allowed values** in Instance settings (off by default)
+- **Attribute types and allowed values** in Instance settings (on by default)
   shows extraction each attribute of your ontology with its type, its allowed
   values and its description, instead of its name alone, so attributes that
   differ only in their values are no longer confused. An attribute can take
@@ -340,8 +340,7 @@ change travels, and what hides a document, is in
   with `vocab: <name>`. A value outside the list is still kept, and the run's
   report counts it per attribute under off-vocabulary values. Documents
   already read get the longer prompt only when you read them again.
-- **Coverage manifest** in Instance settings (off by default, on for a new
-  instance created from the instance module) records, for each
+- **Coverage manifest** in Instance settings (on by default) records, for each
   document extraction reads, what it said that no kept fact holds: table rows
   no fact ties, and amounts, ids and person names no fact holds. It stores
   positions in the document and counts, never the document's text, and it
@@ -349,7 +348,7 @@ change travels, and what hides a document, is in
   This release shows admins counts only. The run's report counts documents flagged, rows untied and flags
   by kind, and the extraction page shows documents flagged and rows untied
   next to the facts count.
-- **Coverage second pass** in Instance settings (off by default) acts on that
+- **Coverage second pass** in Instance settings (on by default) acts on that
   manifest. For each document whose table rows or amounts were left unheld,
   extraction makes one more model call over only those lines, with the
   document's opening and the facts already kept for them, and keeps what it
@@ -519,7 +518,7 @@ is a few seconds slower. It has no effect in `collection` mode.
 sums and averages (`graph.exact_answers`) are refused unless **Exact answers
 when permissions are read per document** (`graph.exact_answers_document_mode`,
 under Knowledge → Knowledge Graph in [Instance settings](/admin/server-config),
-off by default) is on too. With it on, each number is worked out over the facts
+on by default) is on too. With it on, each number is worked out over the facts
 whose documents the person can open. It answers only while the graph's
 visibility mode is `any_evidence`, the default. Under `all_evidence` exact
 answers stay refused, because checking every piece of evidence against each

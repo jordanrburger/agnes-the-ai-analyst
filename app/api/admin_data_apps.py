@@ -15,25 +15,18 @@ from app.api.data_apps import (
     _feature_gate,
     _get_db,
     _get_row_or_404,
-    _revoke_job_credentials,
-    _runner,
     _service_account_ref,
-    release_op_lease,
-    require_op_lease,
-    revoke_app_credentials_or_raise,
 )
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
 from app.auth.super_admin import require_super_admin_not_agent_token
 from app.switches import switch_value
 from src.audit_helpers import log_safe
-from src.data_apps import alerts as app_alerts
 from src.data_apps.identity import data_identity_of, service_account_of
-from src.data_apps.runner_client import RunnerError, RunnerUnavailable
+from src.data_apps.ownership_transfer import owner_data_access_warning, transfer_owner
 from src.data_apps.usage import MAX_DAYS, counts_every_open
 from src.repositories import (
     RequiresPostgresBackend,
-    data_app_collaborators_repo,
     data_app_tables_repo,
     data_app_usage_repo,
     data_apps_repo,
@@ -301,59 +294,12 @@ def transfer_data_app_ownership(
             status_code=409,
             detail={
                 "error": "transfer_needs_confirmation",
-                "message": (
-                    "This app reads data with its owner's access. After the transfer it reads what "
-                    f"{target.get('email') or email} can reach, and anyone who can open it sees that. "
-                    "Resend with confirm_owner_data_access=true, or switch the app to viewer identity first."
-                ),
+                "message": owner_data_access_warning(str(target.get("email") or email)),
             },
         )
     previous = users_repo().get_by_ids([row["owner_user_id"]]).get(row["owner_user_id"]) or row["owner_user_id"]
-    held: list[tuple[str, str]] = []
-    try:
-        held.append((slug, require_op_lease(slug)))
-        row = data_apps_repo().get(row["id"]) or row
-        drafts = data_apps_repo().list_drafts(row["id"])
-        for draft in drafts:
-            held.append((draft["slug"], require_op_lease(draft["slug"])))
-        drafts = data_apps_repo().list_drafts(row["id"])
-        stopped_note = "Credentials revoked for an ownership transfer; redeploy to start it again."
-        targets = ([row] if service_account_of(row) is None else []) + drafts
-        for target_row in targets:
-            try:
-                revoke_app_credentials_or_raise(target_row)
-                if target_row is row:
-                    _revoke_job_credentials(row)
-            except Exception as exc:
-                logger.warning("transfer: credential revocation failed for %s", target_row["slug"], exc_info=True)
-                raise HTTPException(status_code=503, detail="credential_revocation_failed") from exc
-            data_apps_repo().update(target_row["id"], service_token_id="")
-            try:
-                _runner().stop(target_row["slug"], "recreate")
-            except (RunnerUnavailable, RunnerError):
-                logger.warning("transfer: runner stop failed for %s (continuing)", target_row["slug"])
-            data_apps_repo().set_state(target_row["id"], "stopped", stopped_note)
-        moved = data_apps_repo().transfer_owner(row["id"], new_id)
-        app_alerts.on_owner_changed(row["id"], by_user_id=admin["id"])
-        try:
-            from src.data_apps import notifications_service
-
-            notifications_service.close_after_transfer(row, new_id, "The app changed owner")
-        except Exception:
-            logger.warning("transfer: closing the app's notices failed for %s", slug, exc_info=True)
-        try:
-            collaborators = data_app_collaborators_repo()
-            keep = [
-                (r["principal_type"], r["principal_id"])
-                for r in collaborators.list_for_app(row["id"])
-                if not (r["principal_type"] == "user" and str(r["principal_id"]) == new_id)
-            ]
-            collaborators.replace_for_app(row["id"], keep, admin["id"])
-        except RequiresPostgresBackend:
-            pass
-    finally:
-        for held_slug, held_holder in reversed(held):
-            release_op_lease(held_slug, held_holder)
+    outcome = transfer_owner(row, new_id, by_user_id=admin["id"])
+    moved = outcome.moved
     _notify_transfer(row, row["owner_user_id"], new_id, admin)
     can_deploy = bool(can_access(new_id, "data_app_authoring", "data_app_authoring"))
     notice = f"{previous} no longer has access to this app."

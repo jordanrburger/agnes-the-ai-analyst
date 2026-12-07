@@ -878,6 +878,10 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps": "data_app.create",
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
     "POST /api/admin/data-apps/{slug}/transfer-ownership": "data_app.transfer_ownership",
+    "POST /api/data-apps/{slug}/ownership-offers": "data_app.ownership.offer",
+    "POST /api/data-app-ownership-offers/{offer_id}/accept": "data_app.ownership.offer_accept",
+    "POST /api/data-app-ownership-offers/{offer_id}/decline": "data_app.ownership.offer_decline",
+    "POST /api/data-app-ownership-offers/{offer_id}/cancel": "data_app.ownership.offer_cancel",
     "POST /api/admin/data-apps/gc": "data_app.gc_run",
     "POST /api/admin/data-apps/autoscaling/passes": "data_app.autoscaling_run",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
@@ -2505,6 +2509,9 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.data_apps --
     "GET /api/data-apps": "exempt:ui_support",
     "GET /api/data-apps/labels": "exempt:self",
+    "GET /api/data-apps/{slug}/ownership-offers": "data_app.ownership.offer_view",
+    "GET /api/data-app-ownership-offers": "exempt:self",
+    "GET /api/data-app-ownership-offers/people": "exempt:ui_support",
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/code/tree": "data_app.code.read",
@@ -4278,6 +4285,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_data_apps_usage": "data_app.admin_apps_read",
     "admin_data_app_scaling_decisions": "data_app.admin_apps_read",
     "admin_data_app_transfer": "data_app.transfer_ownership",
+    "data_app_transfer_offer": "data_app.ownership.offer",
+    "data_app_transfer_cancel": "data_app.ownership.offer_cancel",
+    "data_app_transfer_accept": "data_app.ownership.offer_accept",
+    "data_app_transfer_decline": "data_app.ownership.offer_decline",
+    "data_app_transfers": "exempt:self",
     "admin_data_apps_gc": "data_app.gc_run",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",

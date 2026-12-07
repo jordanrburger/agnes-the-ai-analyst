@@ -230,14 +230,14 @@ class TestSplitting:
 class TestShardChunksInPytest:
     ROOT = Path(__file__).resolve().parent.parent
 
-    def _collect(self, tmp_path, listing: str) -> set[str]:
+    def _collect(self, tmp_path, listing: str, *options: str) -> set[str]:
         import subprocess
         import sys
 
         shard_list = tmp_path / "shard.txt"
         shard_list.write_text(listing)
         command = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"]
-        command += ["-p", "no:randomly", "--shard-files", str(shard_list), "tests/", "--ignore=tests/db_pg"]
+        command += ["-p", "no:randomly", "--shard-files", str(shard_list), *options, "tests/", "--ignore=tests/db_pg"]
         result = subprocess.run(command, cwd=self.ROOT, capture_output=True, text=True, check=False)
         assert result.returncode == 0, result.stdout + result.stderr
         return {line for line in result.stdout.splitlines() if "::" in line}
@@ -249,6 +249,23 @@ class TestShardChunksInPytest:
         assert sum(len(part) for part in parts) == len(whole)
         both = self._collect(tmp_path, "tests/test_shard_files.py#1/3\ntests/test_shard_files.py#3/3\n")
         assert both == parts[0] | parts[2]
+
+    def test_a_chunk_owns_the_tests_the_given_durations_file_assigns_it(self, tmp_path):
+        nodes = [
+            f"tests/test_shard_files.py::TestShardChunksInPytest::{name}"
+            for name in (
+                "test_a_chunk_owns_the_tests_the_given_durations_file_assigns_it",
+                "test_the_chunks_of_a_file_partition_its_tests_and_a_shard_runs_the_union_of_its_chunks",
+                "test_an_id_no_longer_collected_runs_its_whole_file_and_leaves_other_files_narrowed",
+            )
+        ]
+        weights = dict(zip(nodes, (300.0, 200.0, 100.0), strict=True))
+        assignment = assign_chunks(weights, 3)
+        assert assignment != {node: chunk_of(node, {}, 3) for node in nodes}
+        packed_with = tmp_path / "weights.json"
+        packed_with.write_text(json.dumps(weights))
+        first = self._collect(tmp_path, "tests/test_shard_files.py#1/3\n", "--shard-durations", str(packed_with))
+        assert {node for node in nodes if node in first} == {node for node in nodes if assignment[node] == 0}
 
     def test_an_id_no_longer_collected_runs_its_whole_file_and_leaves_other_files_narrowed(self, tmp_path):
         whole = self._collect(tmp_path, "tests/test_shard_files.py\n")

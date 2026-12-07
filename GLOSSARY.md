@@ -703,6 +703,10 @@ _Avoid_: Alert, warning, issue
 An Artifact owner's proposal to hand the Artifact to another person, which changes hands only when that person accepts. Until then nothing changes and the owner can cancel; on acceptance the previous owner stays an Editor. Distinct from the Admin's direct transfer, which needs no acceptance.
 _Avoid_: Transfer request, ownership request (that would be the other person asking), gift
 
+**App ownership offer**:
+A hosted App owner's proposal to hand the App to another active person, which changes hands only when that person accepts. Until then nothing changes and the owner can cancel. On acceptance the App's credentials are replaced, Agnes redeploys it when the new owner may deploy Apps (otherwise a redeploy is needed), and the previous owner stays a collaborator unless they unticked it on the offer. An App that reads data as its owner needs both sides to confirm. Distinct from the admin's direct transfer, which needs no acceptance, and from an Ownership offer, which is for Artifacts.
+_Avoid_: Transfer request, App handover
+
 **Artifact audience**:
 Who can open an Artifact beyond its owner, read from the Artifact's own settings and reported next to its sharing state. `everyone` means every signed-in person (instance-wide access) and makes the sharing visibility `workspace` whether or not groups are also granted. `public_link` means anyone holding the link, behind its password and external-access gates; it is never workspace-wide access. With neither, the visibility comes from grants alone: `private` (none) or `shared` (groups or people). A trashed Artifact claims no audience, because only its owner and Admins can open it.
 _Avoid_: Visibility (for the audience; visibility is the grant-derived private/shared/workspace answer)
@@ -1242,7 +1246,7 @@ The action on a selected sentence of a Brain Page that opens a comment starting 
 _Avoid_: Edit statement, propose edit
 
 **Hidden test data**:
-The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, it cannot change a real row, and nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
+The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, it cannot change a real row: a correction it approves to a real fact changes the run's own copy of that fact, which the run reads in place of the real one. Nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
 _Avoid_: Test rows (alone), sandbox data, fake data
 
 **Instance mirror**:
@@ -3139,6 +3143,10 @@ _Avoid_: Bot, auto-reply connector, deflection
 The time between triage choosing a report's responder and the report being routed, while the answer-first connector answers and, after a solved answer, while the report waits on its reporter. A held report gets no Needs you item, is not sent to the support tracker, and its responder change does not reach the connector feed until the hold ends.
 _Avoid_: Parked, deflection, pending (unqualified)
 
+**Parked report**:
+A report whose send to the support tracker failed (`external_error` is set). Staff see the Parked mark on its row, and Admin › Issue reports and Assigned to my teams filter by it (`parked=true`). Not an Answer hold.
+_Avoid_: Failed (unqualified), stuck, held
+
 **Ask for a person**:
 The reporter's or a participant's request to send a held report to its responder at once; `escalate` in the API, the CLI and the MCP tool, the same word as the automated answer's verdict that passes a report on.
 _Avoid_: Escalate (in the web label), hand off, talk to a human
@@ -3192,7 +3200,7 @@ An issue report a responder of it, or an admin, marked as the same problem as an
 _Avoid_: Merge (the two reports stay separate; only people move), close as duplicate, link
 
 **Waiting on Reporter**:
-An open issue report whose next step is the reporter's answer (the API status `awaiting_customer`). The support tracker sets it for a report it holds; for any other report a responder of it, or an admin, marks it and takes it back. The reporter sees **Waiting for your reply**, on the report and in a notification, and staff see **Waiting on reporter**. A reply from the reporter or a participant on a report the support tracker does not hold sets it back to open. Shown in the report's responder history.
+An open issue report whose next step is the reporter's answer (the API status `awaiting_customer`). The support tracker sets it for a report it holds; for any other report a responder of it, or an admin, marks it and takes it back. The reporter sees **Waiting for your reply**, on the report and in a notification, and everyone else (staff, and people the report is shared with) sees **Waiting on reporter**. A reply from the reporter or a participant on a report the support tracker does not hold sets it back to open. Shown in the report's responder history.
 _Avoid_: Pending customer, on hold, snoozed, "Support is waiting for you" (staff inside the instance ask too)
 
 **Triage Health**:

@@ -142,9 +142,13 @@ is not JSON or larger than 5 MB, or when a category it needs is missing. The cat
 are those whose configured action is not `off`; with the shipped
 configuration that is `mnpi`, `personal` and `pii_high`
 (`session_analysis.sensitivity.actions`). The `secrets` category is not one of
-them: Agnes sets it itself from its own secret scan, never asks a provider for
-it, and ignores a `secrets` key a provider returns, also when the action is
-`off`. You may return more
+them: Agnes sets it from its own secret scan and never requires it from a
+provider. You may still return it: a `secrets` `yes` from you counts as a `yes`
+even when the scan found nothing, while your `no` never overrides a `yes` from
+the scan. The stored entry's `by` says who said yes: `rule` (the scan, also on
+a `no`), `provider` or `both`. With the action `off`, a `secrets` key you
+return is ignored. The built-in provider's own `secrets` score never counts:
+only an external provider's answer is merged. You may return more
 categories: a `yes` on a category the instance has no action for restricts the
 session. A `no` never restricts anything.
 

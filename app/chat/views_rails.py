@@ -28,7 +28,9 @@ def _enabled() -> bool:
 def views_rails() -> str:
     if not _enabled():
         return ""
-    return f"\n\n{BEGIN}\n\n---\n\n{_views_text()}\n{END}\n"
+    from app.instance_config import with_brand
+
+    return f"\n\n{BEGIN}\n\n---\n\n{with_brand(_views_text())}\n{END}\n"
 
 
 def without_views_rails(text: str) -> str:

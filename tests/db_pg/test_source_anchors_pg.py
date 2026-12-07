@@ -237,7 +237,7 @@ def test_switch_off_after_anchors_exist_hides_them_from_everyone(repo):
 
 def test_document_mode_blocks_writes_and_hides_existing_anchors(repo):
     evidence = _evidence(repo, "artifact", _artifact(READER))
-    _write_config(True, read_model="document")
+    _write_config(True, read_model="document", extra="  source_anchors_document_mode: false\n")
 
     from src.source_anchors import SourceAnchorsDisabled, anchors_enabled
 

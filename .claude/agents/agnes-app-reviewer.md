@@ -158,6 +158,32 @@ Write the value you noted before you looked, never a fresh one: if the files
 changed while you were looking, your review is of the older screen and the
 gate will ask for another look.
 
+## Checking the fixes (prototype mode, the second run)
+
+When the brief has a line `Verify fixes of <path>`, you are the second and
+last reviewer run for this request, not a new full review. Run
+`python3 scripts/dev/ui_flow.py verify-scope`: it names the first review,
+its finding ids, the id your new findings start at and the states added or
+changed since (a state whose steps or setup changed counts as new even when
+it kept its id). Note the stamp as above, then:
+
+- Read the first review. Re-walk only the states its findings named, at the
+  widths and themes they named, and every state added since. Skip steps 1, 2
+  and 4 except where a finding needs them.
+- Write one line per finding of the first review: `Verified F<n>: fixed` or
+  `Verified F<n>: still there, <what you see>`, with the screenshot.
+- One `State <id>:` line per state you re-walked; every state `verify-scope`
+  lists needs one. The gate does not run you a third time, so a listed state
+  you leave out stays unreviewed and the flow ends not complete.
+- Do not raise new polish or cosmetic findings. A new defect you meet while
+  verifying that blocks the person or gets in the way is still a finding,
+  numbered from the id `verify-scope` gives.
+- End with one `Findings:` line: `Findings: none`, or the ids of your new
+  findings (`Findings: F5, F6`). A short report is fine; the gate checks it
+  by these lines, not by its length.
+
+Save it to the review path exactly as above.
+
 ## Journey walkthrough
 
 When the brief starts with `Journey walkthrough` you are given a persona

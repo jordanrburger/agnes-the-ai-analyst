@@ -2562,6 +2562,20 @@ FIELDS: dict[str, _Field] = {
         "help": "Provider calls a rating run makes at the same time. The model's or provider's rate limits bound how many help. 1 to 64.",
         "hidden": "tuning",
     },
+    "session_analysis.sensitivity.redecide.max_per_run": {
+        "label": "Stored ratings decided again per run after an action changes",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "The rest waits for the next run; erasing those sessions waits too. 0 means no limit. 0 to 100000000.",
+    },
+    "session_analysis.sensitivity.redecide.pause_ms": {
+        "label": "Pause between pages of stored ratings decided again, milliseconds",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Spreads the load of a change to an action over time. 0 to 60000.",
+    },
     "session_analysis.sensitivity.builtin.questions_version": {
         "label": "Version of the built-in questions",
         "area": "knowledge",
@@ -6972,7 +6986,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifact search",
         "tier": "advanced",
         "help": "Collections search re-orders its best passages with the search re-ranker, so their text goes to it. "
-        "Off by default; needs a re-ranker under search.reranker.",
+        "On by default; needs a re-ranker under search.reranker.",
         "control": "toggle",
     },
     "features.search_index_mirror": {
@@ -7475,7 +7489,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Knowledge Graph",
         "tier": "advanced",
-        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
+        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes. On by default.",
         "control": "toggle",
     },
     "features.ontology_auto_proposal": {
@@ -7492,7 +7506,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Collections search can answer how many documents a person can read mention a word or phrase, "
-        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. On by default.",
+        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. Off by default.",
         "control": "toggle",
     },
     "features.collections_search_index": {

@@ -1736,3 +1736,53 @@ def test_a_reporter_is_never_handed_their_own_report(env):
     assert triage.get(coordinated["id"])["responder_id"] == "default"
     assert _open_items("coord1") == []
     assert coordinated["id"] in admin_queue_items_repo().waiting_ids("issue_reports")
+
+
+def test_the_team_filter_and_its_counts_follow_the_list_a_responder_may_see(env):
+    data = _triaged(env)
+    waiting = file_report(env["client"], env["analyst_token"])
+    restricted = _triaged(env, page_url="https://agnes.example.com/admin/sessions/alice")
+    env["flags"]["issue_triage"] = False
+    untriaged = file_report(env["client"], env["analyst_token"])
+    env["flags"]["issue_triage"] = True
+
+    def teams(path: str, token: str) -> dict[str, tuple[str, int]]:
+        r = _get(env, path + ("&" if "?" in path else "?") + "facets=true", token)
+        assert r.status_code == 200, r.text
+        return {v["value"]: (v["label"], v["count"]) for v in r.json()["facets"]["team"]}
+
+    def ids(path: str, token: str) -> set[str]:
+        r = _get(env, path, token)
+        assert r.status_code == 200, r.text
+        return {row["id"] for row in r.json()["data"]}
+
+    assert teams("/api/admin/issues", env["admin_token"]) == {
+        "data": ("Data team", 1),
+        "~triage": ("Waiting for triage", 1),
+        "default": ("Coordinators", 1),
+        "~none": ("No team", 1),
+    }
+    assert ids("/api/admin/issues?team=~triage", env["admin_token"]) == {waiting["id"]}
+    assert ids("/api/admin/issues?team=~none", env["admin_token"]) == {untriaged["id"]}
+    shown = {r["id"]: r["responder"] for r in _get(env, "/api/admin/issues", env["admin_token"]).json()["data"]}
+    assert shown[waiting["id"]] == {"id": "~triage", "name": "Waiting for triage", "kind": "waiting"}
+    assert shown[untriaged["id"]] is None
+    assert teams("/api/admin/issues?status=resolved&team=~triage", env["admin_token"]) == {
+        "~triage": ("Waiting for triage", 0)
+    }
+    assert ids("/api/admin/issues?team=data&team=default", env["admin_token"]) == {data["id"], restricted["id"]}
+    assert teams(ASSIGNED, env["member"]) == {"data": ("Data team", 1)}
+    assert ids(ASSIGNED + "?team=default", env["member"]) == set()
+    assert "team" not in _get(env, "/api/issues/mine?facets=true", env["analyst_token"]).json()["facets"]
+    assert ids("/api/issues/mine?team=data", env["analyst_token"]) == ids("/api/issues/mine", env["analyst_token"])
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET status = 'resolved' WHERE id = :id"), {"id": waiting["id"]})
+    resolved = {
+        r["id"]: r["responder"] for r in _get(env, "/api/admin/issues?status=all", env["admin_token"]).json()["data"]
+    }
+    assert resolved[waiting["id"]] is None
+    assert ids("/api/admin/issues?status=all&team=~none", env["admin_token"]) == {untriaged["id"], waiting["id"]}
+    assert ids("/api/admin/issues?status=all&team=~triage", env["admin_token"]) == set()

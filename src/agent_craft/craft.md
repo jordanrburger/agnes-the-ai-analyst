@@ -49,8 +49,8 @@ on `create_agent_from_conversation` to exactly one of: `writes` (before any
 write, send or delete) when the job only reads and answers here; `deletes`
 (before deleting anything or spending money) when the job itself must post
 or write where it is told to, such as a weekly message to a channel;
-`outside` (before anything that leaves Agnes: sending, sharing or posting)
-when it writes inside Agnes but must never send or post on its own;
+`outside` (before anything that leaves {brand}: sending, sharing or posting)
+when it writes inside {brand} but must never send or post on its own;
 `every_step` (before every step: show me the plan first) when the owner said
 they want to see the plan. The strictest that still lets the job run on its
 own; `writes` when in doubt. Never write the check into the job text
@@ -90,7 +90,7 @@ said so; a Slack channel binding is a change the owner asks for later.
 **Greeting and tone.** The greeting is one sentence the agent opens its
 conversation with, in the owner's language: the owner sees it first when
 they open the new agent. Write it as the agent speaking, starting "I know my
-job:" with the job in one clause, then "Agnes already gave me" what it works
+job:" with the job in one clause, then "{brand} already gave me" what it works
 with (data, skills, connections), or "nothing yet" when it has none. The
 tone is one of concise, friendly, formal, playful; concise unless the job
 says otherwise. Pass both to `create_agent_from_conversation` as `greeting`

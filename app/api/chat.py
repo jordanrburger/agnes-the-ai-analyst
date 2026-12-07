@@ -129,7 +129,7 @@ from app.chat.profiles import (
     ARTIFACT_DISCUSS_SLUG,
     DATA_APP_ASK_SLUG,
     WORKFLOW_DESIGNER_SLUG,
-    get_profile,
+    has_profile,
 )
 from app.chat.provider import SandboxCapacityError
 from app.chat.brain_sources import BrainSourceResolver, attach_brain_sources
@@ -635,7 +635,7 @@ async def create_session(
     _reject_restricted_principal(user, "start a conversation")
     title = _validated_title(body.title) if body.title and body.title.strip() else None
     mgr = _get_manager(request)
-    if body.profile is not None and get_profile(body.profile) is None:
+    if body.profile is not None and not has_profile(body.profile):
         raise HTTPException(
             status_code=400,
             detail={"kind": "unknown_profile", "hint": body.profile},

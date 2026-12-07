@@ -13651,9 +13651,25 @@
             "title": "Description",
             "type": "string"
           },
+          "history": {
+            "default": false,
+            "title": "History",
+            "type": "boolean"
+          },
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "last_value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactQueryResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a number already on Home: its last stored result, never a fresh read of the app."
           },
           "metric": {
             "title": "Metric",
@@ -63859,6 +63875,188 @@
         "title": "DataAppOut",
         "type": "object"
       },
+      "DataAppOwnershipOffer": {
+        "properties": {
+          "app_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Name"
+          },
+          "app_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null once the app no longer exists.",
+            "title": "App Slug"
+          },
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Reason"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "from_user": {
+            "$ref": "#/components/schemas/OfferPerson"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "keep_as_collaborator": {
+            "description": "Whether the previous owner becomes a collaborator on accept.",
+            "title": "Keep As Collaborator",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "new_owner_can_deploy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set on the accepting call only: the new owner may deploy apps.",
+            "title": "New Owner Can Deploy"
+          },
+          "owner_data_access": {
+            "description": "The app reads data with its owner's access.",
+            "title": "Owner Data Access",
+            "type": "boolean"
+          },
+          "owner_data_access_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the new owner agrees to by accepting; set while the offer is pending.",
+            "title": "Owner Data Access Warning"
+          },
+          "redeploy_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set on the accepting call only: the new owner has to deploy the app.",
+            "title": "Redeploy Required"
+          },
+          "redeployed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set on the accepting call only: The app was redeployed for the new owner.",
+            "title": "Redeployed"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "accepted",
+              "declined",
+              "cancelled",
+              "closed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "to_user": {
+            "$ref": "#/components/schemas/OfferPerson"
+          }
+        },
+        "required": [
+          "id",
+          "from_user",
+          "to_user",
+          "message",
+          "status",
+          "keep_as_collaborator",
+          "owner_data_access",
+          "created_at"
+        ],
+        "title": "DataAppOwnershipOffer",
+        "type": "object"
+      },
+      "DataAppOwnershipOfferList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppOwnershipOffer"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataAppOwnershipOfferList",
+        "type": "object"
+      },
       "DataAppPatchOut": {
         "description": "Body of `PATCH /api/data-apps/{slug}` \u2014 the bare `_serialize()`\nshape (no `owner_email`/`visibility`: patch never adds them), plus the\noptional `redeploy` sub-object a `data_identity` flip can trigger.",
         "properties": {
@@ -96451,7 +96649,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; `{\"id\": \"~triage\", \"name\": \"Waiting for triage\", \"kind\": \"waiting\"}` while it waits for triage; null for a report triage never saw or that was resolved while it waited, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -97069,7 +97267,7 @@
         "type": "object"
       },
       "IssueQueueEnvelope": {
-        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out.",
+        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out. ``facets`` is set on the first page when asked for: per\nfilter, how many reports each value would show with every other filter\nkept.",
         "properties": {
           "categorizes": {
             "anyOf": [
@@ -97092,6 +97290,23 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/IssueQueueFacetValue"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
           },
           "mirror_gap": {
             "anyOf": [
@@ -97134,6 +97349,35 @@
           "count"
         ],
         "title": "IssueQueueEnvelope",
+        "type": "object"
+      },
+      "IssueQueueFacetValue": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "IssueQueueFacetValue",
         "type": "object"
       },
       "IssueQueueRow": {
@@ -97760,6 +98004,23 @@
             "title": "Data",
             "type": "array"
           },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/IssueQueueFacetValue"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
+          },
           "mirror_gap": {
             "anyOf": [
               {
@@ -98107,6 +98368,23 @@
             "title": "Data",
             "type": "array"
           },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/IssueQueueFacetValue"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
+          },
           "mirror_gap": {
             "anyOf": [
               {
@@ -98398,7 +98676,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; `{\"id\": \"~triage\", \"name\": \"Waiting for triage\", \"kind\": \"waiting\"}` while it waits for triage; null for a report triage never saw or that was resolved while it waited, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -122356,6 +122634,149 @@
           "artifact_id"
         ],
         "title": "OccurrenceBody",
+        "type": "object"
+      },
+      "OfferAccept": {
+        "properties": {
+          "confirm_owner_data_access": {
+            "default": false,
+            "description": "Required while the app reads data with its owner's access.",
+            "title": "Confirm Owner Data Access",
+            "type": "boolean"
+          }
+        },
+        "title": "OfferAccept",
+        "type": "object"
+      },
+      "OfferCreate": {
+        "properties": {
+          "confirm_owner_data_access": {
+            "default": false,
+            "description": "Required while the app reads data with its owner's access.",
+            "title": "Confirm Owner Data Access",
+            "type": "boolean"
+          },
+          "keep_as_collaborator": {
+            "default": true,
+            "description": "Stay on as a collaborator after they accept.",
+            "title": "Keep As Collaborator",
+            "type": "boolean"
+          },
+          "message": {
+            "default": "",
+            "description": "Optional note for them, at most 1000 characters.",
+            "maxLength": 10000,
+            "title": "Message",
+            "type": "string"
+          },
+          "to_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new owner, by email address.",
+            "title": "To Email"
+          },
+          "to_user_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new owner, by user id.",
+            "title": "To User Id"
+          }
+        },
+        "title": "OfferCreate",
+        "type": "object"
+      },
+      "OfferPeopleSearch": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OfferPersonMatch"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "OfferPeopleSearch",
+        "type": "object"
+      },
+      "OfferPerson": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "OfferPerson",
+        "type": "object"
+      },
+      "OfferPersonMatch": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email"
+        ],
+        "title": "OfferPersonMatch",
         "type": "object"
       },
       "OkResponse": {
@@ -194324,6 +194745,59 @@
         "title": "WorkflowActivationOut",
         "type": "object"
       },
+      "WorkflowAgentChange": {
+        "properties": {
+          "agent_gone": {
+            "default": false,
+            "title": "Agent Gone",
+            "type": "boolean"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a viewer who neither manages the workflow nor may see that agent.",
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "step_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step's Title in the active version, when it has one.",
+            "title": "Step Title"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "title": "WorkflowAgentChange",
+        "type": "object"
+      },
       "WorkflowAskLendersBody": {
         "properties": {
           "version": {
@@ -196972,6 +197446,12 @@
             ],
             "title": "Active Version"
           },
+          "agent_stopped": {
+            "default": false,
+            "description": "True when an agent the active version pins was edited or deleted since activation, so its runs stop there until it is activated again.",
+            "title": "Agent Stopped",
+            "type": "boolean"
+          },
           "artifact_id": {
             "title": "Artifact Id",
             "type": "string"
@@ -197762,6 +198242,14 @@
               }
             ],
             "title": "Active Version"
+          },
+          "agent_changes": {
+            "description": "Steps of the active version whose pinned agent was edited, replaced or deleted since activation; those steps stop until the version is activated again.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAgentChange"
+            },
+            "title": "Agent Changes",
+            "type": "array"
           },
           "artifact_id": {
             "title": "Artifact Id",
@@ -222789,7 +223277,7 @@
     },
     "/api/admin/issues": {
       "get": {
-        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results.",
+        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and\ncombined with AND across filters and OR within one: `status` (`open`, `awaiting_customer`, `resolved`,\n`active` for every status but resolved, or `all`; none is all), `team` (a responder id, `~triage` for the reports\nwaiting for triage or `~none` for those triage never saw or that were resolved while they waited; ignored\nwhile triage is off), `category` (`~none` for reports with no category), `reporter` (a user id),\n`parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`, `90d` or `365d`).\n`order=created` lists the newest reports first instead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of\neach filter would show with the other filters kept, counted over the same reports the list may show.",
         "operationId": "list_issue_queue_api_admin_issues_get",
         "parameters": [
           {
@@ -222797,15 +223285,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -222846,6 +223331,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {
@@ -280139,6 +280719,397 @@
         ]
       }
     },
+    "/api/data-app-ownership-offers": {
+      "get": {
+        "description": "Your pending app ownership offers, newest first.",
+        "operationId": "list_my_data_app_ownership_offers_api_data_app_ownership_offers_get",
+        "parameters": [
+          {
+            "description": "incoming: offered to you; outgoing: offered by you.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "incoming",
+              "description": "incoming: offered to you; outgoing: offered by you.",
+              "enum": [
+                "incoming",
+                "outgoing"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppOwnershipOfferList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Data App Ownership Offers",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-app-ownership-offers/people": {
+      "get": {
+        "description": "Type-ahead search behind the app hand-over picker: active people to offer an app to.\n\nA signed-in person while apps are on, independent of the Artifacts switch. `q` must be 2-64 characters\nafter trimming, else `422 invalid_query`; `limit` is at most 10; 30 requests a minute per person\n(`429 rate_limited`). Returns `{data: [{user_id, email, name}]}` of active, non-service people, never the\ncaller. Browser-only: the CLI and MCP offer by email or user id.",
+        "operationId": "search_offer_recipients_api_data_app_ownership_offers_people_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferPeopleSearch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Offer Recipients",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-app-ownership-offers/{offer_id}/accept": {
+      "post": {
+        "description": "Accept the offer and become the app's owner. Only the person it is offered to.\n\nThe previous owner's credentials are revoked first, then the app (and its drafts) moves to you. It is\nredeployed when you may deploy apps; otherwise `redeploy_required` is true and a person who may deploy has\nto do it. A failed redeploy does not undo the transfer. While the app reads data with its owner's access you\nmust send `confirm_owner_data_access: true`: from then on it reads what you can reach. Answering again after\naccepting returns the accepted offer. `404 not_found` for anyone else, `409 transfer_closed`.",
+        "operationId": "accept_data_app_ownership_offer_api_data_app_ownership_offers__offer_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OfferAccept"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppOwnershipOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Data App Ownership Offer",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-app-ownership-offers/{offer_id}/cancel": {
+      "post": {
+        "description": "Withdraw the offer. Only the owner who made it.",
+        "operationId": "cancel_data_app_ownership_offer_api_data_app_ownership_offers__offer_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppOwnershipOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Data App Ownership Offer",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-app-ownership-offers/{offer_id}/decline": {
+      "post": {
+        "description": "Decline the offer; the owner is told and stays the owner. Only the person it is offered to.",
+        "operationId": "decline_data_app_ownership_offer_api_data_app_ownership_offers__offer_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppOwnershipOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Data App Ownership Offer",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps": {
       "get": {
         "operationId": "list_data_apps_api_data_apps_get",
@@ -284023,6 +284994,148 @@
           }
         },
         "summary": "Send Data App Notification",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/ownership-offers": {
+      "get": {
+        "description": "The app's pending ownership offer as a list of at most one, visible to the owner who made it and the\nperson it is offered to; empty for anyone else.",
+        "operationId": "list_data_app_ownership_offers_api_data_apps__slug__ownership_offers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DataAppOwnershipOffer"
+                  },
+                  "title": "Response List Data App Ownership Offers Api Data Apps  Slug  Ownership Offers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Ownership Offers",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "post": {
+        "description": "Offer a hosted app to another person; it changes hands only when they accept.\n\nOwner only, with a person's credential. Name the person with `to_user_id` or `to_email` (exactly one): an\nactive person who is not you. Until they answer nothing changes and you can cancel. On acceptance the app's\ncredentials are replaced and it is redeployed when the new owner may deploy; you become a collaborator\nunless `keep_as_collaborator` is false. While the app reads data with its owner's access the call answers\n`409 transfer_needs_confirmation` until `confirm_owner_data_access` is true.\n\n`404` for anyone who cannot see the app, `403 only_owner_can_offer`, `400 linked_app_has_no_owner_to_transfer`\nor `use_parent_app_slug`, `409 data_app_trashed`, `409 transfer_pending`, `422 invalid_transfer_target`,\n`422 message_too_long`, `429 quota_exceeded` past 50 offers a day.",
+        "operationId": "offer_data_app_ownership_api_data_apps__slug__ownership_offers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfferCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppOwnershipOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Offer Data App Ownership",
         "tags": [
           "data-apps"
         ]
@@ -294420,7 +295533,7 @@
     },
     "/api/issues/assigned": {
       "get": {
-        "description": "The reports assigned to a responder group the caller is in, newest activity first.\n\nA group the rubric names as a responder, or the coordinators group behind the default responder (which also\ntakes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on\n(`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports\nare filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or\nreporter holds every word, ignoring case and accents; `#N` also matches report N.",
+        "description": "The reports assigned to a responder group the caller is in, newest activity first.\n\nA group the rubric names as a responder, or the coordinators group behind the default responder (which also\ntakes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on\n(`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports\nare filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or\nreporter holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order`\nand `facets=true` work as on `GET /api/admin/issues`.",
         "operationId": "list_assigned_issues_api_issues_assigned_get",
         "parameters": [
           {
@@ -294428,15 +295541,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -294477,6 +295587,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {
@@ -294532,7 +295737,7 @@
     },
     "/api/issues/mine": {
       "get": {
-        "description": "The caller's own reports, newest activity first.\n\n`q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches\nreport N. It searches only the caller's own reports.",
+        "description": "The caller's own reports, newest activity first, or newest first with `order=created`.\n\n`q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches\nreport N. It searches only the caller's own reports. The list filters (`category`, `reporter`, `parked`,\n`created`) and `facets=true` work as on `GET /api/admin/issues`; `team` is ignored here. The facets here are\nstatus, category and created.",
         "operationId": "list_my_issues_api_issues_mine_get",
         "parameters": [
           {
@@ -294540,15 +295745,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -294589,6 +295791,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {
@@ -294644,7 +295941,7 @@
     },
     "/api/issues/shared": {
       "get": {
-        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter\nemail holds every word, ignoring case and accents; `#N` also matches report N.",
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter\nemail holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order` and\n`facets=true` work as on `GET /api/admin/issues`, except `team`, which is ignored here; the facets here are\nstatus, category, reporter (labelled by email) and created.",
         "operationId": "list_shared_issues_api_issues_shared_get",
         "parameters": [
           {
@@ -294652,15 +295949,12 @@
             "name": "status",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
             }
           },
           {
@@ -294701,6 +295995,101 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Team",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Category",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reporter",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reporter",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Parked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "7d",
+                    "30d",
+                    "90d",
+                    "365d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "activity",
+              "enum": [
+                "activity",
+                "created"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Facets",
+              "type": "boolean"
             }
           },
           {

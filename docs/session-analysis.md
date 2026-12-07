@@ -1841,12 +1841,37 @@ is `erase` gives `erase`; otherwise a `yes` on a `restrict` category, or on a
 category with no action, gives `restrict`; otherwise `normal`. `record` stores
 the answer without effect, `off` also stops requiring the category. Shipped
 actions: `personal` and `pii_high` erase, `mnpi` restricts, `secrets` records. A rating that lacks a
-category whose action is not `off` is an error, except `secrets`, which Agnes sets from its own secret scan. A running session, and a rating that covers only
+category whose action is not `off` is an error, except `secrets`, which Agnes sets from its own secret scan; a provider may still answer it, and its `yes` counts even when the scan found nothing, while its `no` never overrides the scan (the stored `by` is `rule`, `provider` or `both`). A running session, and a rating that covers only
 part of a session, never move to a less strict decision; once it is quiet and
-fully rated, the last rating's decision stands. A provider's own `secrets` yes stored before the built-in scan existed stays on the session and keeps every later decision at least as strict, until an admin override. A changed action re-decides stored ratings on the next run, and a looser action reaches a running session on the first run after it ends; a
+fully rated, the last rating's decision stands. A provider's own `secrets` yes stored before the built-in scan existed stays on the session and keeps every later decision at least as strict, until an admin override; a later `secrets` answer replaces the old one and carries that floor as `floor: true`, so a raised action still applies to it; a rating made while the action is `off` keeps only the floor (`{"floor": true}`), never an earlier answer. A changed action re-decides stored ratings on the next run, and a looser action reaches a running session on the first run after it ends. When the `secrets` action becomes `restrict` or `erase`, that run also scans the checked part of every stored rating that has no `secrets` answer yet (rated before the scan existed or while the action was `off`, also one with no categories at all) once, without calling the provider, and saves the result as a new rating, so the previous one moves to the rating history; a provider's `secrets` yes already stored still counts. That scan decides under the same rules as any re-decide, so a quiet, fully rated session without a floor may also become less strict and its erase deadline follows the new decision. It keeps the rating time, so retention still defers erasure after activity newer than the last provider rating, and it writes nothing when a new rating arrived while it scanned; it is tried again on the next run. A rating that lacks a newly required provider category gets the scan too, and later raised actions, but its decision can only become stricter until a provider rates it again; `record` and `off` scan nothing again; a
 changed built-in threshold or aggregate re-decides built-in ratings from their
 stored chunk scores on the next daily retention sweep (trail
-`session_not_saved`), or at once with `POST /api/admin/run-retention-prune`.
+`session_not_saved`), or at once with `POST /api/admin/run-retention-prune`. The rating
+run, the threshold re-decide and a new rating each lock the stored rating while
+they decide and write, each decides from what is stored at that moment, and
+each writes only its own part: the threshold re-decide the built-in scores and
+`versions.thresholds`, the rating run the `secrets` answer and
+`versions.actions`. The threshold re-decide leaves a rating alone while its
+`versions.actions` differs from the current actions; the rating run brings
+it up to date first. Retention does not erase a session whose stored decision
+was made under actions, or for a built-in rating thresholds, other than the
+current ones: it waits until the rating run and the threshold re-decide have
+caught up, which the next sweep after a rating run does. A rating without these
+stamps, and a session with an admin override, is erased as before.
+
+**How fast a changed action reaches stored ratings.** One rating run
+re-decides or scans at most `session_analysis.sensitivity.redecide.max_per_run`
+stored ratings (default 50000; 0 means no limit), in pages of 200 with
+`redecide.pause_ms` milliseconds between pages (default 0), and stops at the
+run's time budget either way. The next run continues where the last one
+stopped and starts over from the beginning once it has passed the end. The
+`secrets` scan is the costly part: it reads and masks each session's checked
+text, about 30 000 sessions of 40 KB a minute on one worker core, and adds
+about 600 MB of table and rating history per million sessions. Until a session is
+re-decided under the current actions, retention does not erase it, so while a
+wave over a large instance runs, erasure of the sessions it has not reached yet
+is deferred. Both keys are read on every run, so an admin can slow a wave down
+or speed it up while it runs.
 
 **Who reads what.** In this order:
 

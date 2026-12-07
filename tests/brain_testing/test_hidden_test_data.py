@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 import src.models  # noqa: F401
-from src.brain_testing.tagged_tables import GATED_TABLES, TAGGED_TABLES
+from src.brain_testing.tagged_tables import GATED_TABLES, SHADOWED_TABLES, TAGGED_TABLES
 from src.db_pg import Base
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +18,8 @@ def _alternation(tables) -> str:
 
 
 _READ = re.compile(rf"(?<!DELETE )\b(FROM|JOIN)\s+({_alternation(GATED_TABLES)})\b", re.I)
+_SHADOWED = re.compile(rf"(?<!DELETE )\b(FROM|JOIN)\s+({_alternation(SHADOWED_TABLES)})\b", re.I)
+_SHADOW_GATE = re.compile(rf"shadow_of|visible_sql\([^)]*\b({_alternation(SHADOWED_TABLES)})\b")
 _INSERT = re.compile(rf"\bINSERT\s+INTO\s+({_alternation(TAGGED_TABLES)})\b", re.I)
 
 
@@ -59,6 +61,14 @@ def test_raw_sql_reading_a_brain_table_skips_hidden_test_data():
     assert ungated == [], (
         "Raw SQL that reads a Brain table must skip hidden test data: put visible_sql(alias) in the same "
         "literal and run it with with_run(params) (src/brain_testing/visibility.py).\n" + "\n".join(ungated)
+    )
+
+
+def test_raw_sql_reading_a_shadowed_table_reads_the_runs_copy():
+    unshadowed = [site for site, text in _sql_literals() if _SHADOWED.search(text) and not _SHADOW_GATE.search(text)]
+    assert unshadowed == [], (
+        "Raw SQL that reads a table a run may shadow must read the run's copy in place of the real row: "
+        "pass the table to visible_sql(alias, table) (src/brain_testing/visibility.py).\n" + "\n".join(unshadowed)
     )
 
 

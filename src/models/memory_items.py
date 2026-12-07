@@ -56,9 +56,16 @@ class MemoryItem(TestRunTagged, Base):
     source_kind: Mapped[str | None] = mapped_column(String, nullable=True)
     source_ref: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     private_source_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    shadow_of: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_memory_items_status", "status"),
+        Index(
+            "ix_memory_items_shadow_of",
+            "shadow_of",
+            "test_run_id",
+            postgresql_where=text("shadow_of IS NOT NULL"),
+        ),
         Index("idx_memory_items_replaces", "replaces_item_id"),
         Index("idx_memory_items_scope", "scope_kind", "scope_group_id"),
         Index(

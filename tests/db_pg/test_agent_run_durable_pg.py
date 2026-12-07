@@ -781,6 +781,40 @@ def test_a_message_posted_before_dispatch_fails_the_job_without_sending_the_prom
     assert agent_job_turns.admission.held() == frozenset()
 
 
+def test_a_sender_limit_refuses_the_run_as_not_sent_and_answers_429(env):
+    import dataclasses
+
+    from app.api.agent_runtime import _serialize_error
+    from app.chat import agent_outcome
+
+    env.mgr._config = dataclasses.replace(env.mgr._config, rate_messages_per_hour=0)
+
+    async def run():
+        await _bind_loop(env)
+        claimed = _create_and_claim(env)
+        result = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run,
+            claimed["payload_json"],
+            ClaimContext(claimed["id"], claimed["lease_token"]),
+        )
+        binding = env.protocol.get_binding(claimed["id"])
+        sent = [m["text"] for h in env.provider.spawned for m in _user_msgs(h)]
+        await _shutdown(env)
+        return claimed, result, binding, sent
+
+    claimed, result, binding, sent = asyncio.run(run())
+    assert isinstance(result, HandedOff)
+    assert sent == []
+    outcome = env.protocol.get_turn_outcome(binding["chat_id"], binding["turn_id"])
+    assert outcome["kind"] == "error"
+    assert outcome["error_kind"] == "rate_limit_exceeded"
+    job = env.jobs.get(claimed["id"])
+    assert job["status"] == "failed"
+    body = _serialize_error(job["error"])
+    assert body["code"] == "rate_limit_exceeded"
+    assert agent_outcome.turn_failed_status(body["code"]) == 429
+
+
 def _real_agent_run_kind(monkeypatch):
     from app.worker import kinds
     from app.worker.registry import JOB_KINDS, JobKind

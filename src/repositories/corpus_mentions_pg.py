@@ -5,9 +5,20 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.repositories.corpus_chunks_pg import CorpusChunksPgRepository
+from src.search.words import words
 from src.sharepoint_access.scope import ReadScope, raise_search_work_mem
 
 TIMEOUT_MS = 10_000
+MAX_WORKERS = 4
+_PARALLEL = (
+    "parallel_setup_cost = 0",
+    "parallel_tuple_cost = 0",
+    "min_parallel_table_scan_size = 0",
+)
+
+
+def _any_of(function: str, positions: list[int]) -> str:
+    return " || ".join(f"{function}('simple', :m{i})" for i in positions)
 
 
 class CorpusMentionsPgRepository:
@@ -34,12 +45,25 @@ class CorpusMentionsPgRepository:
         file_sql, file_params = CorpusChunksPgRepository._path_prefix_clause(
             scope, path_prefix, alias="", column="rf.id", formats=formats
         )
-        match = " || ".join(f"phraseto_tsquery('simple', :m{i})" for i in range(len(names)))
+        match = _any_of("phraseto_tsquery", list(range(len(names))))
+        single = [i for i, name in enumerate(names) if len(words(name)) == 1]
+        several = [i for i in range(len(names)) if i not in single]
+        conditions = []
+        if single:
+            conditions.append(f"to_tsvector('simple', text) @@ ({_any_of('phraseto_tsquery', single)})")
+        if several:
+            conditions.append(
+                f"to_tsvector('simple', text) @@ ({_any_of('plainto_tsquery', several)}) "
+                f"AND coalesce(tsv, to_tsvector('simple', text)) @@ ({_any_of('phraseto_tsquery', several)})"
+            )
+        hits = " UNION ".join(
+            f"SELECT id, file_id FROM {chunks.text} "
+            f"WHERE {condition} AND corpus_id <> ALL(CAST(:hidden AS text[])) {chunk_sql}"
+            for condition in conditions
+        )
         terms = {f"m{i}": name for i, name in enumerate(names)}
         found = sa.text(
-            "WITH hits AS MATERIALIZED ("
-            f"  SELECT id, file_id FROM {chunks.text} "
-            f"  WHERE to_tsvector('simple', text) @@ ({match}) AND corpus_id <> ALL(CAST(:hidden AS text[])) {chunk_sql}"
+            f"WITH hits AS MATERIALIZED ({hits}"
             "), per_file AS ("
             "  SELECT file_id, min(id) AS chunk_id, count(*) AS passages FROM hits GROUP BY file_id"
             "), page AS ("
@@ -59,6 +83,15 @@ class CorpusMentionsPgRepository:
         with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             raise_search_work_mem(conn)
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {TIMEOUT_MS}"))
+            conn.execute(
+                sa.text(
+                    "SELECT set_config('max_parallel_workers_per_gather', "
+                    "least(current_setting('max_parallel_workers_per_gather')::int, :cap)::text, true)"
+                ),
+                {"cap": MAX_WORKERS},
+            )
+            for setting in _PARALLEL:
+                conn.execute(sa.text(f"SET LOCAL {setting}"))
             rows = (
                 conn.execute(
                     found, {**chunks.params, **cited.params, **chunk_params, **terms, "limit": limit, "hidden": hidden}

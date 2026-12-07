@@ -69,7 +69,9 @@ class RecordSwitchOn(RuntimeError):
 def record_route_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("graph_record_route")) and anchors_enabled()
+    from app.instance_config import graph_enabled
+
+    return bool(switch_value("graph_record_route")) and graph_enabled() and anchors_enabled()
 
 
 @dataclass(frozen=True)

@@ -159,3 +159,17 @@ def test_stored_assessments_with_fields_from_a_newer_build_still_read_but_model_
             [{"indicator_id": "margin", "status": "ready"}],
             [{"id": "source"}],
         )
+
+
+def test_a_hosted_app_series_with_compact_months_and_its_own_previous_is_readable():
+    from app.services import home_app_numbers as apps
+
+    reading = apps.Reading(value=30.0, previous=50.0, series=[["202610", 10.0], ["202611", 30.0]])
+    resolved = apps.Resolved(
+        {"slug": "cfo", "id": "1", "name": "CFO"},
+        None,
+        type("M", (), {"name": "m", "label": "M", "direction": None, "unit": None})(),
+    )
+    shaped = shape_number({**apps.result(resolved, reading), "refreshed_at": datetime.now(UTC).isoformat()})
+    assert (shaped["status"], shaped["value"], shaped["previous"]) == ("ready", 30.0, 50.0)
+    assert [p["period"] for p in shaped["series"]] == ["202610", "202611"]

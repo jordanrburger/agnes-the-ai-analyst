@@ -561,6 +561,43 @@ summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
 
+### The package cache of the lock install
+
+`ci.yml` jobs that run `scripts/ci/install-from-lock.sh` download and unpack
+the whole pinned set on every run: the script passes `--no-cache` to uv, which
+is right for the image (a cache in a layer only makes it larger) and leaves
+`setup-uv`'s cache empty in CI. The repository variable `CI_LOCK_INSTALL_CACHE`
+changes that for `test-shard`, `test-pg`, `queue-guards`, `guards`,
+`docs-tests`, `docker-e2e` and `mypy`:
+
+| Value | The lock install |
+|---|---|
+| unset or anything but `true` | downloads every package, as before; no cache is restored or saved |
+| `true` | sets `INSTALL_UV_CACHE` for the script, which then drops `--no-cache`, and restores the uv cache keyed by `uv.lock` and `pyproject.toml`; a miss downloads as before |
+
+Only `lock-install-cache` writes that cache, and it runs only for a `push` to
+`main` or the nightly `schedule`, so the packages in it were installed by code
+already on `main`. Every other job, pull requests and merge-queue entries
+included, restores with `save-cache: false`. GitHub also scopes a cache to the
+ref that saved it: a pull request can read `main`'s caches but nothing it saves
+is visible to the merge queue or to `main`. A key is never overwritten once
+saved.
+
+`setup-uv` puts the runner's OS release (`ID` and `VERSION_ID` of
+`/etc/os-release`) and the Python it finds into the cache key, not the runner
+label. `lock-install-cache` therefore runs once per distinct image the reading
+jobs use: once on the self-hosted runners, whose scale sets all run one image,
+and on both `ubuntu-latest` and `ubuntu-24.04` when the jobs fall back to
+GitHub-hosted runners, one after the other so the second skips the install when
+both names are the same release. A reading job moved to an image no writer leg
+uses never hits the cache; add that image to the writer's matrix.
+
+Set it with `gh variable set CI_LOCK_INSTALL_CACHE --body true`; the next push
+to `main` fills the cache and later runs read it. Compare the `Install uv` and
+`Install dependencies` step durations of the merge-queue shards before and
+after; if the restore costs more than the download did, delete the variable
+(`gh variable delete CI_LOCK_INSTALL_CACHE`).
+
 ### The merge queue's test set
 
 By default a `merge_group` run runs the full suite, as it always has. The
@@ -1685,13 +1722,11 @@ candidate and "Daily regression" for the daily build.
   files the findings of `result.json` in Linear team TEAG, project
   `RC_LINEAR_PROJECT_ID`, for both kinds; every text it writes names the kind
   ("Daily regression run …" or "Release regression run …", from `run_kind` in
-  `result.json`). Each day has one parent issue in that project,
-  "Regression tests findings YYYY-MM-DD" (the Europe/Prague date the first
-  attempt of the GitHub run started, so a re-run files under the same day),
-  labelled QA and Bug; it is created only when the run files a
-  new issue, so a day with only repeat findings creates no parent and its
-  comments go to the existing issues. A finding of a filed class (`regression`, `pre_existing`,
-  `new_coverage`, `upgrade`) becomes a child issue labelled QA, Bug and the
+  `result.json`), with the run link, the candidate and the run date (the
+  Europe/Prague date the first attempt of the GitHub run started, so a re-run
+  keeps the date). New issues have no parent; a repeat finding can still get a
+  comment on an existing child of an older day parent. A finding of a filed class (`regression`, `pre_existing`,
+  `new_coverage`, `upgrade`) becomes an issue labelled QA, Bug and the
   `domain:*` label `scripts/rc/domains.py` maps its test to (an upgrade
   check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Findings of
   filed classes with the same key (the same test failing in several
@@ -1699,14 +1734,14 @@ candidate and "Daily regression" for the daily build.
   node id, variant and message, titled after the most severe class (upgrade,
   regression, pre-existing, new coverage). Each issue
   carries an `rc-fingerprint` of the finding key, so a later run comments on
-  the open issue with the same fingerprint instead of filing it again, and
-  files a new related issue when the earlier one was closed (the fingerprint
+  the newest open issue with the same fingerprint instead of filing it again, and
+  files a new issue related to the newest one when all of them are closed (the fingerprint
   lookup covers the whole team, so an issue moved to another project still
   counts). Once the new issues of a run would exceed `RC_LINEAR_MAX_NEW`,
   every new finding of that run goes instead into one summary issue per
   `domain:*` label, which lists each finding with its fingerprint. Every
   issue and comment it writes carries a line `rc-run: <run url> <fingerprint>`
-  for each finding it covers (the parent carries `rc-run: <run url>`); a
+  for each finding it covers; a
   finding whose matched issue (open or closed) already has its exact line in
   its description or a comment is counted as already reported, so re-running
   the same GitHub run neither comments twice nor re-creates an issue it
@@ -1727,7 +1762,7 @@ candidate and "Daily regression" for the daily build.
   The report runs after the semaphore artifact and telemetry are kept, with
   its own 10-minute limit. The repository variable `RC_LINEAR_REPORT_MODE` picks the
   mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
-  writes nothing, shows the plan) or `on`; an empty or other value fails the
+  writes nothing to Linear, only its local plan and summary) or `on`; an empty or other value fails the
   step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the `rc-regression-linear-plan` artifact, the
   summary is appended to the step summary once the secret scanner passes it,
   and a failed report fails the semaphore job.

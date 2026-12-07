@@ -221,6 +221,19 @@ export const ServerCounts: Story = {
   },
 }
 
+const LARGE_FACET = {
+  key: 'large',
+  label: 'Large',
+  description: 'Tables with more than a million rows.',
+  values: (row: Dataset) => (row.rows > 1_000_000 ? ['large'] : []),
+  options: ['large'],
+  toggle: true,
+}
+
+export const OnOffRow: Story = {
+  args: { facets: [...DATASET_FACETS, LARGE_FACET], counts: true },
+}
+
 export const WithChips: Story = {
   render: (args) => (
     <FilterWithChips

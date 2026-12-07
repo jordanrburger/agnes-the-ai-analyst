@@ -42,7 +42,10 @@ def _offenders() -> list[str]:
             rel = path.relative_to(REPO_ROOT).as_posix()
             if rel in ALLOWLIST or "/tests/" in rel or path.name.startswith("test_"):
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+            text = path.read_text(encoding="utf-8")
+            if "BIGQUERY_PROJECT" not in text and not ("data_source" in text and "bigquery" in text):
+                continue
+            tree = ast.parse(text, filename=rel)
             found.extend(f"{rel}:{line}" for line in _independent_reads(tree))
     return found
 

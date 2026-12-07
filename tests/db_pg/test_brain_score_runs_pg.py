@@ -667,7 +667,7 @@ def test_a_run_plays_its_story_first_and_answers_inside_the_run(scored_set, monk
     }
     assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
     preview = c.post(f"/api/admin/brain-score/sets/{set_id}/runs", json={}, headers=h).json()
-    assert preview["story"] == {"chats": 1, "estimate_usd": 0.3}
+    assert preview["story"] == {"chats": 1, "estimate_usd": 0.07}
     memory_domains_repo().ensure_seed(domain_id="md_fin", slug="finance", name="Finance")
     played = []
 
@@ -718,7 +718,7 @@ def test_a_story_stops_at_the_budget_before_its_brain_step(scored_set, monkeypat
     assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
     played = []
     monkeypatch.setattr(story_phase, "_run_brain", lambda chats, stretch: played.append(stretch) or [])
-    run_id = _confirmed_run(scored_set, budget_usd=0.1)
+    run_id = _confirmed_run(scored_set, budget_usd=0.05)
     run_brain_score(run_id, executor=StubExecutor(ANSWERS), judge=StubJudge(), diagnoser=StubDiagnoser())
     run = brain_score_repo().get_run(run_id)
     assert played == []
@@ -735,7 +735,7 @@ def test_a_resumed_story_settles_the_spend_of_the_attempt_that_died(scored_set, 
     assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
     played = []
     monkeypatch.setattr(story_phase, "_run_brain", lambda chats, stretch: played.append(stretch) or [])
-    run_id = _confirmed_run(scored_set, budget_usd=0.6)
+    run_id = _confirmed_run(scored_set, budget_usd=0.55)
     story_phase.brain_test_data_repo().record(run_id, now=datetime.now(UTC) - timedelta(minutes=5))
     with llm_context(job_id="job_story"):
         record = build_record(

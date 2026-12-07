@@ -4,6 +4,7 @@ from typing import Any
 
 from app.chat.approval_preview import bare_tool_name
 from app.chat.artifact_state_notes import tool_result_object
+from app.instance_config import with_brand
 
 ACTIVE = "active"
 PENDING = "pending"
@@ -155,7 +156,7 @@ def _line(note_id: str, before: State, now: State) -> str:
 
 def note_for(changes: list[tuple[str, State, State]]) -> str:
     lines = [_line(note_id, before, now) for note_id, before, now in changes]
-    return "[Agnes note, not written by the user. Since your last turn:\n" + ("\n".join(lines) + "]\n\n")
+    return with_brand("[{brand} note, not written by the user. Since your last turn:\n") + ("\n".join(lines) + "]\n\n")
 
 
 __all__ = ["chat_note_states", "current_states", "note_for", "unsaid"]

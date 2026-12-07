@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
@@ -103,7 +104,7 @@ class HomePinsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT pin_id, value, previous, period, target, unit, app_id, source, fetched_at, "
+                        "SELECT pin_id, value, previous, period, target, unit, series, app_id, source, fetched_at, "
                         "attempted_at, last_error FROM home_pin_values WHERE pin_id = :id"
                     ),
                     {"id": pin_id},
@@ -136,6 +137,7 @@ class HomePinsPgRepository:
         period: str | None = None,
         target: float | None = None,
         unit: str | None = None,
+        series: list[list[Any]] | None = None,
         error: str | None = None,
         clear: bool = False,
     ) -> None:
@@ -144,11 +146,11 @@ class HomePinsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO home_pin_values "
-                        "(pin_id, value, previous, period, target, unit, app_id, source, fetched_at, "
+                        "(pin_id, value, previous, period, target, unit, series, app_id, source, fetched_at, "
                         "attempted_at, last_error) "
-                        "VALUES (:id, :v, :p, :per, :t, :u, :a, :s, :now, :now, NULL) "
+                        "VALUES (:id, :v, :p, :per, :t, :u, CAST(:ser AS jsonb), :a, :s, :now, :now, NULL) "
                         "ON CONFLICT (pin_id) DO UPDATE SET value = :v, previous = :p, period = :per, "
-                        "target = :t, unit = :u, app_id = :a, source = :s, fetched_at = :now, "
+                        "target = :t, unit = :u, series = CAST(:ser AS jsonb), app_id = :a, source = :s, fetched_at = :now, "
                         "attempted_at = :now, last_error = NULL"
                     ),
                     {
@@ -158,6 +160,7 @@ class HomePinsPgRepository:
                         "per": period,
                         "t": target,
                         "u": unit,
+                        "ser": None if series is None else json.dumps(series),
                         "a": app_id,
                         "s": source,
                         "now": now,
@@ -169,7 +172,7 @@ class HomePinsPgRepository:
                         "INSERT INTO home_pin_values (pin_id, app_id, source, attempted_at, last_error) "
                         "VALUES (:id, :a, :s, :now, :e) "
                         "ON CONFLICT (pin_id) DO UPDATE SET value = NULL, previous = NULL, period = NULL, "
-                        "target = NULL, unit = NULL, fetched_at = NULL, app_id = :a, source = :s, "
+                        "target = NULL, unit = NULL, series = NULL, fetched_at = NULL, app_id = :a, source = :s, "
                         "attempted_at = :now, last_error = :e"
                     ),
                     {"id": pin_id, "a": app_id, "s": source, "now": now, "e": error},

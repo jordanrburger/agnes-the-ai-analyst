@@ -108,7 +108,7 @@ so it does not list the values the server fills in or empties for this choice.
 |---|---|---|
 | Model server host on the allowlist | `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, written by the `llm_base_url_host_allowlist` input of the `customer-instance` module | `host:port`. Whoever runs the server sets it, never an admin in the UI. Checked on save and before every call |
 | Embeddings address, model, dimensions | `search.embeddings.*` | Editable in `/admin/server-config` (Integrations → Artifact search) or with `agnes admin config apply`. Both url and model: with only one, search uses words only |
-| Optional re-ranking model | `search.reranker.*` | Without it, results are ranked by embeddings and words only. With it, artifact search re-ranks its best candidates (`top_n`), and so does Collections search once `features.collections_rerank` is on (off by default: the text of those passages goes to the re-ranker, so turn it on only after the ranking harness of ADR 0015 has run on both corpora). A failing model leaves the order as it was |
+| Optional re-ranking model | `search.reranker.*` | Without it, results are ranked by embeddings and words only. With it, artifact search re-ranks its best candidates (`top_n`), and so does Collections search unless `features.collections_rerank` is set to `false` (on by default since 2026-12-07: the text of those passages goes to the re-ranker; the ranking harness of ADR 0015 ran on both corpora, a question with a digit, fewer than five words or mostly capitalised words is never sent). A failing model leaves the order as it was |
 | Or a named provider instead of an address | `search.embeddings.provider`, `search.reranker.provider` | The name of an `openai_compat` entry in `ai.providers` with a `base_url`, so a model server is entered once. Agnes calls `base_url` plus `/embeddings` or `/rerank` with that provider's key only (`agnes admin ai-key set --provider NAME`; none stored, none sent). Set `.model` too. A non-empty `url` wins. Adding a provider in the web UI needs `llm_model_routing`; `agnes admin config apply` does not |
 | API key of a typed address | Vault row `search/api_key` | `agnes admin search-key set --value-stdin`, never part of a config file |
 | The artifact switch | `features.better_search` | Gates artifact indexing and search only. Collections use the model as soon as it is set |
@@ -132,6 +132,18 @@ created when the table was made) skips the deletion. No code path converts the
 column back to arrays, so a rollback of the model or of `better_search` does not
 undo it. A person approves it for the named instance before `better_search` goes
 on there.
+The conversion needs an exclusive lock on the section table and sets no lock
+timeout. A database dump holds a shared lock on every table for its whole run,
+so the conversion waits behind it and every read of the table queues behind the
+conversion (`agnes admin search-models check` then answers `500`). The sweep
+reaches the conversion only after the indexing backlog is done, so checking the
+dump at the moment you flip the switch is not enough. Turn `better_search` on
+right after a dump ends (`systemctl is-active agnes-db-backup.service` says
+`inactive`) with several hours left before the next one starts, and confirm
+before that dump that the section column has the `vector` type
+(`select data_type from information_schema.columns where table_name =
+'artifact_search_sections' and column_name = 'embedding'` answers `USER-DEFINED`).
+If it happened, set `better_search` back to `false` and cancel the waiting `ALTER TABLE` with `pg_cancel_backend`.
 
 `agnes admin search-models check --throughput` times the model in use and gives
 hours for the collection backlog only. For artifacts it shows
@@ -205,6 +217,130 @@ absent and the indexer does not rebuild artifact vectors, after a rollback
 either. Artifacts and collection chunks are embedded in the background. A text matches by
 words only until its vector exists. `agnes artifact nearby <id>` answers `pending`
 until the artifact's sections are indexed.
+
+## Filling a large backlog faster
+
+The background job that embeds a collection (`corpus-chunks-embed`) sends one
+request at a time and runs in the light lane, which has two slots. On an instance
+with millions of chunks that is about 20 to 30 chunks per second, so 10 million
+chunks take about four days, and while it runs it holds one of the two slots:
+background jobs such as sweeps and notifications wait 30 to 40 seconds instead of
+under one. A change in the job itself is the real fix; until then, run the walk in
+parallel helper processes and keep the job parked. This applies to a Postgres
+instance with an embedding endpoint (the helper exits without one); leave the
+built-in backfill running:
+
+1. Right after the settings are applied and the key is stored, park the queued
+   job: `update jobs set run_after = '<a date after the helpers finish>' where
+   kind = 'corpus-chunks-embed' and status = 'queued'`. Its row keeps the
+   idempotency key, so the scheduler does not start another one. If it is already
+   running it finishes its 60-second slice first; repeat the update until a queued
+   row exists. Then read where it stopped: `select after_id from embedding_fill`.
+   A helper exits at once when that position is above the start of its range,
+   so use the position itself as the first lower bound and leave out any range
+   that lies entirely below it; the part below was already done by the job.
+2. Start one helper per part of the id range with `docker exec` in an
+   `extraction-worker` container. A helper is a plain process, not a job, so it
+   takes no job slot. Chunk ids are `ck_` plus random
+   hex, so equal parts are equal in work: for four helpers on an untouched fill use
+   `ck_00 ck_40`, `ck_40 ck_80`, `ck_80 ck_c0` and `ck_c0 ck_g` (`ck_g` is above
+   every id). When the job had already moved, begin the first range at its exact
+   position (`ck_0402000000000000 ck_40`); a helper scans strictly after its
+   start, so nothing is skipped or done twice. The
+   model server decides how many run at once: four with a gateway limit of four
+   parallel requests, never more than that limit.
+3. Watch the rate in each helper's output (counts only). Three helpers gave about
+   93 chunks per second on a measured instance; four should give about 120 (an
+   estimate, not measured), which is a million chunks in under three hours. The
+   model server's limits on requests, tokens per minute and parallel requests are
+   what you meet first. A tokens-per-minute limit that is too low fails requests
+   with `429`: set it high (100 million was enough for four helpers).
+4. When every helper prints `range finished`, bring the job back:
+   `update jobs set run_after = now() where kind = 'corpus-chunks-embed' and
+   status = 'queued'`. It walks the whole index once more, finds nothing to embed,
+   and the search model switches by itself when a pass ends with at most 2000
+   chunks found. Expect the walk itself to take hours on a large index.
+5. Stopping: `pkill -f embed-helper` inside each container (stopping the
+   `systemd-run` unit alone leaves the process running). Un-park the job after a
+   stop for any reason but low disk space; the job has no free-space check of
+   its own, so after a low-space stop keep it parked until space is restored. A
+   container restart or an upgrade stops the helpers; start them again, the walk
+   skips what is embedded. Stop when `/data` free space falls below your floor;
+   the script exits below 300 GiB.
+
+The helper (save it as `embed-helper.py`, copy it into the container, run
+`python -u embed-helper.py <from id> <to id>` with `PYTHONPATH=/app` from `/app`);
+it prints counts and exception names only, never text:
+
+```python
+import shutil
+import sys
+import time
+
+from src.ingest.embedding_backfill import BATCH_SIZE, FILL_WINDOW
+from src.ingest.embeddings import embed_texts, endpoint_fill_key
+from src.repositories import corpus_chunks_repo, embedding_serving_repo
+
+MIN_FREE_BYTES = 300 * 1024**3
+MAX_FAILURES = 20
+REPORT_EVERY = 100
+
+
+def say(message):
+    print(time.strftime("%H:%M:%S", time.gmtime()), message, flush=True)
+
+
+def step(repo, key, after, high, state, max_batches):
+    fill = embedding_serving_repo().find_fill(key)
+    if fill and fill["after_id"] and fill["after_id"] > after:
+        raise SystemExit("stop: the main job caught up")
+    rows, end = repo.scan_missing_embeddings(after_id=after, window=FILL_WINDOW, model=key)
+    rows = [row for row in rows if row["id"] < high]
+    for start in range(0, len(rows), BATCH_SIZE):
+        if endpoint_fill_key() != key:
+            raise SystemExit("stop: search.embeddings changed or removed")
+        if shutil.disk_usage("/data").free < MIN_FREE_BYTES:
+            raise SystemExit("stop: /data free space below the floor")
+        batch = rows[start : start + BATCH_SIZE]
+        vectors = embed_texts([row["text"] for row in batch], key)
+        if vectors is None or len(vectors) != len(batch):
+            raise RuntimeError("no answer from the embedding endpoint")
+        repo.set_missing_embeddings({row["id"]: vector for row, vector in zip(batch, vectors)}, model=key)
+        state["failures"] = 0
+        state["done"] += len(batch)
+        state["batches"] += 1
+        if state["batches"] % REPORT_EVERY == 0 or state["batches"] == max_batches:
+            rate = state["done"] / (time.monotonic() - state["started"])
+            say(f"done {state['done']} rate {rate:.1f}/s at {batch[-1]['id'][:7]}")
+        if state["batches"] == max_batches:
+            raise SystemExit(0)
+    return end
+
+
+def main(low, high, max_batches):
+    key = endpoint_fill_key()
+    if key is None:
+        raise SystemExit("stop: no embedding endpoint")
+    repo = corpus_chunks_repo()
+    state = {"done": 0, "batches": 0, "failures": 0, "started": time.monotonic()}
+    free = shutil.disk_usage("/data").free // 1024**3
+    say(f"start {low}..{high} key {key} /data free {free} GiB")
+    after = low
+    while after is not None and after < high:
+        try:
+            after = step(repo, key, after, high, state, max_batches)
+        except Exception as exc:
+            state["failures"] += 1
+            say(f"retry {state['failures']}: {type(exc).__name__}")
+            if state["failures"] >= MAX_FAILURES:
+                raise SystemExit("stop: too many failures in a row") from None
+            time.sleep(min(30 * state["failures"], 300))
+    say(f"range finished, embedded {state['done']}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 0)
+```
 
 ## Changing the model later
 

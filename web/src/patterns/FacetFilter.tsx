@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -148,6 +149,8 @@ function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
 
 const BOX = '[role=checkbox], [role=radio]'
 const POP_FOCUS = `input, ${BOX}`
+const CAT_BTN = '.fbar-cat__btn'
+const ROW = `${CAT_BTN}, .fbar-cat__toggle [role=checkbox]`
 
 function focusQuietly(el: HTMLElement | null | undefined) {
   if (!el) return
@@ -410,7 +413,9 @@ export function FacetFilter<T>({
   // A chip edit lands on the category's search field, else its first option,
   // as `openCategory` does.
   useEffect(() => {
-    if (open && single) focusQuietly(popEl.current?.querySelector<HTMLElement>(POP_FOCUS))
+    if (!open || !single) return
+    const scope = popEl.current ?? menuEl.current?.querySelector('.fbar-cat.is-single')
+    focusQuietly(scope?.querySelector<HTMLElement>(POP_FOCUS))
   }, [open, single, openCat])
 
   useEffect(() => {
@@ -424,7 +429,9 @@ export function FacetFilter<T>({
     const menuNode = menuEl.current
     const target = event.target as HTMLElement
     if (!menuNode) return
-    const cats = Array.from(menuNode.querySelectorAll<HTMLButtonElement>('.fbar-cat__btn'))
+    const cats = Array.from(menuNode.querySelectorAll<HTMLButtonElement>(ROW)).filter(
+      (el) => !single || el.closest('.fbar-cat')?.classList.contains('is-single'),
+    )
     const catIndex = cats.indexOf(target as HTMLButtonElement)
     const inPop = popEl.current?.contains(target) ?? false
     const move = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
@@ -432,7 +439,7 @@ export function FacetFilter<T>({
       if (move !== 0) {
         event.preventDefault()
         cats[(catIndex + move + cats.length) % cats.length]?.focus()
-      } else if (event.key === 'ArrowRight') {
+      } else if (event.key === 'ArrowRight' && target.matches(CAT_BTN)) {
         event.preventDefault()
         const key = target.closest<HTMLElement>('.fbar-cat')?.dataset.cat
         if (!key) return
@@ -460,8 +467,7 @@ export function FacetFilter<T>({
     }
     if (event.key === 'ArrowLeft') {
       event.preventDefault()
-      const catButton =
-        popEl.current.parentElement?.querySelector<HTMLButtonElement>('.fbar-cat__btn')
+      const catButton = popEl.current.parentElement?.querySelector<HTMLButtonElement>(CAT_BTN)
       setOpenCat(null)
       catButton?.focus()
     } else if (move !== 0) {
@@ -475,7 +481,7 @@ export function FacetFilter<T>({
     if (!open) openedByHover.current = false
     const active = document.activeElement
     if (open && !single && !menuEl.current?.contains(active))
-      menuEl.current?.querySelector<HTMLButtonElement>('.fbar-cat__btn')?.focus()
+      menuEl.current?.querySelector<HTMLButtonElement>(ROW)?.focus()
     if (!open && wasOpen.current && (active === document.body || active === null))
       returnFocus(button.current, pointer.openedByPointer())
     wasOpen.current = open
@@ -589,20 +595,19 @@ export function FacetFilter<T>({
             if (options.length === 0) return null
             const catOpen = openCat === f.key
             if (f.toggle) {
+              const on = picked.length > 0
+              const value = options[0]!
               return (
-                <Label className="fbar-cat fbar-cat__toggle" data-cat={f.key} key={f.key}>
-                  <Checkbox
-                    checked={picked.length > 0}
-                    onCheckedChange={() =>
-                      onChange(
-                        picked.length > 0
-                          ? without(selection, f.key)
-                          : { ...selection, [f.key]: [options[0]!] },
-                      )
-                    }
-                  />
-                  <span className="fbar-cat__label">{f.label}</span>
-                </Label>
+                <ToggleRow
+                  key={f.key}
+                  facet={f}
+                  alone={single && catOpen}
+                  checked={on}
+                  count={optionCounts ? (optionCounts.get(value) ?? 0) : undefined}
+                  onCheckedChange={() =>
+                    onChange(on ? without(selection, f.key) : { ...selection, [f.key]: [value] })
+                  }
+                />
               )
             }
             return (
@@ -692,6 +697,57 @@ export function FacetFilter<T>({
         </div>
       )}
     </div>
+  )
+}
+
+function ToggleRow({
+  facet: { key, label, description },
+  alone,
+  checked,
+  count,
+  onCheckedChange,
+}: {
+  facet: Pick<Facet<unknown>, 'key' | 'label' | 'description'>
+  alone: boolean
+  checked: boolean
+  count?: number
+  onCheckedChange: () => void
+}) {
+  const id = useId()
+  return (
+    <Label
+      className={alone ? 'fbar-cat fbar-cat__toggle is-single' : 'fbar-cat fbar-cat__toggle'}
+      data-cat={key}
+    >
+      <span className="fbar-cat__box">
+        <Checkbox
+          checked={checked}
+          aria-labelledby={`${id}-label`}
+          aria-describedby={description ? `${id}-description` : undefined}
+          onCheckedChange={onCheckedChange}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter') return
+            event.preventDefault()
+            if (!event.repeat) onCheckedChange()
+          }}
+        />
+      </span>
+      <span className="fbar-cat__text">
+        <span className="fbar-cat__label" id={`${id}-label`}>
+          {label}
+        </span>
+        {description && (
+          <span className="fbar-cat__description" id={`${id}-description`}>
+            {description}
+          </span>
+        )}
+      </span>
+      {count !== undefined && (
+        <span className="fbar-cat__end">
+          <span className="fbar-menu__opt-n">{count}</span>
+        </span>
+      )}
+    </Label>
   )
 }
 

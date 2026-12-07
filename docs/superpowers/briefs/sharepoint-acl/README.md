@@ -1,4 +1,4 @@
-# Brief: SharePoint permissions for the knowledge graph (Cuesta → Riveron)
+# Brief: SharePoint permissions for the knowledge graph (Cuesta → Northwind)
 
 Pre-reading for anyone picking up the goal "the knowledge graph must not surface knowledge a user cannot access in
 SharePoint". Consolidated 2026-09-25 from the code, the call transcripts, Slack, Linear and Drive.
@@ -13,7 +13,7 @@ state: [`instance-state.md`](instance-state.md).
 Agnes indexes SharePoint documents into chunks and a fact graph that agents answer from. Cuesta wants users to be
 unable to open, summarize or *deduce* information that comes from documents they cannot open in SharePoint, while
 knowing that something exists (a folder, an entity) is acceptable. Cuesta calls this the target state, and it is
-not testable on its own tenant. What Cuesta actually needs is a mechanism it can show to Riveron and Riveron's
+not testable on its own tenant. What Cuesta actually needs is a mechanism it can show to Northwind and Northwind's
 clients, where permissions are real and granular.
 
 ## 2. Who is who
@@ -21,7 +21,7 @@ clients, where permissions are real and granular.
 | person | side | role in this topic |
 |---|---|---|
 | Leonard Kang | Cuesta | project manager; raised document access first (08-27); "governance within FTE will become important" (future) |
-| Zach Papin | Cuesta | AI lead; first used "mirror"; the firmest statement of the principle (08-31); "prove the mechanism, relevant for Riveron" |
+| Zach Papin | Cuesta | AI lead; first used "mirror"; the firmest statement of the principle (08-31); "prove the mechanism, relevant for Northwind" |
 | Dylan | Cuesta IT | owns Entra/SharePoint; would grant Graph consent; the (second-hand) source of the 09-15 "prove security" push |
 | Marcus Wong | Cuesta | wrote the clearest requirement (09-15): emulate Microsoft permissions, federate via Entra |
 | Riley | Cuesta CEO | sign-off on the "existence visible, content not deducible" rule (never recorded) |
@@ -43,7 +43,7 @@ clients, where permissions are real and granular.
 | C6 | 08-31 call, Zach | "In theory, that is how we would like to set it up for future steady state… we'll check with Riley on this to get final sign-off" | target state, not signed off |
 | C7 | 08-31 Slack, Dylan | "all you'll need Agnes to care about is whether the person is in the Cuesta HQ: FTE group" | today: one group check is enough |
 | C8 | 09-01 call, Leonard | "a single group full-time employee that has access to everything inside of 00 customers… not gonna be able to test at a file permission level" | untestable at Cuesta |
-| C9 | 09-01 call, Zach | "more relevant when we get to a company the size of Riveron… we need to prove that it works and feel comfortable with the mechanisms" | the real driver is Riveron |
+| C9 | 09-01 call, Zach | "more relevant when we get to a company the size of Northwind… we need to prove that it works and feel comfortable with the mechanisms" | the real driver is Northwind |
 | C10 | 09-02 call, Zach | role-based access is a must-have "before we… roll this out more broadly" | a gate before rollout |
 | C11 | 09-15 Slack, Marcus Wong | "emulate, as closely as possible, the permissions a user has natively in the Microsoft ecosystem… federate through your existing Entra / Microsoft permissioning rather than create a separate permissions model in Agnes" | the clearest ask; points to federation, not a copy |
 | C12 | 09-15 Slack, Dylan | "we should test that a user can't walk around the knowledge graph" | an acceptance test |
@@ -59,7 +59,7 @@ The customer never said "MUST NOT vs SHOULD NOT"; Q7 (08-27) went unanswered on 
 | R2 | A user can't *derive* facts from such a document through the graph (answers, summaries, aggregations, comparisons) | C5, C12 | high (principle); the hard part |
 | R3 | Knowing that an entity or folder *exists* may be allowed | C5, 09-17 notes | medium, Riley's sign-off pending |
 | R4 | The permission source of truth is Microsoft (Entra/SharePoint), not a separately maintained Agnes model | C2, C11 | medium–high |
-| R5 | Granularity must cover what Riveron uses: sites per service offering, folders, individual users ("sharing is done at user level") | C4, C9, 09-16 notes | medium; Riveron's setup is unknown |
+| R5 | Granularity must cover what Northwind uses: sites per service offering, folders, individual users ("sharing is done at user level") | C4, C9, 09-16 notes | medium; Northwind's setup is unknown |
 | R6 | The mechanism must be demonstrable and testable (a leak matrix, "can't walk around the graph") | C9, C12, eval workbook "one leak ends the program" | high |
 | R7 | Structured data follows the same principle (Power BI / Snowflake parity) | 09-16 Leonard; TEAG-89/161 | separate workstream |
 | — | Revocation window, contractors/guests, sharing links | — | **never discussed with the customer** |
@@ -71,7 +71,7 @@ The customer never said "MUST NOT vs SHOULD NOT"; Q7 (08-27) went unanswered on 
   is off SharePoint entirely). About 282k files are indexed as one collection.
 - **Cuesta sign-in:** Agnes users sign in through the `sso` (Entra OIDC) provider. The connector app has
   `Sites.Selected` with **Read** only, so no consent exists for FullControl or `GroupMember.Read.All`.
-- **Riveron:** about 800 clients; "different sites per service offering and more sensitivity"; each client has its
+- **Northwind:** about 800 clients; "different sites per service offering and more sensitivity"; each client has its
   own security setup, and a security scoping meeting is required before a rollout (Leonard 09-01).
 
 ## 6. Where the implementation stands against the candidate requirements
@@ -93,7 +93,7 @@ The customer never said "MUST NOT vs SHOULD NOT"; Q7 (08-27) went unanswered on 
    the notes (09-16 vs 09-22). [Keboola: Zdeněk / Jordan]
 3. Does Agnes store document text at all? This interacts with anonymization — see [`../anonymization/`](../anonymization/README.md).
 4. The acceptable revocation window. [customer — never asked]
-5. What the deliverable is: a working mechanism on a Riveron-like test tenant, or the framework/"Dylan artifact"?
+5. What the deliverable is: a working mechanism on a Northwind-like test tenant, or the framework/"Dylan artifact"?
    [Jordan / Zach]
 6. A test setup: Cuesta can't exercise per-file ACLs, so we need a tenant/library with real permission variety.
 

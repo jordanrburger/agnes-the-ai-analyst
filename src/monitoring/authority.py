@@ -6,11 +6,19 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.auth.session_principal import AgentPrincipal, MonitoringPrincipal, PRINCIPAL_TYPES
+from app.instance_config import BRAND_PLACEHOLDER, with_brand
 from src.artifacts.data_reads import read_once_per_request
 from src.monitoring.schemas import MonitoringRefused
 
-DEFAULT_PROMPT = "You are Agnes, evaluating monitored business indicators using only the context admitted for this run."
+DEFAULT_PROMPT = (
+    "You are {brand}, evaluating monitored business indicators using only the context admitted for this run."
+)
 DEFAULT_SLUG = "agnes-monitoring"
+SHIPPED_BRAND = "Agnes"
+
+
+def is_default_prompt(text: str) -> bool:
+    return text.strip() in {with_brand(DEFAULT_PROMPT), DEFAULT_PROMPT.replace(BRAND_PLACEHOLDER, SHIPPED_BRAND)}
 
 
 def digest(value: Any) -> str:
@@ -58,10 +66,10 @@ def provision_default_evaluator(owner_user_id: str) -> dict:
         repo.create(
             id=identifier,
             owner_user_id=owner_user_id,
-            name="Agnes monitoring",
+            name=with_brand("{brand} monitoring"),
             slug=DEFAULT_SLUG,
             description="Evaluates monitored indicators using the approved context for their audience.",
-            system_prompt=DEFAULT_PROMPT,
+            system_prompt=with_brand(DEFAULT_PROMPT),
             runtime="tools",
             status="ready",
             tables_mode="all",
@@ -164,14 +172,17 @@ def _profile(row: dict, members: list[str]) -> dict:
         raise MonitoringRefused(
             "monitoring_instructions_unavailable", "The evaluator's instructions are unavailable.", status=409
         ) from None
-    if not row.get("agent_id") and instructions.text.strip() != DEFAULT_PROMPT:
-        raise MonitoringRefused("monitoring_default_modified", status=409)
+    text = instructions.text
+    if not row.get("agent_id"):
+        if not is_default_prompt(text):
+            raise MonitoringRefused("monitoring_default_modified", status=409)
+        text = with_brand(DEFAULT_PROMPT)
     return {
         **agent,
-        "_monitoring_instructions": instructions.text,
+        "_monitoring_instructions": text,
         "_monitoring_instruction_artifact_id": instructions.artifact_id,
         "_monitoring_instruction_hash": digest(
-            [instructions.text, instructions.artifact_id, instructions.version, instructions.sha256]
+            [text, instructions.artifact_id, instructions.version, instructions.sha256]
         ),
     }
 

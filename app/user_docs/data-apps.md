@@ -267,6 +267,39 @@ collaborator to such an app, and to an app that runs as a service account,
 whose collaborators' code acts with that account's access. Switch the app to viewer identity first if you
 do not want that. Removing a collaborator takes effect immediately.
 
+## Handing an app to someone else
+
+When you no longer want to own an app, offer it to the person who should. You do not need an admin. Nothing
+changes until they accept: until then you stay the owner, the app keeps running and you can cancel the offer.
+
+You can offer a hosted app you own to one active person, one offer at a time. Open the app's settings, choose
+**Hand over this app…**, pick the person, add a note if you like and choose **Send offer**. The box **Stay on as
+a collaborator** is ticked by default; untick it if you do not want to keep access. From a terminal, or an MCP
+client signed in with your personal token:
+
+```bash
+agnes app transfer offer my-app --to colleague@example.com --message "Yours from now on"
+agnes app transfer list --outgoing
+agnes app transfer cancel <offer-id>
+```
+
+The person is told in their Inbox and sees a banner on the Apps page with **Accept** and **Decline**
+(`agnes app transfer accept <offer-id>` and `decline` do the same). When they accept:
+
+- the app and its drafts become theirs, and the app's old credentials stop working;
+- {{ brand }} redeploys the app for them when they may deploy apps, so it keeps running. Otherwise the result says a
+  redeploy is needed and someone who may deploy it has to do it. If the redeploy fails the transfer still stands;
+- you become a collaborator unless you unticked the box;
+- the app's alerts are reset, as they are for any change of owner, and the new owner sets them again.
+
+An app that reads data as its owner (see *Sharing an app*) is read with the new owner's access afterwards, and
+everyone who can open it sees that. You confirm this when you send the offer and they confirm it again when they
+accept. An app bound to a service account needs no redeploy. An external app, a draft and an app in the trash
+cannot be offered; an offer closes by itself when the app is moved to the trash or deleted, when it changes owner
+another way, or when either person is deactivated. You can send up to 50 offers a day.
+
+Admins hand an app over without an offer with `agnes admin apps transfer`.
+
 ## Your labels on apps
 
 **My labels** work on apps the way they do on [artifacts](/documentation/artifacts): a
@@ -1059,8 +1092,8 @@ without them:
 
 A metric has a `name`, a `label` and a `description`; `unit`, `view` (the name
 of a view you declare that produces it), `thresholds` (numbers for `warning`
-and `critical`) and `direction` (`higher_is_worse` or `lower_is_worse`) are
-optional. A chart has a `name`, a `title` and a `description`; `metric` (a
+and `critical`), `direction` (`higher_is_worse` or `lower_is_worse`) and
+`shape` (`number` or `series`) are optional. A chart has a `name`, a `title` and a `description`; `metric` (a
 declared metric) and `goal` (how to read the chart) are optional. You can
 declare up to 50 metrics and 50 charts. A metric that names a view that does
 not exist, or a chart that names a metric that does not exist, is refused when
@@ -1069,12 +1102,24 @@ you sync.
 **A metric on Home.** A metric that a person can pin as a number on their
 [Home](/documentation/home) needs one source: a `view` of yours, or an `action`
 you declared with `read_only: true`, and no parameter that is required and has
-no default. The source answers exactly one row with a number in a column named
+no default. The source answers one row with a number in a column named
 `value`. Optional columns: `previous` (the same number one period earlier, which
 gives the change), `target`, `period` (text such as `October 2026`) and `unit`
 (for example `CZK`). The app decides which row is the headline number, so a
 view that has one row per company needs a second view that returns the group
-figure. A metric with both a `view` and an `action` is refused when you sync, as
+figure.
+
+To give the number a history, answer several rows instead, each with a `period`
+and a `value`, for example one row per month. Home orders them by period, charts
+the latest 12, shows the newest as the number and takes the change from the
+latest earlier period that has a value, unless the newest row has a `previous` of
+its own. Each period may appear once. `target` and `unit` are read from the newest
+row. A row without a `value` is left out of the chart and of the comparison, but
+the newest row must have a value. Declare `"shape": "series"` on the
+metric so that **Add numbers to Home** says the number has history; the answer
+is read the same way whether or not you declare it.
+
+A metric with both a `view` and an `action` is refused when you sync, as
 is an `action` that does not exist or is not read-only.
 
 Say where things are. Give each tab a `description`, and give each metric,

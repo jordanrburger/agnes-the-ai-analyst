@@ -1797,9 +1797,9 @@ holds it, and nothing is saved.
   detail adds `story: {checks_ok, checks_total, not_checked,
   first_failed_step, steps}`, where each step has its `outcome` and its checks
   with `ok`, `found` and, for a failed check, `step_failed` (the first loop
-  step that did not produce what the check needed, or `real_fact` when the
-  story's correction targets a real fact, which a test run may not change
-  until copy-on-write exists). Before each chat the run re-checks that the
+  step that did not produce what the check needed). A correction the run
+  approves to a real fact changes the run's own copy of it, never the fact.
+  Before each chat the run re-checks that the
   admin may still view as its persona, and before each brain step it stops
   on the kill switch, a cancel or the budget, as answers do. `support` and
   `page` checks are not checked yet. Runs compare only when their stories
@@ -6855,13 +6855,31 @@ page by page; `truncated` is `null` on the page that holds the last report.
 `/api/issues/mine` and `/api/issues/shared` also answer `responder_queue`:
 whether the caller is in a responder group.
 
+The four lists also take filters, each repeatable, combined with AND across
+filters and OR within one: `category` (`~none` for reports with no category),
+`reporter` (a user id), `team` (a
+responder id, `~triage` for reports waiting for triage or `~none` for reports
+triage never saw or that were resolved while they waited; staff lists only, ignored while triage is off), `parked=true` (the send to the support tracker
+failed) and `created` (`7d`, `30d`, `90d` or `365d`). At most 50 values per
+filter and 300 characters per value, the longest category a support tracker can
+sync (`400 invalid_filter`). `order=created`
+lists the newest reports first instead of the most recent activity
+(`order=activity`, the default). `facets=true` adds `facets` to the first page
+(`offset` 0): for each filter the list offers, every value with the number of
+reports it would show with the other filters, the search and the withheld
+reports applied the same way as the list (`{"status": [{"value": "open",
+"count": n}, {"value": "awaiting_customer", "count": n}, {"value": "resolved",
+"count": n}], "team": [{"value", "label", "count"}], ...}`); a list leaves out the filters that mean nothing to it.
+`reporter` holds the 100 reporters with the most reports, plus any picked.
+
 `GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=&offset=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is
-no filter, and `active` is everything not `resolved`, which is what the web
-page's Open tab and the CLI default send so a report the support tracker moved
-to `awaiting_customer` cannot drop out of the view its reporter reads. Anything
-else answers `400 invalid_status`. Response: `{"data": [...], "count": n, "truncated":
+no filter, and `active` is everything not `resolved`, which is what the CLI
+default sends so a report the support tracker moved to `awaiting_customer`
+cannot drop out of the view its reporter reads. `status` repeats on all four
+lists, keeping the reports in any of the named statuses. Anything else answers
+`400 invalid_status`. Response: `{"data": [...], "count": n, "truncated":
 {"limit", "total"} | null}`. `GET /api/issues/{issue_id}` returns one report
 plus its comment thread (`{...row, "comments": [...]}`); `issue_id` accepts
 the `iss_…` id or the bare/`#`-prefixed number. Someone else's report answers
@@ -10473,7 +10491,7 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 `graph_edges`, plus `include_claims` on `graph_search`/`graph_neighbors` and
 `limit` on `graph_claims`.
 
-**Dependents the graph does not record** (`graph_record_unknown_sources`, off
+**Dependents the graph does not record** (`graph_record_unknown_sources`, on
 by default) — when a `neighbors` or `edges` answer holds a table or a metric
 node, it also carries `"not_tracked": [{kind, label, dependents: "unknown",
 reason}]`, one entry per kind of dependent the Record Route does not record
@@ -10483,7 +10501,7 @@ neighbors|edges` (one line per kind after the table) and the MCP `graph_neighbor
 and `graph_edges` tools all carry it. A kind leaves the list the day the Record
 Route covers it.
 
-**Exact answers** (`graph_exact_answers`, off by default) — `POST /api/graph/aggregate`
+**Exact answers** (`graph_exact_answers`, on by default) — `POST /api/graph/aggregate`
 `{metric: "count"|"sum"|"avg"|"median"|"min"|"max", type? | edge_type?, src_type?,
 dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided_by?,
 period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte"|"before"|"after"|"contains",
@@ -11144,6 +11162,12 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/labels — `GET` the caller's own private labels on apps with app counts. CLI `agnes app labels`.
 - /api/data-apps/{slug}/labels — `PUT {labels?, add?, remove?}` sets the caller's private labels on an app they can view (`404 data_app_not_found` otherwise); labels are trimmed, lower-cased, 1-40 characters, at most 20 per app (`400 invalid_label`). Returns `{slug, labels}`. `GET /api/data-apps?label=` lists only apps carrying that label, and listed apps carry `my_labels`. CLI `agnes app label`, MCP `data_app_label`.
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time; `service=true` lists only Service apps) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `service_account` (`{id, name, active}` for a Service app, else `null`), `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage [--service]`, MCP `admin_data_apps_usage(service=)`.
+- /api/data-apps/{slug}/ownership-offers — `POST {to_user_id | to_email, message?, keep_as_collaborator (default true), confirm_owner_data_access (default false)}` offers a hosted app to another active person; it changes hands only when they accept. Owner only, with a person credential (a session or a personal access token; an agent, a chat-scoped token or an OAuth connector token gets `403 person_credential_required`). Returns the offer `{id, app_slug, app_name, from_user: {id, name, email}, to_user, message, status, close_reason, keep_as_collaborator, owner_data_access, owner_data_access_warning, created_at, decided_at}` with `201`. `404 data_app_not_found` for anyone who cannot see the app, `403 only_owner_can_offer`, `400 linked_app_has_no_owner_to_transfer` or `use_parent_app_slug`, `409 data_app_trashed`, `409 transfer_pending` while an offer is open, `409 transfer_needs_confirmation` while the app reads data as its owner and `confirm_owner_data_access` is missing, `422 invalid_transfer_target`, `422 message_too_long`, `429 quota_exceeded` past 50 offers a day. The offered person gets an Inbox item. `GET` returns a list of at most one: the app's pending offer, visible only to the owner who made it and the person it is offered to. CLI `agnes app transfer offer`, MCP `data_app_transfer_offer`.
+- /api/data-app-ownership-offers — `GET ?direction=incoming|outgoing&limit=&cursor=` the caller's pending app offers, newest first, at most 50 per page: `{data: [offer], has_more, next_cursor}`; pass `next_cursor` as `cursor` for the next page (`400 invalid_cursor` for a cursor that is not one). CLI `agnes app transfer list`, MCP `data_app_transfers`.
+- /api/data-app-ownership-offers/people — `GET` type-ahead search for the hand-over dialog's person picker: `q` (2-64 characters, trimmed, else `422 invalid_query`), `limit` (default and cap 10). Any signed-in person while apps are on, whether or not Artifacts is; 30 requests/minute/user (`429 rate_limited`). Returns `{data: [{user_id, email, name}]}` of active, non-service people, never the caller. Browser-only: `agnes app transfer offer` and `data_app_transfer_offer` take an email address or user id directly.
+- /api/data-app-ownership-offers/{offer_id}/accept — `POST {confirm_owner_data_access?}`, only the offered person, person credential. Revokes the previous owner's service token, git credentials and job credentials first, then moves the app and its drafts to the new owner, resets the app's alerts, closes its app notices and keeps the previous owner as a collaborator when the offer says so. When the new owner may deploy apps (`data_app_authoring`) and the app is not bound to a service account, it is redeployed and the offer carries `redeployed: true`; otherwise `redeploy_required: true`. A failed redeploy does not undo the transfer. `409 transfer_needs_confirmation` while the app reads data as its owner and the flag is missing; `409 transfer_closed` when the offer was cancelled, declined or overtaken (app binned or deleted, owner changed, a person deactivated; the closing is saved); `503 credential_revocation_failed` leaves the owner unchanged and the offer open. The same call repeated by the same person returns `200` with the accepted offer and changes nothing. CLI `agnes app transfer accept`, MCP `data_app_transfer_accept`.
+- /api/data-app-ownership-offers/{offer_id}/decline — `POST`, only the offered person; the owner is told and stays the owner. Repeating it returns the declined offer; `404 not_found` for anyone else, `409 transfer_closed` otherwise. CLI `agnes app transfer decline`, MCP `data_app_transfer_decline`.
+- /api/data-app-ownership-offers/{offer_id}/cancel — `POST`, only the owner who made the offer. Repeating it returns the cancelled offer; `404 not_found` for anyone else, `409 transfer_closed` otherwise. CLI `agnes app transfer cancel`, MCP `data_app_transfer_cancel`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. The credentials are revoked before the new owner is saved: `503 credential_revocation_failed` means the owner is unchanged and the app may already be stopped, and repeating the same request finishes the cleanup. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
 - /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`. In a chat the preview itself can wait for the person on a card (category `deletes_and_purges`): the tool then answers `{state: "waiting_on_card", step: "preview", request_id}` and the CLI exits `2`; once the card has run, `admin_data_apps_gc(delete=true, preview_request_id=<id>)` or `agnes admin apps gc --delete --from-preview <id>` reads the approved preview from `GET /api/chat/admin-changes/{id}` and sends the delete for exactly its candidates and its scope (the response carries `trash` and the resolved window in `idle_days`), which asks on its own card.
 - /api/admin/data-apps/autoscaling/passes — `POST` (Admin; fired by the scheduler on `features.data_app_autoscaling_interval_minutes`) runs one autoscaling pass over the hosted data apps and returns `{ran, reason, run_id, mode, evaluated, actions, applied, notified}`. Needs the `data_app_autoscaling` switch; with it off `ran` is `false` and nothing is read. `dry_run` and `notify_only` record and report decisions without resizing; `auto` resizes one size class and redeploys. One audit row per pass (`data_app.autoscaling_run`) and one per resize (`data_app.autoscaled`).

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { leavesShell, matchesTemplate, servedAsSpa, templateToRouterPath } from './routePattern'
+import {
+  leavesShell,
+  matchesTemplate,
+  routeKeyFor,
+  servedAsSpa,
+  templateToRouterPath,
+} from './routePattern'
 
 describe('routePattern', () => {
   it('spells a FastAPI template the TanStack way', () => {
@@ -68,5 +74,21 @@ describe('routePattern', () => {
     expect(leavesShell(routes, from, '/login', false)).toBe(true)
     expect(leavesShell(routes, from, '/login', true)).toBe(false)
     expect(leavesShell(routes, from, 'https://example.com/docs', false)).toBe(true)
+  })
+  it('finds the route an address belongs to, a literal page before a parameter', () => {
+    const keys = [
+      '/artifacts',
+      '/artifacts/access-requests',
+      '/artifacts/$artifact_id',
+      '/artifacts/$artifact_id/ask',
+      '/artifacts/sheet/$artifact_id',
+      '/artifacts/content-systems/$',
+    ]
+    expect(routeKeyFor(keys, '/artifacts/ym-31Aq')).toBe('/artifacts/$artifact_id')
+    expect(routeKeyFor(keys, '/artifacts/access-requests')).toBe('/artifacts/access-requests')
+    expect(routeKeyFor(keys, '/artifacts/sheet/ab')).toBe('/artifacts/sheet/$artifact_id')
+    expect(routeKeyFor(keys, '/artifacts/ab/ask')).toBe('/artifacts/$artifact_id/ask')
+    expect(routeKeyFor(keys, '/artifacts/content-systems/a/b')).toBe('/artifacts/content-systems/$')
+    expect(routeKeyFor(keys, '/elsewhere/1')).toBeUndefined()
   })
 })

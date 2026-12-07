@@ -816,6 +816,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     ),
     "/api/artifact-ownership-transfers/{transfer_id}/cancel": ("artifact transfer cancel", "artifact_transfer_cancel"),
     "/api/me/artifact-ownership-transfers": ("artifact transfer list", "artifact_transfers"),
+    "/api/data-apps/{slug}/ownership-offers": ("app transfer offer", "data_app_transfer_offer"),
+    "/api/data-app-ownership-offers/{offer_id}/accept": ("app transfer accept", "data_app_transfer_accept"),
+    "/api/data-app-ownership-offers/{offer_id}/decline": ("app transfer decline", "data_app_transfer_decline"),
+    "/api/data-app-ownership-offers/{offer_id}/cancel": ("app transfer cancel", "data_app_transfer_cancel"),
+    "/api/data-app-ownership-offers": ("app transfer list", "data_app_transfers"),
     "/api/artifacts/{artifact_id}/actions": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
@@ -2328,6 +2333,10 @@ _EXEMPT: dict[str, str] = {
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
+    ),
+    "/api/data-app-ownership-offers/people": (
+        "type-ahead behind the hand-over dialog's person picker, web UI only; `agnes app transfer offer` and "
+        "`data_app_transfer_offer` take an email address or user id directly"
     ),
     "/api/data-apps/{slug}/screenshot": (
         "the card picture behind the apps list and the App cards on /artifacts, web UI only; CLI and MCP callers "

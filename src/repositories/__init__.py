@@ -353,6 +353,7 @@ __all__ = [
     "instance_mirror_repo",
     "artifact_access_requests_repo",
     "artifact_ownership_transfers_repo",
+    "data_app_ownership_offers_repo",
     "artifact_comments_repo",
     "design_systems_repo",
     "content_system_example_imports_repo",
@@ -1415,6 +1416,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_access_requests": {
         PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
+    },
+    "data_app_ownership_offers": {
+        PG: ("src.repositories.data_app_ownership_offers_pg", "DataAppOwnershipOffersPgRepository"),
     },
     "artifact_ownership_transfers": {
         PG: ("src.repositories.artifact_ownership_transfers_pg", "ArtifactOwnershipTransfersPgRepository"),
@@ -2804,6 +2808,10 @@ def artifact_access_requests_repo() -> Any:
 
 def artifact_ownership_transfers_repo() -> Any:
     return _build("artifact_ownership_transfers")
+
+
+def data_app_ownership_offers_repo() -> Any:
+    return _build("data_app_ownership_offers")
 
 
 def notifications_inbox_repo() -> Any:

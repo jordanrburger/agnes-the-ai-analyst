@@ -5832,7 +5832,7 @@ class GraphPgRepository:
         # ---- nodes: alias resolution + evidence.
         node_fact_ids: Dict[str, str] = {}
         node_types: Dict[str, str] = {}
-        resolution_batch = graph_resolution.batch_for_ingest()
+        resolution_batch = graph_resolution.batch_for_ingest(edges)
 
         def _corpora(evidence: Optional[List[Dict[str, Any]]], conn) -> Iterable[str]:
             if resolution_batch is None:

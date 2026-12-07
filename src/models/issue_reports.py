@@ -45,6 +45,7 @@ IGNORED_CHANGE_REASONS: tuple[str, ...] = ("other_ticket", "resolved_unlinked", 
 #: the Open tab, hiding the one state that asks the reporter to act. Every
 #: default that used to be ``open`` sends this instead.
 ISSUE_STATUS_ACTIVE: str = "active"
+ISSUE_STATUSES_ACTIVE: tuple[str, ...] = tuple(s for s in ISSUE_STATUSES if s != "resolved")
 ISSUE_SURFACES: tuple[str, ...] = ("web", "cli", "mcp")
 #: Three parties, not two. ``reporter`` filed the report. ``admin`` is an
 #: administrator of THIS instance who is not the reporter, which on a

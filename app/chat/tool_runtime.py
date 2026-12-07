@@ -520,6 +520,7 @@ async def await_result(*, chat_id: str, turn_id: str | None, timeout_s: float) -
 
 def dispatch_job(payload: dict, claim: Any, agent: dict[str, Any], *, run_id: str | None = None) -> bool:
     from app.chat import agent_job_turns, agent_jobs, routing
+    from app.chat.agent_outcome import SENDER_LIMIT_MESSAGES, sender_limit_error
     from app.chat.agent_use import AgentUnavailable
     from app.chat.manager import ConcurrencyCapHit
     from app.worker.kinds import CONCURRENCY_CAP_ERROR_PREFIX, _agent_response_origin
@@ -535,7 +536,12 @@ def dispatch_job(payload: dict, claim: Any, agent: dict[str, Any], *, run_id: st
         release = admit(payload["owner_email"], session.id, payload["prompt"])
     except (ConcurrencyCapHit, RuntimeError) as exc:
         chat_session_repo().archive_session(session.id)
-        error = f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}" if isinstance(exc, ConcurrencyCapHit) else str(exc)
+        if isinstance(exc, ConcurrencyCapHit):
+            error = f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}"
+        elif str(exc) in SENDER_LIMIT_MESSAGES:
+            error = sender_limit_error(str(exc), session.id)
+        else:
+            error = str(exc)
         agent_jobs.finalize_job(job, None, "failed", error=error, lease_token=claim.lease_token)
         return False
     turn_id = str(uuid.uuid4())

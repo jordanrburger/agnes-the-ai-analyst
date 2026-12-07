@@ -1221,7 +1221,7 @@ without a sentence between them, so the prompt's co-occurrence rule (two
 names together state no relationship) made the model emit the entities of a
 row and drop the relationship between them. A spec sheet with a
 `| Product | Material |` table came back as product and material nodes with
-no edge. The `extraction_facts_table_relationships` switch (off by default,
+no edge. The `extraction_facts_table_relationships` switch (on by default,
 `extraction.facts.table_relationships_enabled`) adds one rule to the system
 prompt, after the extraction rules and before the ontology:
 
@@ -1262,7 +1262,7 @@ neither, and "never fall back to the closest type" left the model no
 sanctioned choice. It emitted no edge on 108 and 121 sheets, every one of them
 without trial wording, and typed every row as the not-adopted type on others.
 
-The `extraction_facts_table_row_edges` switch (off by default,
+The `extraction_facts_table_row_edges` switch (on by default,
 `extraction.facts.table_row_edges_enabled`) replaces that rule with a revised
 one, whether or not `extraction_facts_table_relationships` is on:
 
@@ -1283,7 +1283,7 @@ Off, the prompt and its fingerprint are byte-identical to before.
 
 A table part whose reply was not empty but covered 1 of its 50 rows was never
 asked again, and a table too short to split had no check at all. The
-`extraction_facts_table_reask` switch (off by default,
+`extraction_facts_table_reask` switch (on by default,
 `extraction.facts.table_reask_enabled`)
 widens the empty-part retry:
 
@@ -1315,7 +1315,7 @@ the switch is turned on: `python -m scripts.eval.coverage_check replay
 The ontology block of the prompt used to list a type's attributes by name
 only (`attrs: priority, channel, resolution`), so attributes that differ
 only in their allowed values looked alike to the model. With the
-`extraction_facts_attribute_detail` switch on (off by default,
+`extraction_facts_attribute_detail` switch (on by default,
 `extraction.facts.attribute_detail_enabled`, read on every pass), each
 attribute gets its own line with its type, its allowed values and its
 description:
@@ -1417,7 +1417,7 @@ never a wrong value.
 ### Coverage second pass
 
 The coverage manifest says where a first pass left something unkept; the
-`extraction_facts_coverage_second_pass` switch (off by default,
+`extraction_facts_coverage_second_pass` switch (on by default,
 `extraction.facts.coverage_second_pass_enabled`) acts on it. After a
 document's first pass, every retry and table part included, the manifest is
 computed on its kept claims. When it flags table rows or amounts, the pass

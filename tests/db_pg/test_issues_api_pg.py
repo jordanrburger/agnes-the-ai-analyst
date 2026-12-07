@@ -326,6 +326,21 @@ def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(
     assert titles("/api/issues/mine?status=open", tok) == {"still open"}
     assert titles("/api/issues/mine?status=awaiting_customer", tok) == {"parked on the reporter"}
     assert titles("/api/issues/mine?status=all", tok) == {"still open", "parked on the reporter", "done"}
+    assert titles("/api/issues/mine?status=open&status=awaiting_customer", tok) == {
+        "still open",
+        "parked on the reporter",
+    }
+    assert titles("/api/issues/mine?status=open&status=resolved", tok) == {"still open", "done"}
+    assert titles("/api/issues/mine?status=active&status=resolved", tok) == {
+        "still open",
+        "parked on the reporter",
+        "done",
+    }
+    waiting_or_done = titles("/api/admin/issues?status=awaiting_customer&status=resolved", adm)
+    assert waiting_or_done >= {"parked on the reporter", "done"}
+    assert "still open" not in waiting_or_done
+    assert c.get("/api/issues/mine?status=open&status=closed", headers=tok).status_code == 400
+    assert c.get("/api/issues/mine?status=all&status=closed", headers=tok).status_code == 400
 
     # `_count` runs the same clause as `_list`, and only `truncated.total` ever
     # surfaces its answer: `_envelope` sets `count` to `len(rows)`
@@ -1205,3 +1220,111 @@ def test_own_ratings_search_matches_the_thread_id_on_the_server(state_backend, s
     assert found("AB") == (1, ["abc"])
     assert found("_") == (1, ["a_c"])
     assert found("%") == (0, [])
+
+
+def test_list_filters_order_and_counts_follow_the_same_reports_as_the_list(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from src.repositories import issue_reports_repo
+    from src.session_analysis.failure_issues import SOURCE_SURFACE
+
+    c = seeded_app_both["client"]
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    repo = issue_reports_repo()
+
+    def report(title: str, by: str, surface: str = "web") -> str:
+        return repo.create(
+            title=title,
+            body=None,
+            kind="bug",
+            created_by=by,
+            created_by_email=f"{by}@example.com",
+            source_surface=surface,
+            page_url=None,
+            context=None,
+        )["id"]
+
+    old = c.post("/api/issues", json={"title": "old own"}, headers=analyst).json()["id"]
+    billing = c.post("/api/issues", json={"title": "billing own"}, headers=analyst).json()["id"]
+    parked = report("parked other", "other-user")
+    done = report("done other", "other-user")
+    withheld = report("withheld other", "other-user", SOURCE_SURFACE)
+    for issue_id in (billing, withheld):
+        repo.apply_external_change(
+            issue_id,
+            status="open",
+            external_category="Billing",
+            external_updated_at=datetime.now(UTC),
+            comments=[],
+            external_key=f"SUP-{issue_id[-4:]}",
+        )
+    assert repo.mark_external_error(parked, error="rejected")
+    c.post(f"/api/admin/issues/{done}/resolve", json={}, headers=admin)
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET created_at = now() - interval '40 days' WHERE id IN (:a, :b)"),
+            {"a": old, "b": withheld},
+        )
+        conn.execute(
+            sa.text("UPDATE issue_reports SET last_activity_at = now() + interval '1 day' WHERE id = :a"), {"a": old}
+        )
+    monkeypatch.setattr("app.api.issues._reads_session_analysis_issues", lambda _user: False)
+    monkeypatch.setattr("app.web.route_helpers.support_tracker_categorizes", lambda: True)
+
+    def ids(path: str, headers: dict, **params) -> list[str]:
+        r = c.get(path, headers=headers, params=params)
+        assert r.status_code == 200, r.text
+        return [row["id"] for row in r.json()["data"]]
+
+    def facets(path: str, headers: dict, **params) -> dict[str, dict[str, int]]:
+        r = c.get(path, headers=headers, params={**params, "facets": "true"})
+        assert r.status_code == 200, r.text
+        return {key: {v["value"]: v["count"] for v in values} for key, values in r.json()["facets"].items()}
+
+    queue = "/api/admin/issues"
+    assert set(ids(queue, admin, status="all", category="Billing")) == {billing}
+    assert set(ids(queue, admin, status="all", parked="true")) == {parked}
+    assert set(ids(queue, admin, status="all", reporter="other-user")) == {parked, done}
+    assert set(ids(queue, admin, status="all", created="30d", reporter="other-user")) == {parked, done}
+    assert ids(queue, admin, status="all", order="created")[-1] == old
+    assert ids(queue, admin, status="all")[0] == old
+
+    counted = facets(queue, admin, status="active")
+    assert counted["status"] == {"open": 3, "awaiting_customer": 0, "resolved": 1}
+    assert counted["category"] == {"Billing": 1, "~none": 2}
+    assert set(ids(queue, admin, category="~none")) == set(ids(queue, admin)) - {billing}
+    assert counted["parked"] == {"parked": 1}
+    assert counted["created"] == {"7d": 2, "30d": 2, "90d": 3, "365d": 3}
+    assert counted["reporter"]["other-user"] == 1
+    assert "team" not in counted
+    labels = {
+        v["value"]: v["label"]
+        for v in c.get(queue, headers=admin, params={"facets": "true"}).json()["facets"]["reporter"]
+    }
+    assert labels["other-user"] == "other-user@example.com"
+    monkeypatch.setattr("src.repositories.issue_reports_pg._REPORTER_FACET_LIMIT", 1)
+    assert len(facets(queue, admin, status="active", reporter="other-user")["reporter"]) == 2
+    narrowed = facets(queue, admin, status="all", category="Billing")
+    assert narrowed["category"] == {"Billing": 1, "~none": 3} and narrowed["status"] == {
+        "open": 1,
+        "awaiting_customer": 0,
+        "resolved": 0,
+    }
+    assert c.get(queue, headers=admin).json()["facets"] is None
+    assert c.get(queue, headers=admin, params={"facets": "true", "offset": 1}).json()["facets"] is None
+
+    mine = facets("/api/issues/mine", analyst, status="active")
+    assert set(mine) == {"status", "category", "created"}
+    assert mine["status"] == {"open": 2, "awaiting_customer": 0, "resolved": 0} and mine["category"] == {
+        "Billing": 1,
+        "~none": 1,
+    }
+    assert set(ids("/api/issues/mine", analyst, reporter="other-user")) == set()
+
+    assert ids(queue, admin, team="data") == ids(queue, admin)
+    assert c.get(queue, headers=admin, params={"created": "2d"}).status_code == 422
+    assert c.get(queue, headers=admin, params={"order": "title"}).status_code == 422

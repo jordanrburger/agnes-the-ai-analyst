@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.instance_config import with_brand
 
 import pytest
 
@@ -54,7 +55,7 @@ def test_graph_mode_none_withholds_graph_tools_and_prompt(graph_on):
     from src.repositories import agents_repo
 
     persona = agents_repo().get_by_id(_create(graph_on, system_prompt="You research.", graph_mode="none")["id"])
-    assert FACTS_ACCESS_RAILS not in build_profile(persona, surface=Surface.WEB).claude_md  # type: ignore[union-attr]
+    assert with_brand(FACTS_ACCESS_RAILS) not in build_profile(persona, surface=Surface.WEB).claude_md  # type: ignore[union-attr]
 
     plain = _create(graph_on, graph_mode="none")
     plain_session = _session(plain)

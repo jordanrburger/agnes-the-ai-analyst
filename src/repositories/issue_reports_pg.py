@@ -14,6 +14,7 @@ import logging
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from itertools import takewhile
 from typing import Any
@@ -24,7 +25,6 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.issue_answer_hold import (
     ACTIVE_STATES,
-    REPLY_RULE_STATES,
     EFFECT_NONE,
     EFFECT_REOPENED,
     EFFECT_RESOLVED,
@@ -39,6 +39,7 @@ from src.issue_answer_hold import (
     OUTCOME_STAFF,
     OUTCOME_TIMED_OUT,
     REPLY_NOTE,
+    REPLY_RULE_STATES,
     SILENCE_NOTE,
     VERDICT_ESCALATE,
     VERDICT_NONE,
@@ -71,6 +72,8 @@ from src.issue_participants import (
 )
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
+    MOVE_ANSWER_ROUTED,
+    MOVE_ANSWER_SOLVED,
     MOVE_AWAIT_REPORTER,
     MOVE_AWAIT_UNDONE,
     MOVE_DECLINE,
@@ -79,8 +82,6 @@ from src.issue_triage import (
     MOVE_SUPPORT_FOLLOW_UP,
     MOVE_SUPPORT_REOPEN,
     MOVE_SUPPORT_RESOLVE,
-    MOVE_ANSWER_ROUTED,
-    MOVE_ANSWER_SOLVED,
     MOVE_WITHDRAW,
     PASSED_ON_MOVES,
     RECEIVED_MOVES,
@@ -96,10 +97,10 @@ from src.issue_triage import (
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
+    ISSUE_STATUSES,
     OUTBOUND_AUTHOR_KINDS_SQL,
     WIRE_UPLOAD_MAX_BYTES,
 )
-from src.term_search import term_matches
 from src.repositories.issue_triage_pg import (
     ANSWER_HELD_SQL,
     AUTOMATED_COMMENT_SQL,
@@ -120,6 +121,7 @@ from src.repositories.issue_triage_pg import (
     tracker_triage,
     write_initial_triage,
 )
+from src.term_search import term_matches
 
 logger = logging.getLogger(__name__)
 
@@ -280,25 +282,16 @@ class IssueNotExternallyManaged(Exception):
         self.status = status
 
 
-def _with_status(where: str, params: dict[str, Any], status: str | None) -> tuple[str, dict[str, Any]]:
-    """Narrow a list/count WHERE on one status filter token.
+StatusFilter = str | Sequence[str] | None
 
-    Shared by ``_list`` and ``_count`` because they answer the same question
-    and must answer it identically: the envelope pairs the rows with the
-    count, so a clause that drifted between the two would report a total the
-    list cannot contain and mis-set ``truncated``. Both alias the table ``r``
-    so this is one string rather than two that have to agree.
 
-    ``ISSUE_STATUS_ACTIVE`` is not a stored value. It means "not resolved", so
-    it covers ``awaiting_customer`` as well as ``open``: the Open tab and every
-    CLI default send it, and with exact equality a report the tracker parked on
-    the reporter would otherwise vanish from the view that reporter looks at.
-    ``None`` is no filter at all, which is what ``all`` resolves to upstream.
-    """
+def _with_status(where: str, params: dict[str, Any], status: StatusFilter) -> tuple[str, dict[str, Any]]:
     if not status:
         return where, params
     if status == ISSUE_STATUS_ACTIVE:
         return f"{where} AND r.status <> 'resolved'", params
+    if not isinstance(status, str):
+        return f"{where} AND r.status = ANY(:statuses)", {**params, "statuses": list(status)}
     return f"{where} AND r.status = :status", {**params, "status": status}
 
 
@@ -332,6 +325,95 @@ def _without_surface(
 
 
 _SHARED_WITH = "r.id IN (SELECT p.issue_id FROM issue_participants p WHERE p.user_id = :uid)"
+
+QUEUE_ORDERS = {
+    "activity": "r.last_activity_at DESC, r.number DESC",
+    "created": "r.created_at DESC, r.number DESC",
+}
+QUEUE_CREATED_DAYS = {"7d": 7, "30d": 30, "90d": 90, "365d": 365}
+WAITING_TEAM = "~triage"
+NO_TEAM = "~none"
+NO_CATEGORY = "~none"
+_CATEGORY_SQL = "COALESCE(r.external_category, :category_none)"
+_REPORTER_FACET_LIMIT = 100
+_TEAM_SQL = (
+    "COALESCE((SELECT CASE WHEN t.state = 'waiting' AND r.status = 'resolved' THEN :team_none "
+    "WHEN t.state = 'waiting' THEN :team_waiting "
+    "WHEN t.responder_id = ANY(:team_live) THEN t.responder_id ELSE :team_default END "
+    "FROM issue_triage t WHERE t.issue_id = r.id), :team_none)"
+)
+
+
+@dataclass(frozen=True)
+class QueueTeams:
+    live: tuple[str, ...]
+    default: str
+
+    def params(self) -> dict[str, Any]:
+        return {
+            "team_waiting": WAITING_TEAM,
+            "team_none": NO_TEAM,
+            "team_live": list(self.live),
+            "team_default": self.default,
+        }
+
+
+@dataclass(frozen=True)
+class QueueFilters:
+    teams: tuple[str, ...] = ()
+    categories: tuple[str, ...] = ()
+    reporters: tuple[str, ...] = ()
+    parked: bool = False
+    created: str | None = None
+    order: str = "activity"
+    team_map: QueueTeams | None = None
+
+
+def _with_filters(
+    where: str, params: dict[str, Any], filters: QueueFilters | None, *, skip: str | None = None
+) -> tuple[str, dict[str, Any]]:
+    if filters is None:
+        return where, params
+    params = dict(params)
+    if filters.teams and filters.team_map is not None and skip != "team":
+        where += f" AND {_TEAM_SQL} = ANY(:teams)"
+        params.update(filters.team_map.params(), teams=list(filters.teams))
+    if filters.categories and skip != "category":
+        where += f" AND {_CATEGORY_SQL} = ANY(:categories)"
+        params.update(categories=list(filters.categories), category_none=NO_CATEGORY)
+    if filters.reporters and skip != "reporter":
+        where += " AND r.created_by = ANY(:reporters)"
+        params["reporters"] = list(filters.reporters)
+    if filters.parked and skip != "parked":
+        where += " AND r.external_error IS NOT NULL"
+    if filters.created and skip != "created":
+        where += " AND r.created_at >= current_timestamp - make_interval(days => :created_days)"
+        params["created_days"] = QUEUE_CREATED_DAYS[filters.created]
+    return where, params
+
+
+def _mine_where(user_id: str, q: str | None) -> tuple[str, dict[str, Any]]:
+    return _with_search("r.created_by = :uid", {"uid": user_id}, q, _OWN_REPORT_FIELDS)
+
+
+def _all_where(exclude_surface: str | None, exclude_pages: str | None, q: str | None) -> tuple[str, dict[str, Any]]:
+    return _with_search(*_without_surface("TRUE", {}, exclude_surface, exclude_pages), q, _QUEUE_FIELDS)
+
+
+def _responders_where(
+    scope: ResponderScope, exclude_surface: str | None, exclude_pages: str | None, q: str | None
+) -> tuple[str, dict[str, Any]]:
+    return _with_search(
+        *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
+    )
+
+
+def _shared_where(
+    user_id: str, exclude_surface: str | None, exclude_pages: str | None, q: str | None
+) -> tuple[str, dict[str, Any]]:
+    return _with_search(
+        *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
+    )
 
 
 def _row(mapping: Any) -> dict[str, Any]:
@@ -700,53 +782,98 @@ class IssueReportsPgRepository:
         return _row(rows[0])
 
     def list_for_user(
-        self, user_id: str, *, status: str | None = None, limit: int = 50, q: str | None = None, offset: int = 0
+        self,
+        user_id: str,
+        *,
+        status: StatusFilter = None,
+        limit: int = 50,
+        q: str | None = None,
+        offset: int = 0,
+        filters: QueueFilters | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _with_search("r.created_by = :uid", {"uid": user_id}, q, _OWN_REPORT_FIELDS)
-        return self._list(where, params, status=status, limit=limit, offset=offset)
+        where, params = _mine_where(user_id, q)
+        return self._list(where, params, status=status, limit=limit, offset=offset, filters=filters)
+
+    def facets_for_user(
+        self,
+        user_id: str,
+        *,
+        wanted: Sequence[str],
+        status: StatusFilter = None,
+        q: str | None = None,
+        filters: QueueFilters | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        where, params = _mine_where(user_id, q)
+        return self._facets(where, params, status=status, filters=filters, wanted=wanted)
 
     def list_all(
         self,
         *,
-        status: str | None = None,
+        status: StatusFilter = None,
         limit: int = 100,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
         offset: int = 0,
+        filters: QueueFilters | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _with_search(*_without_surface("TRUE", {}, exclude_surface, exclude_pages), q, _QUEUE_FIELDS)
-        return self._list(where, params, status=status, limit=limit, offset=offset)
+        where, params = _all_where(exclude_surface, exclude_pages, q)
+        return self._list(where, params, status=status, limit=limit, offset=offset, filters=filters)
+
+    def facets_all(
+        self,
+        *,
+        wanted: Sequence[str],
+        status: StatusFilter = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+        q: str | None = None,
+        filters: QueueFilters | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        where, params = _all_where(exclude_surface, exclude_pages, q)
+        return self._facets(where, params, status=status, filters=filters, wanted=wanted)
 
     def list_for_responders(
         self,
         scope: ResponderScope,
         *,
-        status: str | None = None,
+        status: StatusFilter = None,
         limit: int = 100,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
         offset: int = 0,
+        filters: QueueFilters | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _with_search(
-            *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
-        )
-        return self._list(where, params, status=status, limit=limit, offset=offset)
+        where, params = _responders_where(scope, exclude_surface, exclude_pages, q)
+        return self._list(where, params, status=status, limit=limit, offset=offset, filters=filters)
 
     def count_for_responders(
         self,
         scope: ResponderScope,
         *,
-        status: str | None = None,
+        status: StatusFilter = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
+        filters: QueueFilters | None = None,
     ) -> int:
-        where, params = _with_search(
-            *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
-        )
-        return self._count(where, params, status)
+        where, params = _responders_where(scope, exclude_surface, exclude_pages, q)
+        return self._count(where, params, status, filters)
+
+    def facets_for_responders(
+        self,
+        scope: ResponderScope,
+        *,
+        wanted: Sequence[str],
+        status: StatusFilter = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+        q: str | None = None,
+        filters: QueueFilters | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        where, params = _responders_where(scope, exclude_surface, exclude_pages, q)
+        return self._facets(where, params, status=status, filters=filters, wanted=wanted)
 
     def triage_load(
         self,
@@ -896,39 +1023,58 @@ class IssueReportsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def count_for_user(self, user_id: str, *, status: str | None = None, q: str | None = None) -> int:
-        where, params = _with_search("r.created_by = :uid", {"uid": user_id}, q, _OWN_REPORT_FIELDS)
-        return self._count(where, params, status)
+    def count_for_user(
+        self,
+        user_id: str,
+        *,
+        status: StatusFilter = None,
+        q: str | None = None,
+        filters: QueueFilters | None = None,
+    ) -> int:
+        where, params = _mine_where(user_id, q)
+        return self._count(where, params, status, filters)
 
     def list_shared_with(
         self,
         user_id: str,
         *,
-        status: str | None = None,
+        status: StatusFilter = None,
         limit: int = 50,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
         offset: int = 0,
+        filters: QueueFilters | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _with_search(
-            *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
-        )
-        return self._list(where, params, status=status, limit=limit, offset=offset)
+        where, params = _shared_where(user_id, exclude_surface, exclude_pages, q)
+        return self._list(where, params, status=status, limit=limit, offset=offset, filters=filters)
 
     def count_shared_with(
         self,
         user_id: str,
         *,
-        status: str | None = None,
+        status: StatusFilter = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
+        filters: QueueFilters | None = None,
     ) -> int:
-        where, params = _with_search(
-            *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
-        )
-        return self._count(where, params, status)
+        where, params = _shared_where(user_id, exclude_surface, exclude_pages, q)
+        return self._count(where, params, status, filters)
+
+    def facets_shared_with(
+        self,
+        user_id: str,
+        *,
+        wanted: Sequence[str],
+        status: StatusFilter = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+        q: str | None = None,
+        filters: QueueFilters | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        where, params = _shared_where(user_id, exclude_surface, exclude_pages, q)
+        return self._facets(where, params, status=status, filters=filters, wanted=wanted)
 
     def add_participant(self, issue_id: str, user_id: str, *, added_by: str, cap: int) -> bool:
         with self._engine.begin() as conn:
@@ -1536,13 +1682,14 @@ class IssueReportsPgRepository:
     def count_all(
         self,
         *,
-        status: str | None = None,
+        status: StatusFilter = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
         q: str | None = None,
+        filters: QueueFilters | None = None,
     ) -> int:
-        where, params = _with_search(*_without_surface("TRUE", {}, exclude_surface, exclude_pages), q, _QUEUE_FIELDS)
-        return self._count(where, params, status)
+        where, params = _all_where(exclude_surface, exclude_pages, q)
+        return self._count(where, params, status, filters)
 
     def has_unmirrored(self, *, cutover_at: datetime | None = None) -> bool:
         """Whether any report is still waiting to reach an external tracker.
@@ -4291,16 +4438,21 @@ class IssueReportsPgRepository:
 
     # -- helpers -------------------------------------------------------
     def _list(
-        self, where: str, params: dict[str, Any], *, status: str | None, limit: int, offset: int = 0
+        self,
+        where: str,
+        params: dict[str, Any],
+        *,
+        status: StatusFilter,
+        limit: int,
+        offset: int = 0,
+        filters: QueueFilters | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _with_status(where, params, status)
+        where, params = _with_status(*_with_filters(where, params, filters), status)
+        order = QUEUE_ORDERS[filters.order if filters else "activity"]
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(
-                        _ROW_SELECT
-                        + f" WHERE {where} ORDER BY r.last_activity_at DESC, r.number DESC LIMIT :limit OFFSET :offset"
-                    ),
+                    sa.text(_ROW_SELECT + f" WHERE {where} ORDER BY {order} LIMIT :limit OFFSET :offset"),
                     {**params, "limit": max(1, min(int(limit), 500)), "offset": max(0, int(offset))},
                 )
                 .mappings()
@@ -4308,12 +4460,95 @@ class IssueReportsPgRepository:
             )
         return [_row(r) for r in rows]
 
-    def _count(self, where: str, params: dict[str, Any], status: str | None) -> int:
-        where, params = _with_status(where, params, status)
+    def _count(
+        self,
+        where: str,
+        params: dict[str, Any],
+        status: StatusFilter,
+        filters: QueueFilters | None = None,
+    ) -> int:
+        where, params = _with_status(*_with_filters(where, params, filters), status)
         with self._engine.connect() as conn:
             return int(
                 conn.execute(sa.text(f"SELECT COUNT(*) FROM issue_reports r WHERE {where}"), params).scalar() or 0
             )
+
+    def _facets(
+        self,
+        where: str,
+        params: dict[str, Any],
+        *,
+        status: StatusFilter,
+        filters: QueueFilters | None,
+        wanted: Sequence[str],
+    ) -> dict[str, list[dict[str, Any]]]:
+        chosen = filters or QueueFilters()
+
+        def scope(skip: str) -> tuple[str, dict[str, Any]]:
+            narrowed = _with_filters(where, params, chosen, skip=skip)
+            return narrowed if skip == "status" else _with_status(*narrowed, status)
+
+        out: dict[str, list[dict[str, Any]]] = {}
+        with self._engine.connect() as conn:
+
+            def grouped(sql: str, bound: dict[str, Any]) -> list[Any]:
+                return list(conn.execute(sa.text(sql), bound).all())
+
+            if "status" in wanted:
+                w, p = scope("status")
+                got = {
+                    value: int(n)
+                    for value, n in grouped(f"SELECT r.status, COUNT(*) FROM issue_reports r WHERE {w} GROUP BY 1", p)
+                }
+                out["status"] = [{"value": value, "count": got.get(value, 0)} for value in ISSUE_STATUSES]
+            if "team" in wanted and chosen.team_map is not None:
+                w, p = scope("team")
+                rows = grouped(
+                    f"SELECT {_TEAM_SQL} AS v, COUNT(*) FROM issue_reports r WHERE {w} GROUP BY 1",
+                    {**p, **chosen.team_map.params()},
+                )
+                out["team"] = [{"value": v, "count": int(n)} for v, n in rows]
+            if "category" in wanted:
+                w, p = scope("category")
+                rows = grouped(
+                    f"SELECT {_CATEGORY_SQL}, COUNT(*) FROM issue_reports r WHERE {w} GROUP BY 1",
+                    {**p, "category_none": NO_CATEGORY},
+                )
+                out["category"] = [{"value": v, "count": int(n)} for v, n in rows]
+            if "reporter" in wanted:
+                w, p = scope("reporter")
+                rows = grouped(
+                    "SELECT v, e, n FROM (SELECT r.created_by AS v, max(r.created_by_email) AS e, COUNT(*) AS n, "
+                    "row_number() OVER (ORDER BY COUNT(*) DESC, r.created_by) AS rank FROM issue_reports r "
+                    f"WHERE {w} GROUP BY r.created_by) ranked "
+                    "WHERE rank <= :most OR v = ANY(:picked) ORDER BY rank",
+                    {**p, "picked": list(chosen.reporters), "most": _REPORTER_FACET_LIMIT},
+                )
+                out["reporter"] = [{"value": v, "email": e, "count": int(n)} for v, e, n in rows]
+            if "parked" in wanted:
+                w, p = scope("parked")
+                n = conn.execute(
+                    sa.text(f"SELECT COUNT(*) FROM issue_reports r WHERE {w} AND r.external_error IS NOT NULL"), p
+                ).scalar()
+                out["parked"] = [{"value": "parked", "count": int(n or 0)}]
+            if "created" in wanted:
+                w, p = scope("created")
+                windows = list(QUEUE_CREATED_DAYS.items())
+                picks = ", ".join(
+                    f"COUNT(*) FILTER (WHERE r.created_at >= current_timestamp - make_interval(days => {days}))"
+                    for _, days in windows
+                )
+                row = conn.execute(sa.text(f"SELECT {picks} FROM issue_reports r WHERE {w}"), p).one()
+                out["created"] = [{"value": key, "count": int(n)} for (key, _), n in zip(windows, row, strict=True)]
+        for key, picked, extra in (
+            ("team", chosen.teams, {}),
+            ("category", chosen.categories, {}),
+            ("reporter", chosen.reporters, {"email": None}),
+        ):
+            if key in out:
+                seen = {item["value"] for item in out[key]}
+                out[key] += [{"value": v, **extra, "count": 0} for v in picked if v not in seen]
+        return out
 
     def _update_comment(self, comment_id: str, set_clause: str, params: dict[str, Any]) -> None:
         """Comment-level sibling of :meth:`_update`.

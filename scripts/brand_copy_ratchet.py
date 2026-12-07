@@ -25,6 +25,7 @@ JSON_COPY_ROOT = REPO / "app" / "agnes_features"
 SKIP_DIRS = {"tests", "__tests__", "testing", "node_modules", "vendor", "spa", "__pycache__", "fonts"}
 GENERATED = {"routeTree.gen.ts", "schema.d.ts"}
 
+NAME = "Agnes"
 PRODUCT_NAME = re.compile(r"(?<!X-)(?<!window\.)\bAgnes\b(?!\.app\b|\.[a-z_]|-macOS\b| CLI\b| Cowork\b| Desktop\b)")
 MARKUP_COMMENTS = re.compile(r"\{#.*?#\}|<!--.*?-->", re.DOTALL)
 BLOCK_COMMENTS = re.compile(r"/\*.*?\*/", re.DOTALL)
@@ -102,10 +103,12 @@ def _strip_script_comments(text: str) -> str:
 def visible_text(path: Path) -> str:
     text = path.read_text(encoding="utf-8", errors="ignore")
     if path.suffix == ".py":
-        return _python_strings(text)
+        return _python_strings(text) if NAME in text else ""
     text = MARKUP_COMMENTS.sub("", text)
     if path.suffix in {".ts", ".tsx", ".js"}:
-        text = _strip_script_comments(BLOCK_COMMENTS.sub("", text))
+        text = BLOCK_COMMENTS.sub("", text)
+        if NAME in text:
+            text = _strip_script_comments(text)
     return text
 
 

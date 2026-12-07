@@ -127,6 +127,7 @@ export const LIST: WorkflowListItem[] = [
     step_count: 0,
     viewer_is_deputy: false,
     needs_reactivation: false,
+    agent_stopped: false,
   },
   {
     artifact_id: 'wf-2',
@@ -142,6 +143,7 @@ export const LIST: WorkflowListItem[] = [
     step_count: 0,
     viewer_is_deputy: false,
     needs_reactivation: false,
+    agent_stopped: false,
   },
   {
     artifact_id: 'wf-3',
@@ -157,6 +159,7 @@ export const LIST: WorkflowListItem[] = [
     step_count: 0,
     viewer_is_deputy: false,
     needs_reactivation: false,
+    agent_stopped: false,
   },
 ]
 

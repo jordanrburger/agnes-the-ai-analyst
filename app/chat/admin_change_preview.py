@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import parse_qsl
 
+from app.instance_config import get_instance_brand_short, with_brand
 from src.chat_admin_policy import CATEGORY_DESCRIPTIONS
 from src.secret_masking import HIDDEN_FIELD_VALUE, is_credential_key, mask_credential_fields, mask_url_credentials
 
@@ -62,8 +63,8 @@ _PLACEHOLDER_RE = re.compile(r"\{[^}]*\}")
 
 POLICY_LINE = "Your administrator asks for confirmation for this kind of change."
 OWN_REACH_LINE = "This change would widen what this chat itself can reach."
-CHECK_FAILED_LINE = "Agnes could not check this change against the conversation, so it asks first."
-BODY_UNPARSED_LINE = "Agnes could not read the body of this request, so it asks first."
+CHECK_FAILED_LINE = "{brand} could not check this change against the conversation, so it asks first."
+BODY_UNPARSED_LINE = "{brand} could not read the body of this request, so it asks first."
 AUTHORITY_LINE = "This needs your admin rights."
 NOTHING_CHANGES_LINE = "Nothing changes until you run it."
 
@@ -245,15 +246,15 @@ def ask_reason_lines(ask_reason: dict | None) -> list[str]:
     if ask_reason.get("policy"):
         lines.append(POLICY_LINE)
     if ask_reason.get("check_failed"):
-        lines.append(CHECK_FAILED_LINE)
+        lines.append(with_brand(CHECK_FAILED_LINE))
     if ask_reason.get("body_unparsed"):
-        lines.append(BODY_UNPARSED_LINE)
+        lines.append(with_brand(BODY_UNPARSED_LINE))
     taint = ask_reason.get("taint") or []
     if taint:
         sources = ", ".join(
             _source_phrase(str(t.get("source_kind", "")), str(t.get("source_label", ""))) for t in taint
         )
-        lines.append(f"This conversation read content from outside Agnes: {sources}.")
+        lines.append(f"This conversation read content from outside {get_instance_brand_short()}: {sources}.")
     shown: set[tuple[str, str]] = set()
     for item in ask_reason.get("outside_values") or []:
         value = _clip(item.get("value", ""))
@@ -263,7 +264,7 @@ def ask_reason_lines(ask_reason: dict | None) -> list[str]:
         shown.add((value, origin))
         when = _time_text(item.get("first_seen_at"))
         suffix = f" at {when}" if when else ""
-        lines.append(f"{value} first appeared in content from outside Agnes: {origin}{suffix}.")
+        lines.append(f"{value} first appeared in content from outside {get_instance_brand_short()}: {origin}{suffix}.")
     if ask_reason.get("own_reach"):
         lines.append(OWN_REACH_LINE)
     return lines

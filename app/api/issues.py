@@ -34,7 +34,7 @@ import re
 import unicodedata
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -92,10 +92,13 @@ from src.issue_triage import (
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
+    ISSUE_STATUSES_ACTIVE,
     ISSUE_STATUSES,
     MAX_UPLOADS_PER_COMMENT,
     WIRE_UPLOAD_MAX_BYTES,
 )
+from src.models.issue_triage import DEFAULT_RESPONDER_ID
+from src.repositories.issue_reports_pg import NO_CATEGORY, NO_TEAM, WAITING_TEAM, QueueFilters, QueueTeams
 from src.session_analysis.failure_issues import SIGNALS_SURFACE as SESSION_ANALYSIS_SIGNALS_SURFACE
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
@@ -501,8 +504,10 @@ class IssueStaffQueueRow(IssueSharedQueueRow):
     )
     responder: IssueResponderRef | None = Field(
         default=None,
-        description="The responder that holds the report, while issue triage and responder queues are on; null for a "
-        "report not yet triaged, and for a caller who is neither its responder nor an admin.",
+        description="The responder that holds the report, while issue triage and responder queues are on; "
+        '`{"id": "~triage", "name": "Waiting for triage", "kind": "waiting"}` while it waits for '
+        "triage; null for a report triage never saw or that was resolved while it waited, and for a caller who "
+        "is neither its responder nor an admin.",
     )
 
 
@@ -697,13 +702,21 @@ class IssueMirrorGap(BaseModel):
     why: str
 
 
+class IssueQueueFacetValue(BaseModel):
+    value: str
+    label: str | None = None
+    count: int
+
+
 class IssueQueueEnvelope(BaseModel):
     """``_envelope``'s shape, shared by the admin queue and a caller's own
     ``/api/issues/mine`` list. ``categorizes`` says whether the Category
     column can ever fill on this instance; ``null`` means unknown.
     ``mirror_gap`` is set on the admin queue only: the settings that stop
     reports reaching an external support tracker while reports are waiting
-    to go out."""
+    to go out. ``facets`` is set on the first page when asked for: per
+    filter, how many reports each value would show with every other filter
+    kept."""
 
     data: list[IssueQueueRow]
     count: int
@@ -711,6 +724,7 @@ class IssueQueueEnvelope(BaseModel):
     categorizes: bool | None = None
     mirror_gap: list[IssueMirrorGap] | None = None
     responder_queue: bool | None = None
+    facets: dict[str, list[IssueQueueFacetValue]] | None = None
 
 
 class IssueSharedQueueEnvelope(IssueQueueEnvelope):
@@ -1520,22 +1534,132 @@ def _clamp(limit: int) -> int:
     return min(limit, 500)
 
 
-def _status_or_400(status: str | None) -> str | None:
-    """One filter token in, a repository filter out.
+_MAX_FILTER_VALUES = 50
+_STAFF_FACETS = ("status", "team", "reporter", "parked", "created")
+_MAX_FILTER_VALUE_CHARS = 300
+_WAITING_TEAM_LABEL = "Waiting for triage"
+_NO_TEAM_LABEL = "No team"
+_NO_CATEGORY_LABEL = "No category"
 
-    ``all`` is no filter. ``active`` is every status that is not ``resolved``,
-    which is what the Open tab and the CLI defaults send: the repository
-    filters on exact equality, so ``open`` alone would hide a report the
-    tracker moved to ``awaiting_customer`` from the view its reporter reads.
-    Both are filters rather than stored values, so neither is in
-    ``ISSUE_STATUSES`` and both have to be named here.
-    """
-    if status in (None, "", "all"):
+
+@dataclass(frozen=True)
+class QueueQuery:
+    team: tuple[str, ...]
+    category: tuple[str, ...]
+    reporter: tuple[str, ...]
+    parked: bool
+    created: str | None
+    order: str
+    facets: bool
+
+
+def queue_query(
+    team: list[str] = Query(default=[]),
+    category: list[str] = Query(default=[]),
+    reporter: list[str] = Query(default=[]),
+    parked: bool = False,
+    created: Literal["7d", "30d", "90d", "365d"] | None = None,
+    order: Literal["activity", "created"] = "activity",
+    facets: bool = False,
+) -> QueueQuery:
+    for name, values in (("team", team), ("category", category), ("reporter", reporter)):
+        if len(values) > _MAX_FILTER_VALUES or any(len(v) > _MAX_FILTER_VALUE_CHARS for v in values):
+            raise _err(
+                400,
+                "invalid_filter",
+                f"{name} takes at most {_MAX_FILTER_VALUES} values of at most {_MAX_FILTER_VALUE_CHARS} characters",
+            )
+    return QueueQuery(
+        team=tuple(team),
+        category=tuple(category),
+        reporter=tuple(reporter),
+        parked=parked,
+        created=created,
+        order=order,
+        facets=facets,
+    )
+
+
+def _queue_filters(query: QueueQuery, rubric: Any, *, staff: bool = True) -> QueueFilters:
+    teams = (
+        QueueTeams(live=tuple(r.id for r in live_targets(rubric)), default=DEFAULT_RESPONDER_ID)
+        if rubric is not None and staff
+        else None
+    )
+    return QueueFilters(
+        teams=query.team if teams is not None else (),
+        categories=query.category,
+        reporters=query.reporter,
+        parked=query.parked,
+        created=query.created,
+        order=query.order,
+        team_map=teams,
+    )
+
+
+def _wanted(query: QueueQuery, offset: int, *names: str, categorizes: bool | None) -> tuple[str, ...]:
+    if not query.facets or offset > 0:
+        return ()
+    return (*names, *(("category",) if categorizes else ()))
+
+
+def _team_name(rubric: Any, team: str) -> str | None:
+    if rubric is None:
         return None
-    if status != ISSUE_STATUS_ACTIVE and status not in ISSUE_STATUSES:
+    responder = resolve_responder(rubric, team)
+    return responder.name if responder.id == team else None
+
+
+def _labelled(facets: dict[str, list[dict]], rubric: Any, *, names: bool) -> dict[str, list[dict]]:
+    from app.services.issue_responders import accounts, usable_name
+
+    for item in facets.get("team", []):
+        item["label"] = (
+            _WAITING_TEAM_LABEL
+            if item["value"] == WAITING_TEAM
+            else _NO_TEAM_LABEL
+            if item["value"] == NO_TEAM
+            else _team_name(rubric, item["value"])
+        )
+    for item in facets.get("category", []):
+        if item["value"] == NO_CATEGORY:
+            item["label"] = _NO_CATEGORY_LABEL
+    reporters = facets.get("reporter", [])
+    known = accounts(item["value"] for item in reporters if item["count"] > 0) if names else {}
+    for item in reporters:
+        account = known.get(item["value"])
+        email = item.pop("email", None)
+        item["label"] = (usable_name(account.get("name")) if account else None) or email
+    return facets
+
+
+def _queue_page(
+    query: QueueQuery,
+    offset: int,
+    rows: Callable[[], list[dict]],
+    count: Callable[[], int],
+    facets: Callable[[], dict[str, list[dict]]],
+    lim: int,
+) -> dict[str, Any]:
+    envelope = _envelope(rows(), count, lim, offset)
+    if query.facets and offset == 0:
+        envelope["facets"] = facets()
+    return envelope
+
+
+def _status_or_400(status: list[str]) -> str | tuple[str, ...] | None:
+    tokens = {token for token in status if token}
+    if not tokens <= {*ISSUE_STATUSES, ISSUE_STATUS_ACTIVE, "all"}:
         accepted = ", ".join((*ISSUE_STATUSES, ISSUE_STATUS_ACTIVE))
         raise _err(400, "invalid_status", f"status must be one of {accepted} or all")
-    return status
+    if not tokens or "all" in tokens:
+        return None
+    if len(tokens) == 1:
+        return next(iter(tokens))
+    stored = {s for token in tokens for s in (ISSUE_STATUSES_ACTIVE if token == ISSUE_STATUS_ACTIVE else (token,))}
+    if stored >= set(ISSUE_STATUSES):
+        return None
+    return tuple(s for s in ISSUE_STATUSES if s in stored)
 
 
 @router.post("/api/issues", status_code=201)
@@ -2267,83 +2391,105 @@ def view_linked_screenshot(issue_id: str, expires: str, signature: str) -> FileR
 
 @router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
-    status: str | None = None,
+    status: list[str] = Query(default=[]),
     limit: int = Query(default=50, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
+    query: QueueQuery = Depends(queue_query),
     repo: Any = Depends(_issues_repo),
 ):
-    """The caller's own reports, newest activity first.
+    """The caller's own reports, newest activity first, or newest first with `order=created`.
 
     `q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches
-    report N. It searches only the caller's own reports.
+    report N. It searches only the caller's own reports. The list filters (`category`, `reporter`, `parked`,
+    `created`) and `facets=true` work as on `GET /api/admin/issues`; `team` is ignored here. The facets here are
+    status, category and created.
     """
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
     from app.web.route_helpers import support_tracker_categorizes
 
-    envelope = await run_in_threadpool(
-        lambda: _envelope(
-            repo.list_for_user(reporter_id, status=st, limit=lim, q=q, offset=offset),
-            lambda: repo.count_for_user(reporter_id, status=st, q=q),
-            lim,
+    def page() -> dict[str, Any]:
+        rubric = active_rubric()
+        filters = _queue_filters(query, rubric, staff=False)
+        categorizes = support_tracker_categorizes()
+        wanted = _wanted(query, offset, "status", "created", categorizes=categorizes)
+        envelope = _queue_page(
+            query,
             offset,
+            lambda: repo.list_for_user(reporter_id, status=st, limit=lim, q=q, offset=offset, filters=filters),
+            lambda: repo.count_for_user(reporter_id, status=st, q=q, filters=filters),
+            lambda: _labelled(
+                repo.facets_for_user(reporter_id, wanted=wanted, status=st, q=q, filters=filters), rubric, names=False
+            ),
+            lim,
         )
-    )
-    rubric = active_rubric()
-    queue = rubric is not None and scope_for(user, rubric) is not None
-    return {
-        **envelope,
-        "categorizes": support_tracker_categorizes(),
-        "responder_queue": queue,
-    }
+        return {
+            **envelope,
+            "categorizes": categorizes,
+            "responder_queue": rubric is not None and scope_for(user, rubric) is not None,
+        }
+
+    return await run_in_threadpool(page)
 
 
 @router.get("/api/issues/shared", response_model=IssueSharedQueueEnvelope)
 def list_shared_issues(
-    status: str | None = None,
+    status: list[str] = Query(default=[]),
     limit: int = Query(default=50, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
+    query: QueueQuery = Depends(queue_query),
     repo: Any = Depends(_issues_repo),
 ):
     """The reports the caller takes part in as a participant, newest activity first.
 
     Someone else filed them and added the caller, or a responder or an admin did. Restricted reports are
     filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter
-    email holds every word, ignoring case and accents; `#N` also matches report N.
+    email holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order` and
+    `facets=true` work as on `GET /api/admin/issues`, except `team`, which is ignored here; the facets here are
+    status, category, reporter (labelled by email) and created.
     """
     from app.web.route_helpers import support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
     withheld, pages = _withheld_surface(user), _withheld_pages(user)
-    envelope = _envelope(
-        repo.list_shared_with(
-            reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages, q=q, offset=offset
-        ),
-        lambda: repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
-        lim,
+    hidden = {"exclude_surface": withheld, "exclude_pages": pages}
+    rubric = active_rubric()
+    filters = _queue_filters(query, rubric, staff=False)
+    categorizes = support_tracker_categorizes()
+    wanted = _wanted(query, offset, "status", "reporter", "created", categorizes=categorizes)
+    envelope = _queue_page(
+        query,
         offset,
+        lambda: repo.list_shared_with(reporter_id, status=st, limit=lim, q=q, offset=offset, filters=filters, **hidden),
+        lambda: repo.count_shared_with(reporter_id, status=st, q=q, filters=filters, **hidden),
+        lambda: _labelled(
+            repo.facets_shared_with(reporter_id, wanted=wanted, status=st, q=q, filters=filters, **hidden),
+            rubric,
+            names=False,
+        ),
+        lim,
     )
     _with_reporter_names(envelope["data"], include_name=False)
-    rubric = active_rubric()
     return {
         **envelope,
-        "categorizes": support_tracker_categorizes(),
+        "categorizes": categorizes,
         "responder_queue": rubric is not None and scope_for(user, rubric) is not None,
     }
 
 
 @router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
 async def list_assigned_issues(
-    status: str | None = None,
+    status: list[str] = Query(default=[]),
     limit: int = Query(default=100, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
+    query: QueueQuery = Depends(queue_query),
     repo: Any = Depends(_issues_repo),
 ):
     """The reports assigned to a responder group the caller is in, newest activity first.
@@ -2352,7 +2498,8 @@ async def list_assigned_issues(
     takes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on
     (`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports
     are filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or
-    reporter holds every word, ignoring case and accents; `#N` also matches report N.
+    reporter holds every word, ignoring case and accents; `#N` also matches report N. The list filters, `order`
+    and `facets=true` work as on `GET /api/admin/issues`.
     """
     rubric = active_rubric()
     if rubric is None:
@@ -2364,21 +2511,28 @@ async def list_assigned_issues(
 
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(user)
-    envelope = await run_in_threadpool(
-        lambda: _staff_envelope(
-            _envelope(
-                repo.list_for_responders(scope, status=st, limit=lim, q=q, offset=offset, **hidden),
-                lambda: repo.count_for_responders(scope, status=st, q=q, **hidden),
-                lim,
-                offset,
-            )
+
+    def page() -> dict[str, Any]:
+        filters = _queue_filters(query, rubric)
+        categorizes = support_tracker_categorizes()
+        wanted = _wanted(query, offset, *_STAFF_FACETS, categorizes=categorizes)
+        envelope = _queue_page(
+            query,
+            offset,
+            lambda: repo.list_for_responders(
+                scope, status=st, limit=lim, q=q, offset=offset, filters=filters, **hidden
+            ),
+            lambda: repo.count_for_responders(scope, status=st, q=q, filters=filters, **hidden),
+            lambda: _labelled(
+                repo.facets_for_responders(scope, wanted=wanted, status=st, q=q, filters=filters, **hidden),
+                rubric,
+                names=True,
+            ),
+            lim,
         )
-    )
-    return {
-        **envelope,
-        "categorizes": support_tracker_categorizes(),
-        "responder_queue": True,
-    }
+        return {**_staff_envelope(envelope), "categorizes": categorizes, "responder_queue": True}
+
+    return await run_in_threadpool(page)
 
 
 @router.get("/api/issues/{issue_id}", response_model=IssueDetail)
@@ -2908,37 +3062,53 @@ async def after_comment(
 
 @router.get("/api/admin/issues", response_model=IssueStaffQueueEnvelope)
 async def list_issue_queue(
-    status: str | None = None,
+    status: list[str] = Query(default=[]),
     limit: int = Query(default=100, ge=1),
     offset: int = Query(default=0, ge=0, le=_MAX_OFFSET),
     q: str | None = Query(default=None, max_length=200),
     _admin: dict = Depends(require_admin),
+    query: QueueQuery = Depends(queue_query),
     repo: Any = Depends(_issues_repo),
 ):
     """The full queue across every reporter (admin only).
 
     `q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also
-    matches report N. Reports withheld from the caller stay out of the results.
+    matches report N. Reports withheld from the caller stay out of the results. Filters, each repeatable and
+    combined with AND across filters and OR within one: `status` (`open`, `awaiting_customer`, `resolved`,
+    `active` for every status but resolved, or `all`; none is all), `team` (a responder id, `~triage` for the reports
+    waiting for triage or `~none` for those triage never saw or that were resolved while they waited; ignored
+    while triage is off), `category` (`~none` for reports with no category), `reporter` (a user id),
+    `parked=true` (the send to the support tracker failed), `created` (`7d`, `30d`, `90d` or `365d`).
+    `order=created` lists the newest reports first instead of the most recent activity. `facets=true` adds, on the first page, how many reports each value of
+    each filter would show with the other filters kept, counted over the same reports the list may show.
     """
     from app.web.route_helpers import support_mirror_gap, support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(_admin)
-    envelope = await run_in_threadpool(
-        lambda: _staff_envelope(
-            _envelope(
-                repo.list_all(status=st, limit=lim, q=q, offset=offset, **hidden),
-                lambda: repo.count_all(status=st, q=q, **hidden),
-                lim,
-                offset,
-            )
+
+    def page() -> dict[str, Any]:
+        rubric = active_rubric()
+        filters = _queue_filters(query, rubric)
+        categorizes = support_tracker_categorizes()
+        wanted = _wanted(query, offset, *_STAFF_FACETS, categorizes=categorizes)
+        envelope = _queue_page(
+            query,
+            offset,
+            lambda: repo.list_all(status=st, limit=lim, q=q, offset=offset, filters=filters, **hidden),
+            lambda: repo.count_all(status=st, q=q, filters=filters, **hidden),
+            lambda: _labelled(
+                repo.facets_all(wanted=wanted, status=st, q=q, filters=filters, **hidden), rubric, names=True
+            ),
+            lim,
         )
-    )
-    return {
-        **envelope,
-        "categorizes": support_tracker_categorizes(),
-        "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
-    }
+        return {
+            **_staff_envelope(envelope),
+            "categorizes": categorizes,
+            "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
+        }
+
+    return await run_in_threadpool(page)
 
 
 @router.post("/api/admin/issues/{issue_id}/resolve")

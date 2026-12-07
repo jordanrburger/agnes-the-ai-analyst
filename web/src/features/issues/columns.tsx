@@ -13,25 +13,26 @@ export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
   return basePath + (basePath.includes('?') ? '&' : '?') + 'report=' + encodeURIComponent(row.id)
 }
 
-export type IssueViewer = 'admin' | 'reporter'
+export type IssueViewer = 'admin' | 'reporter' | 'participant'
 
 export function issueStatus(
-  row: IssueQueueRow,
-  isAdmin: boolean,
+  row: Pick<IssueQueueRow, 'status'>,
+  viewer: IssueViewer,
 ): { tone: StatusTone; label: string } {
   if (row.status === 'resolved') return { tone: 'ready', label: 'Resolved' }
   if (row.status === 'awaiting_customer')
-    return isAdmin
-      ? { tone: 'draft', label: 'Waiting on reporter' }
-      : { tone: 'needs-you', label: 'Waiting for your reply' }
-  return { tone: isAdmin ? 'needs-you' : 'draft', label: 'Open' }
+    return viewer === 'reporter'
+      ? { tone: 'needs-you', label: 'Waiting for your reply' }
+      : { tone: 'draft', label: 'Waiting on reporter' }
+  return { tone: viewer === 'admin' ? 'needs-you' : 'draft', label: 'Open' }
 }
 
 export function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
   const isAdmin = viewer === 'admin'
   return (
     <>
-      <StatusMark {...issueStatus(row, isAdmin)} />
+      <StatusMark {...issueStatus(row, viewer)} />
+      {isAdmin && row.external_error && ' '}
       {isAdmin && row.external_error && (
         <span title={row.external_error}>
           <StatusMark tone="failed" label="Parked" />

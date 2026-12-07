@@ -2184,6 +2184,14 @@ class ImprovementProposalsPgRepository:
         with self._conn(None) as c:
             return (c.execute(stmt).rowcount or 0) == 1
 
+    def retarget(self, proposal_id: str, *, target_id: str, payload: dict[str, Any], conn: Connection) -> None:
+        proposals = self._proposals
+        conn.execute(
+            sa.update(proposals)
+            .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
+            .values(target_id=target_id, payload=payload, updated_at=sa.func.now())
+        )
+
     def set_payload_value(self, proposal_id: str, key: str, value: Any, *, conn: Connection | None = None) -> bool:
         proposals = self._proposals
         payload = (

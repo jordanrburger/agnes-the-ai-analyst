@@ -12,6 +12,7 @@ import {
   applyFacets,
   appliedCount,
   countText,
+  countedRelaxSuggestion,
   relaxSuggestion,
   type FacetSelection,
 } from './facets'
@@ -51,6 +52,7 @@ export interface SingleModel<T> {
   rows: T[]
   state: ViewState | 'ready'
   narrowed: boolean
+  serverFiltered: boolean
   count: ReactNode
   term: string
   display: IndexDisplay<T> | undefined
@@ -92,16 +94,22 @@ export function computeSingle<T>(single: IndexPageSingle<T>): SingleModel<T> {
   const term = search?.value ?? ''
   const termed = term.trim() !== ''
   const server = isServerSearch(search)
+  const serverFiltered = server && query.total !== undefined
   const searched =
     search && !server && termed
       ? all.filter((r) => matchesAllTerms(search.searchText(r), term))
       : all
-  const faceted = facets ? applyFacets(searched, facets.list, facets.selection) : searched
+  const faceted =
+    facets && !serverFiltered ? applyFacets(searched, facets.list, facets.selection) : searched
   const rows = display ? sortRows(faceted, display) : faceted
   const facetsApplied = facets ? appliedCount(facets.selection) > 0 : false
   const narrowed = termed || facetsApplied || drawnFiltered(search)
-  const state = deriveState(query, rows, narrowed, (server && termed) || drawnFiltered(search))
-  const clientNarrowed = facetsApplied || (!server && termed)
+  const serverNarrowed =
+    (server && termed) ||
+    drawnFiltered(search) ||
+    (serverFiltered && query.narrowed === undefined && facetsApplied)
+  const state = deriveState(query, rows, narrowed, serverNarrowed)
+  const clientNarrowed = !serverFiltered && (facetsApplied || (!server && termed))
   const truncated = query.truncated === true
   const base = query.total ?? (truncated ? undefined : all.length)
   let count: ReactNode
@@ -111,7 +119,7 @@ export function computeSingle<T>(single: IndexPageSingle<T>): SingleModel<T> {
     count = `${rows.length} of ${base}`
   else if (truncated && base === undefined) count = `${rows.length}+`
   else count = base ?? rows.length
-  return { all, rows, state, narrowed, count, term, display }
+  return { all, rows, state, narrowed, serverFiltered, count, term, display }
 }
 
 const VIEW_KEY_PREFIX = 'agnes.indexView:'
@@ -207,9 +215,11 @@ function NothingFoundState<T>({
     search && !isServerSearch(search) && termed
       ? model.all.filter((r) => matchesAllTerms(search.searchText(r), model.term))
       : model.all
-  const suggestion = facets
-    ? relaxSuggestion(searched, facets.list, facets.selection, facets.relaxSkip)
-    : undefined
+  const suggestion = !facets
+    ? undefined
+    : model.serverFiltered
+      ? countedRelaxSuggestion(facets.list, facets.selection, facets.relaxSkip)
+      : relaxSuggestion(searched, facets.list, facets.selection, facets.relaxSkip)
   const truncated = query.truncated === true
   const where = truncated
     ? `among the first ${model.all.length} in ${title}`
@@ -338,6 +348,7 @@ export function SingleList<T>({
       editing ? single.facets?.onChange(next, { editing: true }) : single.facets?.onChange(next),
   }
   const applied = facets ? appliedCount(facets.selection) : 0
+  const matching = model.serverFiltered ? (query.total ?? all.length) : model.rows.length
   const bare = single.chrome === 'none'
   const hideToolbar =
     bare ||
@@ -502,7 +513,7 @@ export function SingleList<T>({
           Loaded {all.length}
           {query.total !== undefined ? ` of ${query.total}` : ''}
           {orderLabel ? ` by ${orderLabel.toLowerCase()}` : ''}.
-          {applied > 0
+          {applied > 0 && !model.serverFiltered
             ? autoLoad
               ? ` Filters look at the loaded ${noun}. More load as you scroll.`
               : ` Filters look at the loaded ${noun}. Load more to look further.`
@@ -591,7 +602,7 @@ export function SingleList<T>({
                   <span className="fbar__count" role="status" aria-live="polite">
                     {state === 'loading'
                       ? ''
-                      : countText(model.rows.length, query.total ?? all.length, facets.noun)}
+                      : countText(matching, query.total ?? all.length, facets.noun)}
                   </span>
                 )}
               </div>
@@ -602,7 +613,7 @@ export function SingleList<T>({
                 end={
                   facets.noun && state !== 'loading' ? (
                     <span className="fbar__count" role="status" aria-live="polite">
-                      {countText(model.rows.length, query.total ?? all.length, facets.noun)}
+                      {countText(matching, query.total ?? all.length, facets.noun)}
                     </span>
                   ) : null
                 }

@@ -122,6 +122,8 @@ def key_start(prefix_width: int) -> str:
 
 
 KEY_CHAR = r"(?:[A-Za-z0-9_]|-(?!----))"
+_WS = r"(?:[ \t>\r\n]|\\[nrt]?+)"
+_ELISION_LINE = r"(?:[.*_\u2026-]{1,16}+|\[(?:\.{1,16}+|\u2026)\])[ \t]*+(?:\r?\n|(?:\\r)?\\n)"
 
 # Each rule: (severity, category, regex, human-readable reason).
 # Severities: "high" — always a blocker; "medium" — currently treated as
@@ -152,11 +154,14 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
      re.compile(r"sk-" + key_start(3) + KEY_CHAR + r"{32,}"),
      "Anthropic / OpenAI-style API key literal"),
     ("high", "secret_leak",
-     re.compile(r"AKIA" + key_start(4) + r"[0-9A-Z]{16}(?![0-9A-Z])"),
+     re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])"),
      "AWS access key ID literal"),
     ("high", "secret_leak",
-     re.compile(r"ghp_" + key_start(4) + r"[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
+     re.compile(r"gh[pso]_[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
      "GitHub personal access token literal"),
+    ("high", "secret_leak",
+     re.compile(r"github_pat_[A-Za-z0-9]{20,}+_[A-Za-z0-9]{40,}+"),
+     "GitHub fine-grained personal access token literal"),
     ("high", "secret_leak",
      re.compile(r"xox[baprs]-" + key_start(5) + KEY_CHAR + r"{10,}"),
      "Slack token literal"),
@@ -166,7 +171,8 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
          r"(?:[^-]*+(?:-(?!----)[^-]*+)*+-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
          r"|(?:(?:\r?\n|\\n)[ \t>]*+(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID|Cipher|Key-ID): [^\\\r\n\"]*+"
          r"|(?:[ \t>\r\n]|\\[nrt]?+)*+(?:[A-Za-z0-9+/=]{16,}+|[A-Za-z0-9+/=]{1,15}+(?=[ \t]*+(?:\r?\n|\\n|\Z|\")))"
-         r"|\"[\s,:\[\]{}\\]*+(?:\"[\w-]{0,64}\\*+\"[\s:\\]*+)?\")*+)"
+         r"|\"[\s,:\[\]{}\\]*+(?:\"[\w-]{0,64}\\*+\"[\s:\\]*+)?\""
+         r"|" + _WS + r"*+(?:" + _ELISION_LINE + _WS + r"*+)++(?=[A-Za-z0-9+/=]{16}))*+)"
      ),
      "embedded private key"),
 
@@ -209,6 +215,21 @@ def secret_findings(text: str) -> List[str]:
     )
 
 
+SECRET_PLACEHOLDER = "<secret>"
+
+
+def redact_secrets(text: str) -> str:
+    for regex in SECRET_PATTERNS:
+        text = regex.sub(SECRET_PLACEHOLDER, text)
+    return text
+
+
+def _finding_snippet(raw_line: str, stripped: str) -> str:
+    if any(regex.search(stripped) for regex in SECRET_PATTERNS):
+        return redact_secrets(stripped).strip()[:200]
+    return redact_secrets(raw_line).strip()[:200]
+
+
 def scan_dir(plugin_dir: Path) -> Dict[str, Any]:
     """Walk the plugin directory and apply every rule to every text file.
 
@@ -246,15 +267,18 @@ def scan_dir(plugin_dir: Path) -> Dict[str, Any]:
         rel = path.relative_to(plugin_dir).as_posix()
         for lineno, raw_line in enumerate(text.splitlines(), start=1):
             stripped = _strip_template_placeholders(raw_line)  # template-aware
+            snippet: str | None = None
             for severity, category, regex, reason in _RULES:
                 if regex.search(stripped):
+                    if snippet is None:
+                        snippet = _finding_snippet(raw_line, stripped)
                     findings.append({
                         "file": rel,
                         "line": lineno,
                         "category": category,
                         "severity": severity,
                         "reason": reason,
-                        "snippet": raw_line.strip()[:200],
+                        "snippet": snippet,
                     })
 
     return {

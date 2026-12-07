@@ -117,7 +117,10 @@ def _hits() -> frozenset[tuple[str, str]]:
             rel = path.relative_to(ROOT).as_posix()
             if "/tests/" in f"/{rel}" or "/repositories/" in rel:
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            if "document_json" not in text:
+                continue
+            tree = ast.parse(text)
             for func in ast.walk(tree):
                 if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue

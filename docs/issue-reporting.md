@@ -121,12 +121,14 @@ caller who never attaches one never downloads it.
 
 ## Looking up your own reports
 
-**`/me/issues`** lists every report you've filed — status, replies and age
-at a glance — with a filter for open/resolved/all. **Open means every report
-that is not resolved**, which includes one moved to `awaiting_customer`, by
+**`/me/issues`** lists every report you've filed, with status, replies and age
+at a glance, and a Status filter that picks open, waiting and resolved
+reports alone or together. **By default it shows every report that is not
+resolved**, which includes one moved to `awaiting_customer`, by
 the support tracker or, inside Agnes, by staff
 ([Waiting on the reporter](#waiting-on-the-reporter)): that one badges as
-**Waiting for your reply** (**Waiting on reporter** in the admin queue) and
+**Waiting for your reply** (**Waiting on reporter** in the admin queue and on
+Shared with me) and
 means whoever answers it is waiting on you. It is deliberately not a fourth
 tab, because a filter is the wrong place to learn that the ball is yours. The
 status is named `awaiting_customer` rather than after the tracker's own

@@ -32,6 +32,7 @@ import {
 } from '../../features/artifacts-filters/appRows'
 import type { ArtifactRowData } from '../../features/artifacts-filters/types'
 import { CollaboratorsEditor } from '../../features/data-app-detail/collaborators'
+import { AppOfferBanners } from '../../features/ownership-transfer/AppOfferBanner'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { AppLink, IndexPage } from '../../patterns'
 import { useValidatedSearch } from '../../useValidatedSearch'
@@ -112,6 +113,7 @@ function AppsIndexRoute() {
         { label: 'Link an app', onClick: () => setCreating('linked'), hint: LINK_APP_HINT },
       ],
     },
+    notice: <AppOfferBanners api={api} />,
     messages: { empty: noAppsMessage(brand.full), disabled: DISABLED_MESSAGE },
     ordering: {
       items: SORT_IDS.map((id) => ({ value: id, label: SORT_LABELS[id] })),

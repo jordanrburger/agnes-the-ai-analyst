@@ -55,8 +55,9 @@ prototype.
 
 Before you see it, a separate reviewer agent that did not build it clicks
 through every state the agent listed (each popover or dialog, long content,
-empty, error, phone width). What it found and the agent could not fix comes
-to you as known defects; nothing is hidden. If something fails (Agnes does
+empty, error, phone width). After the agent fixes what it found, the reviewer
+runs once more, only to check those fixes; it does not start a new review.
+What is still open then comes to you as known defects; nothing is hidden. If something fails (Agnes does
 not start, a screenshot fails), the agent stops and tells you what and why
 instead of guessing.
 
@@ -79,6 +80,35 @@ walks the same journey again, so you get before and after side by side.
 words, steps and states. It does not know what people need, what they do
 every day or how much a problem costs them. Check important conclusions with a
 few real people before they decide anything.
+
+## Share it as a link
+
+A round ends with your local Agnes and its screenshots. At the end of the
+first round the agent asks you once whether to save the prototype as a link.
+Say yes and it records the screens of the local demo world, builds the
+prototype's real React into one file and publishes it as a **private**
+artifact on the test instance; from then on each round updates that link
+without asking. Say no and nothing is published; you can ask for the link
+at any later round. The artifact opens as a short document: what
+changed, where to look, what is simulated, and a button that opens the changed
+screen, then the prototype itself in a window you can **Expand** to the whole
+page (**Escape** brings you back). Whoever you share the link with can click
+through it in their browser, with nothing to install. It runs on the recorded
+demo data only, and only the screens your prototype is about (ask for "the
+whole app" if you want people to click around everything): what the recording
+does not hold is marked **Not recorded**,
+anything that would save is marked **Simulated** and saves nothing, and
+**What is simulated** above the window lists the recorded screens and every
+mark.
+
+The link stays the same from round to round: each round adds a new version to
+the same artifact. People you share it with can comment on it. At the start of
+the next round the agent lists their comments and asks you which to work in;
+afterwards it answers each one and marks it resolved. It only takes comments
+as requests to change the prototype's screens; anything else a comment asks
+for is skipped and you are told why. Sharing the artifact is your decision, in
+its Share dialog. How it works and its limits:
+[`prototype-handoff.md`](prototype-handoff.md#share-it-as-an-artifact).
 
 ## Hand it over
 

@@ -25,8 +25,8 @@ key also replaces the key of an embedding endpoint configured on the machine; us
 `EVAL_EMBED_URL` (an OpenAI-style `/v1/embeddings` endpoint, with `EVAL_EMBED_MODEL`, default `BAAI/bge-m3`, and
 `EVAL_EMBED_KEY`, default the re-ranker key) replaces the local model, so the run needs no `embeddings` extra.
 
-This is the benchmark `features.collections_rerank` waits for: run both corpora, English and the Czech/Slovak
-sets, and turn the switch on only if the row beats `raw` on paraphrases without losing identifiers.
+This is the benchmark behind the default of `features.collections_rerank`: run both corpora, English and the Czech/Slovak
+sets, and keep the switch on only if the row beats `raw` on paraphrases without losing identifiers.
 
 ### Result, 2026-11-30
 
@@ -61,7 +61,7 @@ capitalised words. With it, replacing the order loses nothing on any set and fil
 0.469 to 0.597 (hit@10 48 to 52). A blend keeps losing: at 0.7 the bulk corpus falls to 319. The blends mixed the model score as returned, not rescaled, and are no longer in the harness. On Czech and Slovak
 paraphrases the gate lets 43 of 60 through and hit@1 goes from 4 to 6 (the candidate set, 28 to 29 of 60, is the
 ceiling there). The harness admits every chunk that shares a query term, while the product applies a relevance floor before re-ranking, so the passages the re-ranker sees differ a little. The gate was chosen after seeing these query sets, so run it on a set of your own before the switch is turned on.
-`features.collections_rerank` stays off by default and applies the gate.
+`features.collections_rerank` applies the gate and has been on by default since 2026-12-07.
 
 ## Query sets
 

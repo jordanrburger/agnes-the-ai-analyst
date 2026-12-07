@@ -63,6 +63,18 @@ export function workflowState(row: {
   return { kind: 'draft', tone: 'draft', label: 'Draft' }
 }
 
+export function listState(row: {
+  active_version?: number | null
+  paused_reason?: string | null
+  paused?: { reason: string } | null
+  agent_stopped?: boolean
+}): WorkflowState {
+  const state = workflowState(row)
+  if (state.kind === 'active' && row.agent_stopped)
+    return { kind: 'active', tone: 'needs-you', label: 'Stopped by an edit' }
+  return state
+}
+
 const PRODUCT_NAMES: Record<string, string> = {
   linear: 'Linear',
   slack: 'Slack',

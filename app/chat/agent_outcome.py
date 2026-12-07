@@ -10,7 +10,17 @@ EVALUATOR_UNAVAILABLE = "evaluator_unavailable"
 BUDGET_EXHAUSTED = "budget_exhausted"
 
 _HTTP_STATUS = {TURN_FAILED: 502, EVALUATOR_UNAVAILABLE: 503, SCHEMA_VALIDATION_FAILED: 422}
-_HTTP_STATUS_BY_TURN_FAILED_CODE = {BUDGET_EXHAUSTED: 429, "agent_deleting": 409, "agent_deleted": 409}
+SENDER_LIMIT_MESSAGES = {
+    "daily_budget_exhausted": "the daily spend cap was reached; the prompt was not sent",
+    "max_session_tokens_exhausted": "the conversation's token budget was reached; the prompt was not sent",
+    "rate_limit_exceeded": "the hourly message rate limit was reached; the prompt was not sent",
+}
+_HTTP_STATUS_BY_TURN_FAILED_CODE = {
+    BUDGET_EXHAUSTED: 429,
+    **dict.fromkeys(SENDER_LIMIT_MESSAGES, 429),
+    "agent_deleting": 409,
+    "agent_deleted": 409,
+}
 
 
 @dataclass(frozen=True)
@@ -136,6 +146,18 @@ def job_error(outcome: AgentOutcome) -> str:
         body["unattended_denials"] = outcome.unattended_denials
         body["unattended_denied_tool"] = outcome.unattended_denied_tool
     return f"{prefix}{json.dumps(body)}"
+
+
+def sender_limit_error(reason: str, session_id: str) -> str:
+    outcome = AgentOutcome(
+        failure=TURN_FAILED,
+        session_id=session_id,
+        usage={},
+        answer=None,
+        code=reason,
+        message=SENDER_LIMIT_MESSAGES[reason],
+    )
+    return job_error(outcome)
 
 
 def job_terms(outcome: AgentOutcome) -> tuple[str, dict | None, str | None]:

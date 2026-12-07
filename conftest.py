@@ -17,12 +17,13 @@ database: parsers, validators, redirect guards, registry ratchets, schema
 projections. Half the tests, ~2% of the wall-clock.
 
 * **The budget is a recorded-time threshold, not a wall-clock one.**
-  ``.test_durations`` is regenerated on CI hardware under ``-n logical``
-  (``.github/workflows/update-test-durations.yml``, matching the worker count
-  the CI shards use), so its absolute numbers drift with runner contention.
-  ``tests/test_test_lanes.py`` pins the lane's total recorded cost against a
-  budget, so a regeneration that shifts the scale fails loudly instead of
-  quietly turning the fast lane into the slow one.
+  ``.test_durations`` holds times measured on CI runners
+  (``scripts/ci/queue_durations.py`` builds it from merge-queue runs), so its
+  absolute numbers drift with runner contention, and a test that shares cached
+  setup with a slower test of its file is recorded without that setup. The
+  lane's recorded total is therefore not its run time; since the impacted lane
+  became the local gate the fast lane is only the fallback behind
+  ``--broad-local``.
 
 ``--lane impacted`` answers the other half: of the tests that exist, which ones
 could *this diff* have broken? The selection lives in
@@ -138,6 +139,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=None,
         metavar="PATH",
         help="Collect only the test files listed in PATH (one repo-relative path per line); ci.yml's test-shard.",
+    )
+    parser.addoption(
+        "--shard-durations",
+        action="store",
+        default=None,
+        metavar="PATH",
+        help="The durations file the --shard-files list was packed with (default: .test_durations).",
     )
 
 
@@ -278,7 +286,8 @@ def _keep_shard_chunks(config: pytest.Config, items: list[pytest.Item]) -> None:
         return
     from scripts.ci.shard_files import assign_chunks, chunk_of, file_node_weights
 
-    durations = load_recorded_durations()
+    packed_with = config.getoption("--shard-durations")
+    durations = load_recorded_durations(Path(packed_with)) if packed_with else load_recorded_durations()
     assignments = {
         path: assign_chunks(file_node_weights(path, durations), chunks) for path, (_, chunks) in chunked.items()
     }

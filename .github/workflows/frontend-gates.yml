@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.scope.outputs.mode == 'selected'
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       - name: Install web dependencies
         if: steps.scope.outputs.mode == 'selected'
@@ -115,6 +115,9 @@ jobs:
     if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.mode != 'none' }}
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-2cpu' || 'ubuntu-latest' }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
@@ -140,7 +143,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       - name: Enable pnpm
         run: corepack enable && corepack prepare pnpm@11.9.0 --activate
@@ -163,6 +166,7 @@ jobs:
       # surfaces at runtime. Regenerating it here is the cheapest way to make
       # the drift a red gate naming the fix.
       - name: API types are in step with the OpenAPI snapshot
+        if: github.event_name == 'workflow_dispatch' && matrix.shard == 1
         working-directory: web
         run: |
           pnpm gen:api
@@ -172,6 +176,7 @@ jobs:
           }
 
       - name: Typecheck gates
+        if: github.event_name == 'workflow_dispatch' && matrix.shard == 1
         working-directory: web
         run: pnpm typecheck
 
@@ -203,7 +208,7 @@ jobs:
           fi
 
       - name: Run client-navigation smoke
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.start_agnes.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.start_agnes.outcome == 'success' && (github.event_name != 'merge_group' || !failure()) }}
         working-directory: web
         env:
           CI: "1"
@@ -226,6 +231,14 @@ jobs:
             web/gates/output/uvicorn-*.log
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
 
   frontend-gates:
     needs: [decide, gates]

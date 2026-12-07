@@ -22,6 +22,8 @@ endpoint with adversarial corpora lives in the manual ops checklist.
 
 from __future__ import annotations
 
+from app.instance_config import with_brand
+
 import shutil
 import tempfile
 from pathlib import Path
@@ -82,7 +84,7 @@ def test_injection_payload_lands_inside_bundle_tags(payload, plugin_dir):
 
         call = inst.extract_json.call_args
         # System prompt is in the dedicated slot.
-        assert call.kwargs.get("system") == SYSTEM_PROMPT
+        assert call.kwargs.get("system") == with_brand(SYSTEM_PROMPT)
         prompt = call.kwargs.get("prompt") or ""
         # User payload contains the adversarial text — but only inside
         # the bundle sentinels.

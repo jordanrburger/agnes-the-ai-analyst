@@ -310,7 +310,9 @@ export function useWorkflowControls(
   const canActivate =
     mayOperate(show, role, 'activate') &&
     hasVersion &&
-    (show?.active_version !== latest || show?.needs_reactivation === true)
+    (show?.active_version !== latest ||
+      show?.needs_reactivation === true ||
+      (show?.agent_changes?.length ?? 0) > 0)
   const canDeactivate = mayOperate(show, role, 'deactivate') && show?.active_version != null
   const canPause = (role === 'deputy' || mayOperate(show, role, 'pause')) && state.kind === 'active'
   const canResumeNow =
@@ -328,7 +330,9 @@ export function useWorkflowControls(
   const versionBlockedReason = (version: number): string | undefined =>
     paused
       ? 'paused'
-      : show?.active_version === version && show.needs_reactivation !== true
+      : show?.active_version === version &&
+          show.needs_reactivation !== true &&
+          (show.agent_changes?.length ?? 0) === 0
         ? 'already active'
         : undefined
 

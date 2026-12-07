@@ -252,6 +252,10 @@ LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app
 pnpm --dir web check            # lint + format + typecheck + test + build — what CI runs
 ```
 
+`pnpm` runs every script on the Node pinned in `.nvmrc` and `web/package.json`
+`devEngines.runtime`, downloaded by `pnpm install`, whatever `node` is on
+`PATH` (see `CONTRIBUTING.md` → *Frontend toolchain*).
+
 `LOCAL_DEV_MODE=1` is not optional: `dev_server_from_env` (`app/web/spa.py`)
 reads `AGNES_SPA_DEV_SERVER` only in dev mode, because a deployed instance has
 no Vite server to point at and the variable is an origin an operator could be

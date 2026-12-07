@@ -1,5 +1,6 @@
 import { MetricTile } from '../../patterns/MetricTile'
 import type { AppCandidate } from './api'
+import { tileView } from './tileView'
 
 export function AppCard({
   candidate,
@@ -14,11 +15,14 @@ export function AppCard({
   disabled: boolean
   onToggle: () => void
 }) {
+  const known = candidate.last_value ? tileView(candidate.last_value) : undefined
+  const note = candidate.history ? `${candidate.description} Shows history.` : candidate.description
   return (
     <div className="metric-gallery__cell">
       <MetricTile
         label={candidate.label}
-        state={{ kind: 'ready', value: '—', note: candidate.description }}
+        state={known?.state.kind === 'ready' ? known.state : { kind: 'ready', value: '—', note }}
+        updated={candidate.last_value?.refreshed_at}
         source={candidate.app_name}
         select={{ pressed, onToggle, busy, disabled: disabled && !pressed }}
       />
