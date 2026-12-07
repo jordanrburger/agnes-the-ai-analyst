@@ -86,7 +86,7 @@ per table — and drops the row when neither `lastImportDate` nor
 `extract.duckdb`. A row on any other schedule never reaches this check at
 all — no Storage lookup, downloaded whenever due. The rule lives in
 [`change_detection.py`](change_detection.py) and fails open in every doubtful
-case (no extract yet, parquet gone from `data/`, alias table, listing failed,
+case (no extract yet, parquet gone from `data/`, listing failed,
 last sync errored, no timestamp, a `where_filters` date placeholder such as
 `{{last_3_months}}` whose window moves with the calendar): the only way to be
 skipped is positive evidence that nothing upstream is newer. A dropped row leaves the pass scoped, so `run()` executes
