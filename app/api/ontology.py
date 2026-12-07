@@ -417,10 +417,13 @@ def _no_sample_reason(collection_id: str, user: dict, scope: ReadScope, indexed:
             "message": "You cannot read the text of this collection's documents. Ask its owner to share it with you.",
         }
     if not indexed:
-        return {"error": "no_indexed_documents", "message": "This collection has no indexed documents yet."}
+        return {
+            "error": "no_indexed_documents",
+            "message": "This collection has no indexed documents you can use. Files still being processed, rejected or waiting for review do not count.",
+        }
     return {
         "error": "documents_without_text",
-        "message": f"None of the {indexed} indexed documents you can read has text.",
+        "message": f"None of the {indexed} newest indexed documents you can read has text. Older documents were not checked.",
     }
 
 
