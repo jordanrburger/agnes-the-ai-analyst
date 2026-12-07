@@ -36,7 +36,7 @@ release-run epic with a `Prompt` document) and read it before filing, and match 
   tracked elsewhere. Rewrite only the current run's section as children land;
   a total line above the sections sums them.
 - Attach a `Prompt` document (`linear document create --issue <parent>`) before filing children:
-  copy the Prompt of the most recent QA epic that has one and change only the epic link and
+  copy the Prompt of the release-run epic selected above and change only the epic link and
   title, the candidate build and commit (`git log <commit>..origin/main`), and
   what Urgent means for this release. A second run of the same day adds its
   build and commit to that Prompt instead of replacing them.
