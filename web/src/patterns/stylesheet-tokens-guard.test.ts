@@ -29,6 +29,10 @@ const baseline: Baseline = rawBaseline
 
 const REPO = join(__dirname, '..', '..', '..')
 const ROOTS = ['web/src', 'app/web/static/css']
+const FOUNDATION = new Set([
+  'app/web/static/css/design-tokens.css',
+  'app/web/static/css/look-next.css',
+])
 
 const TOKENS: Record<TokenRule, RegExp> = {
   'hover-background': /^--ds-state-(hover|hover-solid|pressed)$/,
@@ -39,7 +43,7 @@ const TOKENS: Record<TokenRule, RegExp> = {
 
 const HOVER_KEYWORDS = new Set(['transparent', 'none', 'inherit', 'initial', 'unset', 'revert'])
 const RADIUS_KEYWORDS = new Set(['0', '0px', '50%', 'inherit', 'initial', 'unset', 'revert'])
-const RADIUS_PROP = /^border(-(top|bottom|start|end)-(left|right|start|end))?-radius$/
+const RADIUS_PROP = /^(-webkit-)?border(-(top|bottom|start|end)-(left|right|start|end))?-radius$/
 const DISABLED_SELECTOR = /:disabled|\[(aria-|data-)?disabled|[._-]disabled\b/
 const OUTLINE_REMOVED = /^(none|0|0px)$/
 
@@ -48,23 +52,42 @@ const varNames = (value: string): string[] =>
 
 const normalise = (selector: string): string => selector.replace(/\s+/g, ' ').trim()
 
-const customProperties = (roots: Root[]): Map<string, string[]> => {
-  const defs = new Map<string, string[]>()
-  roots.forEach((root) =>
+const withoutNegations = (selector: string): string =>
+  selector
+    .replace(/:not\((?:[^()]|\([^()]*\))*\)/g, '')
+    .replace(/\[[^\]]*=\s*['"]?false['"]?\s*\]/g, '')
+
+const hoverSelector = (selector: string): boolean => withoutNegations(selector).includes(':hover')
+
+const disabledSelector = (selector: string): boolean =>
+  DISABLED_SELECTOR.test(withoutNegations(selector))
+
+type Definitions = { values: Map<string, string[]>; foundation: Set<string> }
+
+const customProperties = (sheets: { file: string; root: Root }[]): Definitions => {
+  const values = new Map<string, string[]>()
+  const foundation = new Set<string>()
+  sheets.forEach(({ file, root }) =>
     root.walkDecls(/^--/, (decl) => {
-      defs.set(decl.prop, [...(defs.get(decl.prop) ?? []), decl.value])
+      if (FOUNDATION.has(file)) foundation.add(decl.prop)
+      else values.set(decl.prop, [...(values.get(decl.prop) ?? []), decl.value])
     }),
   )
-  return defs
+  return { values, foundation }
 }
 
-const resolvingNames = (token: RegExp, defs: Map<string, string[]>): Set<string> => {
-  const names = new Set([...defs.keys()].filter((name) => token.test(name)))
+const isFoundationToken = (token: RegExp, defs: Definitions, name: string): boolean =>
+  token.test(name) && !defs.values.has(name)
+
+const resolvingNames = (token: RegExp, defs: Definitions): Set<string> => {
+  const names = new Set([...defs.foundation].filter((name) => isFoundationToken(token, defs, name)))
   const grow = (): boolean => {
-    const added = [...defs.entries()].filter(
+    const added = [...defs.values.entries()].filter(
       ([name, values]) =>
         !names.has(name) &&
-        values.every((value) => varNames(value).some((ref) => token.test(ref) || names.has(ref))),
+        values.every((value) =>
+          varNames(value).some((ref) => isFoundationToken(token, defs, ref) || names.has(ref)),
+        ),
     )
     added.forEach(([name]) => names.add(name))
     return added.length > 0
@@ -73,16 +96,23 @@ const resolvingNames = (token: RegExp, defs: Map<string, string[]>): Set<string>
   return names
 }
 
-const usesToken = (value: string, token: RegExp, names: Set<string>): boolean =>
-  varNames(value).some((name) => token.test(name) || names.has(name))
+const usesToken = (value: string, token: RegExp, defs: Definitions, names: Set<string>): boolean =>
+  varNames(value).some((name) => isFoundationToken(token, defs, name) || names.has(name))
 
 const ownRule = (decl: Declaration): Rule | undefined =>
   decl.parent instanceof Rule ? decl.parent : undefined
 
-const removesOutline = (decl: Declaration): boolean =>
-  (decl.prop === 'outline' && OUTLINE_REMOVED.test(decl.value.trim())) ||
-  (decl.prop === 'outline-style' && decl.value.trim() === 'none') ||
-  (decl.prop === 'outline-width' && /^0(px)?$/.test(decl.value.trim()))
+const removesOutline = (decl: Declaration): boolean => {
+  const value = decl.value.trim().toLowerCase()
+  return (
+    (decl.prop === 'outline' && OUTLINE_REMOVED.test(value)) ||
+    (decl.prop === 'outline-style' && value === 'none') ||
+    (decl.prop === 'outline-width' && /^0(px)?$/.test(value))
+  )
+}
+
+const focusBase = (selector: string): string =>
+  normalise(selector.replace(/:focus(-visible)?/g, ''))
 
 const removesOnlyPointerFocus = (selectors: string[]): boolean =>
   selectors
@@ -92,20 +122,34 @@ const removesOnlyPointerFocus = (selectors: string[]): boolean =>
 const keepsRestingBackground = (selectors: string[]): boolean => {
   const listed = new Set(selectors.map(normalise))
   return selectors
-    .filter((selector) => selector.includes(':hover'))
+    .filter(hoverSelector)
     .every((selector) => listed.has(normalise(selector.replaceAll(':hover', ''))))
 }
 
 export const tokenOffences = (sheets: { file: string; css: string }[]): Offence[] => {
   const parsed = sheets.map(({ file, css }) => ({ file, root: postcss.parse(css) }))
-  const defs = customProperties(parsed.map(({ root }) => root))
+  const defs = customProperties(parsed)
   const names: Record<TokenRule, Set<string>> = {
     'hover-background': resolvingNames(TOKENS['hover-background'], defs),
     'disabled-opacity': resolvingNames(TOKENS['disabled-opacity'], defs),
     radius: resolvingNames(TOKENS.radius, defs),
     'focus-outline': resolvingNames(TOKENS['focus-outline'], defs),
   }
-  const uses = (rule: TokenRule, value: string) => usesToken(value, TOKENS[rule], names[rule])
+  const uses = (rule: TokenRule, value: string) => usesToken(value, TOKENS[rule], defs, names[rule])
+  const visibleRings = new Set<string>()
+  parsed.forEach(({ root }) =>
+    root.walkDecls((decl) => {
+      const rule = ownRule(decl)
+      if (rule && uses('focus-outline', decl.value))
+        rule.selectors
+          .filter((selector) => selector.includes(':focus-visible'))
+          .forEach((selector) => visibleRings.add(focusBase(selector)))
+    }),
+  )
+  const ringedElsewhere = (selectors: string[]): boolean =>
+    selectors
+      .filter((selector) => selector.includes(':focus'))
+      .every((selector) => visibleRings.has(focusBase(selector)))
 
   return parsed.flatMap(({ file, root }) => {
     const found: Offence[] = []
@@ -116,25 +160,27 @@ export const tokenOffences = (sheets: { file: string; css: string }[]): Offence[
       const rule = ownRule(decl)
       if (!rule) return
       const value = decl.value.trim()
+      const lower = value.toLowerCase()
       if (
         (decl.prop === 'background' || decl.prop === 'background-color') &&
-        rule.selector.includes(':hover') &&
+        hoverSelector(rule.selector) &&
         !keepsRestingBackground(rule.selectors) &&
-        !HOVER_KEYWORDS.has(value) &&
+        !HOVER_KEYWORDS.has(lower) &&
         !uses('hover-background', value)
       )
         add('hover-background', rule.selector, value)
       if (
         decl.prop === 'opacity' &&
-        DISABLED_SELECTOR.test(rule.selector) &&
-        value !== '1' &&
+        disabledSelector(rule.selector) &&
+        parseFloat(value) !== 1 &&
         !uses('disabled-opacity', value)
       )
         add('disabled-opacity', rule.selector, value)
       if (
         RADIUS_PROP.test(decl.prop) &&
-        !uses('radius', value) &&
-        !value.split(/\s+/).every((part) => RADIUS_KEYWORDS.has(part))
+        !lower
+          .split(/\s*\/\s*|\s+(?![^(]*\))/)
+          .every((part) => RADIUS_KEYWORDS.has(part) || uses('radius', part))
       )
         add('radius', rule.selector, value)
     })
@@ -146,7 +192,8 @@ export const tokenOffences = (sheets: { file: string; css: string }[]): Offence[
       if (
         removal &&
         !decls.some((decl) => uses('focus-outline', decl.value)) &&
-        !removesOnlyPointerFocus(rule.selectors)
+        !removesOnlyPointerFocus(rule.selectors) &&
+        !ringedElsewhere(rule.selectors)
       )
         add('focus-outline', rule.selector, `${removal.prop}: ${removal.value}`)
     })
@@ -210,12 +257,22 @@ describe('state and radius tokens in stylesheets: D21 guard', () => {
         .i:focus-visible { outline: none }
         .j:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ds-focus-outline) }
         .k:focus:not(:focus-visible) { outline: 0 }
+        :root { --ds-radius-mine: 7px }
+        .l:not(:hover) { background: #fff }
+        .m:not(:disabled), .m[aria-disabled='false'] { opacity: 0.5 }
+        .m:disabled { opacity: 1.0 }
+        .n { border-radius: var(--ds-radius-mine) }
+        .o { -webkit-border-radius: var(--ds-radius-card) 8px }
+        .p:focus { outline: none }
+        .p:focus-visible { outline: var(--ds-focus-outline) }
       `),
     ).toEqual([
       'hover-background: #eee',
       'disabled-opacity: 0.6',
       'radius: 8px',
       'radius: var(--tile)',
+      'radius: var(--ds-radius-mine)',
+      'radius: var(--ds-radius-card) 8px',
       'focus-outline: outline: none',
     ])
   })

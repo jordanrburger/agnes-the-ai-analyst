@@ -43,8 +43,12 @@ def gh_json_lines(args: list[str]) -> Iterable[dict]:
     return (json.loads(line) for line in out.splitlines() if line.strip())
 
 
+def without_comments(raw: str) -> str:
+    return re.sub(r"<!--.*?-->", "", raw, flags=re.DOTALL)
+
+
 def classify(raw: str) -> str:
-    body = re.sub(r"<!--.*?-->", "", raw, flags=re.DOTALL)
+    body = without_comments(raw)
     headline = title_of(body)
     if TOKEN.search(headline):
         return "token"
@@ -55,8 +59,7 @@ def classify(raw: str) -> str:
     return "other"
 
 
-def title_of(raw: str) -> str:
-    body = re.sub(r"<!--.*?-->", "", raw, flags=re.DOTALL)
+def title_of(body: str) -> str:
     first = next((line for line in body.splitlines() if line.strip()), "")
     return re.sub(r"[#*`<>]", "", first).strip()[:140]
 
@@ -79,7 +82,7 @@ def findings(repo: str, since: date, until: date) -> list[Finding]:
             created_at=row["created_at"],
             url=row["url"],
             kind=classify(row["body"]),
-            title=title_of(row["body"]),
+            title=title_of(without_comments(row["body"])),
         )
         for row in rows
         if row["login"] == DEVIN
@@ -101,9 +104,7 @@ def css_merges(since: date, until: date, ref: str) -> int:
             "--format=%H",
             "--",
             "web/src/*.css",
-            "web/src/**/*.css",
             "app/web/static/css/*.css",
-            "app/web/static/css/**/*.css",
         ],
         check=True,
         capture_output=True,
@@ -128,7 +129,10 @@ def report(found: list[Finding], merges: int, since: date, until: date) -> dict:
 def main(argv: list[str] | None = None) -> int:
     today = datetime.now(tz=UTC).date()
     parser = argparse.ArgumentParser(
-        description="Count Devin review findings placed on stylesheets per merge to main that touched a stylesheet."
+        description=(
+            "Count Devin review findings placed on stylesheets in the window, on any PR merged or not, "
+            "per first-parent merge to main in the same window that touched a stylesheet."
+        )
     )
     parser.add_argument("--since", type=date.fromisoformat, default=today - timedelta(days=30))
     parser.add_argument("--until", type=date.fromisoformat, default=today)

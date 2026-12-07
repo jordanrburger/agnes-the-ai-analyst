@@ -88,7 +88,6 @@
       "app/web/static/css/tour.css": 1,
       "web/src/deck-preview/deck-preview.css": 1,
       "web/src/patterns/ContentsTree.css": 1,
-      "web/src/patterns/LandingPage.css": 1,
       "web/src/patterns/ViewerPage.css": 2,
       "web/src/patterns/patterns.css": 6
     }
