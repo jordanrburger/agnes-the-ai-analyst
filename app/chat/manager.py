@@ -8438,7 +8438,6 @@ class ChatManager:
 
         The sandbox providers ignore env on resume.
         """
-        from app.auth.public_url import shareable_origin
         from app.instance_config import get_instance_brand_short
 
         return {
@@ -8450,7 +8449,6 @@ class ChatManager:
             # runner has no host-side access to instance.yaml, so the brand
             # is resolved here and forwarded.
             "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
-            "AGNES_PUBLIC_URL": shareable_origin() or "",
             "AGNES_APPROVALS": self._approvals_env(session),
             runner.TIMEOUT_REPLY_ENV: approval_timeout_reply(session.surface),
         }
