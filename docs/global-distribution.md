@@ -63,7 +63,10 @@ The same layer works for Codex. Register it alongside Claude Code (or alone):
 
 - the stack plugins, through `codex plugin add <plugin>@agnes` against the
   existing marketplace clone (a plugin you disabled in Codex is never re-added;
-  status shows it as `drifted: disabled by user`);
+  status shows it as `drifted: disabled by user`; a plugin whose `plugin.json`
+  Codex refuses makes the `agnes update` row `drifted: Codex refused
+  <plugin>@agnes: <reason>`, is listed as missing by status, and is tried
+  again on the next run);
 - the rails block in `$CODEX_HOME/AGENTS.md` (`~/.codex` by default), or in
   `AGENTS.override.md` when that file exists and is not empty;
 - two tables in `$CODEX_HOME/config.toml`: `[mcp_servers.agnes]` (the stdio

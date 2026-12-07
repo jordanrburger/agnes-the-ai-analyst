@@ -413,12 +413,48 @@ def test_expected_version_comes_from_plugin_json_when_the_clone_has_it(codex_env
     (clone / "plugins" / "a" / ".claude-plugin" / "plugin.json").write_text(
         json.dumps({"name": "agnes-analyst", "version": "1.2.3"})
     )
+    for folder, version in ((".claude-plugin", "2.0.0"), (".codex-plugin", "2.1.0")):
+        (clone / "plugins" / "b" / folder).mkdir(parents=True)
+        (clone / "plugins" / "b" / folder / "plugin.json").write_text(json.dumps({"name": "extra", "version": version}))
     from cli.clients import codex as C
 
     assert C._expected_versions({"agnes-analyst": "1.0.0", "extra": "2.0.0"}) == {
         "agnes-analyst": "1.2.3",
-        "extra": "2.0.0",
+        "extra": "2.1.0",
     }
+
+
+def _fail_add(state, pid, message):
+    Path(state).write_text(json.dumps({"marketplaces": {}, "installed": {}, "add_errors": {pid: message}}))
+
+
+def test_update_global_stays_ok_when_codex_refuses_a_plugin_manifest(codex_env, tmp_path):
+    import cli.commands.update as update_module
+
+    _home, state, clone = codex_env
+    (tmp_path / "cfg").mkdir(exist_ok=True)
+    (tmp_path / "cfg" / "config.yaml").write_text("global_scope: true\nclients: [codex]\n")
+    (clone / ".git").mkdir()
+    (clone / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    noise = "WARN codex_core::plugins: " + "x" * 300
+    _fail_add(
+        state,
+        "extra@agnes",
+        f"{noise}\nError: missing or invalid plugin.json\n\nCaused by:\n    missing or invalid plugin.json",
+    )
+    report: list[dict] = []
+    update_module._step_global(report=report, quiet=True)
+    assert report[0]["status"] == "ok"
+    assert "codex/plugins=drifted" in report[0]["detail"] and "extra@agnes" in report[0]["detail"]
+    assert "agnes-analyst@agnes" in json.loads(Path(state).read_text())["installed"]
+    assert next(r for r in _converge().rows if r.capability == "plugins").hint
+
+
+def test_a_codex_add_failure_not_about_the_manifest_is_still_an_error(codex_env):
+    _home, state, _clone = codex_env
+    _fail_add(state, "extra@agnes", "Error: failed to write plugin cache: Permission denied")
+    row = next(r for r in _converge().rows if r.capability == "plugins")
+    assert row.state == "error" and "Permission denied" in row.detail
 
 
 LOCAL_TOOLS = [
