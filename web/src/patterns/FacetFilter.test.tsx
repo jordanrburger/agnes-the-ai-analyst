@@ -512,6 +512,43 @@ describe('FacetFilter — on/off row', () => {
     expect(onChange).toHaveBeenCalledWith({ parked: ['parked'] })
   })
 
+  function Menu({ order }: { order: Facet<Row>[] }) {
+    const [sel, setSel] = useState<FacetSelection>({})
+    return (
+      <FacetFilter
+        label="Filter reports"
+        facets={order}
+        rows={rows}
+        selection={sel}
+        onChange={setSel}
+      />
+    )
+  }
+
+  it('is the first stop when it is the first row: arrows pass through it, Space and Enter switch it', async () => {
+    const user = userEvent.setup()
+    render(<Menu order={[parked, ...facets]} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    const box = screen.getByRole('checkbox', { name: parked.label })
+    const sharing = screen.getByRole('button', { name: /^Sharing/ })
+    const category = screen.getByRole('button', { name: /^Category/ })
+    expect(box).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    expect(box).toHaveFocus()
+    expect(sharing).toHaveAttribute('aria-expanded', 'false')
+    await user.keyboard(' ')
+    expect(box).toBeChecked()
+    await user.keyboard('{Enter}')
+    expect(box).not.toBeChecked()
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    await user.keyboard('{ArrowUp}')
+    expect(category).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(box).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(sharing).toHaveFocus()
+  })
+
   it('takes focus when its chip reopens it, so Space clears it', () => {
     const onChange = vi.fn()
     function Reopen() {
