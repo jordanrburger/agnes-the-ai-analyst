@@ -360,6 +360,7 @@ function digestsBody(
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
           <CollapsibleList
+            search={{ elsewhere: 'The LongList around it searches every digest.' }}
             label="Daily digests"
             initialCount={visible.length}
             items={visible.map((digest) => ({

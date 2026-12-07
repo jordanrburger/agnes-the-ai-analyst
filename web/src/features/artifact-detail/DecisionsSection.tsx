@@ -271,6 +271,7 @@ export function DecisionsSection({
               {draft.rationale && <ProseBlock source={draft.rationale} />}
               {draft.source_thread_ids.length > 0 && (
                 <CollapsibleList
+                  search={{ bounded: 'One disclosure that holds the source comments.' }}
                   label="Source comments"
                   items={[
                     {

@@ -428,12 +428,14 @@ function EditChanges({ rows, editor }: { rows: EditRow[]; editor: Editor }) {
   return (
     <div data-testid="assistant-edit-changes">
       <CollapsibleList
+        search={{ text: (item) => item.words, noun: { one: 'change', other: 'changes' } }}
         label="Proposed changes"
         initialCount={rows.length}
         wrap
         items={rows.map((row) => ({
           id: row.id,
           summary: row.title,
+          words: [row.title],
           detail: <RowDetail row={row} editor={editor} />,
           defaultOpen: rows.length <= OPEN_ROWS,
         }))}

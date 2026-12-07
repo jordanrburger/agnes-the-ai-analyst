@@ -9,6 +9,7 @@ import {
   Note,
   StateView,
   type ActivityItem,
+  activityText,
 } from '../../patterns'
 import type { PolicyClient, PolicyRevision } from './policyApi'
 import { policyAuditEntry, policyAuditRows, revisionSummary } from './policyModel'
@@ -65,6 +66,7 @@ export function PolicyHistory({
   return (
     <>
       <ActivityList
+        search={{ text: activityText, noun: { one: 'version', other: 'versions' } }}
         label="Saved versions of this policy"
         layout="table"
         columns={['Change', 'By', 'Saved']}
@@ -142,6 +144,7 @@ function AuditFallback({ tableId, client }: { tableId: string; client: PolicyCli
         the activity log can&apos;t be compared or restored.
       </Note>
       <ActivityList
+        search={{ bounded: 'The five newest policy changes from the activity log.' }}
         label="Recent policy changes"
         layout="table"
         columns={['Change', 'By', 'Saved']}

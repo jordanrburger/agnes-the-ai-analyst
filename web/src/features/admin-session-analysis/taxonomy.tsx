@@ -32,6 +32,7 @@ import {
   type Fact,
   type IndexGroup,
   type OverflowMenuItem,
+  activityText,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type {
@@ -719,6 +720,7 @@ export function ChangesList({
         </Note>
       )}
       <ActivityList
+        search={{ elsewhere: 'The page search above filters every change in the date range.' }}
         label="Conversation Taxonomy changes"
         layout="feed"
         items={items}
@@ -1202,6 +1204,7 @@ function NodeHistory({
         <StateView state="empty" message="No changes recorded yet." />
       ) : (
         <ActivityList
+          search={{ text: activityText, noun: { one: 'change', other: 'changes' } }}
           label="History"
           layout="compact"
           items={eventItems(index, query.data, onOpen)}

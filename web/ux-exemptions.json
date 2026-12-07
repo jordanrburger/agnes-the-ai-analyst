@@ -1,8 +1,28 @@
 {
   "list-quick-filter": {
+    "features/admin-data-sources/SharePointOps.tsx": {
+      "kind": "debt",
+      "reason": "Lists the recent crawls of a connection; the runs endpoint has no search over older crawls."
+    },
     "features/admin-directory/DirectorySettings.tsx": {
       "kind": "bounded",
       "reason": "Three short lists of fixed rows: the two People settings, three facts about agents in the directory and the four directory switches, so no section holds more than four rows."
+    },
+    "features/admin-directory/MainSourceDialog.tsx": {
+      "kind": "debt",
+      "reason": "The preview returns a sample of at most 20 people per change and has no search over the rest."
+    },
+    "features/agents-list/RunDrawer.tsx": {
+      "kind": "debt",
+      "reason": "Run history loads by page and its endpoint has no text search; the Filter menu narrows it on the server."
+    },
+    "features/brain-learned/useLearnedPage.tsx": {
+      "kind": "debt",
+      "reason": "The activity feed is paged in the browser and the contradictions list hides all but the first behind Show all; a search has to filter before both, which this page does not do yet."
+    },
+    "features/brain-score/RunsPanel.tsx": {
+      "kind": "debt",
+      "reason": "Lists the newest runs of a set; the runs endpoint has no search, and older runs are only in the CLI."
     },
     "features/improvement/HelpingSections.tsx": {
       "kind": "bounded",
@@ -15,6 +35,18 @@
     "features/library/DraftsGroup.tsx": {
       "kind": "bounded",
       "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."
+    },
+    "features/me-profile/phone.tsx": {
+      "kind": "debt",
+      "reason": "The endpoint returns only the 20 most recent calls and has no search over older ones."
+    },
+    "features/workflows/RunConsole.tsx": {
+      "kind": "debt",
+      "reason": "A long run lists only its latest milestones; the console endpoint has no search over the rest."
+    },
+    "features/workflows/RunsTab.tsx": {
+      "kind": "debt",
+      "reason": "Runs load by page (Load older) and the runs endpoint has no text search."
     },
     "routes/admin/artifact-handover.tsx": {
       "kind": "bounded",

@@ -27,7 +27,7 @@ import { useAgentFlag, useOpenAgentFlags } from '../notifications/panels/useAgen
 import { bodyParts } from '../notifications/panels/panelFor'
 import { NotificationResolve } from '../notifications/ResolveActions'
 import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications/useInboxResolve'
-import { upcomingItems, type DayGroup, type DayItem } from './dayModel'
+import { dayItemText, upcomingItems, type DayGroup, type DayItem } from './dayModel'
 import { taskFact } from './rowFacts'
 import { NeedItemRow } from './YourDay'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
@@ -427,8 +427,13 @@ function Rows({
   answerHere: boolean
 }) {
   return (
-    <LandingList label={label}>
-      {items.map((item) => {
+    <LandingList
+      label={label}
+      items={items}
+      itemKey={(item) => item.id}
+      search={{ text: dayItemText, noun: { one: 'item', other: 'items' } }}
+    >
+      {(item) => {
         if (item.kind === 'inbox')
           return (
             <InboxRow
@@ -464,7 +469,7 @@ function Rows({
             needsYou={needsYou}
           />
         )
-      })}
+      }}
     </LandingList>
   )
 }

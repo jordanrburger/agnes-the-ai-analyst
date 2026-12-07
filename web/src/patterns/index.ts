@@ -26,6 +26,7 @@ export {
 } from './CollapsibleList'
 export {
   ActivityList,
+  activityText,
   type ActivityFeedProps,
   type ActivityItem,
   type ActivityListProps,
@@ -383,7 +384,15 @@ export {
 export { RecordBar, type RecordBarPanelToggle, type RecordBarProps } from './RecordBar'
 export { SettingGroup, SettingRow, type SettingRowProps } from './SettingRow'
 export { PanelFilter, type PanelFilterProps } from './PanelFilter'
-export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
+export {
+  ListSearch,
+  LongList,
+  QuickFilterBar,
+  QuickFiltered,
+  type ListSearchProps,
+  type LongListProps,
+  type QuickFilterBarProps,
+} from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export {
   PersonAvatar,
@@ -475,7 +484,15 @@ export {
   type ListRowLinkProps,
   type ListRowProps,
 } from './ListRow'
-export { QUICK_FILTER_THRESHOLD, foldText, matchesAllTerms } from './quickFilter'
+export {
+  QUICK_FILTER_THRESHOLD,
+  foldText,
+  matchesAllTerms,
+  useQuickFilter,
+  type QuickFilter,
+  type QuickFilterNoun,
+  type QuickFilterState,
+} from './quickFilter'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { UrlTabs, type UrlTab, type UrlTabsProps, type UrlTabsSource } from './UrlTabs'

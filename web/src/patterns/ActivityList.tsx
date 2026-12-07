@@ -7,6 +7,8 @@ import { RowActions, type RowAction } from './RowActions'
 import { StatusMark } from './StatusMark'
 import type { StatusTone } from './statusWords'
 import { ActivityFeed, type ActivityFeedProps } from './activityFeed'
+import { QuickFiltered } from './LongList'
+import { useQuickFilter, type QuickFilter } from './quickFilter'
 
 interface ActivityItemBase {
   id: string
@@ -83,8 +85,32 @@ function Party({ party, label }: { party: ActivityParty; label?: string }) {
 export type { ActivityFeedProps, FeedStatus } from './activityFeed'
 
 export type ActivityListProps =
-  | { label: string; layout: 'table'; items: ActivityItem[]; columns?: Columns }
-  | { label: string; layout?: 'rows' | 'compact'; items: ActivityRowItem[]; columns?: never }
+  | {
+      label: string
+      layout: 'table'
+      items: ActivityItem[]
+      search: QuickFilter<ActivityItem>
+      columns?: Columns
+    }
+  | {
+      label: string
+      layout?: 'rows' | 'compact'
+      items: ActivityRowItem[]
+      search: QuickFilter<ActivityRowItem>
+      columns?: never
+    }
+
+export function activityText(item: ActivityItem): string[] {
+  return [
+    item.title,
+    item.tag,
+    item.context,
+    typeof item.outcome === 'string' ? item.outcome : undefined,
+    item.outcomeDetail,
+    item.parties?.from.name,
+    item.parties?.to.name,
+  ].filter((part): part is string => Boolean(part))
+}
 
 function RowDot({ tone }: { tone: StatusTone }) {
   return (
@@ -303,53 +329,86 @@ function Row({ item }: { item: ActivityItem }) {
 export function ActivityList<T>(props: ActivityFeedProps<T>): ReactElement
 export function ActivityList(props: ActivityListProps): ReactElement
 export function ActivityList(props: ActivityListProps | ActivityFeedProps<unknown>): ReactElement {
-  if (props.layout === 'feed') return <ActivityFeed {...props} />
-  const { label, items, layout = 'rows', columns } = props
-  const heads = split(columns)
-  const withParties = layout === 'table' && items.some((item) => item.parties)
+  if (props.layout === 'feed') return <FilteredFeed {...props} />
+  return <ActivityRows {...props} />
+}
+
+function FilteredFeed<T>(props: ActivityFeedProps<T>) {
+  const filter = useQuickFilter(props.items, props.search)
   return (
-    <div
-      className="activity-list-wrap"
-      data-layout={layout}
-      data-parties={withParties ? '' : undefined}
-    >
-      <div className="activity-list-grid">
-        {layout === 'table' && columns ? (
-          <div
-            className="activity-row activity-row--table activity-row--head"
-            aria-hidden
-            data-avoid-pill
-          >
-            <span className="activity-row__toggle activity-row__toggle--static">
-              <span />
-              {heads.lead.map((head) => (
-                <span key={head}>{head}</span>
-              ))}
-            </span>
-            <span className="activity-row__meta">
-              <span className="activity-row__cell">{heads.outcome}</span>
-              <span className="activity-row__cell">{heads.when}</span>
-            </span>
-            <span className="activity-row__cell" />
-          </div>
-        ) : null}
-        <ul className="activity-list" aria-label={label} data-layout={layout}>
-          {items.map((item) => (
-            <li
-              key={item.id}
-              data-activity-id={item.id}
-              data-open={layout === 'table' && item.open ? '' : undefined}
-              data-current={layout === 'table' && item.current ? '' : undefined}
+    <QuickFiltered filter={filter}>
+      <ActivityFeed {...props} items={filter.found} />
+    </QuickFiltered>
+  )
+}
+
+function ActivityRows(props: ActivityListProps) {
+  if (props.layout === 'table') return <Rows {...props} />
+  return <Rows {...props} layout={props.layout ?? 'rows'} />
+}
+
+function Rows<I extends ActivityItem>({
+  label,
+  layout,
+  columns,
+  items: all,
+  search,
+}: {
+  label: string
+  layout: 'table' | 'rows' | 'compact'
+  columns?: Columns
+  items: I[]
+  search: QuickFilter<I>
+}) {
+  const filter = useQuickFilter(all, search)
+  const items = filter.found
+  const heads = split(columns)
+  const withParties = layout === 'table' && all.some((item) => item.parties)
+  return (
+    <QuickFiltered filter={filter}>
+      <div
+        className="activity-list-wrap"
+        data-layout={layout}
+        data-parties={withParties ? '' : undefined}
+      >
+        <div className="activity-list-grid">
+          {layout === 'table' && columns ? (
+            <div
+              className="activity-row activity-row--table activity-row--head"
+              aria-hidden
+              data-avoid-pill
             >
-              {layout === 'table' ? (
-                <TableRow item={item} columns={columns} />
-              ) : (
-                <Row item={item} />
-              )}
-            </li>
-          ))}
-        </ul>
+              <span className="activity-row__toggle activity-row__toggle--static">
+                <span />
+                {heads.lead.map((head) => (
+                  <span key={head}>{head}</span>
+                ))}
+              </span>
+              <span className="activity-row__meta">
+                <span className="activity-row__cell">{heads.outcome}</span>
+                <span className="activity-row__cell">{heads.when}</span>
+              </span>
+              <span className="activity-row__cell" />
+            </div>
+          ) : null}
+          <ul className="activity-list" aria-label={label} data-layout={layout}>
+            {items.map((item) => (
+              <li
+                key={item.id}
+                data-activity-id={item.id}
+                data-open={layout === 'table' && item.open ? '' : undefined}
+                data-current={layout === 'table' && item.current ? '' : undefined}
+              >
+                {layout === 'table' ? (
+                  <TableRow item={item} columns={columns} />
+                ) : (
+                  <Row item={item} />
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
-    </div>
+    </QuickFiltered>
   )
 }

@@ -494,7 +494,12 @@ export function setAside(
         set.runs.length === 0 ? (
           <StateView state="empty" message="No runs yet" />
         ) : (
-          <ActivityList label="Runs" layout="compact" items={runItems(set, live, now, ctx)} />
+          <ActivityList
+            search={{ bounded: 'At most the five newest runs; the Runs panel lists the rest.' }}
+            label="Runs"
+            layout="compact"
+            items={runItems(set, live, now, ctx)}
+          />
         ),
     },
     people,

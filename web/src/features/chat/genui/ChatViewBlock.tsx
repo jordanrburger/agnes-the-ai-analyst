@@ -120,6 +120,7 @@ import {
   useViewValues,
 } from './viewState'
 import { useBrand } from '../../../brand'
+import { matchesAllTerms } from '../../../patterns/quickFilter'
 
 interface Ctx {
   view: View
@@ -564,12 +565,12 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
   const searchable = !empty && (block.search ?? block.rows.length > 12)
   const rows = useMemo(() => {
     const narrowed = filterRows(block.rows, (row) => row, filters)
-    const needle = query.trim().toLowerCase()
-    const searched = needle
-      ? narrowed.filter((row) =>
-          block.columns.some((column) => cellText(row[column.key]).toLowerCase().includes(needle)),
-        )
-      : narrowed
+    const searched = narrowed.filter((row) =>
+      matchesAllTerms(
+        block.columns.map((column) => cellText(row[column.key])),
+        query,
+      ),
+    )
     if (!sort) return searched
     const at = block.columns.findIndex((column) => column.key === sort.key)
     const isNum = numeric[at] ?? false
@@ -830,11 +831,11 @@ function ListView({ block, ctx }: { block: ListBlock; ctx: Ctx }) {
     meta: item.meta ?? null,
     ...item.fields,
   })
-  const needle = query.trim().toLowerCase()
-  const matched = filterRows(block.items, rowOf, filters).filter(
-    (item) =>
-      !needle ||
-      Object.values(rowOf(item)).some((value) => cellText(value).toLowerCase().includes(needle)),
+  const matched = filterRows(block.items, rowOf, filters).filter((item) =>
+    matchesAllTerms(
+      Object.values(rowOf(item)).map((value) => cellText(value)),
+      query,
+    ),
   )
   const shown = all ? matched : matched.slice(0, LIST_FOLD)
   const searchable = block.search ?? block.items.length > LIST_FOLD

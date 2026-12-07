@@ -6,6 +6,7 @@ import { KindTile, type KindTileProps } from '../../patterns'
 import { McpIcon } from '../mcp-sources/McpIcon'
 import type { SharePreviewItem } from '../admin-agents/types'
 import { itemMeta, type TablesMeta } from './reviewModel'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 
 type ItemKind = KindTileProps['kind']
 
@@ -49,8 +50,7 @@ const isTouch = (): boolean =>
 
 function TableList({ names }: { names: string[] }) {
   const [term, setTerm] = useState('')
-  const needle = term.trim().toLowerCase()
-  const shown = needle ? names.filter((n) => n.toLowerCase().includes(needle)) : names
+  const shown = names.filter((n) => matchesAllTerms(n, term))
   return (
     <div className="rd-tbl-box">
       {names.length > FILTER_OVER && (

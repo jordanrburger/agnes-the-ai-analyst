@@ -10,6 +10,7 @@ import type { ShareRequest } from './requests'
 import { StateView } from '../../patterns/StateView'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { InlineSidePanelContext } from '../../patterns/PaneHost'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 
 function MemberRow({ member, owner }: { member: Member; owner: boolean }) {
   const off = member.active === false
@@ -64,9 +65,9 @@ export function Members({
   if (view.ordered.length === 0) return <div className="rv-mem__note">No one is in this group.</div>
   const big = view.ordered.length > SMALL_GROUP
   const searchable = big || (search !== '' && view.ordered.length > 0)
-  const term = search.trim().toLowerCase()
+  const term = search.trim()
   const list = term
-    ? view.ordered.filter((m) => `${m.name ?? ''} ${m.email}`.toLowerCase().includes(term))
+    ? view.ordered.filter((m) => matchesAllTerms([m.name ?? '', m.email], search))
     : all || !big
       ? view.ordered
       : view.ordered.slice(0, MEMBER_PEEK)

@@ -11,6 +11,7 @@ import {
   Timestamp,
   formatTimestamp,
   type Fact,
+  activityText,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import type { ImprovementApi } from './api'
@@ -79,6 +80,7 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
       <FactList layout="columns" facts={checkFacts(detail.data)} />
       {earlier.length > 0 && (
         <ActivityList
+          search={{ text: activityText, noun: { one: 'run', other: 'runs' } }}
           label="Earlier runs"
           layout="table"
           columns={['Run', 'Result', 'When']}
@@ -119,12 +121,14 @@ export function ChecksList({
     return emptyText ? <StateView state="empty" message={emptyText} /> : null
   return (
     <CollapsibleList
+      search={{ text: (item) => item.words, noun: { one: 'check', other: 'checks' } }}
       label="Checks"
       initialCount={10}
       items={[...checks.data]
         .sort((a, b) => Number(worse.includes(b.id)) - Number(worse.includes(a.id)))
         .map((check) => ({
           id: check.id,
+          words: [check.title ?? '', check.question],
           defaultOpen: worse.includes(check.id),
           summary: (
             <>

@@ -78,6 +78,10 @@ export const HarnessUsesPanel = ({
         <div className="tw:flex tw:flex-col tw:gap-4">
           {selected && <UseDetail use={selected} />}
           <ActivityList
+            search={{
+              text: (use) => [use.request, use.tool, use.asker?.name ?? ''],
+              noun: { one: 'use', other: 'uses' },
+            }}
             label="Uses of what you lend"
             layout="feed"
             items={uses.data ?? []}

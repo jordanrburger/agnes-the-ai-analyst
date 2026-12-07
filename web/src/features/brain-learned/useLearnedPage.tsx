@@ -19,6 +19,7 @@ import {
   type ActivityItem,
   type Fact,
   type FeedStatus,
+  activityText,
 } from '../../patterns'
 import { LandingCard, LandingCardGrid, LandingSection } from '../../patterns/LandingPage'
 import { calendarDay } from '../../patterns/moment'
@@ -199,6 +200,9 @@ function eventFeed(
   return (
     <>
       <ActivityList<LearnedEvent>
+        search={{
+          debt: 'The feed is split into pages in the browser; a search has to filter before paging, which this page does not do yet.',
+        }}
         layout="feed"
         label={LEARNED_COPY.changes}
         items={shown}
@@ -484,6 +488,9 @@ export function useLearnedPage(
           )}
           {shownRest.length ? (
             <ActivityList
+              search={{
+                debt: 'Shows the first contradictions behind Show all; a search has to cover the hidden ones too.',
+              }}
               label={LEARNED_COPY.contradictions}
               layout="table"
               items={contradictionRows(shownRest, now, open, openedContradiction, (id) =>
@@ -504,6 +511,7 @@ export function useLearnedPage(
             {improvementCards(data.improvements)}
             {data.questions.length ? (
               <ActivityList
+                search={{ text: activityText, noun: { one: 'question', other: 'questions' } }}
                 label="Questions asked by several people"
                 items={questionRows(data.questions, now, open)}
               />
@@ -518,6 +526,7 @@ export function useLearnedPage(
           <LandingCard title={LEARNED_COPY.settled} count={data.settled.length || undefined}>
             {data.settled.length ? (
               <ActivityList
+                search={{ text: activityText, noun: { one: 'answer', other: 'answers' } }}
                 label={LEARNED_COPY.settled}
                 items={data.settled.map((row) => ({
                   id: row.id,
@@ -541,6 +550,7 @@ export function useLearnedPage(
           <LandingCard title={LEARNED_COPY.grew} count={data.pages.length || undefined}>
             {data.pages.length ? (
               <ActivityList
+                search={{ text: activityText, noun: { one: 'page', other: 'pages' } }}
                 label={LEARNED_COPY.grew}
                 items={data.pages.map((page) => ({
                   id: page.url,
@@ -559,6 +569,7 @@ export function useLearnedPage(
           <LandingCard title={LEARNED_COPY.taught} count={data.week.people || undefined}>
             {data.teachers.length ? (
               <ActivityList
+                search={{ text: activityText, noun: { one: 'person', other: 'people' } }}
                 label={LEARNED_COPY.taught}
                 layout="compact"
                 items={data.teachers.map((teacher) => ({

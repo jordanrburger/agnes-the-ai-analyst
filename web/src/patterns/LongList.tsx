@@ -2,6 +2,8 @@ import { ButtonInline, SearchInput } from '@keboola/design'
 import { useRef, useState, type ReactNode } from 'react'
 import { pluralWord } from './pluralize'
 import { formatNumber } from './numberFormat'
+import { NothingFound } from './NothingFound'
+import type { QuickFilterNoun, QuickFilterState } from './quickFilter'
 
 export interface ListSearchProps {
   count: number
@@ -27,6 +29,66 @@ export function ListSearch({ count, noun, value, onChange, placeholder, id }: Li
       allowClear
       onValueChange={onChange}
     />
+  )
+}
+
+export interface QuickFilterBarProps {
+  total: number
+  noun: QuickFilterNoun
+  value: string
+  onChange: (value: string) => void
+  count: string
+}
+
+export function QuickFilterBar({ total, noun, value, onChange, count }: QuickFilterBarProps) {
+  const plural = pluralWord(total, noun.one, noun.other)
+  return (
+    <div className="long-list__toolbar">
+      <SearchInput
+        type="search"
+        className="long-list__search"
+        placeholder={`Search ${formatNumber(total)} ${plural}`}
+        aria-label={`Search ${plural}`}
+        autoComplete="off"
+        value={value}
+        disableDebounce
+        allowClear
+        onValueChange={onChange}
+      />
+      <span className="long-list__count" role="status">
+        {count}
+      </span>
+    </div>
+  )
+}
+
+export function QuickFiltered<I>({
+  filter,
+  children,
+}: {
+  filter: QuickFilterState<I>
+  children: ReactNode
+}) {
+  if (!filter.offered) return children
+  const count =
+    filter.searching && !filter.server
+      ? `${formatNumber(filter.found.length)} of ${formatNumber(filter.total)}`
+      : ''
+  return (
+    <>
+      <QuickFilterBar
+        total={filter.total}
+        noun={filter.noun}
+        value={filter.term}
+        onChange={filter.onChange}
+        count={count}
+      />
+      {filter.searching && filter.found.length === 0 ? (
+        <NothingFound term={filter.term} filtered={false} onClear={() => filter.onChange('')} />
+      ) : (
+        children
+      )}
+    </>
   )
 }
 
@@ -76,22 +138,13 @@ export function LongList<T>({
         </span>
       )}
       {!controlled && (rows.length > searchFrom || searching) && (
-        <div className="long-list__toolbar">
-          <SearchInput
-            type="search"
-            className="long-list__search"
-            placeholder={`Search ${formatNumber(rows.length)} ${plural}`}
-            aria-label={`Search ${plural}`}
-            autoComplete="off"
-            value={term}
-            disableDebounce
-            allowClear
-            onValueChange={setTerm}
-          />
-          <span className="long-list__count" role="status">
-            {searching ? `${formatNumber(found.length)} of ${formatNumber(rows.length)}` : ''}
-          </span>
-        </div>
+        <QuickFilterBar
+          total={rows.length}
+          noun={noun}
+          value={term}
+          onChange={setTerm}
+          count={searching ? `${formatNumber(found.length)} of ${formatNumber(rows.length)}` : ''}
+        />
       )}
       {children(visible, searching && found.length === 0 ? 'nothing_found' : 'ready')}
       {!searching && found.length > initialCount && (

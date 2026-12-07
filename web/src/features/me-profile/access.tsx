@@ -49,10 +49,12 @@ export function GroupsBody({ memberships }: { memberships: Membership[] }) {
     )
   return (
     <CollapsibleList
+      search={{ text: (item) => item.words, noun: { one: 'group', other: 'groups' } }}
       label="Your groups"
       initialCount={8}
       items={memberships.map((m) => ({
         id: m.id,
+        words: [m.display_name ?? '', m.name, sourceLabel(m)],
         summary: (
           <span className="tw:flex tw:min-w-0 tw:items-baseline tw:gap-x-2">
             <strong className="tw:min-w-0 tw:truncate" title={m.display_name || m.name}>

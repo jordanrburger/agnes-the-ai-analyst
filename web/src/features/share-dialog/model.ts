@@ -8,6 +8,7 @@ import {
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { endErrorMessage, hasEnded } from '../artifact-detail/accessEnds'
 import { currentBrand } from '../../brand'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 
 const END_ERRORS = [
   'invalid_access_end',
@@ -744,13 +745,8 @@ export function availableGroups(m: Model, query: string): ShareGroup[] {
     ...m.locked.map((l) => l.id),
     ...m.declined.map((d) => d.group_id),
   ])
-  const q = query.trim().toLowerCase()
   return m.groups
-    .filter(
-      (g) =>
-        !listed.has(g.id) &&
-        (!q || g.name.toLowerCase().includes(q) || (g.key ?? '').toLowerCase().includes(q)),
-    )
+    .filter((g) => !listed.has(g.id) && matchesAllTerms([g.name, g.key ?? ''], query))
     .sort((a, b) => Number(b.is_everyone) - Number(a.is_everyone))
 }
 
