@@ -1,0 +1,2 @@
+### Changed
+- **Clearer wording in the Mark as final window.** The box reads **Sourced for the Brain**, with one line on what it does and for whom: conversations check it before other artifacts, for the people who can open it (for example "everyone signed in"). The description field is now **Summary**, with an (i) that says where it shows and how conversations use it, and a hint in the empty field. The confirmations and the CLI message say **Sourced for the Brain** too.

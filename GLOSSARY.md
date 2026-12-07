@@ -551,7 +551,7 @@ _Avoid_: metadata (unqualified), front matter, Attribute
 An Artifact whose content can still be changed. Draft describes work in progress, not who may read it; a shared Draft remains shared.
 
 **Final Artifact**:
-An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space. Its owner can add it to the Brain as a Brain Artifact.
+An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space. Its owner can source it for the Brain as a Brain Artifact.
 
 **Artifact reader experience**:
 How an Artifact opens and which presentation choices, reader-menu shortcuts and companion chat it offers. These display choices do not grant or revoke access to the Artifact, its data or commenting.
@@ -1218,7 +1218,7 @@ The Space where one Brain reads company memory as Brain Pages: **Brain · Compan
 _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
 
 **Brain Artifact**:
-A Final Artifact its owner or an admin added to the Brain. It is listed on its Brain's page and found first by artifact search, with its description; the Brain picks its Memory Domain. Nothing about it is pushed into sessions.
+A Final Artifact its owner or an admin sourced for the Brain (the **Sourced for the Brain** box when it is marked Final). Sessions are told to check Brain Artifacts before other artifacts; each is listed on its Brain's page and found first by artifact search, with its summary, and the Brain picks its Memory Domain. No Brain Artifact's summary or content is pushed into sessions.
 _Avoid_: Brain reference, indexed artifact, Library
 
 **Brain Page**:

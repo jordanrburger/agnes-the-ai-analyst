@@ -46,12 +46,12 @@ class BrainResult:
 
 def message(result: BrainResult, artifact_id: str) -> str:
     if result.result == "owner_only":
-        return "Only the owner or an admin can add it to the Brain."
+        return "Only the owner or an admin can source it for the Brain."
     if result.result == "removed":
         return "Removed from the Brain."
     if result.state != "added":
         return f"Not in the Brain. Add it later: agnes artifact brain add {artifact_id}"
-    text = f"Added to the Brain · {result.domain_label or 'Company'}."
+    text = f"Sourced for the Brain · {result.domain_label or 'Company'}."
     if result.description:
         shown = result.description.rstrip()
         text += f" Search shows: “{shown}”" + ("" if shown.endswith((".", "!", "?")) else ".")
