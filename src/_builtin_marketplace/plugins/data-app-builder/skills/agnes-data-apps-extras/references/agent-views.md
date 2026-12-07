@@ -122,7 +122,7 @@ Add only when an agent must write through the app or drive its screen:
 ## Optional: say when a month's numbers can't be trusted yet
 
 Add only for an app that shows monthly figures people act on (a close, a
-statement). Agnes asks one read-only action of the app about the month before it
+statement). The server asks one read-only action of the app about the month before it
 shows the pages you list. Old data gets an **Old data** bar that says which tables
 were imported when; a company whose data for the month has not arrived, or a failed
 data check, covers the page with a **Not ready** stop that offers *See what failed*
