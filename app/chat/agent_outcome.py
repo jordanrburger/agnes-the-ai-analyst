@@ -10,7 +10,14 @@ EVALUATOR_UNAVAILABLE = "evaluator_unavailable"
 BUDGET_EXHAUSTED = "budget_exhausted"
 
 _HTTP_STATUS = {TURN_FAILED: 502, EVALUATOR_UNAVAILABLE: 503, SCHEMA_VALIDATION_FAILED: 422}
-_HTTP_STATUS_BY_TURN_FAILED_CODE = {BUDGET_EXHAUSTED: 429, "agent_deleting": 409, "agent_deleted": 409}
+_HTTP_STATUS_BY_TURN_FAILED_CODE = {
+    BUDGET_EXHAUSTED: 429,
+    "daily_budget_exhausted": 429,
+    "max_session_tokens_exhausted": 429,
+    "rate_limit_exceeded": 429,
+    "agent_deleting": 409,
+    "agent_deleted": 409,
+}
 
 
 @dataclass(frozen=True)

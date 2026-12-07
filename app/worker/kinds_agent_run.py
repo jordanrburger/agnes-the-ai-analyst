@@ -21,6 +21,9 @@ JOB_SESSION_TAMPERED = "job_session_tampered"
 _UNSENT_PROMPT_MESSAGES = {
     "message_too_long": "message exceeds the current character limit",
     "message_empty": "the prompt is empty",
+    "daily_budget_exhausted": "the daily spend cap was reached; the prompt was not sent",
+    "max_session_tokens_exhausted": "the conversation's token budget was reached; the prompt was not sent",
+    "rate_limit_exceeded": "the hourly message rate limit was reached; the prompt was not sent",
 }
 
 
