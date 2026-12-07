@@ -161,6 +161,14 @@ EXPECTED = {
 }
 
 
+@pytest.mark.parametrize("mode", ["collection", "document"])
 @pytest.mark.parametrize("user", [ALICE, BOB, CAROL], ids=lambda user: user["id"])
-def test_a_managed_reader_sees_only_the_graph_of_documents_they_can_open(world, user):
-    assert _view(world, user) == EXPECTED[user["id"]]
+def test_a_managed_reader_sees_only_the_graph_of_documents_they_can_open(world, user, mode, monkeypatch):
+    from src.sharepoint_access import read_model
+
+    monkeypatch.setattr(read_model, "current", lambda: mode)
+    if mode == "collection":
+        assert _view(world, user) == EXPECTED[user["id"]]
+    else:
+        found = world["graph"].search(read_scope_for_user(user), type="client")["subjects"]
+        assert _labels(found) == EXPECTED[user["id"]]["search"]
