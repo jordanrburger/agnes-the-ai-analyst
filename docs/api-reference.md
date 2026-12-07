@@ -16448,6 +16448,7 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 ### `/api/v2` — v2 catalog and query APIs
 
 - /api/v2/catalog
+- /api/v2/marketplace/native-skill
 - /api/v2/marketplace/skill
 - /api/v2/marketplace/skills
 - /api/v2/metadata-cache/refresh
@@ -16456,6 +16457,23 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 - /api/v2/scan
 - /api/v2/scan/estimate
 - /api/v2/schema/{table_id}
+
+### Native Skills over MCP
+
+The streamable OAuth server advertises `io.modelcontextprotocol/skills` in
+`server/discover` for MCP 2026-07-28 or later. Find approved versions using
+`skills/list`, get a manifest by URI through `skills/get`, and read its files
+with `resources/read`. The catalog is scoped to the authenticated caller.
+The manifest covers every file with its SHA-256 and exact byte length.
+Clients need to support the extension to discover skills natively.
+The existing MCP tools continue to serve their own callers.
+
+The signed-in Plugins detail reads `GET /api/v2/marketplace/native-skill`
+with `marketplace`, `plugin`, and `name`. For a standalone Store skill,
+use `marketplace=store` and the entity ID as `plugin`. The server can resolve
+the packaged name from that entity. The route returns delivery status for the
+caller and includes the version's approval key for an administrator when the
+package is eligible for native distribution.
 
 ### `/api/version` and `/api/welcome` — Instance info
 

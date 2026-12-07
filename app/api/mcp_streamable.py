@@ -67,6 +67,7 @@ from app.api.mcp.foundation_tools import (
     attach_server_instructions,
     register_foundation_tools,
 )
+from app.api.mcp.native_skills import register_native_skills
 from app.auth.mcp_edge_identity import (
     MAX_ASSERTION_BYTES,
     EdgeAssertionError,
@@ -1035,6 +1036,7 @@ def _make_streamable_app() -> ASGIApp:
     )
 
     _register_dynamic_tools(mcp)
+    register_native_skills(mcp, client_allowed=lambda: _transport_label() == "mcp_streamable")
 
     # Stash the FastMCP instance on the returned app's state so create_app can
     # lift it onto the main app and run its session manager in the lifespan.

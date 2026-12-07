@@ -2272,6 +2272,9 @@ _Avoid_: Metric certification, metric link
 
 External Model Context Protocol servers whose tools Agnes offers to its people.
 
+**Skills over MCP**:
+The MCP extension that lets a connected assistant discover skills and read their instructions and supporting files from Agnes. External distribution requires an approved version and the caller's own access and stack membership. The assistant chooses when to load and use a skill.
+
 **MCP OAuth Redirect Allowlist**:
 The destinations an MCP client may send a person to after browser sign-in. An admin's list replaces the built-in destinations; HTTP(S) callbacks to the person's own computer (`localhost`, `127.0.0.1`, `::1`) are always allowed.
 _Avoid_: trusted clients, client-name allowlist

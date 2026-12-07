@@ -14319,6 +14319,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "mcp": {
+        "native_skill_approvals": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": "Versions approved for Skills over MCP. Copy an approval key from the skill's detail.",
+        },
         "oauth_redirect_uri_allowlist": {
             "kind": "array",
             "item_kind": "string",
@@ -17334,6 +17340,22 @@ def update_server_config(
     _validate_chat_gateway_block(_chat_llm_block(request.sections).get("gateway"), allow_removals=True)
 
     sections, unknown_removals = _split_config_patch(request.sections)
+    approvals = sections.get("mcp", {}).get("native_skill_approvals")
+    if approvals is not None:
+        from app.api.mcp.native_skill_catalog import valid_native_skill_approval
+
+        if not isinstance(approvals, list) or not all(
+            isinstance(key, str) and valid_native_skill_approval(key) for key in approvals
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "invalid_native_skill_approval",
+                    "field": "mcp.native_skill_approvals",
+                    "message": "Copy a valid approval key from the skill's detail, one version per line.",
+                },
+            )
+
     requested = copy.deepcopy(sections)
     sections = _apply_search_model_choice(sections, _load_current_instance_yaml().get("search"))
     expanded = copy.deepcopy(sections)

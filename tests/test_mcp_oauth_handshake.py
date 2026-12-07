@@ -397,6 +397,7 @@ def _run_full_flow(client, admin_token, redirect_uri):
     )
     assert r.status_code == 200, f"initialize at the advertised URL failed: {r.status_code} {r.text[:200]}"
     assert "serverInfo" in r.text
+    return access_token
 
 
 def test_consent_reads_session_from_access_token_cookie(seeded_app):
@@ -2368,3 +2369,90 @@ def test_deactivated_user_connector_is_refused_and_cannot_refresh(seeded_app_fre
     )
     assert not _loads(_stored(reg["client_id"], "agent-session:some-session"))
     assert not _loads(_stored(reg["client_id"], "deleted-user-id"))
+
+
+def test_native_skills_at_the_authenticated_connector_url(seeded_app_fresh):
+    import json
+
+    from app.api.mcp import native_skill_catalog, native_skills
+    from src.repositories import resource_grants_repo, user_curated_subscriptions_repo
+    from tests.test_mcp_skill_read import _grant, _marketplace, _skill_text
+    from tests.test_mcp_transport_auth_parity import _mint_pat
+
+    data_dir = seeded_app_fresh["env"]["data_dir"]
+    documents = _skill_text("company-documents", "Find the policy and cite the source passage.\n")
+    _marketplace(data_dir, "native", {"research": {"company-documents": documents}})
+    notes = data_dir / "marketplaces/native/plugins/research/skills/company-documents/references/guide.md"
+    notes.parent.mkdir()
+    notes.write_bytes(b"Read the source passage first.\r\n")
+    grant = _grant("analyst1", "native", "research")
+    release = native_skill_catalog.native_skill_release_for_admin(
+        "native", "research", "company-documents", admin={"id": "admin1"}
+    )
+    assert release is not None
+    overlay = data_dir / "state" / "instance.yaml"
+    overlay.parent.mkdir(exist_ok=True)
+    overlay.write_text(yaml.safe_dump({"mcp": {"native_skill_approvals": [release.approval_key]}}))
+    other_token, _ = _mint_pat("admin1", "admin@test.com")
+    version = "2026-07-28"
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientInfo": {"name": "skills-test", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+
+    def rpc(method, credentials=None, **params):
+        headers = {
+            "Authorization": f"Bearer {credentials or token}",
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": version,
+            "MCP-Method": method,
+        }
+        if method == "resources/read":
+            headers["MCP-Name"] = params["uri"]
+        response = client.post(
+            MCP_MOUNT,
+            json={"jsonrpc": "2.0", "id": 1, "method": method, "params": {"_meta": meta, **params}},
+            headers=headers,
+        )
+        assert response.status_code in {200, 400}, response.text
+        if response.headers["content-type"].startswith("application/json"):
+            return response.json()
+        return next(
+            json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line.startswith("data: ")
+        )
+
+    with seeded_app_fresh["client"] as client:
+        token = _run_full_flow(client, seeded_app_fresh["analyst_token"], "http://localhost:9999/callback")
+        caps = rpc("server/discover")["result"]["capabilities"]
+        assert caps["extensions"][native_skills.EXTENSION] == {}
+        assert "resources" in caps
+        assert rpc("skills/list")["result"]["skills"] == []
+
+        assert user_curated_subscriptions_repo().subscribe("analyst1", "native", "research")
+        listed = rpc("skills/list")["result"]
+        assert listed["cacheScope"] == "private"
+        assert len(listed["skills"]) == 1
+        skill = listed["skills"][0]
+        assert skill["uri"].endswith("/company-documents/SKILL.md")
+        assert skill["frontmatter"]["name"] == "company-documents"
+        assert rpc("skills/get", uri=skill["uri"])["result"]["skill"] == skill
+
+        expected = {
+            skill["uri"]: documents.encode(),
+            skill["uri"].removesuffix("SKILL.md") + "references/guide.md": notes.read_bytes(),
+        }
+        for file in skill["resources"]:
+            result = rpc("resources/read", uri=file["uri"])["result"]
+            assert result["cacheScope"] == "private"
+            body = result["contents"][0]["text"].encode()
+            assert body == expected.pop(file["uri"])
+            assert file["size"] == len(body)
+            assert file["digest"] == "sha256:" + hashlib.sha256(body).hexdigest()
+        assert not expected
+
+        other = rpc("resources/read", credentials=other_token, uri=skill["uri"])
+        assert other["error"]["code"] == -32602
+        resource_grants_repo().delete(grant)
+        assert rpc("skills/list")["result"]["skills"] == []
+        assert rpc("resources/read", uri=skill["uri"])["error"] == other["error"]

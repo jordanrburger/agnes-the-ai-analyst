@@ -5575,7 +5575,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
-        "help": "Adds a page that sets up Claude, Claude Code and other tools in three steps, and sends the Help "
+        "help": "Adds a page that sets up Claude, Claude Code and other tools, and sends the Help "
         "menu, the Getting started checklist and a new person's first sign-in there. The welcome tour no longer "
         "starts by itself.",
         "control": "toggle",
@@ -6739,13 +6739,28 @@ FIELDS: dict[str, _Field] = {
         "display_scale": 1024,
         "help": "The longest query text the server accepts. Longer queries are refused before they run.",
     },
-    "features.mcp_skill_read": {
-        "label": "Read skills over MCP",
+    "features.mcp_native_skills": {
+        "label": "Skills over MCP",
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
-        "help": "An assistant connected over MCP can read one skill's full instructions, in parts, "
-        "and is told to load a matching skill before it acts.",
+        "control": "toggle",
+        "help": "Let compatible clients discover approved skill versions. Turn off to stop serving the catalog and files.",
+    },
+    "mcp.native_skill_approvals": {
+        "label": "Approved skill versions",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Paste an approval key from the skill's detail. Each key approves one version for external clients.",
+    },
+    "features.mcp_skill_read": {
+        "label": "Legacy skill read tool",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Lets older MCP clients request instructions through the skill_read tool. "
+        "Skills over MCP uses a separate catalog for compatible clients.",
         "control": "toggle",
     },
     "features.mcp_passthrough_images": {

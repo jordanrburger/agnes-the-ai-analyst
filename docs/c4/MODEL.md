@@ -360,6 +360,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiSemanticApi` Semantic layer API — Stores or removes a git source's access token in the vault [in-process]
   - ← `apiSemanticEngine` Semantic layer engine — A source's vault-stored access token, read on each clone while its switch is on [in-process]
   - ← `apiAgentsApi` Agent profiles API — Agent credentials and encrypted trigger secrets [in-process]
+  - ← `apiMcp` MCP server — Checks external skill version approval on every catalog and file request [in-process]
   - ← `apiMcpSources` MCP sources — Per-user source secrets and OAuth tokens [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — push.apns team id and topic for the app association file [in-process]
   - ← `apiArtifactsBlobStore` Artifacts blob store — Backend settings and vault-held credentials [in-process]
@@ -1294,7 +1295,7 @@ An agent's effective authority per resource type from its agent_scope rows, each
 
 *Component · Python, MCP*
 
-Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2.1 at /api/mcp/http, sharing one foundation-tool registry, plus the per-table constrained SELECT. Foundation tools call back into REST over loopback with the caller's own Authorization header, so every RBAC decision is the REST one; the tool set is defined once and parity-tested. A generated CLI bootstrap comes from that registry, while scoped live discovery supplies further concrete tools.
+Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2.1 at /api/mcp/http, sharing one foundation-tool registry, plus the per-table constrained SELECT. Foundation tools call back into REST over loopback with the caller's own Authorization header, so every RBAC decision is the REST one; the tool set is defined once and parity-tested. Compatible Streamable HTTP clients discover and read approved skill versions from the caller’s stack. A generated CLI bootstrap comes from that registry, while scoped live discovery supplies further concrete tools.
 
 - Uses:
   - → `edgeIdentityProxy` Identity-aware edge proxy — Fetches the public signing keys [HTTPS (JWKS)]
@@ -1302,6 +1303,8 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiAppFactory` App factory and process roles — Foundation tools call the REST API over loopback with the caller's bearer [HTTP]
   - → `apiAuthProviders` Sign-in providers — OAuth 2.1 access tokens [in-process]
   - → `apiPatResolver` Caller resolution — PAT authentication [in-process]
+  - → `apiMarketplaceServer` Aggregated marketplace server — Resolves the caller's stack and reads approved skill packages [in-process]
+  - → `apiConfig` Runtime configuration, switches and secrets — Checks external skill version approval on every catalog and file request [in-process]
   - → `analytics` Analytics plane — Constrained SELECT for /api/mcp/query-table [DuckDB]
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
@@ -1732,6 +1735,7 @@ Serves each caller's RBAC-filtered union of registered marketplaces as /marketpl
   - → `stateDisk` Instance data disk — Marketplace clones and the bare-repo cache [File]
   - → `appState` App state — resource_grants for plugins and Store entities; audit rows [SQL]
 - Used by:
+  - ← `apiMcp` MCP server — Resolves the caller's stack and reads approved skill packages [in-process]
   - ← `apiStackApi` Stack and library API — Granted plugins for /api/my-stack; invalidates the served marketplace cache [in-process]
   - ← `apiMarketplaceApi` Marketplace and Store API — Packages the served per-user marketplace [in-process]
   - ← `apiWorkspaceTemplates` Workspace templates and prompts — Lists the caller's skills into CLAUDE.md [in-process]

@@ -90,7 +90,9 @@ class UserStoreInstallsRepository:
                 created += 1
         return created
 
-    def list_for_user(self, user_id: str, granted_ids: Sequence[str] = ()) -> List[Dict[str, Any]]:
+    def list_for_user(
+        self, user_id: str, granted_ids: Sequence[str] = (), *, required_ids: Sequence[str] = ()
+    ) -> List[Dict[str, Any]]:
         """Joins store_entities so a single round-trip returns everything the
         UI / marketplace builder needs.
 
@@ -127,8 +129,27 @@ class UserStoreInstallsRepository:
             if granted
             else ""
         )
+        required = sorted(set(required_ids))
+        required_sql = ""
+        params = [user_id]
+        if required:
+            values = ",".join("(?)" for _ in required)
+            required_sql = f"""
+                UNION ALL
+                SELECT required.entity_id, NULL
+                FROM (VALUES {values}) AS required(entity_id)
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM user_store_installs installed
+                    WHERE installed.user_id = ? AND installed.entity_id = required.entity_id
+                )
+            """
+            params.extend([*required, user_id])
         rows = self.conn.execute(
-            f"""SELECT
+            f"""WITH installs AS (
+                   SELECT entity_id, installed_at FROM user_store_installs WHERE user_id = ?
+                   {required_sql}
+               )
+               SELECT
                    se.id, se.owner_user_id, se.owner_username, se.type,
                    se.name, se.description, se.category, se.version,
                    se.photo_path, se.video_url, se.file_size,
@@ -136,10 +157,9 @@ class UserStoreInstallsRepository:
                    se.visibility_status,
                    se.title, se.tagline, se.synthetic_name,
                    usi.installed_at
-               FROM user_store_installs usi
+               FROM installs usi
                JOIN store_entities se ON se.id = usi.entity_id
-               WHERE usi.user_id = ?
-                 AND (
+               WHERE (
                    se.visibility_status IN ('approved', 'archived')
                    OR (
                      se.visibility_status = 'hidden'
@@ -148,8 +168,8 @@ class UserStoreInstallsRepository:
                    )
                    {granted_sql}
                  )
-               ORDER BY usi.installed_at DESC, se.id""",
-            [user_id, user_id] + granted,
+               ORDER BY usi.installed_at DESC NULLS LAST, se.id""",
+            [*params, user_id, *granted],
         ).fetchall()
         if not rows:
             return []

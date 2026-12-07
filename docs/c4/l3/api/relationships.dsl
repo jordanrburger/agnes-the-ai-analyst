@@ -287,6 +287,8 @@ apiMcp -> apiMonitoring "Monitoring tools and bounded initial priority digest wi
 apiMcp -> apiAppFactory "Foundation tools call the REST API over loopback with the caller's bearer" "HTTP"
 apiMcp -> apiAuthProviders "OAuth 2.1 access tokens" "in-process"
 apiMcp -> apiPatResolver "PAT authentication" "in-process"
+apiMcp -> apiMarketplaceServer "Resolves the caller's stack and reads approved skill packages" "in-process"
+apiMcp -> apiConfig "Checks external skill version approval on every catalog and file request" "in-process"
 apiMcp -> analytics "Constrained SELECT for /api/mcp/query-table" "DuckDB"
 apiMcp -> apiPolicies "Substitutes the table's access policy in the per-table SELECT" "in-process"
 apiMcp -> apiProductEvents "Records product events" "in-process"
