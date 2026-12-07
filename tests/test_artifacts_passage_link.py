@@ -177,5 +177,19 @@ def test_a_long_passage_link_carries_its_first_and_last_words_and_lands_on_the_w
     spec = run_passage("P.split(hash).spec", hash=built)
     assert run_passage("P.locate(text, spec)", text=brace, spec=spec)["end"] == len(brace)
 
+    words = " ".join(f"identifier_number_{i:04d}" for i in range(16))
+    shared = "Head. " + words + " first ending here now. " + words + " second ending there now."
+    second = shared.rindex("identifier_number_0000")
+    built = run_passage("P.withPassage('', P.linkSelector(text, start, text.length))", text=shared, start=second)
+    spec = run_passage("P.split(hash).spec", hash=built)
+    assert run_passage("P.locate(text, spec)", text=shared, spec=spec) == {
+        "start": second,
+        "end": len(shared),
+        "tied": False,
+    }
+
+    lone = "Start. " + "plain words go here and there " * 15 + "bad \ud800 tail end."
+    assert run_passage("P.linkSelector(text, 7, text.length, '') !== null", text=lone)
+
     for broken in ("#agnes-passage=a~b~c~d~e", "#agnes-passage=%20~b"):
         assert run_passage("P.split(hash).spec", hash=broken) is None, broken

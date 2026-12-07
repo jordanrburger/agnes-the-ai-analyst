@@ -97,8 +97,9 @@
     var bestScore = -1;
     var ties = 0;
     var at = hay.indexOf(from);
+    var tail = -1;
     while (at >= 0) {
-      var tail = hay.indexOf(to, at + from.length);
+      if (tail < at + from.length) { tail = hay.indexOf(to, at + from.length); }
       if (tail < 0) { break; }
       var stop = tail + to.length;
       var score = overlap(hay.slice(Math.max(0, at - CTX), at), prefix, true) +
@@ -204,7 +205,8 @@
           if (!prefix && !suffix) { break; }
           spec = { from: spec.from, to: spec.to, prefix: prefix, suffix: suffix };
         }
-        var hit = spanIn(flat, spec);
+        var back = parsed(encoded(spec).slice(KEY.length));
+        var hit = back ? spanIn(flat, back) : null;
         if (hit && !hit.tied && hit.start === start && hit.end === end) { return spec; }
       }
     }
@@ -216,8 +218,14 @@
     if (!whole) { return null; }
     var head = headOf(hash);
     var plain = plainSelector(text, whole, head);
-    var ranged = rangeAt(text, whole.start, whole.end);
-    if (ranged && fits(head, ranged) &&
+    var ranged = null;
+    try {
+      ranged = rangeAt(text, whole.start, whole.end);
+      if (ranged && !fits(head, ranged)) { ranged = null; }
+    } catch (err) {
+      ranged = null;
+    }
+    if (ranged &&
         (!plain || whole.end - whole.start > LINK_EXACT || encoded(ranged).length < encoded(plain).length)) {
       return ranged;
     }
