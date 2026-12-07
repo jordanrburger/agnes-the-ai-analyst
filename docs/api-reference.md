@@ -1792,10 +1792,23 @@ holds it, and nothing is saved.
   write. Checks on a chat step are evaluated after the next brain step. The
   questions are then asked inside the run, so answers see the story's facts.
   The preview (`POST .../runs` without `confirm`) adds `story: {chats,
-  estimate_usd}` and the estimate includes it; a story that speaks as a
-  person the caller may not use answers 409 `story_persona_blocked`. The run
-  detail adds `story: {checks_ok, checks_total, not_checked,
-  first_failed_step, steps}`, where each step has its `outcome` and its checks
+  estimate_usd, mode}` and the estimate includes it; a story that speaks as a
+  person the caller may not use answers 409 `story_persona_blocked`.
+  `story_mode` in the body chooses how the story plays: `record` plays it with
+  the model and keeps every model answer of its Brain steps as the set's
+  recording, `live` plays it with the model without recording. Without it, a
+  run replays the recording when one matches the story and is less than 14
+  days old, the window personal-memory capture accepts (`mode: replay`,
+  priced at 0) and plays live otherwise, also when sensitivity rating uses
+  the HTTP provider or the decision model, which a recording does not cover.
+  A replay calls no model. A call the recording has no answer for, or one that
+  names a different real fact than the recording, marks that chat's Brain step
+  `RecordingMismatch` and fails its checks with `step_failed:
+  recording_mismatch`. Only a record run that is still running when its story
+  ends replaces the set's recording. `story_mode` on a set without a story answers 409
+  `no_story`. The run detail adds `story: {mode, recording_mismatches, checks_ok, checks_total, not_checked,
+  first_failed_step, steps}` (`recording_mismatches` counts the chats whose Brain step missed the recording,
+  and makes `first_failed_step` `recording_mismatch` when no check failed), where each step has its `outcome` and its checks
   with `ok`, `found` and, for a failed check, `step_failed` (the first loop
   step that did not produce what the check needed). A correction the run
   approves to a real fact changes the run's own copy of it, never the fact.

@@ -248,6 +248,22 @@ class BrainScoreStoryStep(Base):
     )
 
 
+class BrainScoreStoryRecording(Base):
+    __tablename__ = "brain_score_story_recordings"
+
+    set_id: Mapped[str] = mapped_column(
+        String, ForeignKey("brain_score_stories.set_id", ondelete="CASCADE"), primary_key=True
+    )
+    digest: Mapped[str] = mapped_column(String, nullable=False)
+    run_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("brain_score_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    code_version: Mapped[str] = mapped_column(String, nullable=False)
+    calls: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    clocks: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_NOW, nullable=False)
+
+
 class BrainScoreStoryResult(Base):
     __tablename__ = "brain_score_story_results"
 

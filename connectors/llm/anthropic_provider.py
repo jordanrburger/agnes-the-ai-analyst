@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from connectors.llm.deadline import call_with_deadline
+from connectors.llm.tape import taped
 
 from .exceptions import (
     LLMAuthError,
@@ -179,6 +180,7 @@ class AnthropicExtractor:
         self._client = anthropic.Anthropic(api_key=api_key)
         self._model = model
 
+    @taped
     def extract_json(
         self,
         prompt: str,
