@@ -4961,7 +4961,8 @@ async def _real_agent_loop(
     # when there is one. Composed rather than assigned twice — an earlier
     # shape had the restore branch OWN `system_prompt`, so any second thing
     # that needed the append slot would have silently replaced the first.
-    append_parts = [_NEXT_ACTIONS_CONTRACT, branded(_DENIAL_PROMPT), _person_links_prompt()]
+    append_parts = [_NEXT_ACTIONS_CONTRACT, branded(_DENIAL_PROMPT)]
+    append_parts.append(_person_links_prompt())
     if restore_ctx:
         append_parts.append(restore_ctx)
     # Field-guarded like `hooks`/`can_use_tool` above: a sandbox image older
