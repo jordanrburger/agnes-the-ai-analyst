@@ -32,6 +32,7 @@ neither the card, the pending-approval replay nor the Slack nudge carries it.
 
 from __future__ import annotations
 
+from app.instance_config import get_instance_brand_short, with_brand
 import json
 import logging
 import re
@@ -744,7 +745,7 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
     (
         "open_as",
         "Opens in",
-        lambda v: _pick({"viewer": "Agnes", "full_page": "Full page"}, v),
+        lambda v: _pick({"viewer": get_instance_brand_short(), "full_page": "Full page"}, v),
     ),
     ("expires_at", "Valid until", lambda v: "No date" if v == "none" else _str(v)),
     ("everyone_ends_at", "Access for Everyone ends", _access_end),
@@ -1410,7 +1411,7 @@ def _channel_fields(ctx: _Ctx) -> None:
     if deliver is not None:
         from src.artifacts.watches import SURFACE_NAMES
 
-        ctx.fact("Delivers to", _pick({**SURFACE_NAMES, "agnes": "Agnes notifications"}, deliver) or _raw(deliver))
+        ctx.fact("Delivers to", _pick({**SURFACE_NAMES, "agnes": with_brand("{brand} notifications")}, deliver) or _raw(deliver))
     minutes = _int(ctx.get("digest_minutes"))
     if minutes is not None:
         ctx.fact("Collects changes for", f"{minutes} minute" + ("s" if minutes != 1 else "") + " before sending")
@@ -2145,9 +2146,11 @@ def _artifact_render(ctx: _Ctx) -> None:
     if selector and not traced:
         ctx.refuse("a part of the page to check needs the number check")
     ctx.note(
-        "Agnes loads the page in a browser on the server and returns screenshots and load errors to this "
-        "conversation. An artifact opens with your read access; a web address opens without any Agnes sign-in, "
-        "only where agent sandboxes may connect."
+        with_brand(
+            "{brand} loads the page in a browser on the server and returns screenshots and load errors to this "
+            "conversation. An artifact opens with your read access; a web address opens without any {brand} sign-in, "
+            "only where agent sandboxes may connect."
+        )
     )
 
 

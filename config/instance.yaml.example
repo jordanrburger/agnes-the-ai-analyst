@@ -1627,13 +1627,13 @@ graph:
   single_valued_edges: ["owned_by", "for_client"]
   facet_types: []
   library_read_timeout_s: 20
-  exact_answers: false
+  exact_answers: true
   typed_values: false
-  document_status: false
+  document_status: true
   document_status_attributes: ["document_status", "doc_status", "status"]
   provisional_document_statuses: ["draft", "proposed", "superseded"]
   document_status_routes: ["source", "node", "status_line", "heading", "filename"]
-  source_anchors_document_mode: false
+  source_anchors_document_mode: true
   aggregate_max_concurrent: 4
 
 

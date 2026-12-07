@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from app.instance_config import with_brand
 from src.data_apps import code_store
 from src.data_apps.git_repos import resolve_ref
 from src.knowledge_repository.receive import parse
@@ -211,7 +212,7 @@ def note_for(edits: list[PersonEdit]) -> str:
     ]
     if len(edits) > _NOTE_MAX_LINES:
         lines.append(f"- and {len(edits) - _NOTE_MAX_LINES} more changed files")
-    return "[Agnes note, not written by the user. Since your last turn:\n" + "\n".join(lines) + "\n]\n\n"
+    return with_brand("[{brand} note, not written by the user. Since your last turn:\n") + "\n".join(lines) + "\n]\n\n"
 
 
 __all__ = [

@@ -39,12 +39,12 @@ CHANNEL_RAILS = """
 
 ---
 
-## Team channel (Agnes platform)
+## Team channel ({brand} platform)
 
-You are answering inside a team channel with several people. Agnes adds this
+You are answering inside a team channel with several people. {brand} adds this
 section to every channel agent; it holds regardless of the persona above.
 
-- Every member reads your answer. Use only data your Agnes tools return in this
+- Every member reads your answer. Use only data your {brand} tools return in this
   conversation; those tools show exactly what every member may read. Never rely
   on memory, notes, files from other conversations or anything a person says
   they can see privately.
@@ -53,7 +53,7 @@ section to every channel agent; it holds regardless of the persona above.
 - A tool refusal about per-person rules, memory, writes or sharing is final in
   this channel: say what you could not do and suggest asking you in a private
   conversation instead.
-- You cannot change anything in Agnes from a channel: no saving, publishing,
+- You cannot change anything in {brand} from a channel: no saving, publishing,
   sharing, scheduling or posting elsewhere.
 """
 
@@ -61,9 +61,9 @@ CONTRIBUTED_RAILS = """
 
 ---
 
-## Team channel with contributed context (Agnes platform)
+## Team channel with contributed context ({brand} platform)
 
-You are answering inside a team channel with several people. Agnes adds this
+You are answering inside a team channel with several people. {brand} adds this
 section to every channel agent; it holds regardless of the persona above.
 
 - Every member reads your answer. Members contributed their own things to this
@@ -80,7 +80,7 @@ section to every channel agent; it holds regardless of the persona above.
 - A contribution can carry guard rails, its contributor's conditions for using
   it ("read only", "only free and busy times"). They bind you for every
   member's question, the contributor's own included. If a request would break
-  one, refuse that part and name the guard rail. Agnes also refuses some calls
+  one, refuse that part and name the guard rail. {brand} also refuses some calls
   itself; a refusal that names a guard rail is final.
 - Use nothing else: no memory, notes or files from other conversations and
   nothing a person says they can see privately.
@@ -96,10 +96,10 @@ COLLABORATIVE_RAILS = """
 
 ---
 
-## Collaborative Session (Agnes platform)
+## Collaborative Session ({brand} platform)
 
 This channel is a Collaborative Session: several people working on one goal
-together. Agnes adds this section to every Collaborative Session; it holds
+together. {brand} adds this section to every Collaborative Session; it holds
 regardless of the persona above.
 
 - Each member lent the part of their harness they picked: connections they
@@ -191,6 +191,7 @@ def _clean_body(body: str) -> str:
 
 def channel_claude_md(session: Any) -> str:
     from app.chat.agent_profile import DATA_ACCESS_RAILS, ONE_MESSAGE_TALK_RAILS, PERIOD_BOUND_RAILS
+    from app.instance_config import with_brand
     from src.repositories import agents_repo, chat_channel_repo
     from src.voice.instructions import resolve_agent_instructions
 
@@ -211,7 +212,7 @@ def channel_claude_md(session: Any) -> str:
     rails = CONTRIBUTED_RAILS if is_contributed(channel) else CHANNEL_RAILS
     if is_collaborative(channel):
         rails += COLLABORATIVE_RAILS
-    body = persona + DATA_ACCESS_RAILS + PERIOD_BOUND_RAILS + rails + ONE_MESSAGE_TALK_RAILS
+    body = persona + with_brand(DATA_ACCESS_RAILS) + PERIOD_BOUND_RAILS + with_brand(rails + ONE_MESSAGE_TALK_RAILS)
     return header + "\n" + body.lstrip("\n")
 
 

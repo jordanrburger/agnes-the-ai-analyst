@@ -130,3 +130,43 @@ def test_inside_a_run_real_rows_are_read_only_and_every_insert_is_tagged(repos):
     assert stamped == RUN
     with get_engine().begin() as conn:
         conn.execute(sa.text("UPDATE memory_items SET status = 'retired' WHERE id = 'mem_real'"))
+
+
+def test_a_run_that_corrects_a_real_fact_changes_only_its_own_copy(repos):
+    from src.corporate_memory.review import decide
+    from src.repositories import improvement_proposals_repo
+
+    items, _ = repos
+    proposals = improvement_proposals_repo()
+    real, corrections = "Hardware warranty is 24 months.", ("Hardware warranty is 12 months.", "It is 18 months.")
+    _create(items, "mem_real", real)
+    _create(items, "mem_same", real)
+
+    def propose(action, statement, **payload):
+        return proposals.create(
+            action=action,
+            subject="warranty",
+            target_id="mem_real",
+            payload={"title": "warranty", "statement": statement, "scope": "all", **payload},
+        )["id"]
+
+    with bind_test_run(RUN):
+        decide(propose("update", "Hardware warranty is 6 months."), decision="reject", actor_id="admin1")
+        assert items.shadowed_ids(reader=ORG) == frozenset()
+        for statement in corrections:
+            proposal = propose("update", statement)
+            item = decide(proposal, decision="approve", actor_id="admin1")["item"]
+        shadow = item["id"]
+        assert shadow != "mem_real"
+        assert proposals.get(proposal, reader=ORG)["target_id"] == shadow
+        settled = propose("resolve_conflict", corrections[-1], conflict_item_ids=["mem_real", "mem_same"])
+        assert decide(settled, decision="approve", actor_id="admin1")["item"]["id"] == shadow
+        assert items.shadowed_ids(reader=ORG) == {"mem_real", "mem_same"}
+        assert [(row["id"], row["statement"]) for row in items.list_active_for_delivery(reader=ORG)] == [
+            (shadow, corrections[-1])
+        ]
+        assert items.existing_ids(["mem_real", "mem_same", shadow], reader=ORG) == {shadow}
+    assert items.get("mem_real", reader=ORG)["statement"] == real
+    assert sorted(row["id"] for row in items.list_active_for_delivery(reader=ORG)) == ["mem_real", "mem_same"]
+    with bind_test_run("bsr_00000000000000bb"):
+        assert items.existing_ids(["mem_real", shadow], reader=ORG) == {"mem_real"}

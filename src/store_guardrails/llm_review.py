@@ -9,6 +9,7 @@ the result. The model tier is configurable per-instance via
 
 from __future__ import annotations
 
+from app.instance_config import with_brand
 import hashlib
 import json
 import logging
@@ -166,7 +167,7 @@ def review_fingerprint(
         plugin_dir, type_=type_, name=name, version=version, description=description, model=model
     )
     asked = json.dumps(
-        [GATES_SYSTEM_PROMPT, GATES_JSON_SCHEMA, first_model, second_model, user_payload, coverage],
+        [with_brand(GATES_SYSTEM_PROMPT), GATES_JSON_SCHEMA, first_model, second_model, user_payload, coverage],
         sort_keys=True,
         default=str,
     )
@@ -288,7 +289,7 @@ def _review_once(
         with llm_context(workload="store_guardrails", purpose=purpose):
             result = extractor.extract_json(
                 prompt=user_payload,
-                system=GATES_SYSTEM_PROMPT,
+                system=with_brand(GATES_SYSTEM_PROMPT),
                 max_tokens=MAX_RESPONSE_TOKENS,
                 json_schema=GATES_JSON_SCHEMA,
                 schema_name="store_guardrails_review",

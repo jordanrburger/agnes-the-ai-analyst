@@ -13823,6 +13823,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-app-ownership-offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_my_data_app_ownership_offers_api_data_app_ownership_offers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-app-ownership-offers/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["search_offer_recipients_api_data_app_ownership_offers_people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-app-ownership-offers/{offer_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["accept_data_app_ownership_offer_api_data_app_ownership_offers__offer_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-app-ownership-offers/{offer_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancel_data_app_ownership_offer_api_data_app_ownership_offers__offer_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-app-ownership-offers/{offer_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decline_data_app_ownership_offer_api_data_app_ownership_offers__offer_id__decline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps": {
         parameters: {
             query?: never;
@@ -14490,6 +14570,22 @@ export interface paths {
         put: operations["send_data_app_notification_api_data_apps__slug__notifications__key__put"];
         post?: never;
         delete: operations["close_data_app_notification_api_data_apps__slug__notifications__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/ownership-offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_data_app_ownership_offers_api_data_apps__slug__ownership_offers_get"];
+        put?: never;
+        post: operations["offer_data_app_ownership_api_data_apps__slug__ownership_offers_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -31902,7 +31998,9 @@ export interface components {
             app: string;
             app_name: string;
             description: string;
+            history: boolean;
             label: string;
+            last_value?: components["schemas"]["ArtifactQueryResult"] | null;
             metric: string;
             pinned: boolean;
             unit?: string | null;
@@ -39037,6 +39135,29 @@ export interface components {
             usage_tracking: boolean;
             visibility?: ("private" | "shared" | "workspace") | null;
             visible_as_admin: boolean;
+        };
+        DataAppOwnershipOffer: {
+            app_name?: string | null;
+            app_slug?: string | null;
+            close_reason?: string | null;
+            created_at: string;
+            decided_at?: string | null;
+            from_user: components["schemas"]["OfferPerson"];
+            id: string;
+            keep_as_collaborator: boolean;
+            message: string;
+            new_owner_can_deploy?: boolean | null;
+            owner_data_access: boolean;
+            owner_data_access_warning?: string | null;
+            redeploy_required?: boolean | null;
+            redeployed?: boolean | null;
+            status: "pending" | "accepted" | "declined" | "cancelled" | "closed";
+            to_user: components["schemas"]["OfferPerson"];
+        };
+        DataAppOwnershipOfferList: {
+            data: components["schemas"]["DataAppOwnershipOffer"][];
+            has_more: boolean;
+            next_cursor?: string | null;
         };
         DataAppPatchOut: {
             cpu_limit?: string | null;
@@ -47688,6 +47809,29 @@ export interface components {
             query_name?: string | null;
             result_id?: string | null;
             version_number?: number | null;
+        };
+        OfferAccept: {
+            confirm_owner_data_access: boolean;
+        };
+        OfferCreate: {
+            confirm_owner_data_access: boolean;
+            keep_as_collaborator: boolean;
+            message: string;
+            to_email?: string | null;
+            to_user_id?: string | null;
+        };
+        OfferPeopleSearch: {
+            data: components["schemas"]["OfferPersonMatch"][];
+        };
+        OfferPerson: {
+            email?: string | null;
+            id: string;
+            name?: string | null;
+        };
+        OfferPersonMatch: {
+            email: string;
+            name?: string | null;
+            user_id: string;
         };
         OkResponse: {
             ok: boolean;
@@ -106991,6 +107135,228 @@ export interface operations {
             };
         };
     };
+    list_my_data_app_ownership_offers_api_data_app_ownership_offers_get: {
+        parameters: {
+            query?: {
+                direction?: "incoming" | "outgoing";
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppOwnershipOfferList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_offer_recipients_api_data_app_ownership_offers_people_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferPeopleSearch"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_data_app_ownership_offer_api_data_app_ownership_offers__offer_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["OfferAccept"] | null;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppOwnershipOffer"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_data_app_ownership_offer_api_data_app_ownership_offers__offer_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppOwnershipOffer"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_data_app_ownership_offer_api_data_app_ownership_offers__offer_id__decline_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppOwnershipOffer"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_data_apps_api_data_apps_get: {
         parameters: {
             query?: {
@@ -109316,6 +109682,96 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_data_app_ownership_offers_api_data_apps__slug__ownership_offers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppOwnershipOffer"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    offer_data_app_ownership_api_data_apps__slug__ownership_offers_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfferCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppOwnershipOffer"];
+                };
             };
             401: {
                 headers: {

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.instance_config import with_brand
 from src.brain_pages.naming import is_general_page
 from src.brain_pages.render import IN_SHORT_SECTION
 from src.corporate_memory.allocation import tokens_for
@@ -22,7 +23,7 @@ INDEX_LEAD = (
 )
 INDEX_SHORT_NOTE = "More pages are not listed here for lack of room: {n}. Open any page by its title with `brain_page`."
 PAGE_NOTE_LEAD = (
-    "[Agnes note, not written by the user. The Brain page that best matches this question, loaded once for this "
+    "[{brand} note, not written by the user. The Brain page that best matches this question, loaded once for this "
     "conversation. It is approved company knowledge; decisions and agreed metric definitions win where they differ. "
     "Cite its link when you use it.]"
 )
@@ -106,12 +107,23 @@ def _page_from(
     )
 
 
+def _replaced_in_run() -> frozenset[str]:
+    from src.brain_testing.context import current_test_run
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_items_repo
+
+    if current_test_run() is None:
+        return frozenset()
+    return memory_items_repo().shadowed_ids(reader=MemoryReader.organisation())
+
+
 def _dismissed_for(subject: Any) -> frozenset[str]:
     from src.corporate_memory.delivery import audience_for, autopilot_on
 
+    replaced = _replaced_in_run()
     if not autopilot_on():
-        return frozenset()
-    return audience_for(subject).dismissed
+        return replaced
+    return audience_for(subject).dismissed | replaced
 
 
 def readable_pages(subject: Any) -> list[Page]:
@@ -299,4 +311,4 @@ def best_page(pages: Sequence[Page], question: str) -> Page | None:
 
 
 def matched_page_note(page: Page) -> str:
-    return f"{PAGE_NOTE_LEAD}\n\n{render_page(page)}\n[End of the Brain page note.]\n\n"
+    return f"{with_brand(PAGE_NOTE_LEAD)}\n\n{render_page(page)}\n[End of the Brain page note.]\n\n"

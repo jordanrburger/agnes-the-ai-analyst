@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import type { ApiClient } from '../../api/client'
 import type { FlowLane } from '../../patterns/flowLayout'
-import { ActivityList, FactList, StateView, type ActivityItem } from '../../patterns'
+import { ActivityList, FactList, StateView, type ActivityItem, activityText } from '../../patterns'
 import type { RowAction } from '../../patterns/RowActions'
 import { SectionCard } from '../../patterns/SectionCard'
 import { momentWhen } from './RunStrip'
@@ -177,7 +177,13 @@ export function PassedBetweenSteps({
       {items.length === 0 ? (
         <StateView state="empty" message={finished ? PASSED_EMPTY_DONE : PASSED_EMPTY_OPEN} />
       ) : (
-        <ActivityList label={PASSED_TITLE} layout="table" columns={PASSED_COLUMNS} items={items} />
+        <ActivityList
+          search={{ text: activityText, noun: { one: 'handoff', other: 'handoffs' } }}
+          label={PASSED_TITLE}
+          layout="table"
+          columns={PASSED_COLUMNS}
+          items={items}
+        />
       )}
     </SectionCard>
   )

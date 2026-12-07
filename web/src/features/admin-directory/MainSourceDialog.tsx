@@ -147,6 +147,9 @@ export function MainSourceDialog({ source, current, onClose }: MainSourceDialogP
         <div key={line.key} className="tw:flex tw:flex-col tw:gap-2">
           <p className="tw:m-0 tw:text-sm">{line.sentence}</p>
           <CollapsibleList
+            search={{
+              debt: 'The preview returns a sample of at most 20 people per change and has no search over the rest.',
+            }}
             label={line.sentence}
             items={line.group.sample.map(personItem)}
             initialCount={5}

@@ -78,6 +78,9 @@ export const HarnessUsesPanel = ({
         <div className="tw:flex tw:flex-col tw:gap-4">
           {selected && <UseDetail use={selected} />}
           <ActivityList
+            search={{
+              debt: 'Loads the newest 100 uses of a chat; the endpoint has no search over older ones.',
+            }}
             label="Uses of what you lend"
             layout="feed"
             items={uses.data ?? []}

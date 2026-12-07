@@ -1,13 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { ActivityList, type ActivityItem } from './ActivityList'
+import { ActivityList, activityText, type ActivityItem } from './ActivityList'
 import type { StatusTone } from './statusWords'
 
 const meta = {
   title: 'Patterns/ActivityList',
   component: ActivityList,
   parameters: { layout: 'padded' },
-  args: { label: 'Runs', items: [] },
+  args: { label: 'Runs', items: [], search: { bounded: 'A story fixture.' } },
 } satisfies Meta<typeof ActivityList>
 
 export default meta
@@ -256,6 +256,7 @@ export const TableWithOpenRow: Story = {
         open: true,
         panel: (
           <ActivityList
+            search={{ bounded: 'A story fixture.' }}
             label="Latest runs of Close-day ledger check"
             layout="compact"
             items={[
@@ -310,6 +311,7 @@ export const TableCurrentRow: Story = {
         current: true,
         panel: (
           <ActivityList
+            search={{ bounded: 'A story fixture.' }}
             label="Latest runs of Close-day ledger check"
             layout="compact"
             items={[
@@ -332,6 +334,7 @@ export const TableCurrentRow: Story = {
     <div style={{ display: 'grid', gap: 24, maxWidth: 820 }}>
       <ActivityList {...args} />
       <ActivityList
+        search={{ bounded: 'A story fixture.' }}
         label="Schedules, current row closed"
         layout="table"
         columns={['Schedule', 'Last run', 'Next run']}
@@ -532,6 +535,7 @@ function Feed({
   return (
     <div style={{ maxWidth: 380, height: 520, overflowY: 'auto', padding: '0 8px' }}>
       <ActivityList
+        search={{ bounded: 'A story fixture.' }}
         layout="feed"
         label="Runs"
         items={runs}
@@ -615,4 +619,20 @@ export const Rules: Story = {
       ))}
     </ol>
   ),
+}
+
+export const WithQuickFilter: Story = {
+  args: {
+    label: 'Runs',
+    layout: 'table',
+    columns: ['Run', 'Result', 'When'],
+    items: Array.from({ length: 9 }, (_, i) => ({
+      id: `q${i}`,
+      tone: i % 3 === 0 ? 'failed' : 'ready',
+      title: `Nightly sync ${i + 1}`,
+      outcome: i % 3 === 0 ? 'Failed' : 'Nothing new',
+      when: `${i + 1} days ago`,
+    })),
+    search: { text: activityText, noun: { one: 'run', other: 'runs' } },
+  },
 }

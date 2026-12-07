@@ -80,6 +80,13 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
    used for the job they were made for, with their own variants, and are never
    restyled locally (no className or `tw:` overrides on their look). A needed
    look change is a design-system change or a pattern extension (step 4).
+   Which component fits a job is in `web/node_modules/@keboola/design/AGENTS.md`
+   (decision tree, composition recipes) and the props of the most-used
+   components are in `COMPONENT-API.md` beside it; both ship with the
+   installed version. Read those first; for a component `COMPONENT-API.md`
+   does not list, read its types in `dist/*.d.ts`, never the compiled `.js`.
+   Where they differ from this playbook or the pattern catalogue, the Agnes
+   rule applies.
 9. **Tinted surfaces have no border.** A background-tinted surface (callout,
    chip, tinted card) is drawn without a border.
 10. **Tokens, not literals.** Colours, hover, selected, focus, disabled and

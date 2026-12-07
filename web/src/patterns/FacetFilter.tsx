@@ -149,6 +149,8 @@ function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
 
 const BOX = '[role=checkbox], [role=radio]'
 const POP_FOCUS = `input, ${BOX}`
+const CAT_BTN = '.fbar-cat__btn'
+const ROW = `${CAT_BTN}, .fbar-cat__toggle [role=checkbox]`
 
 function focusQuietly(el: HTMLElement | null | undefined) {
   if (!el) return
@@ -427,7 +429,9 @@ export function FacetFilter<T>({
     const menuNode = menuEl.current
     const target = event.target as HTMLElement
     if (!menuNode) return
-    const cats = Array.from(menuNode.querySelectorAll<HTMLButtonElement>('.fbar-cat__btn'))
+    const cats = Array.from(menuNode.querySelectorAll<HTMLButtonElement>(ROW)).filter(
+      (el) => !single || el.closest('.fbar-cat')?.classList.contains('is-single'),
+    )
     const catIndex = cats.indexOf(target as HTMLButtonElement)
     const inPop = popEl.current?.contains(target) ?? false
     const move = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
@@ -435,7 +439,7 @@ export function FacetFilter<T>({
       if (move !== 0) {
         event.preventDefault()
         cats[(catIndex + move + cats.length) % cats.length]?.focus()
-      } else if (event.key === 'ArrowRight') {
+      } else if (event.key === 'ArrowRight' && target.matches(CAT_BTN)) {
         event.preventDefault()
         const key = target.closest<HTMLElement>('.fbar-cat')?.dataset.cat
         if (!key) return
@@ -463,8 +467,7 @@ export function FacetFilter<T>({
     }
     if (event.key === 'ArrowLeft') {
       event.preventDefault()
-      const catButton =
-        popEl.current.parentElement?.querySelector<HTMLButtonElement>('.fbar-cat__btn')
+      const catButton = popEl.current.parentElement?.querySelector<HTMLButtonElement>(CAT_BTN)
       setOpenCat(null)
       catButton?.focus()
     } else if (move !== 0) {
@@ -478,7 +481,7 @@ export function FacetFilter<T>({
     if (!open) openedByHover.current = false
     const active = document.activeElement
     if (open && !single && !menuEl.current?.contains(active))
-      menuEl.current?.querySelector<HTMLButtonElement>('.fbar-cat__btn')?.focus()
+      menuEl.current?.querySelector<HTMLButtonElement>(ROW)?.focus()
     if (!open && wasOpen.current && (active === document.body || active === null))
       returnFocus(button.current, pointer.openedByPointer())
     wasOpen.current = open
@@ -722,6 +725,11 @@ function ToggleRow({
           aria-labelledby={`${id}-label`}
           aria-describedby={description ? `${id}-description` : undefined}
           onCheckedChange={onCheckedChange}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter') return
+            event.preventDefault()
+            if (!event.repeat) onCheckedChange()
+          }}
         />
       </span>
       <span className="fbar-cat__text">

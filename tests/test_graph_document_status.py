@@ -47,3 +47,9 @@ def test_the_documents_own_text_marks_a_draft_from_its_opening_never_from_a_body
 
     monkeypatch.setattr(ds, "routes", lambda: ("source", "node", "status_line", "heading"))
     assert ds.status_from_text("Notes", "Budget v2 PROPOSED.docx") is None
+
+
+def test_a_heading_line_of_many_spaces_is_read_in_linear_time(monkeypatch):
+    monkeypatch.setattr(ds, "routes", lambda: ("source", "node", "status_line", "heading"))
+    assert ds.status_from_text("# a" + " " * 20000 + "b", "a.md") is None
+    assert ds.status_from_text("# Price list (draft) ##  ", "a.md") == ("draft", "heading")

@@ -1025,7 +1025,7 @@ export function RunDetail({
     !show.deputy_view &&
     detail.console?.definition != null
   const lastName = allStepNames(detail.console?.definition as Definition | null | undefined).at(-1)
-  const items: CollapsibleListItem[] = steps.map((step) => {
+  const items: (CollapsibleListItem & { words: string[] })[] = steps.map((step) => {
     const wasSentBack = sentBack.has(step.id)
     const mark = wasSentBack
       ? stepMark({ state: SENT_BACK })
@@ -1036,6 +1036,7 @@ export function RunDetail({
     const waited = waitedForYou.current.has(step.id)
     return {
       id: waited ? `${step.id}:waited` : step.id,
+      words: [stepName(step, titles)],
       summary: (
         <>
           {stepName(step, titles)} <StatusMark {...mark} quiet />
@@ -1312,7 +1313,13 @@ export function RunDetail({
           {items.length === 0 ? (
             <StateView state="empty" message="No step has started yet." />
           ) : (
-            <CollapsibleList label="Steps of this run" items={items} initialCount={50} wrap />
+            <CollapsibleList
+              search={{ text: (item) => item.words, noun: { one: 'step', other: 'steps' } }}
+              label="Steps of this run"
+              items={items}
+              initialCount={50}
+              wrap
+            />
           )}
         </SectionCard>
       </div>

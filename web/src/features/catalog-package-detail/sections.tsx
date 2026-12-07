@@ -323,11 +323,13 @@ export function WatchOut({ pkg }: { pkg: DataPackageDetail }) {
   return (
     <Note tone="warn" heading="Watch out for">
       <CollapsibleList
+        search={{ text: (item) => item.words, noun: { one: 'gotcha', other: 'gotchas' } }}
         label="Key gotchas in this package"
         initialCount={3}
         wrap
         items={items.map(({ table, body }, i) => ({
           id: String(i),
+          words: [tableLabel(table), body],
           summary: (
             <>
               <AppLink href={`/catalog/t/${encodeURIComponent(table.id)}`}>

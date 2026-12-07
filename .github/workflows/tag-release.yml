@@ -40,6 +40,13 @@ on:
     paths:
       - pyproject.toml
 
+env:
+  RUN_VISIBLE_TIMEOUT_SECONDS: "120"
+  RUN_VISIBLE_POLL_SECONDS: "5"
+  RUN_POLL_SECONDS: "30"
+  RUN_UNREADABLE_TIMEOUT_SECONDS: "600"
+  SMOKE_READ_TIMEOUT_SECONDS: "300"
+
 permissions:
   contents: write # create the tag ref + the Release
 
@@ -317,9 +324,28 @@ jobs:
             exit 1
           fi
           echo "dispatched release.yml on $TAG: $url" >> "$GITHUB_STEP_SUMMARY"
-          gh run watch "$run_id" --repo "$REPO" --interval 30 >/dev/null || true
-          smoke="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
-            --jq 'first(.jobs[] | select(.name == "smoke-test")) | .conclusion // "pending"')" || smoke="unreadable"
+          deadline=$((SECONDS + RUN_VISIBLE_TIMEOUT_SECONDS))
+          until state="$(gh api "repos/$REPO/actions/runs/$run_id" --jq '.status' 2>"$RUNNER_TEMP/run-poll.err")"; do
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::run $run_id was not visible ${RUN_VISIBLE_TIMEOUT_SECONDS}s after dispatch ($(cat "$RUNNER_TEMP/run-poll.err")): $url; do not dispatch another build: wait for that run and, once its smoke-test passed, dispatch tag-release.yml again with the same tag and target as docs/RELEASING.md describes for a build-image timeout"; exit 1; }
+            sleep "$RUN_VISIBLE_POLL_SECONDS"
+          done
+          read -r status <<<"$state"
+          last_read=$SECONDS
+          while [ "$status" != completed ]; do
+            sleep "$RUN_POLL_SECONDS"
+            if state="$(gh api "repos/$REPO/actions/runs/$run_id" --jq '.status' 2>"$RUNNER_TEMP/run-poll.err")"; then
+              last_read=$SECONDS
+              read -r status <<<"$state"
+            else
+              [ $((SECONDS - last_read)) -lt "$RUN_UNREADABLE_TIMEOUT_SECONDS" ] || { echo "::error::could not read run $run_id for ${RUN_UNREADABLE_TIMEOUT_SECONDS}s ($(cat "$RUNNER_TEMP/run-poll.err")): $url; do not dispatch another build: wait for that run and, once its smoke-test passed, dispatch tag-release.yml again with the same tag and target as docs/RELEASING.md describes for a build-image timeout"; exit 1; }
+            fi
+          done
+          deadline=$((SECONDS + SMOKE_READ_TIMEOUT_SECONDS))
+          until smoke="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
+            --jq 'first(.jobs[] | select(.name == "smoke-test")) | .conclusion // "pending"')"; do
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::could not read the smoke-test result of release.yml run $run_id for ${SMOKE_READ_TIMEOUT_SECONDS}s: $url; check that completed run and repair it as docs/RELEASING.md describes for its outcome (if its smoke-test passed, dispatch tag-release.yml again with the same tag and target)"; exit 1; }
+            sleep "$RUN_POLL_SECONDS"
+          done
           if [ "$smoke" != "success" ]; then
             echo "::error::release.yml run $run_id on $TAG ended with smoke-test ${smoke:-missing}; $TAG does not take the Latest badge"
             exit 1

@@ -227,7 +227,7 @@ def _validate_new_key(
             return "tool is not reachable by this agent"
         source = sources.get(source_id) if sources is not None else mcp_sources_repo().get(source_id)
         if source is not None and slack_post_approval.is_slack_post(source, tool):
-            return slack_post_approval.REFUSAL
+            return slack_post_approval.refusal()
         return None
     if kind == "source":
         from src.wallet.access_classify import is_purchased_source

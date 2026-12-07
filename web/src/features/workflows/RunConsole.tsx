@@ -78,7 +78,14 @@ export function RunActivityView({ data, titles }: { data: RunConsoleData; titles
           Only the latest {data.activity.length} milestones are listed.
         </Note>
       )}
-      <ActivityList label="Activity (recorded milestones)" layout="compact" items={items} />
+      <ActivityList
+        search={{
+          debt: 'A long run lists only its latest milestones; the console endpoint has no search over the rest.',
+        }}
+        label="Activity (recorded milestones)"
+        layout="compact"
+        items={items}
+      />
     </div>
   )
 }

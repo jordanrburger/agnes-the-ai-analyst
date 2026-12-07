@@ -61,6 +61,7 @@ import logging
 import re
 from typing import Any
 
+from app.instance_config import with_brand
 from src.artifacts.queries import MAX_SQL_CHARS, lock_choices_of
 
 logger = logging.getLogger(__name__)
@@ -440,7 +441,7 @@ def _change(built: Any, head_row: dict | None) -> dict | None:
 
 UNLOCK_WARNING = (
     "Numbers of an earlier version disappear until the newest certified version has run, and stay hidden while the "
-    "query is not certified or metric governance is off. Agnes cannot lock back to an earlier version."
+    "query is not certified or metric governance is off. {brand} cannot lock back to an earlier version."
 )
 
 #: The fields of a query that are published with it — every one
@@ -488,7 +489,7 @@ def version_lock_facts(choices: dict[str, bool]) -> tuple[list[dict[str, str]], 
         facts.append({"label": "Keeps at its current certified version", "value": ", ".join(locked)})
     if unlocked:
         facts.append({"label": "Follows the newest certified version", "value": ", ".join(unlocked)})
-    return facts, [UNLOCK_WARNING] if unlocked else []
+    return facts, [with_brand(UNLOCK_WARNING)] if unlocked else []
 
 
 def _query_change(before: dict, after: dict) -> dict | None:

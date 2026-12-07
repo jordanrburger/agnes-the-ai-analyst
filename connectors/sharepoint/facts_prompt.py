@@ -268,12 +268,13 @@ def table_row_edges_enabled() -> bool:
 
 
 def system_prompt_in_force(prompt_text: str, ontology_text: str) -> str:
-    return build_system_prompt(
-        prompt_text,
-        ontology_text,
-        table_relationships=table_relationships_enabled(),
-        table_row_edges=table_row_edges_enabled(),
-    )
+    from app.instance_config import get_value
+
+    relationships = table_relationships_enabled()
+    row_edges = table_row_edges_enabled()
+    if row_edges and not relationships and get_value("extraction", "facts", "table_row_edges_enabled") is None:
+        row_edges = False
+    return build_system_prompt(prompt_text, ontology_text, table_relationships=relationships, table_row_edges=row_edges)
 
 
 def build_system_prompt(

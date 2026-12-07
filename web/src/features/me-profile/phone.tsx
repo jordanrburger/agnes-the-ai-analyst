@@ -269,9 +269,11 @@ export function PhoneBody({
             <StateView state="empty" message="No verified numbers yet." />
           ) : (
             <CollapsibleList
+              search={{ text: (item) => item.words, noun: { one: 'number', other: 'numbers' } }}
               label="Verified numbers"
               items={list.map((n) => ({
                 id: n.id,
+                words: [n.e164],
                 summary: (
                   <span className="tw:flex tw:items-center tw:justify-between tw:gap-3">
                     <span>
@@ -302,6 +304,9 @@ export function PhoneBody({
             <StateView state="empty" message="No phone calls yet." />
           ) : (
             <CollapsibleList
+              search={{
+                debt: 'The endpoint returns only the 20 most recent calls and has no search over older ones.',
+              }}
               label="Recent calls"
               items={list.map((c) => ({
                 id: c.id,

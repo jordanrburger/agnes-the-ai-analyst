@@ -843,7 +843,7 @@ class CorpusChunksPgRepository:
         natural-language question — the ordinary shape of a question an
         agent asks — return nothing at all on a corpus that plainly
         contained the answer. Observed live: four of six searches in one
-        session came back ``results: []``, among them "Riveron AI Execution
+        session came back ``results: []``, among them "Northwind AI Execution
         workstreams scope pods sprint"; no single chunk carried all seven
         words, so candidate selection was empty and the document the agent
         was asked to write from was never read. It also destroyed the
@@ -864,7 +864,7 @@ class CorpusChunksPgRepository:
         ``LIMIT`` over an OR'd match lets the corpus's most COMMON term fill
         the whole window (``ai`` matched ~everything in the session above)
         and crowd out the rare term that actually identifies the document
-        (``riveron``). A window each guarantees every term contributes
+        (``northwind``). A window each guarantees every term contributes
         candidates regardless of how common its neighbours are; which term
         is the discriminating one is then decided by ``rank_chunks``'s IDF
         over the returned set, which is where that judgment belongs.

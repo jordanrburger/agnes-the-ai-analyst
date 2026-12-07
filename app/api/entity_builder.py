@@ -28,6 +28,7 @@ outside the per-type field list survives. Model output is untrusted input.
 
 from __future__ import annotations
 
+from app.instance_config import with_brand
 import asyncio
 import logging
 from typing import Any, Dict, List, Optional
@@ -132,7 +133,7 @@ class EntityTurnRequest(BaseModel):
     attachments: List[BuilderAttachment] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
 
 
-SYSTEM = """You are the builder inside Agnes, a governed data platform, helping
+SYSTEM = """You are the builder inside {brand}, a governed data platform, helping
 someone author a Library item.
 
 You lead. The author came here because they know what they want and not what a
@@ -385,8 +386,8 @@ def _system(attachments: Optional[List[BuilderAttachment]] = None) -> str:
     is a rule the document is allowed to argue with.
     """
     if not attachments:
-        return SYSTEM
-    return SYSTEM + "\n" + ATTACHMENT_JOB
+        return with_brand(SYSTEM)
+    return with_brand(SYSTEM) + "\n" + ATTACHMENT_JOB
 
 
 def _sanitize_patch(raw: Any, *, entity_type: str, categories: List[str]) -> Dict[str, Any]:
@@ -521,7 +522,7 @@ def _llm_turn(
     prompt: str,
     schema: Dict[str, Any],
     *,
-    system: str = SYSTEM,
+    system: str | None = None,
     user_id: str | None = None,
     subject_id: str | None = None,
 ) -> Dict[str, Any]:
@@ -535,7 +536,7 @@ def _llm_turn(
             max_tokens=4000,
             json_schema=schema,
             schema_name="entity_builder_turn",
-            system=system,
+            system=_system(None) if system is None else system,
         )
 
 

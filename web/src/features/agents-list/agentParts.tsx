@@ -191,6 +191,7 @@ export function RecentRunsList({
   return (
     <>
       <ActivityList
+        search={{ bounded: 'At most three run groups; History opens every run in the run drawer.' }}
         label={label ?? (mineOnly ? 'Your runs' : 'Latest runs')}
         layout="compact"
         items={shown.map((g) => {

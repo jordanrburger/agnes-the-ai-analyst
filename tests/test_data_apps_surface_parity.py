@@ -18,6 +18,16 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "set_data_packages": ("PATCH /api/data-apps/{slug}", "app set-data-packages", "data_app_set_data_package_ids"),
     "set_settings": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
     "set_size": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
+    "transfer_offer": (
+        "POST /api/data-apps/{slug}/ownership-offers",
+        "app transfer offer",
+        "data_app_transfer_offer",
+    ),
+    "transfer_offer_read": (
+        "GET /api/data-apps/{slug}/ownership-offers",
+        "app transfer list",
+        "data_app_transfers",
+    ),
     "label": ("PUT /api/data-apps/{slug}/labels", "app label", "data_app_label"),
     "labels_list": (
         "GET /api/data-apps/labels",
@@ -210,6 +220,8 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "set_data_packages": ("", "exempt: a hosted app declares packages in its repo and the page shows them read-only"),
     "set_settings": ("web/src/routes/apps/detail.$slug.tsx", "dda-settings-form"),
     "set_size": ("web/src/routes/apps/detail.$slug.tsx", "dda-size-select"),
+    "transfer_offer": ("web/src/features/ownership-transfer/AppTransferControl.tsx", "Hand over section"),
+    "transfer_offer_read": ("web/src/features/ownership-transfer/AppOfferBanner.tsx", "Apps offer banner"),
     "label": ("web/src/features/data-app-detail/LabelsSection.tsx", "My labels section"),
     "labels_list": (
         "",
@@ -303,7 +315,9 @@ EXEMPT_ROUTES: dict[str, str] = {
     "REST list and detail, agnes app show and data_app_get already return",
 }
 
-HTTP_ONLY_TOOLS: frozenset[str] = frozenset({"data_app_link", "agnes_data_app_preview"})
+HTTP_ONLY_TOOLS: frozenset[str] = frozenset(
+    {"data_app_link", "agnes_data_app_preview", "data_app_transfer_offer", "data_app_transfers"}
+)
 
 
 def _is_exempt(value: str) -> bool:

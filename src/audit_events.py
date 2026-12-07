@@ -4125,6 +4125,42 @@ CATALOG: dict[str, AuditEvent] = {
         "and the app needs a redeploy. Params carry the previous and new owner ids and whether the "
         "owner-identity data access was confirmed.",
     ),
+    "data_app.ownership.offer": AuditEvent(
+        "data_app.ownership.offer",
+        "mutation",
+        "A data app's owner offered it to another person, who becomes the owner only by accepting (the message "
+        "is never recorded).",
+    ),
+    "data_app.ownership.offer_accept": AuditEvent(
+        "data_app.ownership.offer_accept",
+        "mutation",
+        "The person a data app was offered to accepted it: the previous owner's credentials were revoked, the "
+        "app and its drafts moved to the new owner and a redeploy was attempted when the new owner may deploy. "
+        "An answer repeated by the same person is logged again with status 200 by the audit fallback.",
+    ),
+    "data_app.ownership.offer_decline": AuditEvent(
+        "data_app.ownership.offer_decline",
+        "mutation",
+        "The person a data app was offered to declined the ownership offer.",
+    ),
+    "data_app.ownership.offer_cancel": AuditEvent(
+        "data_app.ownership.offer_cancel",
+        "mutation",
+        "The owner withdrew a pending data app ownership offer.",
+    ),
+    "data_app.ownership.offer_close": AuditEvent(
+        "data_app.ownership.offer_close",
+        "system",
+        "A pending data app ownership offer was closed by something other than its two people: the app was "
+        "binned or deleted, a person was deactivated, or ownership changed another way (params carry "
+        "close_reason).",
+    ),
+    "data_app.ownership.offer_view": AuditEvent(
+        "data_app.ownership.offer_view",
+        "read",
+        "The owner or the offered person read a data app ownership offer, which carries the app's name, both "
+        "people's names and emails and the owner's message.",
+    ),
     "data_app.trash": AuditEvent("data_app.trash", "mutation", "An owner or Admin moved an app to trash."),
     "data_app.restore": AuditEvent("data_app.restore", "mutation", "An owner or Admin restored an app from trash."),
     "data_app.trash_cleanup": AuditEvent(

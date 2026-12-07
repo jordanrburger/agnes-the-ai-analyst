@@ -11,6 +11,7 @@ path is one case; the ways it can be wrong are the rest.
 """
 
 from __future__ import annotations
+from app.instance_config import with_brand
 
 import random
 import re
@@ -784,10 +785,10 @@ class TestAnAssumptionSaysWhereItCameFromAndWhy:
         from app.chat.sources import ASSUMPTION_ORIGINS
 
         for word in ASSUMPTION_ORIGINS:
-            assert f"`{word}`" in PROVENANCE_RAILS, f"the persona rail does not offer {word!r}"
+            assert f"`{word}`" in with_brand(PROVENANCE_RAILS), f"the persona rail does not offer {word!r}"
         fence = re.search(r"```sources\n(.*?)```", PROVENANCE_RAILS, re.DOTALL)
         assert fence and "| origin:" in fence.group(1) and "| why:" in fence.group(1)
-        assert "origin not stated" in PROVENANCE_RAILS
+        assert "origin not stated" in with_brand(PROVENANCE_RAILS)
 
 
 class TestADocumentIsProvenanceNotAnAssumption:
@@ -894,7 +895,7 @@ class TestADocumentIsProvenanceNotAnAssumption:
                 encoding="utf-8"
             ),
             "server template": (root / "config" / "claude_md_template.txt").read_text(encoding="utf-8"),
-            "persona rail": PROVENANCE_RAILS,
+            "persona rail": with_brand(PROVENANCE_RAILS),
         }
         for name, text in carriers.items():
             section = text[text.index("Say where every number came from") :]
@@ -1175,7 +1176,7 @@ class TestAGlossaryTermIsEvidenceNotAnAssumption:
                 encoding="utf-8"
             ),
             "server template": (root / "config" / "claude_md_template.txt").read_text(encoding="utf-8"),
-            "persona rail": PROVENANCE_RAILS,
+            "persona rail": with_brand(PROVENANCE_RAILS),
         }
         for name, text in carriers.items():
             section = text[text.index("Say where every number came from") :]

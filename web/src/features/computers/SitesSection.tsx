@@ -116,6 +116,7 @@ export function SitesSection({
             />
           ) : (
             <ActivityList
+              search={{ elsewhere: 'The search above the table filters every allowed site.' }}
               label="Allowed sites"
               layout="table"
               items={items}

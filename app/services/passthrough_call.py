@@ -445,7 +445,7 @@ async def _call_passthrough(
     ):
         _deny(authority, tool_id, "slack_post_approval_required")
         return PassthroughOutcome(
-            FORBIDDEN, "slack_post_approval_required", slack_post_approval.REFUSAL, source_id=source_id, tool=tool
+            FORBIDDEN, "slack_post_approval_required", slack_post_approval.refusal(), source_id=source_id, tool=tool
         )
 
     images_policy = image_policy()

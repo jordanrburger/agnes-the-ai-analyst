@@ -15,6 +15,7 @@ from connectors.keboola.remote_attach import GLOBAL_ALIAS as _KBC_GLOBAL_ALIAS
 from connectors.keboola.remote_attach import alias_for_connection as _kbc_alias_for_connection
 from connectors.keboola.scratch_meter import measure_scratch
 from src.duckdb_conn import _open_duckdb
+from src.extract_edit import edit_extract
 from src.identifier_validation import (
     is_safe_quoted_identifier,
     validate_identifier,
@@ -1018,8 +1019,7 @@ def _persist_materialized_inner_view(
     Idempotent: the table's own ``_meta`` row is replaced (the table carries no
     UNIQUE on ``table_name``) and its inner view recreated; other rows are left
     untouched. Fail-soft — the parquet is the canonical artifact, so a
-    registration failure (lock contention, schema drift) is logged and the next
-    pass gets another chance.
+    registration failure is logged and the next pass gets another chance.
 
     How long the registration lives depends on whether the source also has
     ``query_mode='local'`` rows, and it is worth being precise about it:
@@ -1035,31 +1035,14 @@ def _persist_materialized_inner_view(
     """
     safe_path = str(parquet_path).replace("'", "''")
     try:
-        extract_db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = _open_duckdb(str(extract_db_path), read_only=False)
-        try:
+        with _extract_write_lock(extract_db_path.parent), edit_extract(extract_db_path) as conn:
             _ensure_meta_table(conn)
-            # Wrapped so a concurrent reader of `_meta` sees either the old row
-            # or the new one, never both / neither.
-            conn.execute("BEGIN")
-            try:
-                conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-                conn.execute(
-                    "INSERT INTO _meta VALUES (?, ?, ?, ?, current_timestamp, 'materialized')",
-                    [table_id, "", rows, size_bytes],
-                )
-                conn.execute(
-                    f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_path}')"
-                )
-                conn.execute("COMMIT")
-            except Exception:
-                try:
-                    conn.execute("ROLLBACK")
-                except Exception:
-                    pass
-                raise
-        finally:
-            conn.close()
+            conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
+            conn.execute(
+                "INSERT INTO _meta VALUES (?, ?, ?, ?, current_timestamp, 'materialized')",
+                [table_id, "", rows, size_bytes],
+            )
+            conn.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_path}')")
     except Exception as exc:
         logger.warning(
             "materialize %s: could not register _meta/inner view in %s (%s) — the parquet is "

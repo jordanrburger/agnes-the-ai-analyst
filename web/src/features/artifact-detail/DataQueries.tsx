@@ -26,9 +26,11 @@ const columnText = (column: Record<string, unknown>) => {
 function DataFetches({ fetches }: { fetches: DataFetch[] }) {
   return (
     <CollapsibleList
+      search={{ text: (item) => item.words, noun: { one: 'fetch', other: 'fetches' } }}
       label="MCP tool fetches"
       items={fetches.map((item) => ({
         id: item.name,
+        words: [item.name, item.source, item.tool],
         summary: (
           <span className="tw:flex tw:flex-wrap tw:gap-x-2">
             <span className="tw:font-semibold">{item.name}</span>
@@ -70,9 +72,11 @@ export function DataQueries({ mode, queries, fetches = [], saveLock }: DataQueri
     <>
       {fetches.length > 0 && <DataFetches fetches={fetches} />}
       <CollapsibleList
+        search={{ text: (item) => item.words, noun: { one: 'query', other: 'queries' } }}
         label="Queries"
         items={queries.map((query) => ({
           id: query.name,
+          words: [query.name, query.description ?? ''],
           summary: (
             <span className="tw:flex tw:flex-wrap tw:gap-x-2">
               <span className="tw:font-semibold">{query.name}</span>

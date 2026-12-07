@@ -89,12 +89,13 @@ export interface AppsListConfig {
   rowMenu: (row: ArtifactRowData) => ReactNode
   onShare?: (app: AppListApp) => void
   panel?: AppsListPanel
+  notice?: ReactNode
 }
 
 const appOf = (row: ArtifactRowData) => row.app as AppListApp
 
 type ListProps = Omit<IndexPageSingle<ArtifactRowData>, 'search'> &
-  Pick<IndexPageProps<ArtifactRowData>, 'header' | 'primaryAction' | 'views'>
+  Pick<IndexPageProps<ArtifactRowData>, 'header' | 'primaryAction' | 'views' | 'notice'>
 
 export function useAppsList(config: AppsListConfig): {
   props: ListProps
@@ -234,6 +235,7 @@ export function useAppsList(config: AppsListConfig): {
       secondaryAction: headerSearch,
     },
     primaryAction: config.primaryAction,
+    notice: config.notice,
     views: views ? (
       <ViewTabs
         views={views.items.map(({ id, label, href }) => ({ id, label, href }))}

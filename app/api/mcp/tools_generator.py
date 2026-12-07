@@ -289,7 +289,7 @@ def _authorize_call(
         actor_user_id=authority.rate_limit_user_id,
     ):
         note_denial(authority, fresh, "slack_post_approval_required")
-        raise PassthroughRefusal(slack_post_approval.REFUSAL)
+        raise PassthroughRefusal(slack_post_approval.refusal())
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,

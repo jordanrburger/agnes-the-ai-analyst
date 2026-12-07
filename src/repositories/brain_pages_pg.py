@@ -227,11 +227,11 @@ class BrainPagesPgRepository:
             return found
         query = sa.text(
             "WITH RECURSIVE lineage(root, id) AS ("
-            f" SELECT i.id, i.id FROM memory_items i WHERE i.id = ANY(:ids) AND {visible_sql('i')}"
+            f" SELECT i.id, i.id FROM memory_items i WHERE i.id = ANY(:ids) AND {visible_sql('i', 'memory_items')}"
             " UNION SELECT l.root, s.id FROM lineage l JOIN memory_items s ON s.replaces_item_id = l.id"
-            f" AND {visible_sql('s')}"
+            f" AND {visible_sql('s', 'memory_items')}"
             ") SELECT DISTINCT l.root, l.id FROM lineage l JOIN memory_items m ON m.id = l.id"
-            f" AND {visible_sql('m')} WHERE m.status = 'active'"
+            f" AND {visible_sql('m', 'memory_items')} WHERE m.status = 'active'"
         )
         with self._engine.connect() as conn:
             for root, item_id in conn.execute(query, with_run({"ids": wanted})).all():

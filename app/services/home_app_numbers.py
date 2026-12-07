@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
 
-from app.services.home_metric_numbers import _number
+from app.services.home_metric_numbers import SERIES_POINTS, _chronological, _number, _period
 from src.data_apps import views_service
 from src.data_apps.views import MetricDeclaration, ViewsDeclaration, ViewsError
 
@@ -18,6 +20,7 @@ logger = logging.getLogger(__name__)
 SOURCE = "App"
 MODE = "app"
 COLUMNS = ["value", "previous", "target", "period", "unit", "good"]
+SERIES_COLUMNS = ["period", "value", "previous", "target", "unit", "good"]
 _GOOD = {"higher_is_worse": "down", "lower_is_worse": "up"}
 DEFAULT_WINDOW_MINUTES = 30
 MIN_WINDOW_MINUTES = 5
@@ -40,7 +43,7 @@ MESSAGES = {
     "app_timed_out": "The app took too long to answer.",
     "acting_identity_unavailable": "The account the app reads its data with is no longer active.",
     "no_access": "You can't read the data behind this number.",
-    "bad_answer": "The app's answer isn't one number, so it can't be shown here.",
+    "bad_answer": "The app's answer isn't one number or a series of numbers by period, so it can't be shown here.",
     "read_failed": "Couldn't read this number.",
 }
 
@@ -72,6 +75,7 @@ class Reading:
     target: float | None = None
     period: str | None = None
     unit: str | None = None
+    series: list[list[Any]] | None = None
     fetched_at: datetime | None = None
     error: str | None = None
 
@@ -206,8 +210,73 @@ def _column(columns: list[str], name: str) -> int | None:
     return columns.index(name) if name in columns else None
 
 
+def _month_start(cell: Any) -> Any:
+    if isinstance(cell, str) and re.fullmatch(r"\s*\d{4}\s*", cell):
+        return int(cell)
+    match = re.fullmatch(r"\s*(\d{4})-?(0[1-9]|1[0-2])\s*", str(cell)) if isinstance(cell, (str, int)) else None
+    return f"{match.group(1)}-{match.group(2)}-01" if match else cell
+
+
+def _whole(cell: Any) -> Any:
+    if isinstance(cell, str):
+        match = re.fullmatch(r"\s*(\d+)\.0+\s*", cell)
+        return int(match.group(1)) if match else cell
+    if isinstance(cell, (float, Decimal)) and not isinstance(cell, bool) and math.isfinite(cell) and cell == int(cell):
+        return int(cell)
+    return cell
+
+
+def _series(names: list[str], rows: list[Any]) -> dict[str, Any] | None:
+    period_at, value_at = _column(names, "period"), _column(names, "value")
+    if period_at is None or value_at is None:
+        return None
+    width = max(period_at, value_at) + 1
+    points: list[tuple[str, float | None]] = []
+    for row in rows:
+        cells = list(row)
+        if len(cells) < width:
+            return None
+        period = _period(_whole(cells[period_at]))
+        if period is None:
+            return None
+        raw = cells[value_at]
+        value = _finite(raw)
+        if raw is not None and value is None:
+            return None
+        points.append((period[:PERIOD_MAX_CHARS], value))
+    if len({period for period, _ in points}) != len(points):
+        return None
+    order = _chronological([_month_start(_whole(list(row)[period_at])) for row in rows])
+    ordered = [points[i] for i in order] if order is not None else points
+    last = list(rows[order[-1] if order is not None else -1])
+    if ordered[-1][1] is None:
+        return None
+    kept = [[p, v] for p, v in ordered if v is not None][-SERIES_POINTS:]
+    out: dict[str, Any] = {
+        "value": kept[-1][1],
+        "previous": kept[-2][1] if len(kept) > 1 else None,
+        "target": None,
+        "period": kept[-1][0],
+        "unit": None,
+        "series": kept,
+    }
+    for key in ("previous", "target"):
+        i = _column(names, key)
+        if i is not None and i < len(last) and last[i] is not None:
+            number = _finite(last[i])
+            if number is None:
+                return None
+            out[key] = number
+    i = _column(names, "unit")
+    if i is not None and i < len(last):
+        out["unit"] = _text(last[i], UNIT_MAX_CHARS)
+    return out
+
+
 def parse_answer(columns: list[Any], rows: list[Any]) -> dict[str, Any] | None:
     names = [str(c) for c in columns]
+    if len(rows) > 1:
+        return _series(names, rows)
     if len(rows) != 1:
         return None
     row = list(rows[0])
@@ -217,7 +286,14 @@ def parse_answer(columns: list[Any], rows: list[Any]) -> dict[str, Any] | None:
     value = _finite(row[at])
     if value is None:
         return None
-    out: dict[str, Any] = {"value": value, "previous": None, "target": None, "period": None, "unit": None}
+    out: dict[str, Any] = {
+        "value": value,
+        "previous": None,
+        "target": None,
+        "period": None,
+        "unit": None,
+        "series": None,
+    }
     for key in ("previous", "target"):
         i = _column(names, key)
         if i is not None and i < len(row) and row[i] is not None:
@@ -293,6 +369,7 @@ def _reading_of(stored: dict[str, Any] | None) -> Reading:
         target=stored["target"],
         period=stored["period"],
         unit=stored["unit"],
+        series=stored.get("series"),
         fetched_at=stored["fetched_at"],
         error=stored["last_error"],
     )
@@ -355,6 +432,7 @@ def current(
             period=parsed["period"],
             target=parsed["target"],
             unit=parsed["unit"],
+            series=parsed.get("series"),
             **who,
         )
         return Reading(
@@ -363,6 +441,7 @@ def current(
             target=parsed["target"],
             period=parsed["period"],
             unit=parsed["unit"],
+            series=parsed.get("series"),
             fetched_at=moment,
         )
 
@@ -393,22 +472,19 @@ def result(resolved: Resolved, reading: Reading, *, now: datetime | None = None)
             "error": MESSAGES.get(code, MESSAGES["read_failed"]),
             "refusal": {"kind": code, "source": app_name(resolved.row)},
         }
-    out = {
-        **base,
-        "columns": COLUMNS,
-        "rows": [
-            [
-                reading.value,
-                reading.previous,
-                reading.target,
-                reading.period,
-                reading.unit or unit_of(resolved),
-                _GOOD.get(metric.direction),
-            ]
-        ],
-        "row_count": 1,
-        "error": None,
-    }
+    unit = reading.unit or unit_of(resolved)
+    good = _GOOD.get(metric.direction)
+    if reading.series and len(reading.series) > 1:
+        last = len(reading.series) - 1
+        rows = [
+            [p, v, reading.previous if i == last else None, reading.target, unit, good]
+            for i, (p, v) in enumerate(reading.series)
+        ]
+        columns = SERIES_COLUMNS
+    else:
+        rows = [[reading.value, reading.previous, reading.target, reading.period, unit, good]]
+        columns = COLUMNS
+    out = {**base, "columns": columns, "rows": rows, "row_count": len(rows), "error": None}
     if reading.error is not None:
         age = int((moment - reading.fetched_at).total_seconds()) if reading.fetched_at else None
         out["stale"] = True

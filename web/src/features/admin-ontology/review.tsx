@@ -753,6 +753,7 @@ function ReviewQueue({
 
   const doneList = (initialCount: number) => (
     <CollapsibleList
+      search={{ elsewhere: 'The search above the tabs filters every type in Done.' }}
       label="Done"
       initialCount={initialCount}
       items={shownDone.map((type) => ({

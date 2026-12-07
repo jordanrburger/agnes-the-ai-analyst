@@ -35,7 +35,12 @@ const RELEASES: CollapsibleListItem[] = [
 const meta = {
   title: 'Patterns/CollapsibleList',
   component: CollapsibleList,
-  args: { label: 'Releases', items: RELEASES, initialCount: 3 },
+  args: {
+    label: 'Releases',
+    items: RELEASES,
+    initialCount: 3,
+    search: { bounded: 'A story fixture.' },
+  },
 } satisfies Meta<typeof CollapsibleList>
 
 export default meta
@@ -115,5 +120,16 @@ export const Wrapping: Story = {
       },
       { id: 'b', summary: 'Stage Closed Lost includes duplicates merged by sales ops.' },
     ],
+  },
+}
+
+export const WithQuickFilter: Story = {
+  args: {
+    initialCount: 3,
+    items: Array.from({ length: 9 }, (_, i) => ({
+      id: `1.${i}.0`,
+      summary: `1.${i}.0 — Release ${i}`,
+    })),
+    search: { text: (item) => String(item.summary), noun: { one: 'release', other: 'releases' } },
   },
 }

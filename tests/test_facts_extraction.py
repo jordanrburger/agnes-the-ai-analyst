@@ -3668,6 +3668,33 @@ def test_the_revised_table_row_rule_replaces_the_old_one_only_with_its_switch():
     assert "Use such a type for a row only when the row, its column header or the document" in flat
 
 
+@pytest.mark.parametrize(
+    "mapping, expect_row_edges",
+    [
+        ({}, True),
+        ({("extraction", "facts", "table_relationships_enabled"): False}, False),
+        (
+            {
+                ("extraction", "facts", "table_relationships_enabled"): False,
+                ("extraction", "facts", "table_row_edges_enabled"): True,
+            },
+            True,
+        ),
+        ({("extraction", "facts", "table_row_edges_enabled"): False}, False),
+    ],
+)
+def test_an_explicit_table_relationships_opt_out_holds_while_row_edges_is_unset(monkeypatch, mapping, expect_row_edges):
+    from connectors.sharepoint.facts_prompt import (
+        DEFAULT_EXTRACTION_PROMPT,
+        TABLE_ROW_EDGES_RULE,
+        system_prompt_in_force,
+    )
+
+    _config(monkeypatch, mapping)
+    prompt = system_prompt_in_force(DEFAULT_EXTRACTION_PROMPT, "ontology")
+    assert (TABLE_ROW_EDGES_RULE.strip() in prompt) is expect_row_edges
+
+
 def _deal_shape():
     from connectors.sharepoint.facts_table_reask import table_shape
 

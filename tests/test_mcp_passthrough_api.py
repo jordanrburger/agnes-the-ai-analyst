@@ -859,13 +859,13 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(
         assert slack_post_approval.grant(session_id, turn_id, "analyst@test.com", approval_digest)
 
     response = rest_call(arguments)
-    assert (response.status_code, response.json()["detail"]) == (403, slack_post_approval.REFUSAL)
+    assert (response.status_code, response.json()["detail"]) == (403, slack_post_approval.refusal())
     with pytest.raises(ToolError, match="fresh approval"):
         asyncio.run(mcp.call_tool("lookup", arguments))
 
     approve("mcp__host__lookup")
     substituted = rest_call({**arguments, **substituted_arguments})
-    assert (substituted.status_code, substituted.json()["detail"]) == (403, slack_post_approval.REFUSAL)
+    assert (substituted.status_code, substituted.json()["detail"]) == (403, slack_post_approval.refusal())
     assert rest_call(with_undeclared).status_code == 403
     with pytest.raises(ToolError, match="outside the tool's input schema"):
         asyncio.run(mcp.call_tool("lookup", with_undeclared))

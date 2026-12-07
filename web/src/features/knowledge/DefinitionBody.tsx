@@ -59,6 +59,7 @@ function runQuery(name: string) {
 function SqlDisclosure({ sql, name }: { sql: string; name: string }) {
   return (
     <CollapsibleList
+      search={{ bounded: 'One disclosure that holds the SQL.' }}
       label={`SQL for ${name}`}
       items={[
         {

@@ -109,10 +109,12 @@ export function VersionLocks({ locks, save }: { locks: CertifiedLock[]; save: Sa
     <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
       <p className="tw:m-0 tw:font-semibold">Version locks</p>
       <CollapsibleList
+        search={{ text: (item) => item.words, noun: { one: 'lock', other: 'locks' } }}
         label="Version locks"
         initialCount={locks.length}
         items={locks.map((lock) => ({
           id: lock.query_name,
+          words: [lock.query_name, lock.certified_query_slug],
           defaultOpen: lock.revoked,
           summary: (
             <span className="tw:flex tw:flex-wrap tw:gap-x-2">

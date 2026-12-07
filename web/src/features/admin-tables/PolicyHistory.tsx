@@ -65,6 +65,9 @@ export function PolicyHistory({
   return (
     <>
       <ActivityList
+        search={{
+          debt: 'Loads only the ten newest policy versions; the revisions endpoint has no search over older ones.',
+        }}
         label="Saved versions of this policy"
         layout="table"
         columns={['Change', 'By', 'Saved']}
@@ -142,6 +145,7 @@ function AuditFallback({ tableId, client }: { tableId: string; client: PolicyCli
         the activity log can&apos;t be compared or restored.
       </Note>
       <ActivityList
+        search={{ bounded: 'The five newest policy changes from the activity log.' }}
         label="Recent policy changes"
         layout="table"
         columns={['Change', 'By', 'Saved']}

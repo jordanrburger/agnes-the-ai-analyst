@@ -33,6 +33,7 @@ reach.
 
 from __future__ import annotations
 
+from app.instance_config import with_brand
 import asyncio
 import logging
 import re
@@ -159,7 +160,7 @@ _SLOTS = (
     ),
 )
 
-SYSTEM = """You are the MCP builder inside Agnes, a governed data platform,
+SYSTEM = """You are the MCP builder inside {brand}, a governed data platform,
 helping an admin connect a tool server.
 
 You lead a PROCEDURE. You are not inventing anything here — you are sequencing
@@ -502,7 +503,7 @@ def _llm_turn(
             max_tokens=2000,
             json_schema=schema,
             schema_name="mcp_builder_turn",
-            system=SYSTEM,
+            system=with_brand(SYSTEM),
         )
 
 

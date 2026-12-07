@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.instance_config import get_instance_brand_short, with_brand
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
@@ -17,13 +18,13 @@ LEASE = timedelta(minutes=2)
 RETRY_DELAY = timedelta(minutes=1)
 MAX_ATTEMPTS = 2
 
-NOT_CONFIGURED_NOTE = "Notice from Agnes: Slack is not set up on this instance, so you are notified in Agnes only."
+NOT_CONFIGURED_NOTE = "Notice from {brand}: Slack is not set up on this instance, so you are notified in {brand} only."
 NOT_LINKED_NOTE = (
-    "Notice from Agnes: your Slack account is not linked, so you are notified in Agnes only. "
+    "Notice from {brand}: your Slack account is not linked, so you are notified in {brand} only. "
     "Send /agnes link in Slack to link it."
 )
-FAILED_NOTE = "Notice from Agnes: the Slack notification for the message above could not be delivered."
-UNKNOWN_NOTE = "Notice from Agnes: the Slack notification for the message above may not have been delivered."
+FAILED_NOTE = "Notice from {brand}: the Slack notification for the message above could not be delivered."
+UNKNOWN_NOTE = "Notice from {brand}: the Slack notification for the message above may not have been delivered."
 
 
 def link_for(session_id: str) -> str:
@@ -47,8 +48,8 @@ def slack_text(row: dict[str, Any]) -> str:
     title = _escape(str(row["title"]))
     url = _absolute(row.get("url"))
     if url is None:
-        return f"{title}\nOpen Agnes to read it."
-    return f"{title}\n<{url}|Open in Agnes>"
+        return f"{title}\nOpen {get_instance_brand_short()} to read it."
+    return f"{title}\n<{url}|Open in {get_instance_brand_short()}>"
 
 
 def enabled() -> bool:
@@ -89,7 +90,7 @@ def _append_note(conn, row: dict[str, Any], note_key: str, text: str) -> None:
         agent_conversation_repo().append_agent_post(
             conn,
             session_id=str(row["thread_session_id"]),
-            content=text,
+            content=with_brand(text),
             client_msg_id=f"{AGENT_POST_KEY_PREFIX}{note_key}",
         )
     except (TopicClosed, LookupError):

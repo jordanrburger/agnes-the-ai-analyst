@@ -14,6 +14,7 @@ from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
 from src.brain_score.access import may_use_persona
+from src.brain_testing.context import current_test_run
 from src.corporate_memory.check_adoption import adopt_checks
 from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
@@ -256,6 +257,22 @@ def _apply(
     raise ReviewError("unsupported_action", 422)
 
 
+def _onto_shadows(conn: Connection, proposal: dict[str, Any]) -> dict[str, Any]:
+    if current_test_run() is None or not proposal.get("target_id"):
+        return proposal
+    payload = dict(proposal.get("payload") or {})
+    conflicts = [str(item_id) for item_id in payload.get("conflict_item_ids") or []]
+    shadows = memory_items_repo().shadows_for_run([str(proposal["target_id"]), *conflicts], conn=conn)
+    target = shadows.get(str(proposal["target_id"]), str(proposal["target_id"]))
+    moved = [shadows.get(item_id, item_id) for item_id in conflicts]
+    if target == proposal["target_id"] and moved == conflicts:
+        return proposal
+    if "conflict_item_ids" in payload:
+        payload["conflict_item_ids"] = moved
+    improvement_proposals_repo().retarget(str(proposal["id"]), target_id=target, payload=payload, conn=conn)
+    return {**proposal, "target_id": target, "payload": payload}
+
+
 def _locked_items(proposal: dict[str, Any], payload: dict[str, Any]) -> list[str]:
     target = str(proposal["target_id"])
     if proposal["action"] != "resolve_conflict":
@@ -431,6 +448,9 @@ def decide(
         if proposal["status"] not in OPEN_STATUSES:
             raise ReviewError("proposal_not_open", 409)
         kind = proposal.get("target_kind") or TARGET_KIND_MEMORY
+        if kind == TARGET_KIND_MEMORY and decision == "approve":
+            proposal = _onto_shadows(conn, proposal)
+            original = proposal["payload"] or {}
         if kind == annotation_review.TARGET_KIND:
             semantic = _decide_semantic(
                 conn,

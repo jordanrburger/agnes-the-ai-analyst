@@ -1,5 +1,6 @@
 import type { CatalogEntry } from './types'
 import { ORDER_LABELS } from '../../patterns/indexDisplay'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 
 export type CatalogSort = 'name' | 'category'
 
@@ -35,14 +36,7 @@ export function categoriesOf(entries: readonly CatalogEntry[]): string[] {
 }
 
 export function matchesCatalogSearch(entry: CatalogEntry, term: string): boolean {
-  const q = term.trim().toLowerCase()
-  if (!q) return true
-  return (
-    entry.name.toLowerCase().includes(q) ||
-    entry.description.toLowerCase().includes(q) ||
-    entry.category.toLowerCase().includes(q) ||
-    entry.slug.toLowerCase().includes(q)
-  )
+  return matchesAllTerms([entry.name, entry.description, entry.category, entry.slug], term)
 }
 
 export function visibleCatalog(

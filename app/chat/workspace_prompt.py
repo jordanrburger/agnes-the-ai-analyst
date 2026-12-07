@@ -14,6 +14,8 @@ import logging
 from datetime import datetime
 from typing import Any, Optional
 
+from app.instance_config import get_instance_brand_short
+
 logger = logging.getLogger(__name__)
 
 
@@ -96,7 +98,7 @@ def computer_rail(
         "You have sudo without a password there, so install what a task needs with `sudo apt-get update && sudo apt-get install -y <package>`; "
         "if `sudo -n true` fails, the Computer is on an older image: use pip, npm or a container instead. "
         "Files you write there, packages you install and containers you start stay for later conversations. "
-        f"From the Computer, the Agnes server is at {server_url}; use that address wherever another one is named."
+        f"From the Computer, the {get_instance_brand_short()} server is at {server_url}; use that address wherever another one is named."
     )
     if browser_missing:
         return rail + (

@@ -1,5 +1,6 @@
 import type { ChainedCommands, Editor } from '@tiptap/core'
 import type { EditorMode } from './frontMatter'
+import { foldText, matchesAllTerms } from '../../patterns/quickFilter'
 
 export type BlockId =
   | 'text'
@@ -199,11 +200,11 @@ export const TABLE_ACTIONS: TableAction[] = [
 ]
 
 export function matchTableActions(query: string): TableAction[] {
-  const q = query.trim().toLowerCase()
+  const q = foldText(query.trim())
   if (!q) return TABLE_ACTIONS
   return TABLE_ACTIONS.filter(
     (action) =>
-      action.label.toLowerCase().includes(q) ||
+      matchesAllTerms(action.label, q) ||
       action.words.split(' ').some((word) => word.startsWith(q)),
   )
 }

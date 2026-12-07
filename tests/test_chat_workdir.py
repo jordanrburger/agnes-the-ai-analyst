@@ -7,6 +7,7 @@ tests/test_chat_persistence.py) are:
   - ``_ensure_schema(conn)``         to migrate it to the current version
 """
 
+from app.instance_config import with_brand
 import json
 from pathlib import Path
 
@@ -380,7 +381,7 @@ def test_run_init_git_template_gains_the_sources_contract_it_lacks(tmp_path: Pat
     ws = _override_mgr(tmp_path, "# FROM GIT REPO\n").ensure_user_workdir("u@x")
     text = (ws / "CLAUDE.md").read_text()
     assert text.startswith("# FROM GIT REPO")
-    assert text.endswith(PROVENANCE_RAILS)
+    assert text.endswith(with_brand(PROVENANCE_RAILS))
     assert text.count("```sources") == PROVENANCE_RAILS.count("```sources")
 
 
@@ -401,7 +402,7 @@ def test_run_init_editor_prompt_without_sources_gains_the_contract(tmp_path: Pat
     ws = mgr.ensure_user_workdir("u@x")
     text = (ws / "CLAUDE.md").read_text()
     assert text.startswith("# ADMIN PROMPT")
-    assert PROVENANCE_RAILS in text
+    assert with_brand(PROVENANCE_RAILS) in text
 
 
 def test_regular_session_symlinks_scaffolds(workdir_mgr: WorkdirManager):
@@ -964,10 +965,10 @@ def test_a_passing_mention_of_the_fence_is_not_the_contract():
     from app.chat.agent_profile import PROVENANCE_RAILS, ensure_provenance_rails
 
     mention = "# Ops\n\nNever paste a ```sources block into Slack.\n"
-    assert ensure_provenance_rails(mention).endswith(PROVENANCE_RAILS)
+    assert ensure_provenance_rails(mention).endswith(with_brand(PROVENANCE_RAILS))
     taught = "# Ops\n\nEnd with:\n\n```sources\ntable: t\n```\n"
     assert ensure_provenance_rails(taught) == taught
-    assert ensure_provenance_rails("").endswith(PROVENANCE_RAILS)
+    assert ensure_provenance_rails("").endswith(with_brand(PROVENANCE_RAILS))
 
 
 @pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])

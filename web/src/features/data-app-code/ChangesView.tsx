@@ -9,6 +9,7 @@ import {
   type ActivityItem,
   type ActivityRowItem,
   Note,
+  activityText,
 } from '../../patterns'
 import { humanError } from '../../api/errorMessages'
 import type { CodeFileChange } from './api'
@@ -130,9 +131,15 @@ export function ChangesView({
           Whoever publishes second updates their draft first and decides the lines you both changed.
         </Note>
       ) : null}
-      <ActivityList label="Changed files" layout="table" items={items} />
+      <ActivityList
+        search={{ text: activityText, noun: { one: 'file', other: 'files' } }}
+        label="Changed files"
+        layout="table"
+        items={items}
+      />
       {commits.length ? (
         <ActivityList
+          search={{ text: activityText, noun: { one: 'save', other: 'saves' } }}
           label="Saves"
           layout="compact"
           items={commits.map((commit): ActivityRowItem => ({

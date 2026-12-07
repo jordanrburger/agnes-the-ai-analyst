@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
+from decimal import Decimal
+
 import pytest
 
 from app.services import home_app_numbers as apps
@@ -42,14 +44,66 @@ def test_one_row_with_a_value_is_the_number():
         "target": None,
         "period": "202611",
         "unit": None,
+        "series": None,
     }
+
+
+def test_rows_by_period_are_a_series_and_the_change_comes_from_it():
+    answer = apps.parse_answer(
+        ["period", "value", "unit"],
+        [["202611", 30, "CZK"], ["2026-09", 10, "CZK"], ["2026-10", None, "CZK"]],
+    )
+    assert answer["series"] == [["2026-09", 10.0], ["202611", 30.0]]
+    assert (answer["value"], answer["previous"], answer["period"], answer["unit"]) == (30.0, 10.0, "202611", "CZK")
+
+
+def test_the_change_is_against_the_latest_earlier_period_that_has_a_value():
+    answer = apps.parse_answer(["period", "value"], [["2026-09", 10], ["2026-10", 20], ["2026-11", 30]])
+    assert answer["previous"] == 20.0
+    gap = apps.parse_answer(["period", "value"], [["2026-09", 10], ["2026-10", None], ["2026-11", 30]])
+    assert gap["previous"] == 10.0
+
+
+@pytest.mark.parametrize(
+    ("rows", "series", "period"),
+    [
+        ([["2025", 200], ["2024", 100]], [["2024", 100.0], ["2025", 200.0]], "2025"),
+        ([["202611.00", 200], ["202610.00", 100]], [["202610", 100.0], ["202611", 200.0]], "202611"),
+        ([[202610.0, 1], [Decimal("202611"), 2]], [["202610", 1.0], ["202611", 2.0]], "202611"),
+    ],
+)
+def test_a_period_written_as_text_year_decimal_or_float_is_read_and_ordered(rows, series, period):
+    answer = apps.parse_answer(["period", "value"], rows)
+    assert answer["series"] == series
+    assert answer["period"] == period
+
+
+def test_the_same_period_twice_is_not_a_series():
+    assert apps.parse_answer(["entity", "period", "value"], [["A", "2026-11", 1], ["B", "2026-11", 2]]) is None
+
+
+def test_a_series_keeps_the_latest_twelve_and_honours_the_apps_own_previous():
+    rows = [[f"2026-{m:02d}", m, 5] for m in range(1, 13)] + [["2027-01", 13, 99]]
+    answer = apps.parse_answer(["period", "value", "previous"], rows)
+    assert len(answer["series"]) == 12 and answer["series"][0][0] == "2026-02"
+    assert (answer["value"], answer["previous"]) == (13.0, 99.0)
+
+
+def test_a_series_renders_as_period_rows_the_tile_charts():
+    series = [["2026-10", 10.0], ["2026-11", 30.0]]
+    result = apps.result(_resolved(), apps.Reading(value=30.0, previous=10.0, series=series))
+    assert result["columns"] == apps.SERIES_COLUMNS
+    assert [r[:2] for r in result["rows"]] == series
+    assert result["rows"][-1][apps.SERIES_COLUMNS.index("previous")] == 10.0
 
 
 @pytest.mark.parametrize(
     ("columns", "rows"),
     [
-        (["value"], []),
+        (["period", "value"], [["2026-10", 1], ["2026-11", None]]),
+        (["period", "value"], [["2026-10", 1], [None, 2]]),
         (["value"], [[1], [2]]),
+        (["value"], []),
         (["cash"], [[1]]),
         (["value"], [[None]]),
         (["value"], [["not a number"]]),
@@ -267,3 +321,42 @@ def test_a_metric_action_that_needs_input_is_refused_at_sync():
     with pytest.raises(ViewsError) as raised:
         parse_views_file(json.dumps(manifest))
     assert raised.value.code == "metric_parameter_required"
+
+
+def test_a_metric_declares_whether_it_has_history():
+    for shape in ("series", "number"):
+        parsed = parse_views_file(_manifest(shape=shape, action="read"))
+        assert parsed.metrics[0].public()["shape"] == shape
+    with pytest.raises(ViewsError) as raised:
+        parse_views_file(_manifest(shape="chart", action="read"))
+    assert raised.value.code == "metric_invalid"
+
+
+def test_an_app_number_already_on_home_carries_its_last_value_without_asking_the_app(monkeypatch):
+    from app.api import home_pins
+
+    def metric(name: str) -> MetricDeclaration:
+        return MetricDeclaration(name=name, label=name, description="d")
+
+    monkeypatch.setattr(
+        apps,
+        "offered",
+        lambda user: [
+            apps.Candidate("finance", "Finance", metric("on_home")),
+            apps.Candidate("finance", "Finance", metric("off_home")),
+        ],
+    )
+    asked: list[bool] = []
+
+    def last(user, row, *, run, force=False):
+        asked.append(run)
+        return None
+
+    monkeypatch.setattr(home_pins, "_app_row_value", last)
+    pins = [{"id": "p1", "kind": "app", "artifact_id": "finance", "query_name": "on_home"}]
+    offered = home_pins._app_candidates(object(), pins)
+    assert [(c.metric, c.pinned, c.last_value) for c in offered] == [
+        ("on_home", True, None),
+        ("off_home", False, None),
+    ]
+    assert asked == [False]

@@ -488,7 +488,15 @@ export function RunsTab({
               />
             )
           ) : (
-            <ActivityList label="Runs" layout="table" columns={COLUMNS} items={items} />
+            <ActivityList
+              search={{
+                debt: 'Runs load by page (Load older) and the runs endpoint has no text search.',
+              }}
+              label="Runs"
+              layout="table"
+              columns={COLUMNS}
+              items={items}
+            />
           )}
         </>
       )}
