@@ -7960,7 +7960,7 @@ class ChatManager:
 
     async def _spawn_runner_unnoted(self, session: ChatSession, session_dir: Path, *, refresh_standing: bool = True):
         from app.auth.access import mint_session_jwt
-        from app.instance_config import get_instance_brand_short
+        from app.instance_config import get_instance_brand_short, get_public_link_base
 
         if session.relay_protocol_version in _RETIRED_EXECUTOR_PROTOCOLS:
             raise SessionRuntimeUnavailable("The existing fixed executor must be resumed or confirmed retired")
@@ -8000,6 +8000,7 @@ class ChatManager:
         from app.chat.llm_main import live_config
 
         llm_config = await asyncio.to_thread(live_config, self._config)
+        public_url = await asyncio.to_thread(get_public_link_base)
         env = {
             "AGNES_SERVER": agnes_server_url(getattr(self._config, "provider", "")),
             "AGNES_SESSION_ID": session.id,
@@ -8023,6 +8024,7 @@ class ChatManager:
             # instead of silently resolving "Agnes" for a white-labeled
             # instance's Docker-backed chats.
             "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
+            "AGNES_PUBLIC_URL": public_url,
             # Which agent engine drives the session (app/chat/harness.py
             # seam; boot-validated against APPROVED_HARNESSES).
             "AGNES_HARNESS": getattr(self._config, "harness", "claude-code"),

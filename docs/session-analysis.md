@@ -904,7 +904,7 @@ extracted.
 | `not_declared_read_only` | an MCP tool held for approval because it is not declared read-only | yes |
 | `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
 | `source_401` | a source rejecting the sign-in with HTTP 401, the person's own or the shared credential (a 403 is not matched) | yes |
-| `foreign_link_host` | an assistant link to a host a browser cannot open: a dotless host such as `app` or `localhost`, or a private or loopback address, unless it is the public URL's host (chat only) | yes |
+| `foreign_link_host` | an assistant link to a host a browser cannot open: a dotless host such as `app` or `localhost`, or a private or loopback address, unless it is the public URL's host or a local OAuth callback on `localhost` or a loopback address (a path such as `/OauthRedirect` or `/callback`, which a command-line tool on the person's own machine listens on) (chat only) | yes |
 | `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request, in a turn that made no `ToolSearch` call and got no tool result carrying another code (chat only) | no |
 | `source_not_connected` | the person has not connected the source; the reply already tells them how | no |
 | `egress_denied` | the sandbox's egress allowlist or egress proxy blocked a host | no |
