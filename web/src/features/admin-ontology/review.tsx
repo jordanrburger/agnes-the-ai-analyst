@@ -589,7 +589,7 @@ function SuggestionCards({ deps, shown }: { deps: StepDeps; shown: Suggestion[] 
   const [busy, setBusy] = useState<string | null>(null)
   const restore = async (suggestion: Suggestion) => {
     try {
-      deps.adopt(await deps.client.restoreSuggestion(deps.draft.id, suggestion.id))
+      await deps.adopt(await deps.client.restoreSuggestion(deps.draft.id, suggestion.id))
       toast(`Restored ${suggestion.name}`, 'success')
     } catch (failure) {
       toast(humanError(failure), 'error')
