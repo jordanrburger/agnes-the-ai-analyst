@@ -211,6 +211,8 @@ def _column(columns: list[str], name: str) -> int | None:
 
 
 def _month_start(cell: Any) -> Any:
+    if isinstance(cell, str) and re.fullmatch(r"\s*\d{4}\s*", cell):
+        return int(cell)
     match = re.fullmatch(r"\s*(\d{4})-?(0[1-9]|1[0-2])\s*", str(cell)) if isinstance(cell, (str, int)) else None
     return f"{match.group(1)}-{match.group(2)}-01" if match else cell
 

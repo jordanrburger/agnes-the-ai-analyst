@@ -62,6 +62,11 @@ def test_the_change_is_against_the_period_right_before_the_newest():
     assert answer["previous"] == 20.0
 
 
+def test_text_years_are_ordered_by_year_whatever_order_the_app_returns():
+    answer = apps.parse_answer(["period", "value"], [["2025", 200], ["2024", 100]])
+    assert (answer["value"], answer["period"], answer["previous"]) == (200.0, "2025", 100.0)
+
+
 def test_the_same_period_twice_is_not_a_series():
     assert apps.parse_answer(["entity", "period", "value"], [["A", "2026-11", 1], ["B", "2026-11", 2]]) is None
 
