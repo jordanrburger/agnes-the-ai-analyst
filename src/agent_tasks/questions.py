@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.instance_config import with_brand
 import logging
 import re
 import uuid
@@ -216,9 +217,9 @@ def _mirror_text(contact: str, label: str, question: str, tried: str, note: str)
 
 
 SLACK_NOTES = {
-    "not_configured": "Slack is not set up on this instance, so they were notified in Agnes only.",
-    "not_linked": "They have not linked Slack, so they were notified in Agnes only.",
-    "account_inactive": "Their account is not active, so they were notified in Agnes only.",
+    "not_configured": "Slack is not set up on this instance, so they were notified in {brand} only.",
+    "not_linked": "They have not linked Slack, so they were notified in {brand} only.",
+    "account_inactive": "Their account is not active, so they were notified in {brand} only.",
 }
 
 
@@ -354,7 +355,7 @@ def ask_contact(
                 f"{settings.expiry_after().days} working days without an answer."
             )
             if slack_gap is not None:
-                note = f"{note} {SLACK_NOTES.get(slack_gap, SLACK_NOTES['not_linked'])}"
+                note = f"{note} {with_brand(SLACK_NOTES.get(slack_gap, SLACK_NOTES['not_linked']))}"
             mirror = (
                 card
                 if str(task["topic_session_id"]) == str(main.id)

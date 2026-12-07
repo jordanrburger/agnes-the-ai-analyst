@@ -16294,13 +16294,13 @@ class CompanionTurnRefused(RuntimeError):
 #: Copy for the ``companion_access`` refusal frame, by validator reason.
 _COMPANION_REFUSAL_COPY = {
     "artifact_not_found": "You no longer have access to this artifact, so this conversation is closed.",
-    "artifact_chat_disabled": "Ask Agnes is turned off for this artifact, so this conversation is closed.",
+    "artifact_chat_disabled": "Ask {brand} is turned off for this artifact, so this conversation is closed.",
     "companion_pin_changed": (
-        "The agent pinned to this artifact changed, so this conversation is closed. Open Ask Agnes again to continue."
+        "The agent pinned to this artifact changed, so this conversation is closed. Open Ask {brand} again to continue."
     ),
     "companion_agent_gone": (
         "The agent pinned to this artifact was deleted, so this conversation is closed. "
-        "Open Ask Agnes again to continue."
+        "Open Ask {brand} again to continue."
     ),
     "companion_version_unavailable": "The artifact version this conversation was about is no longer available.",
     "companion_persona_changed": (
@@ -16314,7 +16314,10 @@ _COMPANION_REFUSAL_COPY = {
 
 
 def companion_refusal_message(reason: str) -> str:
-    return _COMPANION_REFUSAL_COPY.get(reason, "This conversation is closed. Open Ask Agnes again to continue.")
+    from app.instance_config import BRAND_PLACEHOLDER, get_instance_brand
+
+    copy = _COMPANION_REFUSAL_COPY.get(reason, "This conversation is closed. Open Ask {brand} again to continue.")
+    return copy.replace(BRAND_PLACEHOLDER, get_instance_brand())
 
 
 def companion_refusal_frame(reason: str) -> dict[str, str]:
