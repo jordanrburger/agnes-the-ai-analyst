@@ -122,6 +122,19 @@ class DataAppOwnershipOffersPgRepository:
             is not None
         )
 
+    def settle_claim(self, offer_id: str) -> bool:
+        with self.engine.begin() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        "UPDATE data_app_ownership_offers SET close_reason = NULL "
+                        "WHERE id = :id AND status = 'accepted' AND close_reason = 'in_progress' RETURNING 1"
+                    ),
+                    {"id": offer_id},
+                ).first()
+                is not None
+            )
+
     def reopen_or_close(self, offer_id: str, decided_by: str) -> bool:
         params = {"id": offer_id, "by": decided_by}
         try:
@@ -131,7 +144,8 @@ class DataAppOwnershipOffersPgRepository:
                         sa.text(
                             "UPDATE data_app_ownership_offers SET status = 'pending', decided_at = NULL, "
                             "decided_by = NULL, close_reason = NULL "
-                            "WHERE id = :id AND status = 'accepted' AND decided_by = :by RETURNING 1"
+                            "WHERE id = :id AND status = 'accepted' AND decided_by = :by AND close_reason = 'in_progress' "
+                            "RETURNING 1"
                         ),
                         params,
                     ).first()
@@ -173,6 +187,18 @@ class DataAppOwnershipOffersPgRepository:
                 {"frm": from_user_id, "since": since},
             ).scalar()
             or 0
+        )
+
+    def cancel_pending_between_in(self, conn: Connection, user_a: str, user_b: str, reason: str) -> list[str]:
+        return list(
+            conn.execute(
+                sa.text(
+                    "UPDATE data_app_ownership_offers SET status = 'cancelled', decided_at = now(), "
+                    "decided_by = NULL, close_reason = :reason WHERE status = 'pending' AND "
+                    "((from_user_id = :a AND to_user_id = :b) OR (from_user_id = :b AND to_user_id = :a)) RETURNING id"
+                ),
+                {"a": user_a, "b": user_b, "reason": reason},
+            ).scalars()
         )
 
     def cancel_pending_for_user_in(self, conn: Connection, user_id: str, reason: str) -> list[str]:

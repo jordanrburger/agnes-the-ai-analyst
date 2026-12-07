@@ -113,10 +113,15 @@ def transfer_owner(
     )
 
 
-def owner_data_access_warning(new_owner_label: str) -> str:
+def owner_data_access_warning(new_owner_label: str, stays_as: str | None = None) -> str:
+    stays = (
+        f" {stays_as} stays on as a collaborator and can change the app's code, which then reads what you can reach."
+        if stays_as
+        else ""
+    )
     return (
         "This app reads data with its owner's access. After the transfer it reads what "
-        f"{new_owner_label} can reach, and anyone who can open it sees that. "
+        f"{new_owner_label} can reach, and anyone who can open it sees that.{stays} "
         "Resend with confirm_owner_data_access=true, or switch the app to viewer identity first."
     )
 

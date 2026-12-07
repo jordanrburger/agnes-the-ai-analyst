@@ -129,6 +129,28 @@ def test_cancel_during_an_accept_cannot_undo_it_and_a_failed_accept_reopens_the_
     assert _owner_of("board") == "heir1"
 
 
+def test_an_interrupted_accept_is_reopened_and_the_recipient_search_needs_no_artifacts(env):
+    from src.repositories import data_app_ownership_offers_repo
+
+    client, tokens = env["client"], env["tokens"]
+    found = client.get("/api/data-app-ownership-offers/people?q=heir", headers=_auth(tokens["owner1"]))
+    assert found.status_code == 200
+    assert [p["email"] for p in found.json()["data"]] == ["heir1@test.local"]
+    offer = _offer(env).json()
+    repo = data_app_ownership_offers_repo()
+    with repo.engine.begin() as conn:
+        assert repo.transition(conn, offer["id"], to="accepted", decided_by="heir1", close_reason="in_progress")
+    assert _owner_of("board") == "owner1"
+    done = client.post(
+        f"/api/data-app-ownership-offers/{offer['id']}/accept",
+        json={"confirm_owner_data_access": True},
+        headers=_auth(tokens["heir1"]),
+    )
+    assert done.status_code == 200 and done.json()["status"] == "accepted"
+    assert _owner_of("board") == "heir1"
+    assert repo.get(offer["id"])["close_reason"] is None
+
+
 def test_only_the_owner_offers_to_an_active_other_person_and_within_the_daily_quota(env, monkeypatch):
     client, tokens = env["client"], env["tokens"]
     stranger = client.post(

@@ -19,6 +19,12 @@ export const appTransferApi = (api: ApiClient) => ({
         body,
       }),
     ),
+  searchPeople: async (q: string) =>
+    (
+      await unwrap(
+        api.GET('/api/data-app-ownership-offers/people', { params: { query: { q, limit: 10 } } }),
+      )
+    ).data,
   forApp: (slug: string): Promise<AppOffer | null> =>
     unwrap(api.GET('/api/data-apps/{slug}/ownership-offers', { params: { path: { slug } } })).then(
       (offers) => (offers as AppOffer[])[0] ?? null,

@@ -828,6 +828,8 @@ def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None
     if not get_artifacts_apps_merged_enabled() or not _artifacts_available() or not data_apps_nav_enabled():
         return None
     params = request.query_params
+    if params.get("offers"):
+        return None
     view = params.get("view")
     states = [s.strip().lower() for s in (params.get("state") or "").split(",") if s.strip()]
     chosen = [h.strip() for h in (params.get("hosting") or "").split(",")]

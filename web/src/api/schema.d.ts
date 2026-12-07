@@ -13839,6 +13839,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-app-ownership-offers/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["search_offer_recipients_api_data_app_ownership_offers_people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-app-ownership-offers/{offer_id}/accept": {
         parameters: {
             query?: never;
@@ -47802,10 +47818,18 @@ export interface components {
             to_email?: string | null;
             to_user_id?: string | null;
         };
+        OfferPeopleSearch: {
+            data: components["schemas"]["OfferPersonMatch"][];
+        };
         OfferPerson: {
             email?: string | null;
             id: string;
             name?: string | null;
+        };
+        OfferPersonMatch: {
+            email: string;
+            name?: string | null;
+            user_id: string;
         };
         OkResponse: {
             ok: boolean;
@@ -107130,6 +107154,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppOwnershipOfferList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_offer_recipients_api_data_app_ownership_offers_people_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferPeopleSearch"];
                 };
             };
             401: {

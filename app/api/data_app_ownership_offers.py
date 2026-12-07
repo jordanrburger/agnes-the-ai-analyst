@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.api._people_search import find_people
 from app.api.data_apps import _can_view, _feature_gate, _get_row_or_404
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential, require_person_credential
 from app.cursor import MAX_OFFSET, decode_cursor, encode_cursor, raise_invalid_cursor
@@ -76,6 +77,16 @@ class DataAppOwnershipOfferList(BaseModel):
     next_cursor: str | None = None
 
 
+class OfferPersonMatch(BaseModel):
+    user_id: str
+    email: str
+    name: str | None = None
+
+
+class OfferPeopleSearch(BaseModel):
+    data: list[OfferPersonMatch]
+
+
 class OfferCreate(BaseModel):
     to_user_id: str | None = Field(default=None, max_length=200, description="The new owner, by user id.")
     to_email: str | None = Field(default=None, max_length=320, description="The new owner, by email address.")
@@ -138,7 +149,7 @@ async def offer_data_app_ownership(
         )
     except OfferError as exc:
         _raise(exc)
-    return ownership_offers.present(created)
+    return await run_in_threadpool(ownership_offers.present, created)
 
 
 @router.get("/api/data-apps/{slug}/ownership-offers", response_model=list[DataAppOwnershipOffer])
@@ -151,7 +162,24 @@ async def list_data_app_ownership_offers(slug: str, user: dict = Depends(require
     except HTTPException:
         return []
     found = await run_in_threadpool(ownership_offers.pending_for_app, row["id"], str(user["id"]))
-    return [ownership_offers.present(found)] if found else []
+    return [await run_in_threadpool(ownership_offers.present, found)] if found else []
+
+
+@router.get("/api/data-app-ownership-offers/people", response_model=OfferPeopleSearch)
+def search_offer_recipients(
+    q: str = Query(...),
+    limit: int = Query(default=10, ge=1, le=10),
+    user: dict = Depends(require_app_handover_person),
+) -> dict:
+    """Type-ahead search behind the app hand-over picker: active people to offer an app to.
+
+    A signed-in person while apps are on, independent of the Artifacts switch. `q` must be 2-64 characters
+    after trimming, else `422 invalid_query`; `limit` is at most 10; 30 requests a minute per person
+    (`429 rate_limited`). Returns `{data: [{user_id, email, name}]}` of active, non-service people, never the
+    caller. Browser-only: the CLI and MCP offer by email or user id.
+    """
+    _feature_gate()
+    return {"data": find_people("data-app-offer-people-search", str(user["id"]), q, limit)}
 
 
 @router.get("/api/data-app-ownership-offers", response_model=DataAppOwnershipOfferList)
@@ -175,7 +203,7 @@ async def list_my_data_app_ownership_offers(
         lambda: ownership_offers.list_pending(str(user["id"]), direction=direction, limit=limit, offset=offset)
     )
     return {
-        "data": [ownership_offers.present(r) for r in rows],
+        "data": await run_in_threadpool(lambda: [ownership_offers.present(r) for r in rows]),
         "has_more": has_more,
         "next_cursor": encode_cursor(offset + len(rows)) if has_more else None,
     }
@@ -201,7 +229,7 @@ async def accept_data_app_ownership_offer(
         )
     except OfferError as exc:
         _raise(exc)
-    return _out(result)
+    return await run_in_threadpool(_out, result)
 
 
 @router.post("/api/data-app-ownership-offers/{offer_id}/decline", response_model=DataAppOwnershipOffer)
@@ -212,7 +240,7 @@ async def decline_data_app_ownership_offer(offer_id: str, user: dict = Depends(r
         result = await run_in_threadpool(ownership_offers.decline, offer_id, str(user["id"]))
     except OfferError as exc:
         _raise(exc)
-    return _out(result)
+    return await run_in_threadpool(_out, result)
 
 
 @router.post("/api/data-app-ownership-offers/{offer_id}/cancel", response_model=DataAppOwnershipOffer)
@@ -223,4 +251,4 @@ async def cancel_data_app_ownership_offer(offer_id: str, user: dict = Depends(re
         result = await run_in_threadpool(ownership_offers.cancel, offer_id, str(user["id"]))
     except OfferError as exc:
         _raise(exc)
-    return _out(result)
+    return await run_in_threadpool(_out, result)

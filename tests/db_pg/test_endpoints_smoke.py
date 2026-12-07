@@ -2203,7 +2203,8 @@ class TestDataAppOwnershipOfferSmoke:
         }
         for method, path in answers:
             assert getattr(c, method)(path, headers=owner).status_code == 404, path
-        assert c.get("/api/data-apps/nope/ownership-offers", headers=owner).status_code == 404
+        nothing = c.get("/api/data-apps/nope/ownership-offers", headers=owner)
+        assert nothing.status_code == 200 and nothing.json() == []
         refused = c.post("/api/data-apps/nope/ownership-offers", json={"to_email": "a@test.com"}, headers=owner)
         assert refused.status_code == 404
 

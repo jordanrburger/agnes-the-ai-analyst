@@ -2508,6 +2508,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/labels": "exempt:self",
     "GET /api/data-apps/{slug}/ownership-offers": "data_app.ownership.offer_view",
     "GET /api/data-app-ownership-offers": "exempt:self",
+    "GET /api/data-app-ownership-offers/people": "exempt:ui_support",
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/code/tree": "data_app.code.read",

@@ -29,7 +29,7 @@ export function AppOfferBanners({ api }: { api: ApiClient }) {
     Error,
     { offer: AppOffer; decision: 'accept' | 'decline'; confirmed: boolean }
   >({
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     mutationFn: ({ offer, decision, confirmed }) =>
       decision === 'accept' ? client.accept(offer.id, confirmed) : client.decline(offer.id),
     onSuccess: (result, { decision }) => {

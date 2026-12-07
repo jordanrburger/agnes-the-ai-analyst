@@ -17,18 +17,22 @@ def _fail(resp) -> None:
     data_apps._fail(resp)
 
 
+def _clean(value: object) -> str:
+    return "".join(ch if ch.isprintable() else " " for ch in str(value))
+
+
 def _who(person: dict | None) -> str:
     person = person or {}
-    name, email = person.get("name"), person.get("email")
+    name, email = _clean(person.get("name") or ""), _clean(person.get("email") or "")
     if name and email:
         return f"{name} <{email}>"
-    return str(name or email or person.get("id") or "unknown")
+    return name or email or _clean(person.get("id") or "unknown")
 
 
 def _line(row: dict) -> str:
     when = str(row.get("created_at") or "")[:10]
     return (
-        f"[{row.get('id')}] {row.get('status')} — {row.get('app_name') or row.get('app_slug')}: "
+        f"[{_clean(row.get('id'))}] {_clean(row.get('status'))} — {_clean(row.get('app_name') or row.get('app_slug'))}: "
         f"{_who(row.get('from_user'))} → {_who(row.get('to_user'))} ({when})"
     )
 
@@ -80,9 +84,11 @@ def transfer_offer(
 
 
 def _answer(offer_id: str, verb: str, as_json: bool, json_body: dict | None = None) -> None:
-    resp = (
-        api_post(f"{_BASE}/{offer_id}/{verb}", json=json_body) if json_body else api_post(f"{_BASE}/{offer_id}/{verb}")
-    )
+    from cli.commands import data_apps
+
+    url = f"{_BASE}/{offer_id}/{verb}"
+    timeout = data_apps._DEPLOY_REQUEST_TIMEOUT_S
+    resp = api_post(url, json=json_body, timeout=timeout) if json_body else api_post(url, timeout=timeout)
     if resp.status_code != 200:
         _fail(resp)
     _print(resp.json(), as_json)
@@ -153,7 +159,7 @@ def transfer_list(
     for row in rows:
         typer.echo(_line(row))
         if row.get("message"):
-            typer.echo(f"    message: {row['message']}")
+            typer.echo(f"    message: {_clean(row['message'])}")
     if body.get("has_more"):
         typer.echo(f"More offers exist: add --cursor {body.get('next_cursor')} to read the next page.")
     typer.echo("source: server")

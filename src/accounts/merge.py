@@ -595,6 +595,14 @@ def _cancel_transfer_offers(conn: Connection, merged_id: str) -> tuple[list[str]
     return artifact_ids, app_ids
 
 
+def _cancel_offers_between(conn: Connection, merged_id: str, survivor_id: str) -> list[str]:
+    from src.repositories import data_app_ownership_offers_repo
+
+    return data_app_ownership_offers_repo().cancel_pending_between_in(
+        conn, merged_id, survivor_id, TRANSFER_CLOSE_REASON
+    )
+
+
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
     count = conn.execute(
         sa.text("UPDATE users SET deactivated_by = :survivor WHERE deactivated_by = :merged AND id <> :merged"),
@@ -814,7 +822,11 @@ def _merge_rows(
     owned_groups = {} if inactive else _owned_groups(conn, merged_id)
     access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
     own_workflows = _own_workflows(conn, merged_id) if inactive else []
-    offers_cancelled = _cancel_transfer_offers(conn, merged_id) if inactive else ([], [])
+    offers_cancelled = (
+        _cancel_transfer_offers(conn, merged_id)
+        if inactive
+        else ([], _cancel_offers_between(conn, merged_id, survivor_id))
+    )
     merged_repository = _has_knowledge_repository(conn, merged_id)
     repository_kept = merged_repository and _has_knowledge_repository(conn, survivor_id)
     if merged_repository and not repository_kept:

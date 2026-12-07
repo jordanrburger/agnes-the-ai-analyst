@@ -2334,6 +2334,10 @@ _EXEMPT: dict[str, str] = {
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
     ),
+    "/api/data-app-ownership-offers/people": (
+        "type-ahead behind the hand-over dialog's person picker, web UI only; `agnes app transfer offer` and "
+        "`data_app_transfer_offer` take an email address or user id directly"
+    ),
     "/api/data-apps/{slug}/screenshot": (
         "the card picture behind the apps list and the App cards on /artifacts, web UI only; CLI and MCP callers "
         "read it through `cover_url`, which `app show` and `data_app_get` already return"

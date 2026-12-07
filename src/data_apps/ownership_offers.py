@@ -194,12 +194,40 @@ def offer(
     return created
 
 
+def _heal_interrupted(found: dict) -> dict:
+    if found["status"] != "accepted" or found.get("close_reason") != "in_progress":
+        return found
+    app = _apps().get(found["app_id"])
+    if app is None:
+        return found
+    from app.api.data_apps import release_op_lease, require_op_lease
+
+    slug = app["slug"]
+    try:
+        holder = require_op_lease(slug)
+    except HTTPException:
+        return found
+    try:
+        offer = _offers().get(found["id"])
+        app = _apps().get(found["app_id"])
+        if offer is not None and app is not None and offer["status"] == "accepted":
+            if offer.get("close_reason") == "in_progress":
+                owner = str(app["owner_user_id"])
+                if owner == str(offer["from_user_id"]):
+                    _offers().reopen_or_close(found["id"], str(offer.get("decided_by") or ""))
+                elif owner == str(offer["to_user_id"]):
+                    _offers().settle_claim(found["id"])
+    finally:
+        release_op_lease(slug, holder)
+    return _offers().get(found["id"]) or found
+
+
 def _load_party(offer_id: str, actor_id: str, *, role: str) -> dict:
     found = _offers().get(offer_id)
     column = "to_user_id" if role == "to" else "from_user_id"
     if found is None or str(found[column]) != actor_id:
         raise _not_found()
-    return found
+    return _heal_interrupted(found)
 
 
 def _is_replay(found: dict, status: str, actor_id: str) -> bool:
@@ -246,7 +274,11 @@ def present(found: dict) -> dict:
     receiver = users.get_by_id(found["to_user_id"])
     warning = None
     if pending and owner_data_access:
-        warning = owner_data_access_warning(str((receiver or {}).get("email") or "the new owner")).replace(
+        sender = users.get_by_id(found["from_user_id"])
+        stays_as = (
+            str((sender or {}).get("email") or found["from_user_id"]) if current.get("keep_as_collaborator") else None
+        )
+        warning = owner_data_access_warning(str((receiver or {}).get("email") or "the new owner"), stays_as).replace(
             "Resend with confirm_owner_data_access=true, or switch the app to viewer identity first.",
             "Accepting means you agree to this.",
         )
@@ -258,7 +290,7 @@ def present(found: dict) -> dict:
         "to_user": _person(receiver, found["to_user_id"]),
         "message": current["message"],
         "status": current["status"],
-        "close_reason": current.get("close_reason"),
+        "close_reason": None if current["status"] == "accepted" else current.get("close_reason"),
         "keep_as_collaborator": bool(current.get("keep_as_collaborator")),
         "owner_data_access": owner_data_access,
         "owner_data_access_warning": warning,
@@ -338,7 +370,10 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
         raise OfferError(
             "transfer_needs_confirmation",
             409,
-            owner_data_access_warning(str(receiver.get("email") or actor_id)),
+            owner_data_access_warning(
+                str(receiver.get("email") or actor_id),
+                str(sender.get("email") or found["from_user_id"]) if found.get("keep_as_collaborator") else None,
+            ),
             hint="accept again with confirm_owner_data_access=true",
         )
     can_deploy = bool(can_access(actor_id, "data_app_authoring", "data_app_authoring"))
@@ -349,8 +384,18 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
         nonlocal claimed
         if fresh.get("trashed_at") is not None:
             raise HTTPException(status_code=409, detail="transfer_closed")
+        if data_identity_of(fresh) == "owner" and not confirm_owner_data_access:
+            raise OfferError(
+                "transfer_needs_confirmation",
+                409,
+                owner_data_access_warning(
+                    str(receiver.get("email") or actor_id),
+                    str(sender.get("email") or found["from_user_id"]) if found.get("keep_as_collaborator") else None,
+                ),
+                hint="accept again with confirm_owner_data_access=true",
+            )
         with offers.engine.begin() as conn:
-            if not offers.transition(conn, offer_id, to="accepted", decided_by=actor_id):
+            if not offers.transition(conn, offer_id, to="accepted", decided_by=actor_id, close_reason="in_progress"):
                 raise HTTPException(status_code=409, detail="transfer_closed")
         claimed = True
 
@@ -376,6 +421,7 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
         if isinstance(exc, HTTPException):
             raise _from_http(exc) from exc
         raise
+    offers.settle_claim(offer_id)
     resolve_offer_notice(offer_id, OUTCOME_ACCEPTED, actor_id)
     current = offers.get(offer_id) or found
     redeployed = bool(outcome.held_result and outcome.held_result.get("ok"))
@@ -399,7 +445,7 @@ def _from_http(exc: HTTPException) -> OfferError:
 def _redeploy(app: dict, can_deploy: bool) -> dict:
     if service_account_of(app) is not None:
         return {"triggered": False, "ok": False}
-    if not can_deploy or not app.get("deployed_sha"):
+    if not can_deploy or not (app.get("deployed_sha") or app.get("last_deploy_at")):
         return {"triggered": False, "ok": False}
     from app.api.data_apps import _await_container_ready, _deploy_wait_seconds, redeploy_current
     from src.data_apps import alerts as app_alerts
@@ -528,7 +574,7 @@ def notify_target(offer_id: str) -> None:
                 "kind": KIND_OFFER,
                 "offer_id": offer_id,
                 "app_slug": app["slug"],
-                "url": "/apps",
+                "url": "/apps?offers=1",
                 "title": _one_line(app.get("name") or app["slug"]),
                 "body": row_body("Offers you ownership", person_name(sender)),
                 "event_key": offer_notice_key(offer_id),

@@ -5,7 +5,6 @@ import type { ApiClient } from '../../api/client'
 import { ConfirmAction } from '../../patterns'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { toast } from '../../patterns/toast'
-import { artifactDetailApi } from '../artifact-detail/api'
 import { appTransferApi, invalidateAppTransfer } from './appApi'
 import { personName } from './api'
 import { transferError } from './errors'
@@ -38,19 +37,18 @@ export function AppTransferDialog({
   const confirmId = useId()
   const queryClient = useQueryClient()
   const client = useMemo(() => appTransferApi(api), [api])
-  const people = useMemo(() => artifactDetailApi(api), [api])
   const [person, setPerson] = useState<PersonOption | null>(null)
   const [message, setMessage] = useState('')
   const [keep, setKeep] = useState(true)
   const [confirmed, setConfirmed] = useState(false)
   const search = useCallback(
     async (term: string): Promise<PersonOption[]> =>
-      (await people.searchPeople(term)).map((match) => ({
+      (await client.searchPeople(term)).map((match) => ({
         id: match.user_id,
         email: match.email,
         name: match.name,
       })),
-    [people],
+    [client],
   )
   const send = useMutation({
     mutationFn: (draft: { toUserId: string; message: string }) =>
