@@ -606,13 +606,13 @@ def test_search_does_not_report_every_hit_at_the_same_score(e2e_env):
     cid = _seed(
         "rs-flat",
         [
-            {"ordinal": 0, "text": "riveron scope"},
-            {"ordinal": 1, "text": "riveron riveron riveron scope scope of work for riveron"},
-            {"ordinal": 2, "text": "riveron and scope mentioned once each"},
+            {"ordinal": 0, "text": "northwind scope"},
+            {"ordinal": 1, "text": "northwind northwind northwind scope scope of work for northwind"},
+            {"ordinal": 2, "text": "northwind and scope mentioned once each"},
         ],
     )
 
-    res = search(collection_scope([cid]), "riveron scope")
+    res = search(collection_scope([cid]), "northwind scope")
 
     scores = [r["score"] for r in res]
     assert len(set(scores)) > 1, f"every hit scored the same — no ranking signal: {scores}"
@@ -632,13 +632,13 @@ def test_search_still_ranks_a_distinctive_term_over_a_repeated_common_one(e2e_en
         "rs-tf-idf",
         [
             {"ordinal": 0, "text": "scope scope scope scope scope scope scope scope"},
-            {"ordinal": 1, "text": "scope for riveron"},
+            {"ordinal": 1, "text": "scope for northwind"},
             {"ordinal": 2, "text": "scope of another engagement"},
             {"ordinal": 3, "text": "scope of a third engagement"},
         ],
     )
 
-    res = search(collection_scope([cid]), "riveron scope")
+    res = search(collection_scope([cid]), "northwind scope")
 
     assert res[0]["ordinal"] == 1, "the chunk with the distinctive term must still lead"
 
@@ -654,14 +654,14 @@ def test_search_with_meta_capped_scan_with_no_match_is_refused_not_empty(e2e_env
 
     monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 1)
     # Candidate SELECTION is substring-based on this backend while RANKING is
-    # whole-word, so `Riveronium` is a candidate for `riveron` and then
+    # whole-word, so `Northwindium` is a candidate for `northwind` and then
     # scores zero — the cap fills with a row nothing can be made of, and the
     # file's name offers no hit either. Exactly the shape that used to
     # return `results: []` with the cap disclosed beside it.
-    cid = _seed("rs-capped-empty", [{"ordinal": 0, "text": "Riveronium is a compound"}])
+    cid = _seed("rs-capped-empty", [{"ordinal": 0, "text": "Northwindium is a compound"}])
 
     with pytest.raises(retrieval.SearchQueryTooBroad) as excinfo:
-        retrieval.search_with_meta(collection_scope([cid]), "riveron")
+        retrieval.search_with_meta(collection_scope([cid]), "northwind")
 
     assert excinfo.value.reason == "capped_no_match"
     assert excinfo.value.cap == 1
@@ -729,14 +729,14 @@ def test_search_path_prefix_narrows_to_one_folder(e2e_env):
     cid = _seed_with_paths(
         "rs-scope",
         [
-            ("riveron-sow.md", "00_Customers/Riveron/riveron-sow.md", ["statement of work and fees"]),
+            ("northwind-sow.md", "00_Customers/Northwind/northwind-sow.md", ["statement of work and fees"]),
             ("acme-invoice.md", "00_Customers/Acme/acme-invoice.md", ["statement of work and fees"]),
         ],
     )
 
-    res = search(collection_scope([cid]), "statement of work", path_prefix="00_Customers/Riveron/")
+    res = search(collection_scope([cid]), "statement of work", path_prefix="00_Customers/Northwind/")
 
-    assert [r["filename"] for r in res] == ["riveron-sow.md"]
+    assert [r["filename"] for r in res] == ["northwind-sow.md"]
 
 
 def test_search_formats_narrow_body_and_filename_paths(e2e_env):
@@ -776,15 +776,15 @@ def test_search_path_prefix_also_scopes_the_filename_fallback(e2e_env):
     cid = _seed_with_paths(
         "rs-scope-name",
         [
-            ("riveron-sow.md", "00_Customers/Riveron/riveron-sow.md", ["body text"]),
-            ("riveron-advisor.md", "00_Customers/HIG/riveron-advisor.md", ["body text"]),
+            ("northwind-sow.md", "00_Customers/Northwind/northwind-sow.md", ["body text"]),
+            ("northwind-advisor.md", "00_Customers/HIG/northwind-advisor.md", ["body text"]),
         ],
     )
 
-    res = search(collection_scope([cid]), "riveron sow", path_prefix="00_Customers/Riveron/")
+    res = search(collection_scope([cid]), "northwind sow", path_prefix="00_Customers/Northwind/")
 
     assert res, "the in-scope file should still be findable by name"
-    assert all(r["filename"] == "riveron-sow.md" for r in res)
+    assert all(r["filename"] == "northwind-sow.md" for r in res)
 
 
 def test_search_without_path_prefix_is_unscoped(e2e_env):
@@ -795,7 +795,7 @@ def test_search_without_path_prefix_is_unscoped(e2e_env):
     cid = _seed_with_paths(
         "rs-scope-off",
         [
-            ("a.md", "00_Customers/Riveron/a.md", ["statement of work"]),
+            ("a.md", "00_Customers/Northwind/a.md", ["statement of work"]),
             ("b.md", "00_Customers/Acme/b.md", ["statement of work"]),
         ],
     )

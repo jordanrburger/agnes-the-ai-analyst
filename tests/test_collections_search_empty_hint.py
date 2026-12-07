@@ -474,12 +474,12 @@ class TestACappedScanThatMatchedNothingIsRefused:
 
         tok = seeded_app["admin_token"]
         # Candidate SELECTION is substring-based while RANKING is whole-word,
-        # so `Riveronium` is a candidate for `riveron` and then scores zero:
+        # so `Northwindium` is a candidate for `northwind` and then scores zero:
         # the cap fills with a row nothing can be made of.
-        _make_collection_with_file(seeded_app, tok, "Compounds", "Riveronium is a compound")
+        _make_collection_with_file(seeded_app, tok, "Compounds", "Northwindium is a compound")
         monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 1)
 
-        r = seeded_app["client"].get("/api/collections/search", params={"q": "riveron"}, headers=_auth(tok))
+        r = seeded_app["client"].get("/api/collections/search", params={"q": "northwind"}, headers=_auth(tok))
 
         assert r.status_code == 422, r.text
         detail = r.json()["detail"]
@@ -689,9 +689,9 @@ class TestEmptyResultCountsCollectionsOnFirstSync:
 class TestSearchSaysWhereItLooked:
     def test_hits_carry_their_path_and_the_response_names_the_collections(self, seeded_app):
         tok = seeded_app["admin_token"]
-        col = _make_collection_with_file(seeded_app, tok, "Deals", "riveronium compound notes")
+        col = _make_collection_with_file(seeded_app, tok, "Deals", "northwindium compound notes")
 
-        body = _search(seeded_app, tok, "riveronium", corpus_id=col["id"])
+        body = _search(seeded_app, tok, "northwindium", corpus_id=col["id"])
         assert body["results"]
         assert all("path" in hit for hit in body["results"])
         assert {hit["collection_slug"] for hit in body["results"]} == {col["slug"]}

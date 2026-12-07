@@ -34890,7 +34890,7 @@ The source panel shows the endpoint, the users pushed and the last push; issuing
   alone, whose semantics are AND — every term had to occur in the SAME chunk
   — so an ordinary natural-language question selected no candidates at all.
   Observed live: four of six searches in one chat session returned
-  `results: []`, among them "Riveron AI Execution workstreams scope pods
+  `results: []`, among them "Northwind AI Execution workstreams scope pods
   sprint"; no chunk carried all seven words, and the document the agent had
   been asked to write from was never read, so the reply was assembled from
   an unrelated notes file. The all-terms pass still runs first and unchanged
@@ -34916,7 +34916,7 @@ The source panel shows the endpoint, the users pushed and the last push; issuing
 - **`collection_get`'s `q` filter works on the chat sandbox's MCP server.**
   The stdio server sent `limit`/`offset`/`q` to `GET /api/collections/{id}`,
   which declares none of them, so FastAPI dropped all three without a word:
-  `q="Riveron"` came back as that endpoint's own unfiltered 25-file preview,
+  `q="Northwind"` came back as that endpoint's own unfiltered 25-file preview,
   and an agent reading the result concluded the collection held no matching
   file. It now pages through `/files` like the HTTP foundation server always
   did. Signature parity had passed the whole time — both servers accepted the
