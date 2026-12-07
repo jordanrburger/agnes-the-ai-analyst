@@ -97,6 +97,38 @@ def test_decline_and_cancel_leave_the_owner_in_place(env):
     assert _owner_of("board") == "owner1"
 
 
+def test_cancel_during_an_accept_cannot_undo_it_and_a_failed_accept_reopens_the_offer(env, monkeypatch):
+    import app.api.data_apps as data_apps_api
+
+    client, tokens = env["client"], env["tokens"]
+    offer = _offer(env).json()
+    accept_url = f"/api/data-app-ownership-offers/{offer['id']}/accept"
+    cancel_url = f"/api/data-app-ownership-offers/{offer['id']}/cancel"
+    real_revoke = data_apps_api.revoke_app_credentials_or_raise
+
+    def failing(_row):
+        raise RuntimeError("vault down")
+
+    monkeypatch.setattr(data_apps_api, "revoke_app_credentials_or_raise", failing)
+    failed = client.post(accept_url, json={"confirm_owner_data_access": True}, headers=_auth(tokens["heir1"]))
+    assert failed.status_code == 503
+    assert _owner_of("board") == "owner1"
+    pending = client.get("/api/data-app-ownership-offers?direction=outgoing", headers=_auth(tokens["owner1"])).json()
+    assert [o["id"] for o in pending["data"]] == [offer["id"]]
+
+    seen = {}
+
+    def cancelling(row):
+        seen["cancel"] = client.post(cancel_url, headers=_auth(tokens["owner1"]))
+        return real_revoke(row)
+
+    monkeypatch.setattr(data_apps_api, "revoke_app_credentials_or_raise", cancelling)
+    done = client.post(accept_url, json={"confirm_owner_data_access": True}, headers=_auth(tokens["heir1"]))
+    assert done.status_code == 200 and done.json()["status"] == "accepted"
+    assert seen["cancel"].status_code == 409 and seen["cancel"].json()["detail"]["error"] == "transfer_closed"
+    assert _owner_of("board") == "heir1"
+
+
 def test_only_the_owner_offers_to_an_active_other_person_and_within_the_daily_quota(env, monkeypatch):
     client, tokens = env["client"], env["tokens"]
     stranger = client.post(

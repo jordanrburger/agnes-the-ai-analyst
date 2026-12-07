@@ -343,6 +343,17 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
         )
     can_deploy = bool(can_access(actor_id, "data_app_authoring", "data_app_authoring"))
     offers = _offers()
+    claimed = False
+
+    def claim(fresh: dict) -> None:
+        nonlocal claimed
+        if fresh.get("trashed_at") is not None:
+            raise HTTPException(status_code=409, detail="transfer_closed")
+        with offers.engine.begin() as conn:
+            if not offers.transition(conn, offer_id, to="accepted", decided_by=actor_id):
+                raise HTTPException(status_code=409, detail="transfer_closed")
+        claimed = True
+
     try:
         outcome = transfer_owner(
             app,
@@ -350,17 +361,21 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
             by_user_id=actor_id,
             keep_previous_as_collaborator=bool(found.get("keep_as_collaborator")),
             except_offer_id=offer_id,
+            claim=claim,
             while_held=lambda fresh: _redeploy(fresh, can_deploy),
         )
-    except HTTPException as exc:
-        current = offers.get(offer_id)
-        if current is not None and _is_replay(current, "accepted", actor_id):
-            return OfferResult(current, False)
-        raise _from_http(exc) from exc
-    with offers.engine.begin() as conn:
-        won = offers.transition(conn, offer_id, to="accepted", decided_by=actor_id)
-    if not won:
-        logger.warning("data-app ownership offer %s changed state while it was being accepted", offer_id)
+    except Exception as exc:
+        if claimed:
+            moved = _apps().get(found["app_id"])
+            if moved is None or str(moved["owner_user_id"]) != actor_id:
+                offers.reopen_or_close(offer_id, actor_id)
+        else:
+            current = offers.get(offer_id)
+            if current is not None and _is_replay(current, "accepted", actor_id):
+                return OfferResult(current, False)
+        if isinstance(exc, HTTPException):
+            raise _from_http(exc) from exc
+        raise
     resolve_offer_notice(offer_id, OUTCOME_ACCEPTED, actor_id)
     current = offers.get(offer_id) or found
     redeployed = bool(outcome.held_result and outcome.held_result.get("ok"))
@@ -376,7 +391,7 @@ def accept(offer_id: str, actor_id: str, *, confirm_owner_data_access: bool = Fa
 
 def _from_http(exc: HTTPException) -> OfferError:
     detail = exc.detail if isinstance(exc.detail, str) else str((exc.detail or {}).get("error", "error"))
-    if detail == "app_ownership_changed":
+    if detail in ("app_ownership_changed", "transfer_closed"):
         return _closed()
     return OfferError(detail, exc.status_code, detail.replace("_", " "))
 

@@ -39,6 +39,7 @@ def transfer_owner(
     by_user_id: str,
     keep_previous_as_collaborator: bool = False,
     except_offer_id: str | None = None,
+    claim: Callable[[dict], None] | None = None,
     while_held: Callable[[dict], Any] | None = None,
 ) -> TransferOutcome:
     from app.api.data_apps import (
@@ -60,6 +61,8 @@ def transfer_owner(
         row = data_apps_repo().get(row["id"]) or row
         if str(row["owner_user_id"]) != previous_id:
             raise HTTPException(status_code=409, detail="app_ownership_changed")
+        if claim is not None:
+            claim(row)
         for draft in data_apps_repo().list_drafts(row["id"]):
             held.append((draft["slug"], require_op_lease(draft["slug"])))
         drafts = data_apps_repo().list_drafts(row["id"])

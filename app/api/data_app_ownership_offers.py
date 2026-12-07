@@ -146,7 +146,10 @@ async def list_data_app_ownership_offers(slug: str, user: dict = Depends(require
     """The app's pending ownership offer as a list of at most one, visible to the owner who made it and the
     person it is offered to; empty for anyone else."""
     _feature_gate()
-    row = await run_in_threadpool(_get_row_or_404, slug, user=user, allow_trashed=True)
+    try:
+        row = await run_in_threadpool(_get_row_or_404, slug, user=user, allow_trashed=True)
+    except HTTPException:
+        return []
     found = await run_in_threadpool(ownership_offers.pending_for_app, row["id"], str(user["id"]))
     return [ownership_offers.present(found)] if found else []
 

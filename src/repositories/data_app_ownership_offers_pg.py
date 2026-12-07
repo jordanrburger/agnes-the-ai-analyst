@@ -122,6 +122,33 @@ class DataAppOwnershipOffersPgRepository:
             is not None
         )
 
+    def reopen_or_close(self, offer_id: str, decided_by: str) -> bool:
+        params = {"id": offer_id, "by": decided_by}
+        try:
+            with self.engine.begin() as conn:
+                return (
+                    conn.execute(
+                        sa.text(
+                            "UPDATE data_app_ownership_offers SET status = 'pending', decided_at = NULL, "
+                            "decided_by = NULL, close_reason = NULL "
+                            "WHERE id = :id AND status = 'accepted' AND decided_by = :by RETURNING 1"
+                        ),
+                        params,
+                    ).first()
+                    is not None
+                )
+        except sa.exc.IntegrityError:
+            with self.engine.begin() as conn:
+                self.transition(
+                    conn,
+                    offer_id,
+                    to="closed",
+                    decided_by=None,
+                    close_reason="transfer_failed",
+                    from_status="accepted",
+                )
+            return False
+
     def close_pending_for_app_in(
         self, conn: Connection, app_id: str, reason: str, *, except_id: str | None = None
     ) -> list[str]:
