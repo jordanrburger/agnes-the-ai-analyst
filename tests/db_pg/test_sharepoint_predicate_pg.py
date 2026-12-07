@@ -304,7 +304,9 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     chunks_rule = scope.readable_chunks("c")
     with get_engine().connect() as conn:
         listed = {r[0] for r in conn.execute(sa.text(f"SELECT f.id FROM {files.text}"), files.params)}
-        chunk_files = {r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)}
+        chunk_files = {
+            r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)
+        }
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed
@@ -409,6 +411,39 @@ def test_source_paths_are_hidden_when_the_reader_check_fails(store, monkeypatch)
 
     assert source["paths"] == []
     assert source["connection_name"] == "Corp"
+
+
+def test_concurrent_source_checks_of_one_reader_run_a_single_probe(store, monkeypatch):
+    import threading
+
+    from src.collection_sources import collection_sources
+    from src.sharepoint_access import source_scopes
+
+    _exec("UPDATE corpus_files SET path = 'Finance/Public/direct.docx' WHERE id = 'f_direct'")
+    _connect_scopes([_folder_scope("Public")])
+    reader = _reader("u_direct", "document", monkeypatch)
+    source_scopes.invalidate()
+    real, release, calls = source_scopes._readable_probes, threading.Event(), []
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        release.wait(5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(source_scopes, "_readable_probes", counting)
+    results = []
+    workers = [
+        threading.Thread(target=lambda: results.append(collection_sources(reader)["col_a"]["paths"])) for _ in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    workers[1].join(0.3)
+    release.set()
+    for worker in workers:
+        worker.join(10)
+
+    assert len(calls) == 1
+    assert results == [["Finance/Public"]] * 2
 
 
 def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):

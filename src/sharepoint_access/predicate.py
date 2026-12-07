@@ -217,15 +217,21 @@ def collection_has_bound_file_sql(corpus_id_col: str, sets: ReadableSets) -> tup
 
 _SCOPE_PROBE = """
 SELECT DISTINCT
-    b.drive_id,
+    p.drive_id,
     d.depth,
-    array_to_string((string_to_array(COALESCE(f.path, ''), '/'))[1:d.depth], '/') AS prefix
-FROM {files} JOIN sp_file_bindings b ON b.corpus_file_id = f.id
+    array_to_string(p.segments[1:d.depth], '/') AS prefix
+FROM (
+    SELECT DISTINCT
+        b.drive_id,
+        (string_to_array(COALESCE(f.path, ''), '/'))[1:cardinality(string_to_array(COALESCE(f.path, ''), '/')) - 1]
+            AS segments
+    FROM {files} JOIN sp_file_bindings b ON b.corpus_file_id = f.id
+    WHERE f.corpus_id = :cid
+      AND f.sp_origin = 'sharepoint'
+      AND b.drive_id = ANY(CAST(:drives AS text[]))
+) p
 CROSS JOIN unnest(CAST(:depths AS int[])) AS d(depth)
-WHERE f.corpus_id = :cid
-  AND f.sp_origin = 'sharepoint'
-  AND b.drive_id = ANY(CAST(:drives AS text[]))
-  AND (d.depth = 0 OR cardinality(string_to_array(COALESCE(f.path, ''), '/')) > d.depth)
+WHERE d.depth = 0 OR cardinality(p.segments) >= d.depth
 """
 
 

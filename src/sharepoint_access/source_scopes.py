@@ -14,15 +14,16 @@ from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
-PROBE_TIMEOUT_MS = 5_000
-CACHE_TTL_SECONDS = 60.0
-FAILURE_TTL_SECONDS = 10.0
+PROBE_TIMEOUT_MS = 30_000
+CACHE_TTL_SECONDS = 300.0
+FAILURE_TTL_SECONDS = 60.0
 CACHE_MAX_ENTRIES = 1024
 
 Probe = tuple[str, int, str]
 
 _lock = threading.Lock()
 _cache: dict[tuple, tuple[float, frozenset[Probe]]] = {}
+_flights: dict[tuple, threading.Lock] = {}
 
 
 def _probe(scope: dict[str, Any]) -> Probe | None:
@@ -53,20 +54,34 @@ def _readable_probes(reader: ReadScope, collection_id: str, probes: list[Probe])
         return None
 
 
-def _cached_readable_probes(reader: ReadScope, collection_id: str, probes: list[Probe]) -> frozenset[Probe]:
-    key = (collection_id, reader.readable_sets.set_ids, frozenset(probes))
-    now = time.monotonic()
+def _fresh(key: tuple) -> frozenset[Probe] | None:
     with _lock:
         hit = _cache.get(key)
-        if hit is not None and hit[0] > now:
-            return hit[1]
-    readable = _readable_probes(reader, collection_id, probes)
-    ttl = CACHE_TTL_SECONDS if readable is not None else FAILURE_TTL_SECONDS
-    readable = readable if readable is not None else frozenset()
+    return hit[1] if hit is not None and hit[0] > time.monotonic() else None
+
+
+def _cached_readable_probes(reader: ReadScope, collection_id: str, probes: list[Probe]) -> frozenset[Probe]:
+    key = (collection_id, reader.readable_sets.set_ids, frozenset(probes))
+    cached = _fresh(key)
+    if cached is not None:
+        return cached
     with _lock:
-        if len(_cache) >= CACHE_MAX_ENTRIES:
-            _cache.clear()
-        _cache[key] = (now + ttl, readable)
+        flight = _flights.setdefault(key, threading.Lock())
+    try:
+        with flight:
+            cached = _fresh(key)
+            if cached is not None:
+                return cached
+            readable = _readable_probes(reader, collection_id, probes)
+            ttl = CACHE_TTL_SECONDS if readable is not None else FAILURE_TTL_SECONDS
+            readable = readable if readable is not None else frozenset()
+            with _lock:
+                if len(_cache) >= CACHE_MAX_ENTRIES:
+                    _cache.clear()
+                _cache[key] = (time.monotonic() + ttl, readable)
+    finally:
+        with _lock:
+            _flights.pop(key, None)
     return readable
 
 
