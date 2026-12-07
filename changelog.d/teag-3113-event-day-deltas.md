@@ -6,5 +6,5 @@
 
 ### Internal
 - `usage_events` triggers write signed per-day deltas to `usage_event_day_deltas`; `usage-days-apply` adds them to
-  `usage_event_days` and `usage_event_skill_days`, reads fold in deltas not yet applied, and the events family
+  `usage_event_counts` and `usage_skill_event_counts`, reads fold in deltas not yet applied, and the events family
   refills once in a single statement after the upgrade.

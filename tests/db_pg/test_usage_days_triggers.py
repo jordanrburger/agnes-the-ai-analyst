@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
 import sqlalchemy as sa
 
 from src.accounts.moves import move_ref
@@ -20,8 +21,8 @@ _TABLES = {
     "usage_activity_days",
     "usage_activity_day_sessions",
     "usage_session_days",
-    "usage_event_days",
-    "usage_event_skill_days",
+    "usage_event_counts",
+    "usage_skill_event_counts",
     "usage_days_pending",
     "usage_event_day_deltas",
 }
@@ -227,9 +228,11 @@ def test_event_writes_become_deltas_and_reads_stay_exact(pg_engine_with_schema):
     _reads_equal_today(engine)
     with engine.connect() as conn:
         people = {
-            tuple(r) for r in conn.execute(sa.text("SELECT day, who, events, skill_events FROM usage_event_days"))
+            tuple(r) for r in conn.execute(sa.text("SELECT day, who, events, skill_events FROM usage_event_counts"))
         }
-        skills = {tuple(r) for r in conn.execute(sa.text("SELECT day, skill_name, events FROM usage_event_skill_days"))}
+        skills = {
+            tuple(r) for r in conn.execute(sa.text("SELECT day, skill_name, events FROM usage_skill_event_counts"))
+        }
     assert people == {(one, "u1", 1, 1), (two, "u1", 1, 1)}
     assert skills == {(one, "beta", 1), (two, "gamma", 1)}
 
@@ -251,8 +254,42 @@ def test_deleting_a_persons_events_on_a_day_drops_them_from_the_series(pg_engine
     assert days.adoption_events_series(one) == {one: {"active_users": 1, "skill_events": 0}}
     _reads_equal_today(engine)
     with engine.connect() as conn:
-        assert {tuple(r) for r in conn.execute(sa.text("SELECT who, events FROM usage_event_days"))} == {("u2", 1)}
-        assert conn.execute(sa.text("SELECT count(*) FROM usage_event_skill_days")).scalar() == 0
+        assert {tuple(r) for r in conn.execute(sa.text("SELECT who, events FROM usage_event_counts"))} == {("u2", 1)}
+        assert conn.execute(sa.text("SELECT count(*) FROM usage_skill_event_counts")).scalar() == 0
+
+
+_OLD_MARKER = "usage_days_events"
+_OLD_TABLES = ("usage_event_days", "usage_event_skill_days")
+
+
+def _set_old_marker(conn) -> None:
+    conn.execute(
+        sa.text(
+            "INSERT INTO session_processor_state "
+            "(processor_name, session_file, username, processed_at, items_extracted, file_hash) "
+            "VALUES (:p, '__rollup__', 'system', now(), 1, NULL)"
+        ),
+        {"p": _OLD_MARKER},
+    )
+
+
+def _markers(conn) -> set[str]:
+    return {
+        r[0]
+        for r in conn.execute(
+            sa.text("SELECT processor_name FROM session_processor_state WHERE session_file = '__rollup__'")
+        )
+    }
+
+
+def _existing(conn, names) -> set[str]:
+    return {
+        r[0]
+        for r in conn.execute(
+            sa.text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY(:t)"),
+            {"t": list(names)},
+        )
+    }
 
 
 def test_the_deltas_migration_drops_event_marks_and_resets_the_events_fill(pg_engine_with_schema):
@@ -261,19 +298,55 @@ def test_the_deltas_migration_drops_event_marks_and_resets_the_events_fill(pg_en
     _run(engine, module.downgrade)
     try:
         with engine.begin() as conn:
+            assert _existing(conn, _OLD_TABLES) == set(_OLD_TABLES)
             _insert_events(conn, "a", [datetime(2026, 12, 1, 10, tzinfo=UTC)])
-            UsageDaysPgRepository._set_state(conn, "events", True, None)
+            _set_old_marker(conn)
             UsageDaysPgRepository._set_state(conn, "sessions", True, None)
         assert _marks(engine) == {("event_day", None, date(2026, 12, 1))}
     finally:
         _run(engine, module.upgrade)
     assert _marks(engine) == set()
     with engine.connect() as conn:
+        assert _existing(conn, _OLD_TABLES) == set()
+        assert _OLD_MARKER not in _markers(conn)
         assert UsageDaysPgRepository._state(conn, "events") == (False, None)
         assert UsageDaysPgRepository._state(conn, "sessions") == (True, None)
     with engine.begin() as conn:
         _insert_events(conn, "b", [datetime(2026, 12, 2, 10, tzinfo=UTC)])
     assert _deltas(engine)[1] == {(date(2026, 12, 2), "u1", None, 1, 0)}
+
+
+def test_old_code_running_after_the_upgrade_fails_and_changes_nothing(pg_engine_with_schema):
+    engine = pg_engine_with_schema
+    with engine.begin() as conn:
+        _insert_events(conn, "a", [datetime(2026, 12, 1, 10, tzinfo=UTC)], skill="alpha")
+    days = UsageDaysPgRepository(engine)
+    days.backfill_step(20.0)
+    days.apply_pending()
+
+    def snapshot() -> tuple:
+        with engine.connect() as conn:
+            return (
+                _markers(conn),
+                UsageDaysPgRepository._state(conn, "events"),
+                sorted(tuple(r) for r in conn.execute(sa.text("SELECT * FROM usage_event_counts"))),
+                sorted(tuple(r) for r in conn.execute(sa.text("SELECT * FROM usage_skill_event_counts"))),
+            )
+
+    before = snapshot()
+    assert before[1] == (False, "compare") and before[2]
+    with pytest.raises(sa.exc.ProgrammingError):
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO session_processor_state "
+                    "(processor_name, session_file, username, processed_at, items_extracted, file_hash) "
+                    "VALUES (:p, '__rollup__', 'system', now(), 0, 'next:')"
+                ),
+                {"p": _OLD_MARKER},
+            )
+            conn.execute(sa.text("TRUNCATE usage_event_days, usage_event_skill_days"))
+    assert snapshot() == before
 
 
 def test_account_merge_marks_both_people(pg_engine_with_schema):

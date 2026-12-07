@@ -22,8 +22,8 @@ DERIVED = (
     "usage_activity_days",
     "usage_activity_day_sessions",
     "usage_session_days",
-    "usage_event_days",
-    "usage_event_skill_days",
+    "usage_event_counts",
+    "usage_skill_event_counts",
 )
 WINDOWS = (1, 7, 30, 90)
 PROPERTY = settings(
@@ -77,7 +77,7 @@ def _rebuild_from_empty(engine) -> None:
                 )
             )
         ]
-        conn.execute(sa.text("DELETE FROM session_processor_state WHERE processor_name = 'usage_days_events'"))
+        conn.execute(sa.text("DELETE FROM session_processor_state WHERE processor_name = 'usage_days_event_counts'"))
     repo = usage_days_repo()
     repo.refresh_sessions(_all_keys(engine))
     repo.rebuild_session_days(summary_days)
@@ -850,7 +850,7 @@ def test_the_events_fill_takes_every_delta_and_equals_the_source(engine):
     _session_and_event_fixture(engine)
     with engine.begin() as conn:
         conn.execute(
-            sa.text("INSERT INTO usage_event_days (day, who, events, skill_events) VALUES ('2020-01-01', 'x', 5, 0)")
+            sa.text("INSERT INTO usage_event_counts (day, who, events, skill_events) VALUES ('2020-01-01', 'x', 5, 0)")
         )
         assert conn.execute(sa.text("SELECT count(*) FROM usage_event_day_deltas")).scalar() > 0
     for family in ("activity", "sessions"):
@@ -861,8 +861,8 @@ def test_the_events_fill_takes_every_delta_and_equals_the_source(engine):
     with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM usage_event_day_deltas")).scalar() == 0
         for table, select in (
-            ("usage_event_days", days_module._EVENT_DAY_SELECT),
-            ("usage_event_skill_days", days_module._EVENT_SKILL_DAY_SELECT),
+            ("usage_event_counts", days_module._EVENT_DAY_SELECT),
+            ("usage_skill_event_counts", days_module._EVENT_SKILL_DAY_SELECT),
         ):
             source = {tuple(r) for r in conn.execute(sa.text(select.format(source=days_module._EVENTS_ALL)))}
             assert {tuple(r) for r in conn.execute(sa.text(f"SELECT * FROM {table}"))} == source

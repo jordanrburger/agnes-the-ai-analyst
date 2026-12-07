@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 _MARKERS = {
     "activity": "usage_days_activity",
     "sessions": "usage_days_sessions",
-    "events": "usage_days_events",
+    "events": "usage_days_event_counts",
 }
 _MARK_KINDS = {"activity": "session", "sessions": "summary_day"}
 _FILLING = "next:"
@@ -146,7 +146,7 @@ _EVENT_SKILL_DAY_SELECT = """
 _EVENT_DAYS_NOW = """
     SELECT day, who, SUM(events) AS events, SUM(skill_events) AS skill_events
     FROM (
-        SELECT day, who, events, skill_events FROM usage_event_days WHERE {where}
+        SELECT day, who, events, skill_events FROM usage_event_counts WHERE {where}
         UNION ALL
         SELECT day, who, events, skill_events FROM usage_event_day_deltas WHERE who IS NOT NULL AND {where}
     ) e
@@ -156,7 +156,7 @@ _EVENT_DAYS_NOW = """
 _EVENT_SKILL_DAYS_NOW = """
     SELECT day, skill_name, SUM(events) AS events
     FROM (
-        SELECT day, skill_name, events FROM usage_event_skill_days WHERE {where}
+        SELECT day, skill_name, events FROM usage_skill_event_counts WHERE {where}
         UNION ALL
         SELECT day, skill_name, events FROM usage_event_day_deltas WHERE skill_name IS NOT NULL AND {where}
     ) e
@@ -166,10 +166,10 @@ _EVENT_SKILL_DAYS_NOW = """
 _FILL_EVENTS = f"""
     WITH gone AS (DELETE FROM usage_event_day_deltas),
     people AS (
-        INSERT INTO usage_event_days (day, who, events, skill_events)
+        INSERT INTO usage_event_counts (day, who, events, skill_events)
         {_EVENT_DAY_SELECT.format(source=_EVENTS_ALL)}
     )
-    INSERT INTO usage_event_skill_days (day, skill_name, events)
+    INSERT INTO usage_skill_event_counts (day, skill_name, events)
     {_EVENT_SKILL_DAY_SELECT.format(source=_EVENTS_ALL)}
 """
 _FOLD_DELTAS = """
@@ -179,17 +179,17 @@ _FOLD_DELTAS = """
         RETURNING day, who, skill_name, events, skill_events
     ),
     people AS (
-        INSERT INTO usage_event_days (day, who, events, skill_events)
+        INSERT INTO usage_event_counts (day, who, events, skill_events)
         SELECT day, who, SUM(events), SUM(skill_events) FROM taken WHERE who IS NOT NULL GROUP BY day, who
         ON CONFLICT (day, who) DO UPDATE SET
-            events = usage_event_days.events + EXCLUDED.events,
-            skill_events = usage_event_days.skill_events + EXCLUDED.skill_events
+            events = usage_event_counts.events + EXCLUDED.events,
+            skill_events = usage_event_counts.skill_events + EXCLUDED.skill_events
         RETURNING day, who, events
     ),
     skills AS (
-        INSERT INTO usage_event_skill_days (day, skill_name, events)
+        INSERT INTO usage_skill_event_counts (day, skill_name, events)
         SELECT day, skill_name, SUM(events) FROM taken WHERE skill_name IS NOT NULL GROUP BY day, skill_name
-        ON CONFLICT (day, skill_name) DO UPDATE SET events = usage_event_skill_days.events + EXCLUDED.events
+        ON CONFLICT (day, skill_name) DO UPDATE SET events = usage_skill_event_counts.events + EXCLUDED.events
         RETURNING day, skill_name, events
     )
     SELECT (SELECT count(*) FROM taken),
@@ -382,14 +382,14 @@ class UsageDaysPgRepository:
         row = conn.execute(sa.text(_FOLD_DELTAS), {"n": limit}).one()
         conn.execute(
             sa.text(
-                "DELETE FROM usage_event_days WHERE events = 0 AND (day, who) IN "
+                "DELETE FROM usage_event_counts WHERE events = 0 AND (day, who) IN "
                 "(SELECT d, w FROM unnest(CAST(:days AS date[]), CAST(:whos AS text[])) AS t(d, w))"
             ),
             {"days": list(row[1]), "whos": list(row[2])},
         )
         conn.execute(
             sa.text(
-                "DELETE FROM usage_event_skill_days WHERE events = 0 AND (day, skill_name) IN "
+                "DELETE FROM usage_skill_event_counts WHERE events = 0 AND (day, skill_name) IN "
                 "(SELECT d, s FROM unnest(CAST(:days AS date[]), CAST(:skills AS text[])) AS t(d, s))"
             ),
             {"days": list(row[3]), "skills": list(row[4])},
@@ -533,8 +533,8 @@ class UsageDaysPgRepository:
                 return {"done": True, "steps": 0}
             conn.execute(sa.text(f"SET LOCAL statement_timeout = '{COMPARE_TIMEOUT}'"))
             conn.execute(sa.text("SET LOCAL jit = off"))
-            conn.execute(sa.text("DELETE FROM usage_event_days"))
-            conn.execute(sa.text("DELETE FROM usage_event_skill_days"))
+            conn.execute(sa.text("DELETE FROM usage_event_counts"))
+            conn.execute(sa.text("DELETE FROM usage_skill_event_counts"))
             conn.execute(sa.text(_FILL_EVENTS))
             self._set_state(conn, "events", False, _COMPARE)
         return {"done": True, "steps": 1}
