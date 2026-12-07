@@ -42,6 +42,7 @@ from app.api.mcp_policy import (
     upstream_failure_text,
 )
 from app.chat import slack_post_approval
+from app.instance_config import with_brand
 from connectors.mcp.client import (
     PerUserCredentialUnavailable,
     ReaderCredentialRequired,
@@ -289,7 +290,7 @@ def _authorize_call(
         actor_user_id=authority.rate_limit_user_id,
     ):
         note_denial(authority, fresh, "slack_post_approval_required")
-        raise PassthroughRefusal(slack_post_approval.REFUSAL)
+        raise PassthroughRefusal(with_brand(slack_post_approval.REFUSAL))
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,

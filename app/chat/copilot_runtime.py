@@ -1242,8 +1242,9 @@ class CopilotBridge:
         if not actions:
             return ""
         listed = "; ".join(action for action in actions if action) or "the action you asked about"
+        brand = runner.branded("{brand}")
         return (
-            f"[Agnes: You asked the person to approve: {listed}. They did not answer that request and sent the "
+            f"[{brand}: You asked the person to approve: {listed}. They did not answer that request and sent the "
             "message below instead, so it was not done. Handle their message first. If the action is still needed "
             "afterwards, request it again at the end of your answer; do not ask whether to request it.]\n\n"
         )
@@ -2252,7 +2253,7 @@ def _session_options(
             "required approvals. Do not claim unverified results or promise success or timing. "
             "Answer tool-free questions directly."
         ),
-        runner._DENIAL_PROMPT,
+        runner.branded(runner._DENIAL_PROMPT),
     ]
     if instructions:
         prompt.append(instructions)

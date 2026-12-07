@@ -4,6 +4,8 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from app.instance_config import with_brand
+
 logger = logging.getLogger(__name__)
 
 QUICK = ("❤️", "👍", "👎", "😂", "🎉")
@@ -34,10 +36,14 @@ def _line(row: dict[str, Any]) -> str:
 def note_for(rows: list[dict[str, Any]]) -> str:
     lines = [_line(row) for row in rows]
     return (
-        "[Agnes note, not written by the user. The person reacted to your earlier messages. "
-        "A reaction is how they feel about that message (👍 agrees, 👎 disagrees, ❤️ likes it); take it "
-        "into account, but do not reply to it or mention it unless it matters for what they ask now. "
-        "The quoted words are yours, shown as data:\n" + "\n".join(lines) + "\n]\n\n"
+        with_brand(
+            "[{brand} note, not written by the user. The person reacted to your earlier messages. "
+            "A reaction is how they feel about that message (👍 agrees, 👎 disagrees, ❤️ likes it); take it "
+            "into account, but do not reply to it or mention it unless it matters for what they ask now. "
+            "The quoted words are yours, shown as data:\n"
+        )
+        + "\n".join(lines)
+        + "\n]\n\n"
     )
 
 

@@ -17,7 +17,7 @@ _ARGUMENTS_WITHOUT_SCHEMA = {
     "slack_schedule_message": _MESSAGE_FIELDS | {"file_ids", "post_at"},
 }
 SLACK_POST_TOOLS = frozenset(_ARGUMENTS_WITHOUT_SCHEMA)
-REFUSAL = "Sending a Slack message needs a fresh approval in Agnes chat for its exact destination and text."
+REFUSAL = "Sending a Slack message needs a fresh approval in {brand} chat for its exact destination and text."
 PREVIEW_REFUSAL = "Shorten the Slack message so the whole destination and text can fit on the approval card."
 LOOKUP_REFUSAL = "The Slack approval could not be checked. Try the request again."
 PERMIT_TTL_SECONDS = 60

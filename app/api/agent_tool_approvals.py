@@ -44,7 +44,7 @@ from app.auth.dependencies import _get_db, require_session_or_user_pat, require_
 from app.auth.human_witnessed import deny_non_human
 from app.chat import slack_post_approval
 from app.chat import tool_approvals as ta
-from app.instance_config import get_instance_brand_short
+from app.instance_config import get_instance_brand_short, with_brand
 from src.audit_helpers import log_safe
 from src.repositories import agent_tool_approvals_repo, mcp_sources_repo, tool_registry_repo
 from src.repositories.agent_tool_approvals_pg import AgentToolApprovalsChanged
@@ -227,7 +227,7 @@ def _validate_new_key(
             return "tool is not reachable by this agent"
         source = sources.get(source_id) if sources is not None else mcp_sources_repo().get(source_id)
         if source is not None and slack_post_approval.is_slack_post(source, tool):
-            return slack_post_approval.REFUSAL
+            return with_brand(slack_post_approval.REFUSAL)
         return None
     if kind == "source":
         from src.wallet.access_classify import is_purchased_source
