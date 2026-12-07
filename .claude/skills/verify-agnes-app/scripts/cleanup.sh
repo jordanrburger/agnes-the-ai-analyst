@@ -71,4 +71,4 @@ rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/launch.pid" "$RUN_DIR/owner" "$
   "$RUN_DIR/scenario.json"
 
 echo "cleanup: instance and state removed; evidence kept in $RUN_DIR/evidence"
-ls -R "$RUN_DIR/evidence" 2>/dev/null | head -40
+ls -R "$RUN_DIR/evidence" 2>/dev/null | sed -n '1,40p'
