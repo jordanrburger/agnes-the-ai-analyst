@@ -135,10 +135,15 @@ on there.
 The conversion needs an exclusive lock on the section table and sets no lock
 timeout. A database dump holds a shared lock on every table for its whole run,
 so the conversion waits behind it and every read of the table queues behind the
-conversion (`agnes admin search-models check` then answers `500`). Turn
-`better_search` on only when no dump runs (`systemctl is-active
-agnes-db-backup.service` says `inactive`). If it happened, set `better_search`
-back to `false` and cancel the waiting `ALTER TABLE` with `pg_cancel_backend`.
+conversion (`agnes admin search-models check` then answers `500`). The sweep
+reaches the conversion only after the indexing backlog is done, so checking the
+dump at the moment you flip the switch is not enough. Turn `better_search` on
+right after a dump ends (`systemctl is-active agnes-db-backup.service` says
+`inactive`) with several hours left before the next one starts, and confirm
+before that dump that the section column has the `vector` type
+(`select data_type from information_schema.columns where table_name =
+'artifact_search_sections' and column_name = 'embedding'` answers `USER-DEFINED`).
+If it happened, set `better_search` back to `false` and cancel the waiting `ALTER TABLE` with `pg_cancel_backend`.
 
 `agnes admin search-models check --throughput` times the model in use and gives
 hours for the collection backlog only. For artifacts it shows
