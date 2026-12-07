@@ -108,3 +108,15 @@ export function leavesShell(
   if (!servedAsSpa(routes, pathname)) return true
   return !embedded && shellKey(routes, pathname) !== shellKey(routes, currentRoute)
 }
+
+const ROUTER_PARAM = /\$([a-z_][a-z0-9_]*)/g
+
+const paramCount = (key: string) => key.split('$').length - 1
+
+export function routeKeyFor(keys: string[], pathname: string): string | undefined {
+  if (keys.includes(pathname)) return pathname
+  return keys
+    .filter((key) => key.includes('$'))
+    .filter((key) => matchesTemplate(key.replace(ROUTER_PARAM, '{$1}'), pathname))
+    .sort((a, b) => paramCount(a) - paramCount(b) || b.length - a.length)[0]
+}
