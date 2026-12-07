@@ -55,7 +55,9 @@ export function AppOfferBanners({ api }: { api: ApiClient }) {
     decide.mutate({ offer, decision, confirmed: false })
   }
   const label = (offer: AppOffer, decision: 'accept' | 'decline') =>
-    decide.isPending && decide.variables?.offer.id === offer.id && decide.variables.decision === decision
+    decide.isPending &&
+    decide.variables?.offer.id === offer.id &&
+    decide.variables.decision === decision
       ? decision === 'accept'
         ? 'Accepting…'
         : 'Declining…'
