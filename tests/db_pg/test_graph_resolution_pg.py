@@ -684,13 +684,14 @@ def test_the_plan_lists_rule_matches_and_write_keys_records_them(pg_env, graph, 
     from scripts.facts_resolution_plan import main as plan_main
 
     doc = _doc("d1", "Rowanby Alloys Ltd ships. Rowanby Alloys Limited sells. OMTP-6952106 | USD 640 |")
-    graph.ingest_batch(
-        nodes=[
-            _node("supplier:rowanby-alloys-ltd", doc, "Rowanby Alloys Ltd ships."),
-            _node("supplier:rowanby-alloys-limited", doc, "Rowanby Alloys Limited sells."),
-            _node("product:omtp-6952106", doc, "OMTP-6952106 | USD 640 |", sku="OMTP-6952106"),
-        ]
-    )
+    with _switches():
+        graph.ingest_batch(
+            nodes=[
+                _node("supplier:rowanby-alloys-ltd", doc, "Rowanby Alloys Ltd ships."),
+                _node("supplier:rowanby-alloys-limited", doc, "Rowanby Alloys Limited sells."),
+                _node("product:omtp-6952106", doc, "OMTP-6952106 | USD 640 |", sku="OMTP-6952106"),
+            ]
+        )
     out = tmp_path / "plan.json"
     dsn = str(pg_env.url.render_as_string(hide_password=False))
     code = plan_main(["--dsn", dsn, "--out", str(out), "--identity", "product.sku=true", "--write-keys"])
@@ -738,7 +739,7 @@ def test_reconcile_keeps_related_rotations_apart_and_joins_a_code_to_its_own_pro
     text = "Alpine Lake Tent replaces Lake Tent Alpine. Lake Tent Alpine has SKU LTA-100. LTA-100 ships."
     doc = _doc("d1", text)
     with (
-        _switches("graph_auto_reconcile", "graph_word_order_key"),
+        _switches("graph_write_time_resolution", "graph_auto_reconcile", "graph_word_order_key"),
         patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
     ):
         report = graph.ingest_batch(
@@ -753,7 +754,8 @@ def test_reconcile_keeps_related_rotations_apart_and_joins_a_code_to_its_own_pro
                     "dst": "product:lake-tent-alpine",
                     "type": "replaces",
                     "evidence": [{"doc_id": doc, "quote": "Alpine Lake Tent replaces Lake Tent Alpine."}],
-                }
+                },
+                {"src": ["product:lta-100"], "dst": "product:lake-tent-alpine"},
             ],
         )
     owners = _owners(pg_env)

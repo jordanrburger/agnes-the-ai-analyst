@@ -170,6 +170,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "0184_source_user_credentials, A3 ratchet); the gate resolves before the missing "
         "code/state is reported, so DuckDB answers 501 where Postgres redirects to the banner"
     ),
+    "GET /api/admin/graph/merges": (
+        "graph_merge_repo() is Postgres-only (A3 ratchet); with graph_merge_tools on by default DuckDB answers the "
+        "typed 501 where Postgres lists the merges"
+    ),
     "GET /api/notifications": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "GET /api/notifications/unread-count": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "GET /api/admin/semantic-annotations": (

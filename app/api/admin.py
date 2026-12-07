@@ -12196,9 +12196,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("graph", "source_anchors_document_mode", False),
             "hint": (
                 "Lets graph.source_anchors work while sharepoint.read_model is document, with each source asking its "
-                "own access rule on every read. Needs graph.source_anchors on too. Leave it off until the faster "
-                "document-mode facets and type map are released, or the Knowledge Map can fail for people who can "
-                "open most documents. OFF: in document mode anchored claims are hidden from everyone."
+                "own access rule on every read. Needs graph.source_anchors on too. Releases from 2026.49 have the "
+                "faster document-mode facets and type map. OFF: in document mode anchored claims are hidden from "
+                "everyone."
             ),
         },
         "exact_answers": {
@@ -14260,7 +14260,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "graph_merge_tools", False),
             "hint": (
                 "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
-                "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
+                "and separating evidence fused onto one Node. On by default. Requires a Postgres-backed instance."
             ),
         },
         "graph_write_time_resolution": {
@@ -14269,7 +14269,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Extraction adds a name that clearly matches an existing Knowledge Graph Node, in the same "
                 "collections, to that Node instead of starting a duplicate. Reviewed merges survive re-extraction. "
-                "OFF by default. Requires a Postgres-backed instance."
+                "On by default. Requires a Postgres-backed instance."
             ),
         },
         "graph_auto_reconcile": {
@@ -14277,7 +14277,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "graph_auto_reconcile", False),
             "hint": (
                 "After each extraction batch, merges existing Knowledge Graph Nodes the same rules now match, up to "
-                "50 a batch, each undoable. Works with or without graph_write_time_resolution. OFF by default. "
+                "50 a batch, each undoable. Works with or without graph_write_time_resolution. On by default. "
                 "Requires a Postgres-backed instance."
             ),
         },
@@ -14287,7 +14287,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "With graph_write_time_resolution or graph_auto_reconcile on, a Knowledge Graph name of three or more "
                 "words also matches one that differs only in which word it starts from. Never for a type whose "
-                "ontology marks a person's name. OFF by default. Requires a Postgres-backed instance."
+                "ontology marks a person's name. On by default. Requires a Postgres-backed instance."
             ),
         },
         "personal_memory_capture": {
@@ -16667,8 +16667,7 @@ async def get_server_config_history(
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "home_usage_numbers"): (
-        "it is ignored; usage numbers are offered on Home wherever Home is on. "
-        "Send null to remove a leftover value."
+        "it is ignored; usage numbers are offered on Home wherever Home is on. Send null to remove a leftover value."
     ),
     ("features", "home_numbers_guided_add"): (
         "it is ignored; Home always guides adding a number. Send null to remove a leftover value."

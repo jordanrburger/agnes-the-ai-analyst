@@ -529,13 +529,13 @@ def test_off_states_write_nothing(repo):
     from src.record_route import RecordRouteOff, run_reconcile, run_reconcile_job
 
     _table("orders")
-    _write_config(True)
+    _write_config(True, extra="  record_route: false\n")
     with pytest.raises(RecordRouteOff):
         run_reconcile()
     assert run_reconcile_job({}) == {"status": "off"}
     _write_config(False, extra="  record_route: true\n")
     assert run_reconcile_job({}) == {"status": "off"}
-    _write_config(True, read_model="document", extra="  record_route: true\n")
+    _write_config(True, read_model="document", extra="  record_route: true\n  source_anchors_document_mode: false\n")
     assert run_reconcile_job({}) == {"status": "off"}
     with _engine().connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM file_corpora WHERE id LIKE 'anchor_%'")).scalar() == 0
@@ -669,7 +669,7 @@ def test_the_extraction_fingerprint_does_not_move_with_a_real_sweep_and_an_ontol
 def test_a_table_or_metric_answer_says_data_apps_are_unknown_once_switched_on(repo):
     from app.api.graph import GraphEdgesRequest, GraphNeighborsRequest, facts_edges, facts_neighbors
 
-    _route_on()
+    _write_config(True, extra="  record_route: true\n  record_unknown_sources: false\n")
     _table("revenue")
     _metric("m_rev", tables=["revenue"])
     _sweep(kinds=("table", "metric"))
